@@ -118,6 +118,11 @@ import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
 import {
+  applyCallLandedUpdate,
+  buildPreloadChecks,
+  selectConversationTraceStore,
+} from "./preloadCheckTask";
+import {
   createRunReadTracker,
   type EarlierReadingState,
   earlierReadingFrom,
@@ -250,6 +255,8 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
 export interface OwnAiConversationsOptions {
   runner: OwnAiRunner | undefined;
   requestTraces?: RequestTraceStore;
+  /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode. */
+  traceAllPrograms?: boolean;
   db: Database;
   /** The agents the User can ask about this Note now (or about any Note when null), newest first. */
   askable(mindId: string | null): AgentPairing[];
@@ -2808,7 +2815,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     const checkAtSend = first.checkAtSend ?? options.checkInProgress?.(mindId);
     const client = clientOf(pairing) ?? "claude-code";
-    const store = options.requestTraces;
+    const store = selectConversationTraceStore(
+      client,
+      options.requestTraces,
+      options.traceAllPrograms,
+    );
     const trace =
       store &&
       createRequestTraceChannel(
@@ -3389,7 +3400,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         unwatch();
         signal.removeEventListener("abort", onAbort);
         if (current === of && of.wholeCheck === watched) {
-          if (outcome.kind === "complete") {
+          if (outcome.kind === "complete" && outcome.end.outcome === "landed") {
             of.landedOnNote = "checked";
             if (of.activeCalls.length === 0) {
               of.doing = { kind: "landed", what: "checked" };
@@ -4382,24 +4393,30 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         (options.usageEnabled?.() ?? true)
       ) {
         const { mindId: checkedId, verdicts, finished, unkept } = call.checkReport;
-        const entry = of.checks.get(checkedId);
-        if (entry) {
-          entry.hadReport = true;
-          entry.verdicts.record(verdicts);
-          if (finished) {
-            if (unkept > 0) entry.verdicts.addUnkept(unkept);
-            of.checks.delete(checkedId);
-            if (!options.lifetime.aborted) {
-              options.onCheckRun?.(
-                checkRunFields({
-                  startedBy: "conversation",
-                  program: aiProgramOf(pairing.client),
-                  outcome: "done",
-                  durationMs: Date.parse(options.now()) - entry.startedAt,
-                  verdicts: entry.verdicts.summary(),
-                }),
-              );
-            }
+        let entry = of.checks.get(checkedId);
+        if (!entry) {
+          entry = {
+            startedAt: Date.parse(options.now()),
+            verdicts: createCheckVerdictTracker(),
+            hadReport: false,
+          };
+          of.checks.set(checkedId, entry);
+        }
+        entry.hadReport = true;
+        entry.verdicts.record(verdicts);
+        if (finished) {
+          if (unkept > 0) entry.verdicts.addUnkept(unkept);
+          of.checks.delete(checkedId);
+          if (!options.lifetime.aborted) {
+            options.onCheckRun?.(
+              checkRunFields({
+                startedBy: "conversation",
+                program: aiProgramOf(pairing.client),
+                outcome: "done",
+                durationMs: Date.parse(options.now()) - entry.startedAt,
+                verdicts: entry.verdicts.summary(),
+              }),
+            );
           }
         }
       }
@@ -4608,39 +4625,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           });
         }
       }
-      let landedChanged = false;
-      if (
-        call.outcome === "done" &&
-        call.tool === "propose_changes" &&
-        mind?.kind === "mind" &&
-        mind.mindId === mindId &&
-        (call.changeRequest !== undefined || Boolean(call.count) || Boolean(call.changeCounts))
-      ) {
-        of.landedOnNote = "written";
-        if (of.activeCalls.length <= 1) {
-          of.doing = { kind: "landed", what: "written" };
-          landedChanged = true;
-        }
-      }
-      let checkAdvanced = false;
-      if (
-        call.outcome === "done" &&
-        (call.tool === "check_mind_yourself" || call.tool === "report_check") &&
-        mind?.kind === "mind"
-      ) {
-        checkAdvanced = of.turnChecks.advance(mind.mindId);
-        const now = checkingDoing(of);
-        if (now) {
-          of.doing = now;
-        } else if (call.tool === "report_check" && mind.mindId === mindId) {
-          of.landedOnNote = "checked";
-          if (of.activeCalls.length <= 1) {
-            of.doing = { kind: "landed", what: "checked" };
-            landedChanged = true;
-          }
-        }
-      }
-      if ((checkAdvanced || landedChanged) && current === of) {
+      const immediate = applyCallLandedUpdate(
+        of,
+        call,
+        mind?.kind === "mind" ? mind.mindId : null,
+        mindId,
+      );
+      if (immediate && current === of) {
         if (pending !== null) {
           clearTimeout(pending);
           pending = null;
@@ -4744,6 +4735,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       noteDocumentsRead: (ids) => sessions.noteRead(conversation.id, ids),
       markReadsUnknown: () => sessions.markUnknown(conversation.id),
       sessionReads: () => sessions.reads(conversation.id),
+      preloadChecks: () =>
+        buildPreloadChecks(
+          (current ?? latest).turnChecks,
+          () => signal.aborted || over,
+          callSignal,
+          () => lost === "access",
+        ),
     };
     const sealedCheck = isSealedCheckClient(client);
     const warmEntry = acquireWarmLease(pairing.id, client, conversation.id, mindId);

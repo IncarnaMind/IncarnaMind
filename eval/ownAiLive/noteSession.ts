@@ -224,6 +224,12 @@ export async function runNoteSequence(options: NoteSequenceOptions): Promise<Run
 
     let conversationId: string | null = null;
     if (noteMode !== undefined) {
+      const modelInfo = await host.noteModels(mindId, null);
+      if (!modelInfo.offeredModes || modelInfo.offeredModes.length === 0) {
+        throw new Error(
+          `--mode ${mode} is not supported by ${spec.id} (program does not offer conversation modes).`,
+        );
+      }
       await host.chooseNoteMode(mindId, null, noteMode);
     }
     const cases = LIVE_CASES.filter((c) => c.lang === lang);

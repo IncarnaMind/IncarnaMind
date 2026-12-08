@@ -184,6 +184,23 @@ export interface ConversationHears {
    * finalizes its own unkept evidence and no other check's (#4057).
    */
   checkRunPrefix?: string;
+  /**
+   * Silent check-share access for preloading an offered check task before turn 1 (#4213): emits no
+   * step or working-line progress, and lets an unused or dropped preload leave zero state behind.
+   */
+  preloadChecks?(): Pick<
+    CallHears,
+    | "stopped"
+    | "signal"
+    | "unshared"
+    | "checkShare"
+    | "checkNumbering"
+    | "onShareTask"
+    | "onCheckRepeated"
+  > & {
+    markPreloaded(mindId: string): void;
+    discardPreload(mindId: string): void;
+  };
 }
 
 /** What a conversation's run hears of one call it started. */

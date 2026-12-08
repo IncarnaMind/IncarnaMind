@@ -108,6 +108,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
   const core: Core = createCore({
     build: "tests",
     requestTraces: createRequestTraceStore(dataDir, traceLog),
+    traceAllOwnAiPrograms: true,
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",
     keychain: createMemoryKeychain(),
@@ -204,6 +205,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       await fn(command);
     },
     listNoteAgents: (mindId) => core.listNoteAgents(mindId),
+    noteModels: (mindId, conversationId) => core.noteModels(mindId, conversationId),
     async createMind(title, folderId) {
       const mind = await core.createMind({ title, folderId });
       return mind.id;
@@ -211,6 +213,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     chooseNoteMode: (mindId, conversationId, mode) =>
       core.chooseNoteMode(mindId, conversationId, mode),
     askInNote: (input) => core.askInNote(input),
+    stopInNote: (conversationIdOrMindId) => core.stopInNote(conversationIdOrMindId),
     answerInNote: (conversationId, questionId, answer) =>
       core.answerInNote(conversationId, questionId, answer),
     noteTurnNow: (conversationId) => core.noteTurnNow(conversationId),

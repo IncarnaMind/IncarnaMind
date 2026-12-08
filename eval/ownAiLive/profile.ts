@@ -24,7 +24,11 @@ import {
   TEST_DOCUMENTS,
 } from "./fixtures";
 import { type LiveConversationMode, type LiveCoreHost, toNoteMode } from "./hostTypes";
-import { buildAcceptProposalsUpdate, inspectNoteSnapshot } from "./noteInspect";
+import {
+  buildAcceptProposalsUpdate,
+  buildSeedNoteUpdate,
+  inspectNoteSnapshot,
+} from "./noteInspect";
 import { openSourceHost } from "./sourceHost";
 import {
   buildRequestProfile,
@@ -39,11 +43,21 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const WIRE_TAP = join(HERE, "wireTap.mjs");
 const DRY_RUN_FAKE = join(HERE, "dryRunFake.mjs");
 
+interface CustomRequestCase {
+  id: string;
+  lang: PromptLang;
+  label: string;
+  notePrompt: string;
+  noteText?: string;
+  standalonePrompt?: string;
+}
+
 interface ProfileArgs {
   program: LiveProgramId;
   home?: string;
   model?: string;
   mode?: LiveConversationMode;
+  requestsFile?: string;
   appPath?: string;
   dataDir?: string;
   outPath?: string;
@@ -56,6 +70,85 @@ interface ProfileArgs {
   dryRun: boolean;
   keepData: boolean;
   help: boolean;
+}
+
+const DEFAULT_CUSTOM_NOTE_EN = [
+  "Northwind Logistics reported Q3 2026 revenue of $48.2 million.",
+  "Operating margin improved to 18.4% as route density rose across the network.",
+  "The company now operates 1,420 delivery vehicles across twelve hubs.",
+].join("\n");
+
+const DEFAULT_CUSTOM_NOTE_ZH = [
+  "Northwind Logistics 2026 年第三季度营收为 4820 万美元。",
+  "随着配送网络密度提升，营业利润率升至 18.4%。",
+  "公司目前在 12 个枢纽运营 1420 辆配送车辆。",
+].join("\n");
+
+async function loadCustomRequests(filePath: string): Promise<CustomRequestCase[]> {
+  const raw = (await readFile(filePath, "utf8")).trim();
+  if (!raw) throw new Error(`--requests file is empty: ${filePath}`);
+  if (raw.startsWith("[") || raw.startsWith("{")) {
+    const parsed = JSON.parse(raw) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === "object" &&
+          Array.isArray((parsed as { requests?: unknown }).requests)
+        ? (parsed as { requests: unknown[] }).requests
+        : null;
+    if (!list) throw new Error(`--requests JSON must be an array or { "requests": [...] }`);
+    return list.map((item, idx) => {
+      if (typeof item === "string") {
+        const lang: PromptLang = /[\u4e00-\u9fff]/.test(item) ? "zh" : "en";
+        return {
+          id: `req-${idx + 1}`,
+          lang,
+          label: `req-${idx + 1}: ${item.slice(0, 48)}`,
+          notePrompt: item,
+        };
+      }
+      if (!item || typeof item !== "object") {
+        throw new Error(`--requests entry #${idx + 1} must be a string or object`);
+      }
+      const obj = item as Record<string, unknown>;
+      const prompt = String(obj.prompt ?? obj.notePrompt ?? "").trim();
+      if (!prompt) throw new Error(`--requests entry #${idx + 1} is missing prompt`);
+      const lang: PromptLang =
+        obj.lang === "zh" || obj.lang === "en"
+          ? obj.lang
+          : /[\u4e00-\u9fff]/.test(prompt)
+            ? "zh"
+            : "en";
+      const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : `req-${idx + 1}`;
+      const label =
+        typeof obj.label === "string" && obj.label.trim()
+          ? obj.label.trim()
+          : `${id}: ${prompt.slice(0, 48)}`;
+      return {
+        id,
+        lang,
+        label,
+        notePrompt: prompt,
+        ...(typeof obj.noteText === "string" ? { noteText: obj.noteText } : {}),
+        ...(typeof obj.standalonePrompt === "string" && obj.standalonePrompt.trim()
+          ? { standalonePrompt: obj.standalonePrompt.trim() }
+          : {}),
+      };
+    });
+  }
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"))
+    .map((prompt, idx) => {
+      const lang: PromptLang = /[\u4e00-\u9fff]/.test(prompt) ? "zh" : "en";
+      return {
+        id: `req-${idx + 1}`,
+        lang,
+        label: `req-${idx + 1}: ${prompt.slice(0, 48)}`,
+        notePrompt: prompt,
+      };
+    });
 }
 
 function parseArgs(argv: readonly string[]): ProfileArgs {
@@ -96,14 +189,25 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
         throw new Error(`--mode must be "asks" or "acts" (got "${value}")`);
       }
       out.mode = value;
-    } else if (arg === "--app") out.appPath = resolve(next());
+    } else if (arg === "--requests") out.requestsFile = resolve(next());
+    else if (arg === "--app") out.appPath = resolve(next());
     else if (arg === "--data-dir") out.dataDir = resolve(next());
     else if (arg === "--out") out.outPath = resolve(next());
     else if (arg === "--program-bin") out.programBin = resolve(next());
     else if (arg === "--command") out.command = next();
-    else if (arg === "--repeats") out.repeats = Math.max(1, Number(next()));
-    else if (arg === "--timeout-s") out.timeoutSec = Math.max(10, Number(next()));
-    else if (arg === "--langs") {
+    else if (arg === "--repeats") {
+      const n = Number(next());
+      if (!Number.isInteger(n) || n < 1) {
+        throw new Error(`--repeats must be a positive integer (got "${n}")`);
+      }
+      out.repeats = n;
+    } else if (arg === "--timeout-s") {
+      const n = Number(next());
+      if (!Number.isFinite(n) || n < 10) {
+        throw new Error(`--timeout-s must be a number >= 10 (got "${n}")`);
+      }
+      out.timeoutSec = n;
+    } else if (arg === "--langs") {
       out.langs = next()
         .split(",")
         .map((v) => v.trim().toLowerCase())
@@ -117,7 +221,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
       throw new Error(`Unknown option: ${arg}`);
     }
   }
-  if (!out.help) {
+  if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
       throw new Error("--shapes must include at least one of: question, summary, check");
     }
@@ -268,10 +372,15 @@ async function runNoteRepeat(options: {
   docPaths: readonly string[];
   langs: readonly PromptLang[];
   shapes: readonly PromptShape[];
+  customRequests?: readonly CustomRequestCase[];
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
-}): Promise<RequestProfile[]> {
+}): Promise<{
+  profiles: RequestProfile[];
+  noteModelApplied: boolean;
+  noteModelUsed: string | null;
+}> {
   const {
     host,
     runDataDir,
@@ -281,11 +390,14 @@ async function runNoteRepeat(options: {
     docPaths,
     langs,
     shapes,
+    customRequests,
     mode,
     timeoutMs,
   } = options;
   const noteMode = mode ? toNoteMode(mode) : undefined;
   const profiles: RequestProfile[] = [];
+  let noteModelApplied = !options.model || programId === "goose";
+  let noteModelUsed: string | null = programId === "goose" ? (options.model ?? null) : null;
 
   const folderId = await host.createFolder(`Northwind Profile R${options.repeat}`);
   const docIds = await host.addDocuments([...docPaths]);
@@ -300,19 +412,76 @@ async function runNoteRepeat(options: {
     await host.setOwnAiProgram(programId as unknown as AgentClientId, true);
   }
 
-  for (const lang of langs) {
-    const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
-    const mindId = await host.createMind(title, folderId);
+  const runSequenceFor = async (
+    mindId: string,
+    lang: PromptLang,
+    cases: readonly { shape: string; label: string; notePrompt: string }[],
+  ) => {
     const noteAgents = await host.listNoteAgents(mindId);
     const pairing = noteAgents.find((agent) => String(agent.client) === programId);
     if (!pairing) throw new Error(`Program "${programId}" unavailable in listNoteAgents.`);
 
-    let conversationId: string | null = null;
+    const modelInfo = await host.noteModels(mindId, null);
     if (noteMode !== undefined) {
+      if (!modelInfo.offeredModes || modelInfo.offeredModes.length === 0) {
+        throw new Error(
+          `--mode ${mode} is not supported by ${programId} (program does not offer conversation modes).`,
+        );
+      }
       await host.chooseNoteMode(mindId, null, noteMode);
     }
-    const cases = LIVE_CASES.filter((c) => c.lang === lang && shapes.includes(c.shape));
+
+    let requestModel: string | undefined;
+    if (options.model && programId !== "goose") {
+      const matched = modelInfo.models.find(
+        (m) => m.value === options.model || m.resolvedModel === options.model,
+      );
+      if (matched) {
+        requestModel = matched.value;
+        noteModelApplied = true;
+        noteModelUsed = matched.value;
+      } else {
+        noteModelApplied = false;
+        noteModelUsed = modelInfo.chosenModel ?? modelInfo.models[0]?.value ?? null;
+      }
+    } else if (modelInfo.chosenModel) {
+      noteModelUsed ??= modelInfo.chosenModel;
+    }
+
+    let conversationId: string | null = null;
+    let conversationBrokenReason: string | null = null;
+    let summarySucceeded = !cases.some((c) => c.shape === "summary");
+
     for (const testCase of cases) {
+      const skipReason =
+        conversationBrokenReason ??
+        (testCase.shape === "check" && !summarySucceeded
+          ? "Preceding summary produced no content to check"
+          : null);
+      if (skipReason !== null) {
+        const now = Date.now();
+        profiles.push(
+          buildRequestProfile({
+            repeat: options.repeat,
+            mode: "note",
+            lang,
+            shape: testCase.shape,
+            label: testCase.label,
+            skipped: true,
+            startedAtMs: now,
+            finishedAtMs: now,
+            firstWordsMs: null,
+            landedResultMs: null,
+            wireEvents: [],
+            traceEvents: [],
+            noteSummary: testCase.shape === "summary" ? "no" : "—",
+            checkCounts: null,
+            errors: [`Skipped: ${skipReason}`],
+          }),
+        );
+        continue;
+      }
+
       const wireStartIdx = (await readJsonl<WireEvent>(wireOut)).length;
       const startedAtMs = Date.now();
       let firstWordsMs: number | null = null;
@@ -321,6 +490,7 @@ async function runNoteRepeat(options: {
       const errors: string[] = [];
       let activeTurnId: string | null = null;
       let activeConversationId: string | null = conversationId;
+      let settledEvent: NoteTurnEvent | null = null;
 
       let resolveDone: (ev: NoteTurnEvent) => void = () => {};
       const donePromise = new Promise<NoteTurnEvent>((r) => {
@@ -360,7 +530,7 @@ async function runNoteRepeat(options: {
           pairingId: pairing.id,
           conversationId,
           ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
-          ...(options.model && programId !== "goose" ? { model: options.model } : {}),
+          ...(requestModel ? { model: requestModel } : {}),
         });
         if (start.kind !== "started") {
           errors.push(`askInNote=${start.kind}`);
@@ -369,17 +539,28 @@ async function runNoteRepeat(options: {
           activeTurnId = start.turnId;
           const nowEv = await host.noteTurnNow(start.conversationId);
           if (nowEv) handleEvent(nowEv);
-          let timerId: ReturnType<typeof setTimeout> | undefined;
-          const res = await Promise.race([
-            donePromise,
-            new Promise<"timeout">((r) => {
-              timerId = setTimeout(() => r("timeout"), timeoutMs);
-            }),
-          ]);
-          if (timerId !== undefined) clearTimeout(timerId);
-          if (res === "timeout") errors.push(`Timed out after ${(timeoutMs / 1000).toFixed(0)}s`);
-          else if (res.state !== "landed") {
-            errors.push(`state=${res.state}${res.problem ? ` (${res.problem})` : ""}`);
+          const waited = await waitWithTimeout(donePromise, timeoutMs);
+          if (waited.status === "timeout") {
+            errors.push(`Timed out after ${(timeoutMs / 1000).toFixed(0)}s`);
+            await host.stopInNote(start.conversationId).catch(() => undefined);
+            const settledAfterStop = await waitWithTimeout(donePromise, CANCEL_GRACE_MS);
+            if (settledAfterStop.status === "timeout") {
+              conversationBrokenReason = `Timed-out Note turn did not settle within ${Math.round(CANCEL_GRACE_MS / 1000)}s after stopInNote`;
+            } else if (settledAfterStop.status === "resolved") {
+              settledEvent = settledAfterStop.value;
+            }
+          } else if (waited.status === "resolved") {
+            settledEvent = waited.value;
+            if (waited.value.model) noteModelUsed = waited.value.model;
+            if (waited.value.state !== "landed") {
+              errors.push(
+                `state=${waited.value.state}${waited.value.problem ? ` (${waited.value.problem})` : ""}`,
+              );
+            }
+          } else {
+            errors.push(
+              waited.error instanceof Error ? waited.error.message : String(waited.error),
+            );
           }
         }
       } catch (err) {
@@ -394,7 +575,7 @@ async function runNoteRepeat(options: {
       let noteAcceptMs: number | undefined;
       let noteSummary: "yes" | "no" | "—" = "—";
       let checkCounts: CheckCounts | null = null;
-      if (testCase.shape === "summary" || testCase.shape === "check") {
+      if (testCase.shape === "summary" || testCase.shape === "check" || customRequests) {
         let snapshot = await host.readMindSnapshot(mindId);
         if (testCase.shape === "summary" && snapshot) {
           const acceptUpdate = buildAcceptProposalsUpdate(snapshot);
@@ -408,10 +589,15 @@ async function runNoteRepeat(options: {
         const documents = await host.listDocuments();
         if (snapshot) {
           const inspected = inspectNoteSnapshot(snapshot, documents, folderId);
-          if (testCase.shape === "summary") noteSummary = inspected.hasSummary ? "yes" : "no";
-          else checkCounts = inspected.checkCounts as CheckCounts;
+          if (testCase.shape === "summary") {
+            noteSummary = inspected.hasSummary ? "yes" : "no";
+            summarySucceeded = noteSummary === "yes";
+          } else if (testCase.shape === "check" || customRequests) {
+            checkCounts = inspected.checkCounts as CheckCounts;
+          }
         } else if (testCase.shape === "summary") {
           noteSummary = "no";
+          summarySucceeded = false;
           errors.push("Could not read Note snapshot");
         }
       }
@@ -423,6 +609,8 @@ async function runNoteRepeat(options: {
       const turnWire = allWire
         .slice(wireStartIdx)
         .filter((ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50);
+
+      if (settledEvent?.model) noteModelUsed = settledEvent.model;
 
       profiles.push(
         buildRequestProfile({
@@ -444,9 +632,32 @@ async function runNoteRepeat(options: {
         }),
       );
     }
+  };
+
+  if (customRequests && customRequests.length > 0) {
+    for (const req of customRequests) {
+      const title =
+        req.lang === "en" ? `Northwind Custom (${req.id})` : `Northwind 自定义（${req.id}）`;
+      const mindId = await host.createMind(title, folderId);
+      const seedText =
+        req.noteText ?? (req.lang === "en" ? DEFAULT_CUSTOM_NOTE_EN : DEFAULT_CUSTOM_NOTE_ZH);
+      if (seedText.trim().length > 0) {
+        await host.applyMindUpdate(mindId, buildSeedNoteUpdate(seedText));
+      }
+      await runSequenceFor(mindId, req.lang, [
+        { shape: req.id, label: req.label, notePrompt: req.notePrompt },
+      ]);
+    }
+  } else {
+    for (const lang of langs) {
+      const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
+      const mindId = await host.createMind(title, folderId);
+      const cases = LIVE_CASES.filter((c) => c.lang === lang && shapes.includes(c.shape));
+      await runSequenceFor(mindId, lang, cases);
+    }
   }
 
-  return profiles;
+  return { profiles, noteModelApplied, noteModelUsed };
 }
 
 const CANCEL_GRACE_MS = 10_000;
@@ -663,10 +874,16 @@ async function runStandaloneRepeat(options: {
       }
 
       let sessionBrokenReason: string | null = null;
+      let summarySucceeded = !cases.some((c) => c.shape === "summary");
       for (let idx = 0; idx < cases.length; idx += 1) {
         const testCase = cases[idx];
         if (!testCase) continue;
-        if (sessionBrokenReason !== null) {
+        const skipReason =
+          sessionBrokenReason ??
+          (testCase.shape === "check" && !summarySucceeded
+            ? "Preceding standalone summary failed or returned empty reply"
+            : null);
+        if (skipReason !== null) {
           const now = Date.now();
           profiles.push(
             buildRequestProfile({
@@ -675,6 +892,7 @@ async function runStandaloneRepeat(options: {
               lang,
               shape: testCase.shape,
               label: testCase.label,
+              skipped: true,
               startedAtMs: now,
               finishedAtMs: now,
               firstWordsMs: null,
@@ -682,7 +900,7 @@ async function runStandaloneRepeat(options: {
               traceEvents: [],
               noteSummary: "—",
               checkCounts: null,
-              errors: [`Skipped: ${sessionBrokenReason}`],
+              errors: [`Skipped: ${skipReason}`],
             }),
           );
           continue;
@@ -711,14 +929,19 @@ async function runStandaloneRepeat(options: {
           if (turnReply.trim().length === 0) {
             errors.push("Standalone turn produced empty reply");
           }
+          if (testCase.shape === "summary") {
+            summarySucceeded = errors.length === 0;
+          }
         } else if (outcome.status === "rejected") {
           errors.push(
             outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
           );
+          if (testCase.shape === "summary") summarySucceeded = false;
         } else {
           errors.push(
             `Timeout after ${Math.round(options.timeoutMs / 1000)}s waiting for session/prompt`,
           );
+          if (testCase.shape === "summary") summarySucceeded = false;
           const sentCancel = write({
             jsonrpc: "2.0",
             method: "session/cancel",
@@ -790,7 +1013,8 @@ async function main() {
         "  --program <id>      antigravity | goose | custom-acp | gemini-cli | cursor-cli | copilot-cli",
         "  --home <dir>        HOME passed ONLY to the target program env (required unless --dry-run)",
         "  --model <name>      Model override (for Goose, sets GOOSE_MODEL in both Note and standalone)",
-        "  --mode <asks|acts>  Conversation permission mode before turn 1 (asks=Asks first, acts=On its own)",
+        "  --mode <asks|acts>  Conversation permission mode before turn 1 (Note only: asks=Asks first, acts=On its own)",
+        "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
         "  --shapes <list>     Comma-separated shapes: question,summary,check (default: all three)",
@@ -807,6 +1031,9 @@ async function main() {
     return;
   }
 
+  const customRequests = args.requestsFile
+    ? await loadCustomRequests(args.requestsFile)
+    : undefined;
   const startedAt = new Date().toISOString();
   const spec = PROGRAM_SPECS[args.program];
   const baseDataDir = args.dataDir ?? tmpdir();
@@ -820,86 +1047,103 @@ async function main() {
   const metricsOut = join(workspaceDir, "tap-metrics.jsonl");
   const wireOut = join(workspaceDir, "wire-events.jsonl");
 
-  let programHome: string;
-  if (args.home) {
-    programHome = args.home;
-  } else if (args.dryRun) {
-    programHome = join(workspaceDir, "dry-run-home");
-  } else {
-    throw new Error("--home <dir> is required for real runs (or pass --dry-run).");
-  }
-
-  await Promise.all([
-    mkdir(tapBinDir, { recursive: true }),
-    mkdir(docsDir, { recursive: true }),
-    mkdir(dirname(outPath), { recursive: true }),
-    mkdir(programHome, { recursive: true }),
-  ]);
-
-  const docPaths: string[] = [];
-  for (const doc of TEST_DOCUMENTS) {
-    const filePath = join(docsDir, doc.filename);
-    await writeFile(filePath, doc.content, "utf8");
-    docPaths.push(filePath);
-  }
-
-  let targetCommand: string;
-  let prefixArgs: string[] = [];
-  let standaloneArgs: readonly string[] = spec.acpArgs;
-  if (args.dryRun) {
-    targetCommand = process.execPath;
-    prefixArgs = [DRY_RUN_FAKE];
-    if (spec.id === "custom-acp") standaloneArgs = [];
-  } else if (spec.id === "custom-acp") {
-    if (!args.command) throw new Error('custom-acp requires --command "<binary> [args...]"');
-    const [cmd, ...rest] = splitCommandLine(args.command);
-    if (!cmd) throw new Error("--command cannot be empty");
-    targetCommand = cmd;
-    prefixArgs = rest;
-    standaloneArgs = [];
-  } else if (args.programBin) {
-    targetCommand = args.programBin;
-  } else {
-    const found = await resolveBinaryOnPath(
-      [spec.binaryName, ...(spec.altBinaryNames ?? [])].filter(Boolean),
-    );
-    if (!found) throw new Error(`Binary for ${spec.id} not found on PATH.`);
-    targetCommand = found;
-  }
-
-  const envOverrides: Record<string, string> = {};
-  if (args.model && spec.id === "goose") {
-    envOverrides.GOOSE_MODEL = args.model;
-  }
-
-  const tapConfigPath = join(workspaceDir, "tap-config.json");
-  await writeFile(
-    tapConfigPath,
-    JSON.stringify(
-      {
-        program: spec.id,
-        command: targetCommand,
-        prefixArgs,
-        programHome,
-        envOverrides,
-        asksOut,
-        metricsOut,
-        wireOut,
-        mode: "note",
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
-  const tapShim = await writeTapShim(tapBinDir, spec.binaryName || "custom-acp-tap", tapConfigPath);
-
-  const timeoutMs = args.timeoutSec * 1000;
-  const profiles: RequestProfile[] = [];
-  let standaloneModel: string | null = spec.id === "goose" ? (args.model ?? null) : null;
-  let allStandaloneApplied = true;
-
   try {
+    let programHome: string;
+    if (args.home) {
+      programHome = args.home;
+    } else if (args.dryRun) {
+      programHome = join(workspaceDir, "dry-run-home");
+    } else {
+      throw new Error("--home <dir> is required for real runs (or pass --dry-run).");
+    }
+
+    await Promise.all([
+      mkdir(tapBinDir, { recursive: true }),
+      mkdir(docsDir, { recursive: true }),
+      mkdir(dirname(outPath), { recursive: true }),
+      mkdir(programHome, { recursive: true }),
+    ]);
+
+    const docPaths: string[] = [];
+    for (const doc of TEST_DOCUMENTS) {
+      const filePath = join(docsDir, doc.filename);
+      await writeFile(filePath, doc.content, "utf8");
+      docPaths.push(filePath);
+    }
+
+    let targetCommand: string;
+    let prefixArgs: string[] = [];
+    let standaloneArgs: readonly string[] = spec.acpArgs;
+    if (args.dryRun) {
+      targetCommand = process.execPath;
+      prefixArgs = [DRY_RUN_FAKE];
+      if (spec.id === "custom-acp") standaloneArgs = [];
+    } else if (spec.id === "custom-acp") {
+      if (!args.command) throw new Error('custom-acp requires --command "<binary> [args...]"');
+      const [cmd, ...rest] = splitCommandLine(args.command);
+      if (!cmd) throw new Error("--command cannot be empty");
+      targetCommand = cmd;
+      prefixArgs = rest;
+      standaloneArgs = [];
+    } else if (args.programBin) {
+      targetCommand = args.programBin;
+    } else {
+      const found = await resolveBinaryOnPath(
+        [spec.binaryName, ...(spec.altBinaryNames ?? [])].filter(Boolean),
+      );
+      if (!found) throw new Error(`Binary for ${spec.id} not found on PATH.`);
+      targetCommand = found;
+    }
+
+    const envOverrides: Record<string, string> = {};
+    if (args.model && spec.id === "goose") {
+      envOverrides.GOOSE_MODEL = args.model;
+    }
+
+    const tapConfigPath = join(workspaceDir, "tap-config.json");
+    await writeFile(
+      tapConfigPath,
+      JSON.stringify(
+        {
+          program: spec.id,
+          command: targetCommand,
+          prefixArgs,
+          programHome,
+          agentDirEnv: {
+            XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null,
+            XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+            XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null,
+            ...(process.platform === "win32"
+              ? {
+                  APPDATA: process.env.APPDATA ?? null,
+                  LOCALAPPDATA: process.env.LOCALAPPDATA ?? null,
+                }
+              : {}),
+          },
+          envOverrides,
+          asksOut,
+          metricsOut,
+          wireOut,
+          mode: "note",
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    const tapShim = await writeTapShim(
+      tapBinDir,
+      spec.binaryName || "custom-acp-tap",
+      tapConfigPath,
+    );
+
+    const timeoutMs = args.timeoutSec * 1000;
+    const profiles: RequestProfile[] = [];
+    let noteModelUsed: string | null = spec.id === "goose" ? (args.model ?? null) : null;
+    let allNoteApplied = true;
+    let standaloneModel: string | null = spec.id === "goose" ? (args.model ?? null) : null;
+    let allStandaloneApplied = true;
+
     for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
       const runDataDir = join(workspaceDir, `data-r${repeat}`);
       const runAppHome = join(workspaceDir, `app-home-r${repeat}`);
@@ -920,7 +1164,7 @@ async function main() {
             timeoutMs,
           });
       try {
-        const noteProfiles = await runNoteRepeat({
+        const noteRun = await runNoteRepeat({
           repeat,
           host,
           runDataDir,
@@ -930,34 +1174,39 @@ async function main() {
           docPaths,
           langs: args.langs,
           shapes: args.shapes,
+          ...(customRequests ? { customRequests } : {}),
           ...(args.model ? { model: args.model } : {}),
           ...(args.mode ? { mode: args.mode } : {}),
           timeoutMs,
         });
-        profiles.push(...noteProfiles);
+        profiles.push(...noteRun.profiles);
+        if (noteRun.noteModelUsed) noteModelUsed = noteRun.noteModelUsed;
+        if (!noteRun.noteModelApplied) allNoteApplied = false;
       } finally {
         await host.close().catch(() => {});
       }
 
-      const standaloneRun = await runStandaloneRepeat({
-        repeat,
-        programId: spec.id,
-        ...(args.model ? { model: args.model } : {}),
-        tapCommand: tapShim,
-        acpArgs: standaloneArgs,
-        docsDir,
-        wireOut,
-        langs: args.langs,
-        shapes: args.shapes,
-        timeoutMs,
-      });
-      profiles.push(...standaloneRun.profiles);
-      if (standaloneRun.standaloneModel) standaloneModel = standaloneRun.standaloneModel;
-      if (!standaloneRun.modelApplied) allStandaloneApplied = false;
+      if (!customRequests) {
+        const standaloneRun = await runStandaloneRepeat({
+          repeat,
+          programId: spec.id,
+          ...(args.model ? { model: args.model } : {}),
+          tapCommand: tapShim,
+          acpArgs: standaloneArgs,
+          docsDir,
+          wireOut,
+          langs: args.langs,
+          shapes: args.shapes,
+          timeoutMs,
+        });
+        profiles.push(...standaloneRun.profiles);
+        if (standaloneRun.standaloneModel) standaloneModel = standaloneRun.standaloneModel;
+        if (!standaloneRun.modelApplied) allStandaloneApplied = false;
+      }
     }
 
     const modelScope: "both" | "note-only" | undefined = args.model
-      ? allStandaloneApplied
+      ? allNoteApplied && (customRequests || allStandaloneApplied)
         ? "both"
         : "note-only"
       : undefined;
@@ -965,9 +1214,10 @@ async function main() {
     const markdown = renderProfileMarkdown({
       program: spec.id,
       title: spec.title,
-      ...(args.model ? { model: args.model } : {}),
+      ...(noteModelUsed ? { model: noteModelUsed } : args.model ? { model: args.model } : {}),
       standaloneModel,
       ...(modelScope ? { modelScope } : {}),
+      ...(args.mode ? { mode: args.mode } : {}),
       repeats: args.repeats,
       host: args.appPath ? "app" : "source",
       dryRun: args.dryRun,
@@ -982,9 +1232,13 @@ async function main() {
         {
           program: spec.id,
           title: spec.title,
-          model: args.model ?? null,
+          requestedModel: args.model ?? null,
+          model: noteModelUsed ?? args.model ?? null,
+          noteModelApplied: allNoteApplied,
           standaloneModel,
           modelScope: modelScope ?? null,
+          mode: args.mode ?? null,
+          modeScope: args.mode ? "note-only" : null,
           repeats: args.repeats,
           host: args.appPath ? "app" : "source",
           dryRun: args.dryRun,

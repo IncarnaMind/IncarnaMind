@@ -95,12 +95,13 @@ import {
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
 import { clientDefinition, isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./clients";
+import { createConversationLease } from "./conversationLease";
 import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
 import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
-import { createConversationLease, prepareCheckTaskOn } from "./preloadCheckTask";
+import { prepareCheckTaskOn } from "./preloadCheckTask";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import { partBoundFor, resultBoundFor } from "./resultBound";
 import {
@@ -912,7 +913,11 @@ export function createAgents(options: AgentsOptions) {
   };
 
   /** A grant admitted as the pairing, held in memory only until `end`, which closes its connections. */
-  const grantFor = (pairingId: string, grant: RunGrant, sharedAccess?: AgentAccess) => {
+  const grantFor = (
+    pairingId: string,
+    grant: RunGrant,
+    sharedAccess?: () => AgentAccess | null,
+  ) => {
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
@@ -921,9 +926,7 @@ export function createAgents(options: AgentsOptions) {
     );
     grants.set(key, {
       pairingId,
-      access: sharedAccess
-        ? () => sharedAccess
-        : () => createAgentAccess(hostedAccessDeps, pairingId, grant),
+      access: () => sharedAccess?.() ?? createAgentAccess(hostedAccessDeps, pairingId, grant),
       token,
       connections,
       markToolsListed: readiness.observe,
@@ -947,6 +950,8 @@ export function createAgents(options: AgentsOptions) {
   const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) =>
     createConversationLease(
       {
+        newId: () => randomUUID(),
+        newToken: () => `im_${randomBytes(32).toString("base64url")}`,
         digest,
         grants,
         launchFor,
@@ -1795,8 +1800,8 @@ export function createAgents(options: AgentsOptions) {
         front,
         ...hears,
       };
-      const turnAccess = createAgentAccess(hostedAccessDeps, pairingId, runGrant);
-      const issued = grantFor(pairingId, runGrant, turnAccess);
+      let sharedAccess: AgentAccess | null = null;
+      const issued = grantFor(pairingId, runGrant, () => sharedAccess);
       return {
         ...issued,
         setProgramVersion: (reported) => {
@@ -1806,7 +1811,13 @@ export function createAgents(options: AgentsOptions) {
         setPartDelivery: (verified) => {
           partDelivery = verified;
         },
-        prepareCheckTask: () => prepareCheckFor(turnAccess, pairingId, front.mindId),
+        prepareCheckTask: async () => {
+          const candidate =
+            sharedAccess ?? createAgentAccess(hostedAccessDeps, pairingId, runGrant);
+          const task = await prepareCheckFor(candidate, pairingId, front.mindId);
+          if (task !== null) sharedAccess = candidate;
+          return task;
+        },
       };
     },
 

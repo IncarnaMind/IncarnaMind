@@ -271,6 +271,17 @@ import {
   NOTE_PICTURE_LIMITS,
   readPictures,
 } from "./pictures";
+import {
+  commitRulesState,
+  formatProposePlaced,
+  formatProposeUncited,
+  formatProposeWhy,
+  formatProposeWrote,
+  isUsablePreloadTask,
+  proposeDoneField,
+  runSilentPreload,
+  type SilentPreloadState,
+} from "./preloadCheckTask";
 import { previewScopeStamp, rememberPreviewResult, syncPreviewCache } from "./previewCitationCache";
 import {
   ChangeRefused,
@@ -1333,6 +1344,8 @@ export interface AgentAccess {
   checkThisNote(signal?: AbortSignal): Promise<AgentThisNoteCheck>;
   /** The sentences of a Note the agent wrote, for it to judge with its own model (#3342). */
   checkMindYourself(input: AgentCheckYourselfInput): Promise<AgentCheckTask>;
+  /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
+  preloadCheckTask?(mindId: string): Promise<string | null>;
   /** Marks the Note with the agent's results, each on the Citations IncarnaMind can confirm. */
   reportCheck(input: AgentReportInput): Promise<AgentReported>;
   /** Runs code over what the agent may read, in IncarnaMind's sandbox (#3363). */
@@ -3541,6 +3554,7 @@ export function createAgentAccess(
   const rulesGiven = new Map<string, JudgingRules>();
   /** Notes whose last check result to this connection was their rules alone (#3948). */
   const rulesAlone = new Set<string>();
+  let nextSilentPreload: SilentPreloadState<AgentCheckTask> | undefined;
   /**
    * What a page of a check of `mindId` says of the rules (#3948): the rules, as `sent`, but on the
    * page just after they came alone, which says only `RULES_GIVEN` when they cover it. A model
@@ -3604,6 +3618,7 @@ export function createAgentAccess(
     run: (pairing: AdmittedPairing, hears: CallHears | null) => Promise<Done<T>> | Done<T>,
     failureSummary?: () => string,
     starting?: (pairing: AdmittedPairing) => CallStarting,
+    silentPreload?: SilentPreloadState<T>,
   ): Promise<T> {
     const started = deps.clock();
     // A conversation's run hears the rest of a call it started through what it gave as it started.
@@ -3729,6 +3744,34 @@ export function createAgentAccess(
       }
       throw error;
     }
+    const commitDone = (done: Done<T>) => {
+      const uniqueDocIds = [...new Set(done.documentIds)];
+      recordToolDisclosure(
+        tool,
+        {
+          documentIds: uniqueDocIds,
+          ...(done.disclosedDocumentIds !== undefined && {
+            disclosedDocumentIds: done.disclosedDocumentIds,
+          }),
+          ...(done.readsUnknown !== undefined && { readsUnknown: done.readsUnknown }),
+        },
+        { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
+      );
+      commitRulesState(done.rules, rulesGiven, rulesAlone);
+      return uniqueDocIds;
+    };
+    if (silentPreload) {
+      return runSilentPreload({
+        preload: grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined,
+        silent: silentPreload,
+        run: (preloadHears) => run(pairing, preloadHears),
+        fit: (done) =>
+          RAW_BEFORE_TELL.has(tool)
+            ? done.result
+            : (fitResult(done.result as object, done.bound) as T),
+        commit: commitDone,
+      });
+    }
     const initial =
       grant?.kind === "conversation" && grant.calling ? starting?.(pairing) : undefined;
     const startSummary = initial?.summary ?? summary;
@@ -3746,20 +3789,7 @@ export function createAgentAccess(
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
-      const uniqueDocIds = [...new Set(done.documentIds)];
-      recordToolDisclosure(
-        tool,
-        {
-          documentIds: uniqueDocIds,
-          ...(done.disclosedDocumentIds !== undefined && {
-            disclosedDocumentIds: done.disclosedDocumentIds,
-          }),
-          ...(done.readsUnknown !== undefined && { readsUnknown: done.readsUnknown }),
-        },
-        { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
-      );
-      if (done.rules?.sent) rulesGiven.set(done.rules.mindId, done.rules.sent);
-      if (done.rules?.alone) rulesAlone.add(done.rules.mindId);
+      const uniqueDocIds = commitDone(done);
       record(
         "done",
         {
@@ -14051,48 +14081,19 @@ export function createAgentAccess(
         const unchecked = left?.ok ? left.value.sentences.length : 0;
         const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
         const removed = takenOutLine(written.takenOut, !applied, t);
-        const wroteNames = wroteStretch
-          ? applied
-            ? wroteStretch.text
-            : t("agents.propose.wroteWaiting", { names: wroteStretch.text })
-          : undefined;
-        const placed = written.placedAtEndFromRead
-          ? applied
-            ? written.beforeLastParagraph !== null
-              ? t("agents.propose.placedAtEnd", { last: written.beforeLastParagraph })
-              : t("agents.propose.placedAtEnd.empty")
-            : written.beforeLastParagraph !== null
-              ? t("agents.propose.placedAtEndWaiting", { last: written.beforeLastParagraph })
-              : t("agents.propose.placedAtEndWaiting.empty")
-          : written.placedAfterAccepted !== null
-            ? applied
-              ? written.placedAfterAccepted === "top"
-                ? t("agents.propose.placedAfterAccepted.top")
-                : t("agents.propose.placedAfterAccepted", { after: written.placedAfterAccepted })
-              : written.placedAfterAccepted === "top"
-                ? t("agents.propose.placedAfterAcceptedWaiting.top")
-                : t("agents.propose.placedAfterAcceptedWaiting", {
-                    after: written.placedAfterAccepted,
-                  })
-            : undefined;
+        const wroteNames = formatProposeWrote(wroteStretch?.text, applied, t);
+        const placed = formatProposePlaced(written, applied, t);
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
         );
-        const uncited = written.uncited.slice(0, MAX_UNCITED).map(({ blockId, sentence }) => {
-          const at = paragraphByBlock.get(blockId);
-          const clipped = clip(sentence, 200);
-          return at ? `${at}: ${clipped}` : clipped;
-        });
-        const uncitedMore = Math.max(0, written.uncited.length - MAX_UNCITED);
-        const uncitedLeft =
-          uncitedMore > 0
-            ? t(
-                uncitedMore === 1
-                  ? "agents.write.uncitedLeft.one"
-                  : "agents.write.uncitedLeft.other",
-                { count: uncitedMore, mindId: mind.id },
-              )
-            : undefined;
+        const { uncited, uncitedLeft } = formatProposeUncited(
+          mind.id,
+          written.uncited,
+          paragraphByBlock,
+          MAX_UNCITED,
+          clip,
+          t,
+        );
         const disclosedDocumentIds = [
           ...[...tokens.values()].flatMap((each) =>
             each.disclosedDocumentId ? [each.disclosedDocumentId] : [],
@@ -14111,23 +14112,14 @@ export function createAgentAccess(
               mindId: mind.id,
               status: applied ? ("applied" as const) : ("waiting" as const),
               waiting: applied ? 0 : written.waiting + written.earlier,
-              ...((held || written.holds === "most") && {
-                why: t(
-                  written.earlier > 0
-                    ? "agents.propose.heldMostTextWithEarlier"
-                    : "agents.propose.heldMostText",
-                ),
-              }),
-              ...(written.holds === "window" && {
-                why: t(
-                  written.earlier > 0
-                    ? "agents.propose.windowGoneWithEarlier"
-                    : "agents.propose.windowGone",
-                ),
-              }),
-              ...(!held &&
-                front !== null &&
-                !askedHere && { why: t("agents.propose.outsideSelection") }),
+              ...formatProposeWhy(
+                held,
+                written.holds,
+                written.earlier,
+                front !== null,
+                askedHere,
+                t,
+              ),
               waitingInNote: written.waitingInNote,
               version: written.now.version,
               lastParagraph,
@@ -14141,12 +14133,15 @@ export function createAgentAccess(
               refused,
               next: nextToCheck,
               ...(unreadDocuments !== undefined && { unreadDocuments }),
-              ...(grant?.kind === "conversation" &&
-                nextToCheck === null &&
-                refused.length === 0 &&
-                unreadDocuments === undefined && {
-                  done: t(applied ? "agents.propose.doneApplied" : "agents.propose.doneWaiting"),
-                }),
+              ...proposeDoneField(
+                grant?.kind === "conversation",
+                nextToCheck,
+                refused.length,
+                written.uncited.length,
+                citations.some(needsLook),
+                unreadDocuments,
+                t(applied ? "agents.propose.doneApplied" : "agents.propose.doneWaiting"),
+              ),
             }),
             uncitedLeft,
           ),
@@ -14427,7 +14422,19 @@ export function createAgentAccess(
       });
     },
 
+    async preloadCheckTask(mindId) {
+      nextSilentPreload = { mindId, accept: isUsablePreloadTask };
+      try {
+        const task = await this.checkMindYourself({ mindId });
+        return isUsablePreloadTask(task) ? JSON.stringify(task) : null;
+      } finally {
+        nextSilentPreload = undefined;
+      }
+    },
+
     checkMindYourself(input) {
+      const silentPreload = nextSilentPreload;
+      nextSilentPreload = undefined;
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
       const known = deps.minds().find((mind) => mind.id === mindId);
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
@@ -14877,6 +14884,9 @@ export function createAgentAccess(
             next.packSheets,
           );
         },
+        undefined,
+        undefined,
+        silentPreload,
       );
     },
 

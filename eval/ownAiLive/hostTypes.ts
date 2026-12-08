@@ -5,6 +5,7 @@ import type {
   MindContentSnapshot,
   NoteAnswer,
   NoteMode,
+  NoteModels,
   NoteRequestInput,
   NoteRequestStart,
   NoteTurnEvent,
@@ -24,6 +25,7 @@ export interface LiveCoreHost {
   setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<void>;
   setCustomAcpCommand(command: string): Promise<void>;
   listNoteAgents(mindId: string): Promise<AgentPairing[]>;
+  noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
   createMind(title: string, folderId: string): Promise<string>;
   chooseNoteMode(
     mindId: string,
@@ -31,6 +33,7 @@ export interface LiveCoreHost {
     mode: NoteMode | null,
   ): Promise<void>;
   askInNote(input: NoteRequestInput): Promise<NoteRequestStart>;
+  stopInNote(conversationIdOrMindId: string): Promise<void>;
   answerInNote(conversationId: string, questionId: string, answer: NoteAnswer): Promise<void>;
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
   readMindSnapshot(mindId: string): Promise<MindContentSnapshot | null>;

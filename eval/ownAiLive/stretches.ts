@@ -70,8 +70,9 @@ export interface RequestProfile {
   repeat: number;
   mode: "note" | "standalone";
   lang: "en" | "zh";
-  shape: "question" | "summary" | "check";
+  shape: string;
   label: string;
+  skipped?: boolean;
   startedAtMs: number;
   finishedAtMs: number;
   totalMs: number;
@@ -105,7 +106,9 @@ export interface RequestProfile {
     contradicted: number;
     unsupported: number;
     notFound: number;
+    needLook: number;
     notChecked: number;
+    unreported: number;
     total: number;
   } | null;
   errors: string[];
@@ -115,14 +118,31 @@ function clamp(value: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, value));
 }
 
-function toolLabelOf(ev: Pick<WireEvent, "name" | "metaToolName" | "title">): string {
-  const raw = ev.metaToolName || ev.name || ev.title || "tool";
+function normalizeToolName(raw: string): string {
   return raw
+    .trim()
     .replace(/^Run\s+/i, "")
     .replace(/^mcp_incarnamind_note_/, "")
     .replace(/^mcp__incarnamind__/, "")
     .replace(/^incarnamind_note__/, "")
-    .replace(/^incarnamind_/, "");
+    .replace(/^incarnamind_note_/, "")
+    .replace(/^incarnamind__/, "")
+    .replace(/^incarnamind_/, "")
+    .replace(/^mcp__/, "")
+    .replace(/^mcp_/, "");
+}
+
+function toolLabelOf(ev: Pick<WireEvent, "name" | "metaToolName" | "title">): string {
+  const raw = ev.metaToolName || ev.name || ev.title || "tool";
+  return normalizeToolName(raw);
+}
+
+function isAskApproved(ev: Pick<WireEvent, "outcome" | "optionId">): boolean {
+  if (ev.outcome === "cancelled") return false;
+  if (ev.optionId && /(?:reject|deny|cancel)/i.test(ev.optionId)) return false;
+  if (ev.outcome === "selected") return true;
+  if (ev.optionId) return true;
+  return false;
 }
 
 function isWriteTool(toolName: string): boolean {
@@ -183,6 +203,8 @@ interface RawSpan {
   endMs: number;
   label: string;
   detail: string;
+  toolCallId?: string;
+  askApproved?: boolean;
   meta?: StretchRow["meta"];
 }
 
@@ -190,8 +212,9 @@ export function buildRequestProfile(input: {
   repeat: number;
   mode: "note" | "standalone";
   lang: "en" | "zh";
-  shape: "question" | "summary" | "check";
+  shape: string;
   label: string;
+  skipped?: boolean;
   startedAtMs: number;
   finishedAtMs: number;
   firstWordsMs: number | null;
@@ -288,7 +311,8 @@ export function buildRequestProfile(input: {
       const toolName = toolLabelOf(startEv);
       const sMs = clamp(startEv.tsMs, promptSentMs, promptDoneMs);
       const eMs = clamp(ev.tsMs, sMs, promptDoneMs);
-      if (startEv.toolCallId) {
+      const approved = isAskApproved(ev);
+      if (startEv.toolCallId && approved) {
         askEndByToolCallId.set(startEv.toolCallId, eMs);
       }
       rawSpans.push({
@@ -297,6 +321,8 @@ export function buildRequestProfile(input: {
         endMs: eMs,
         label: `ask #${askSeq} (${toolName})`,
         detail: `wait=${eMs - sMs}ms (${ev.optionId ?? ev.outcome ?? "answered"})`,
+        ...(startEv.toolCallId ? { toolCallId: startEv.toolCallId } : {}),
+        askApproved: approved,
         meta: { toolName },
       });
     }
@@ -352,10 +378,11 @@ export function buildRequestProfile(input: {
   for (const wt of wireToolsOrder) {
     toolSeq += 1;
     const askEnd = askEndByToolCallId.get(wt.toolCallId);
+    const normalizedWireName = normalizeToolName(wt.toolName);
     const matchedTrace = traceTools.find(
       (t) =>
         !t.used &&
-        (t.name === wt.toolName || wt.toolName.includes(t.name)) &&
+        normalizeToolName(t.name) === normalizedWireName &&
         t.startMs >= wt.startMs - 500 &&
         t.endMs <= Math.max(wt.endMs, promptDoneMs) + 500,
     );
@@ -386,6 +413,7 @@ export function buildRequestProfile(input: {
         endMs: effectiveEnd,
         label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
         detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms${wireIn}`,
+        toolCallId: wt.toolCallId,
         meta: {
           toolName: displayTool,
           callToServerMs,
@@ -403,7 +431,12 @@ export function buildRequestProfile(input: {
         endMs: effectiveEnd,
         label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
         detail: `wire=${effectiveEnd - effectiveStart}ms, updates=${wt.updates}, input=${wt.inputBytes}B (${wt.status})`,
-        meta: { toolName: displayTool },
+        toolCallId: wt.toolCallId,
+        meta: {
+          toolName: displayTool,
+          wireUpdates: wt.updates,
+          ...(wt.inputBytesSeries.length > 0 ? { inputBytesSeries: wt.inputBytesSeries } : {}),
+        },
       });
     }
   }
@@ -488,6 +521,8 @@ export function buildRequestProfile(input: {
   let cursor = promptSentMs;
   let modelTurn = 0;
   let lastActionKind: StretchKind = "startup";
+  let lastAskApproved = false;
+  let lastAskToolCallId: string | undefined;
 
   const emitModelTurn = (fromMs: number, toMs: number, endedBy: string) => {
     if (toMs <= fromMs) return;
@@ -522,10 +557,14 @@ export function buildRequestProfile(input: {
   for (const span of rawSpans) {
     const clampedStart = Math.max(cursor, span.startMs);
     const clampedEnd = Math.max(clampedStart, span.endMs);
-    // A gap before an ask/tool/text is a model turn UNLESS we just answered an ask for this exact tool.
+    // A gap before an ask/tool/text is a model turn UNLESS we just approved this exact tool call.
     if (clampedStart > cursor) {
       const isAskToToolGap =
-        lastActionKind === "ask" && (span.kind === "tool" || span.kind === "write");
+        lastActionKind === "ask" &&
+        lastAskApproved &&
+        lastAskToolCallId !== undefined &&
+        span.toolCallId === lastAskToolCallId &&
+        (span.kind === "tool" || span.kind === "write");
       if (isAskToToolGap) {
         // Fold the post-ask dispatch gap into the tool's start so total stays contiguous without inventing a model turn.
         const adjustedDuration = clampedEnd - cursor;
@@ -540,6 +579,8 @@ export function buildRequestProfile(input: {
         });
         cursor = clampedEnd;
         lastActionKind = span.kind;
+        lastAskApproved = false;
+        lastAskToolCallId = undefined;
         continue;
       }
       emitModelTurn(cursor, clampedStart, span.label);
@@ -555,6 +596,13 @@ export function buildRequestProfile(input: {
     });
     cursor = clampedEnd;
     lastActionKind = span.kind;
+    if (span.kind === "ask") {
+      lastAskApproved = span.askApproved === true;
+      lastAskToolCallId = span.toolCallId;
+    } else {
+      lastAskApproved = false;
+      lastAskToolCallId = undefined;
+    }
   }
 
   // Remaining time before response:session/prompt (if the model ended without emitting text/tools, or thought after last tool).
@@ -648,6 +696,7 @@ export function buildRequestProfile(input: {
     lang: input.lang,
     shape: input.shape,
     label: input.label,
+    ...(input.skipped ? { skipped: true } : {}),
     startedAtMs,
     finishedAtMs,
     totalMs,
@@ -686,7 +735,11 @@ const fmtSec = (ms: number | null | undefined): string =>
 function median(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)] ?? null;
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid] ?? null;
+  const lo = sorted[mid - 1];
+  const hi = sorted[mid];
+  return lo !== undefined && hi !== undefined ? (lo + hi) / 2 : null;
 }
 
 export function renderProfileMarkdown(meta: {
@@ -695,6 +748,7 @@ export function renderProfileMarkdown(meta: {
   model?: string;
   standaloneModel?: string | null;
   modelScope?: "both" | "note-only";
+  mode?: "asks" | "acts";
   repeats: number;
   host: string;
   dryRun: boolean;
@@ -711,6 +765,11 @@ export function renderProfileMarkdown(meta: {
     `# Per-stretch live profile: ${meta.title} (${meta.program}${modelHeader})`,
     "",
     `- Host: \`${meta.host}\`${meta.dryRun ? " (`--dry-run`)" : ""}`,
+    ...(meta.mode
+      ? [
+          `- Mode: \`--mode ${meta.mode}\` (applies to Note only; standalone uses its own default mode and answers permission asks with \`allow_once\`)`,
+        ]
+      : []),
     ...(meta.model
       ? [
           meta.modelScope === "note-only"
@@ -724,59 +783,76 @@ export function renderProfileMarkdown(meta: {
     `- Started: ${meta.startedAt}`,
     `- Finished: ${meta.finishedAt}`,
     "",
-    "## Summary (medians across repeats)",
+    "## Summary (medians across executed repeats)",
     "",
     "| Mode | Lang | Shape | On screen (s) | Total (s) | 1st words (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Note / Check | Errors |",
     "|---|---|---|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|",
   ];
 
-  const shapes: readonly ("question" | "summary" | "check")[] = ["question", "summary", "check"];
+  const seenShapes: string[] = [];
+  for (const s of ["question", "summary", "check"]) {
+    if (meta.profiles.some((p) => p.shape === s)) seenShapes.push(s);
+  }
+  for (const p of meta.profiles) {
+    if (!seenShapes.includes(p.shape)) seenShapes.push(p.shape);
+  }
   const langs: readonly ("en" | "zh")[] = ["en", "zh"];
   const modes: readonly ("note" | "standalone")[] = ["note", "standalone"];
 
   for (const lang of langs) {
-    for (const shape of shapes) {
+    for (const shape of seenShapes) {
       for (const mode of modes) {
         const group = meta.profiles.filter(
           (p) => p.mode === mode && p.lang === lang && p.shape === shape,
         );
         const first = group[0];
         if (!first) continue;
-        const totMed = median(group.map((p) => p.totalMs));
+        const executed = group.filter((p) => !p.skipped);
+        const skippedCount = group.length - executed.length;
+        const totMed = median(executed.map((p) => p.totalMs));
         const screenMed = median(
-          group.map((p) => p.resultOnScreenMs).filter((v): v is number => v !== null),
+          executed.map((p) => p.resultOnScreenMs).filter((v): v is number => v !== null),
         );
         const fwMed = median(
-          group.map((p) => p.firstWordsMs).filter((v): v is number => v !== null),
+          executed.map((p) => p.firstWordsMs).filter((v): v is number => v !== null),
         );
-        const startMed = median(group.map((p) => p.totals.startupMs));
-        const modelMed = median(group.map((p) => p.totals.modelMs));
-        const turnsMed = median(group.map((p) => p.totals.modelTurns));
-        const toolMed = median(group.map((p) => p.totals.toolMs));
-        const toolCountMed = median(group.map((p) => p.totals.tools));
-        const oursMed = median(group.map((p) => p.totals.ourHandlingMs));
-        const askMed = median(group.map((p) => p.totals.askMs));
-        const askCountMed = median(group.map((p) => p.totals.asks));
-        const writeMed = median(group.map((p) => p.totals.writeMs));
-        const textMed = median(group.map((p) => p.totals.textMs));
-        const chunksMed = median(group.map((p) => p.totals.textChunks));
-        const style = first.totals.textStyle;
-        const endMed = median(group.map((p) => p.totals.endMs));
+        const startMed = median(executed.map((p) => p.totals.startupMs));
+        const modelMed = median(executed.map((p) => p.totals.modelMs));
+        const turnsMed = median(executed.map((p) => p.totals.modelTurns));
+        const toolMed = median(executed.map((p) => p.totals.toolMs));
+        const toolCountMed = median(executed.map((p) => p.totals.tools));
+        const oursMed = median(executed.map((p) => p.totals.ourHandlingMs));
+        const askMed = median(executed.map((p) => p.totals.askMs));
+        const askCountMed = median(executed.map((p) => p.totals.asks));
+        const writeMed = median(executed.map((p) => p.totals.writeMs));
+        const textMed = median(executed.map((p) => p.totals.textMs));
+        const chunksMed = median(executed.map((p) => p.totals.textChunks));
+        const style = executed[0]?.totals.textStyle ?? "none";
+        const endMed = median(executed.map((p) => p.totals.endMs));
         const outcomeCol =
           shape === "summary" && mode === "note"
-            ? group.map((p) => p.noteSummary).join("/")
+            ? group.map((p) => (p.skipped ? "skip" : p.noteSummary)).join("/")
             : shape === "check" && mode === "note"
               ? group
                   .map((p) =>
-                    p.checkCounts
-                      ? `sup:${p.checkCounts.supported} con:${p.checkCounts.contradicted} unsup:${p.checkCounts.unsupported}`
-                      : "—",
+                    p.skipped
+                      ? "skip"
+                      : p.checkCounts
+                        ? `sup:${p.checkCounts.supported} con:${p.checkCounts.contradicted} unsup:${p.checkCounts.unsupported} needLook:${p.checkCounts.needLook} notChecked:${p.checkCounts.notChecked} unreported:${p.checkCounts.unreported}`
+                        : "—",
                   )
                   .join("; ")
               : "—";
         const errCount = group.reduce((acc, p) => acc + p.errors.length, 0);
+        const sampleNote = skippedCount > 0 ? ` (n=${executed.length}/${group.length})` : "";
+        const errText =
+          errCount === 0
+            ? skippedCount > 0
+              ? `skip${sampleNote}`
+              : "none"
+            : `${errCount} err${sampleNote}`;
         lines.push(
-          `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(screenMed)} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errCount === 0 ? "none" : `${errCount} err`} |`,
+          `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(screenMed)} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errText} |`,
         );
       }
     }

@@ -259,4 +259,147 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(md).toContain("Note-only");
     expect(md).toContain("Standalone=`gemini-2.5-flash`");
   });
+
+  // protects=normalized Tool names match exactly (web_search never steals search trace), denied asks do not fold gaps into a different tool, skipped repeats are excluded from medians, and Check counts include needLook/notChecked/unreported (#4213); fails_when=substring match steals trace or skipped 0ms rows skew median
+  it("matches Tool names exactly, preserves model turn after denied ask, excludes skipped repeats, and prints full Check counts", () => {
+    const t0 = 1_700_000_000_000;
+    const executed = buildRequestProfile({
+      repeat: 1,
+      mode: "note",
+      lang: "en",
+      shape: "check",
+      label: "3: Check Note",
+      startedAtMs: t0,
+      finishedAtMs: t0 + 4000,
+      firstWordsMs: 3900,
+      landedResultMs: 3200,
+      wireEvents: [
+        { tsMs: t0 + 10, direction: "client->agent", kind: "request:session/prompt", id: 1 },
+        // Denied permission for Tool A, followed 300ms later by Tool B (should stay a model turn, not fold into Tool B)
+        {
+          tsMs: t0 + 500,
+          direction: "agent->client",
+          kind: "request_permission",
+          id: 77,
+          toolCallId: "tc-denied",
+          name: "web_search",
+        },
+        {
+          tsMs: t0 + 550,
+          direction: "client->agent",
+          kind: "request_permission:response",
+          id: 77,
+          outcome: "cancelled",
+        },
+        {
+          tsMs: t0 + 850,
+          direction: "agent->client",
+          kind: "tool_call",
+          toolCallId: "tc-web",
+          name: "web_search",
+          status: "in_progress",
+        },
+        {
+          tsMs: t0 + 950,
+          direction: "agent->client",
+          kind: "tool_call_update",
+          toolCallId: "tc-web",
+          status: "completed",
+        },
+        {
+          tsMs: t0 + 1000,
+          direction: "agent->client",
+          kind: "tool_call",
+          toolCallId: "tc-search",
+          name: "mcp_incarnamind_note_search",
+          status: "in_progress",
+        },
+        {
+          tsMs: t0 + 1100,
+          direction: "agent->client",
+          kind: "tool_call_update",
+          toolCallId: "tc-search",
+          status: "completed",
+        },
+        {
+          tsMs: t0 + 3950,
+          direction: "agent->client",
+          kind: "response:session/prompt",
+          id: 1,
+          stopReason: "end_turn",
+        },
+      ],
+      traceEvents: [
+        {
+          at: new Date(t0 + 1010).toISOString(),
+          elapsedMs: 1010,
+          event: "tool.start",
+          data: { id: 1, name: "search" },
+        },
+        {
+          at: new Date(t0 + 1060).toISOString(),
+          elapsedMs: 1060,
+          event: "tool.end",
+          data: { id: 1, name: "search", ok: true, durationMs: 50, resultBytes: 900 },
+        },
+      ],
+      noteSummary: "—",
+      checkCounts: {
+        supported: 3,
+        contradicted: 1,
+        unsupported: 0,
+        notFound: 0,
+        needLook: 1,
+        notChecked: 2,
+        unreported: 1,
+        total: 6,
+      },
+      errors: [],
+    });
+
+    const webSpan = executed.stretches.find((s) => s.meta?.toolName === "web_search");
+    const searchSpan = executed.stretches.find((s) => s.meta?.toolName === "search");
+    expect(webSpan?.meta?.ourHandlingMs).toBeUndefined();
+    expect(searchSpan?.meta?.ourHandlingMs).toBe(50);
+    // Denied ask at 550ms -> web_search at 850ms stays a model turn of 300ms
+    expect(
+      executed.stretches.some(
+        (s) => s.kind === "model" && s.startOffsetMs === 550 && s.endOffsetMs === 850,
+      ),
+    ).toBe(true);
+
+    const skipped = buildRequestProfile({
+      repeat: 2,
+      mode: "note",
+      lang: "en",
+      shape: "check",
+      label: "3: Check Note",
+      skipped: true,
+      startedAtMs: t0,
+      finishedAtMs: t0,
+      firstWordsMs: null,
+      landedResultMs: null,
+      wireEvents: [],
+      traceEvents: [],
+      noteSummary: "—",
+      checkCounts: null,
+      errors: ["Skipped: Preceding summary produced no content to check"],
+    });
+
+    const md = renderProfileMarkdown({
+      program: "antigravity",
+      title: "Antigravity CLI",
+      mode: "acts",
+      repeats: 2,
+      host: "source",
+      dryRun: false,
+      startedAt: new Date(t0).toISOString(),
+      finishedAt: new Date(t0 + 4000).toISOString(),
+      profiles: [executed, skipped],
+    });
+    expect(md).toContain("applies to Note only");
+    expect(md).toContain("4.00");
+    expect(md).toContain("(n=1/2)");
+    expect(md).toContain("sup:3 con:1 unsup:0 needLook:1 notChecked:2 unreported:1");
+  });
 });

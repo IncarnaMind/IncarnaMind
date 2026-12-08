@@ -5,6 +5,7 @@ import type { Document, MindContentSnapshot } from "../../src/core/api";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { readNoteState } from "../../src/renderer/src/noteState";
+import { mindCheckOf } from "../../src/shared/mindCheck";
 import { decideProposals } from "../../src/shared/proposals";
 import type { CheckCounts } from "./table";
 
@@ -54,15 +55,39 @@ export function inspectNoteSnapshot(
       keptCitationTexts: [],
       folderId,
     });
+    const mindCheck = mindCheckOf(doc);
     const checkCounts: CheckCounts = {
       supported: health.supported,
       contradicted: health.contradicted.length,
       unsupported: health.unsupported.length,
       notFound: health.notFound.length,
+      needLook: health.lookClaims.length,
       notChecked: health.toCheck.length,
+      unreported: mindCheck?.unchecked?.length ?? 0,
       total: health.checkable,
     };
     return { text, hasSummary: detectsThreePointSummary(text), checkCounts };
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** Builds a Yjs update that seeds an empty Note with plain text paragraphs (one per non-empty line). */
+export function buildSeedNoteUpdate(text: string): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    doc.transact(() => {
+      for (const line of lines) {
+        const p = new Y.XmlElement("paragraph");
+        const t = new Y.XmlText();
+        t.insert(0, line);
+        p.insert(0, [t]);
+        fragment.insert(fragment.length, [p]);
+      }
+    });
+    return Y.encodeStateAsUpdate(doc);
   } finally {
     doc.destroy();
   }

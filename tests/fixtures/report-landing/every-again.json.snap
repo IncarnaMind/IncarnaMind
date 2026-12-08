@@ -32,7 +32,7 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look.",
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
       "counts": {
         "supported": 0,
         "needLook": 1,
@@ -478,7 +478,7 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": "#0db1dcd28c3ddaeb (431)",
+      "next": "#9d42ef099dd6144d (463)",
       "counts": {
         "supported": 0,
         "needLook": 1,
