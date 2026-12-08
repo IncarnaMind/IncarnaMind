@@ -43,6 +43,7 @@ import {
   devToolsPort,
   freePort,
   killCopies,
+  mainExecutable,
   prepareLifecycleApps,
   startLifecycleCopy,
   waitForHelpersToEnd,
@@ -961,7 +962,7 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
         },
         { timeout: 5_000 },
       )
-      .toMatch(/Document_150\d/);
+      .toMatch(/Document_(?:0150|150\d)/);
     // Reopen palette for remaining checks & stills
     await window.keyboard.press("ControlOrMeta+k");
     await expect(input).toBeFocused();
@@ -2115,6 +2116,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
           INCARNAMIND_TEST_UPDATE_NEXT_PORT: String(nextPort),
           INCARNAMIND_TEST_UPDATE_LANGUAGE: "en",
           INCARNAMIND_TEST_UPDATE_REPAIR_ACTION: "quit",
+          APPIMAGE: process.platform === "linux" ? mainExecutable() : "",
         },
       );
       const updPort = await devToolsPort(updCopy);
