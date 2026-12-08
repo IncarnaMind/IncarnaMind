@@ -9,6 +9,7 @@ import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as Y from "yjs";
+import { appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
 import { heldReasonOf } from "../appliedEdits";
 import { useLanguage, useT } from "../i18n";
 import { useReviewPanes } from "../reviewPane";
@@ -84,6 +85,30 @@ export function ChangeCardsLayer({
   );
   const kept = useAppStore((state) => state.keptCitationTexts);
   const appliedRecord = useAppliedChangeRecord(doc);
+  // A change already persisted before this mount must not auto-pop a narrow dock on restart.
+  const restoredApplied = useRef<{ doc: Y.Doc; id: string | null }>({
+    doc,
+    id: appliedChangeRecordOf(doc)?.id ?? null,
+  });
+  if (restoredApplied.current.doc !== doc) {
+    restoredApplied.current = { doc, id: appliedChangeRecordOf(doc)?.id ?? null };
+  }
+  const [openedAppliedId, setOpenedAppliedId] = useState<string | null>(null);
+  const restoredAtLoad =
+    appliedRecord !== null &&
+    appliedRecord.id === restoredApplied.current.id &&
+    openedAppliedId !== appliedRecord.id;
+
+  useEffect(() => {
+    const dom = editor.view.dom;
+    const onClick = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const marked = target?.closest<HTMLElement>("[data-applied-change]");
+      setOpenedAppliedId(marked?.dataset.appliedChange ?? null);
+    };
+    dom.addEventListener("click", onClick);
+    return () => dom.removeEventListener("click", onClick);
+  }, [editor]);
 
   const snapshot = useEditorState({
     editor,
@@ -378,6 +403,7 @@ export function ChangeCardsLayer({
     cards.length,
     appliedRecord !== null,
     hasAppliedLine,
+    restoredAtLoad,
   );
 
   return (

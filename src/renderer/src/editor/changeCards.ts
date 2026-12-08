@@ -294,10 +294,12 @@ export function stackMarginCards(
   return placed;
 }
 
-/** Whether the narrow applied-change dock should show (when neither a narrow card nor the foot bar exposes Undo). */
+/** Whether the narrow applied-change dock should show (never re-announced on restart/load). */
 export const shouldShowNarrowApplied = (
   narrowCardOpen: boolean,
   waitingCardCount: number,
   hasAppliedRecord: boolean,
   hasAppliedLine: boolean,
-): boolean => !narrowCardOpen && waitingCardCount < 2 && hasAppliedRecord && !hasAppliedLine;
+  restoredAtLoad = false,
+): boolean =>
+  !narrowCardOpen && waitingCardCount < 2 && hasAppliedRecord && !hasAppliedLine && !restoredAtLoad;

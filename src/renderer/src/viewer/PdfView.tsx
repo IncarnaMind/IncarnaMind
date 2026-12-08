@@ -26,13 +26,10 @@ import { shortcutLabel } from "../commands/keymap";
 import { DocumentFix } from "../components/DocumentFix";
 import {
   DisclosureIcon as ExpandIcon,
-  FitWidthIcon,
   NextPageIcon,
   OutlineToggleIcon,
   PreviousPageIcon,
   SearchLineIcon,
-  ZoomInIcon,
-  ZoomOutIcon,
 } from "../components/icons";
 import { core } from "../core";
 import { withKeys } from "../editor/withShortcut";
@@ -43,6 +40,7 @@ import { placePdfNoteMarks } from "./annotationMarks";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileCheckMarks } from "./FileCheckMarks";
 import { LockedPdf } from "./LockedPdf";
+import { PdfNarrowTools, PdfZoomControls } from "./narrowToolsMenu";
 import { loadOutline, type OutlineItem } from "./outline";
 import { PageNumberInput } from "./PageNumberInput";
 import { PdfFindBar } from "./PdfFindBar";
@@ -790,8 +788,10 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     if (appliedRequest.current === target.request) return;
     const first = appliedRequest.current === null;
     appliedRequest.current = target.request;
-    if (first && recalled) goToPage(recalled.page);
-    else if (target.pageFrom !== undefined || target.quote) goToPage(target.pageFrom ?? 1);
+    if (first && recalled) {
+      shownHighlight.current = target.request;
+      goToPage(recalled.page);
+    } else if (target.pageFrom !== undefined || target.quote) goToPage(target.pageFrom ?? 1);
     else if (first) goToPage(1);
   }, [target.request, target.pageFrom, target.quote, goToPage, recalled]);
 
@@ -1139,10 +1139,27 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   const t = useT();
   const findShortcut = shortcutLabel("viewer.find");
 
+  const fitToWidth = () => {
+    measure();
+    setZoom({ fit: true });
+  };
   return (
     <QuoteStepContext.Provider value={step}>
       <ViewerHeader
         placeGone={placeGone}
+        moreTools={(close, width, hasCheck) => (
+          <PdfNarrowTools
+            width={width}
+            hasCheck={hasCheck}
+            onFind={() => (findOpen ? closeFind() : openFind())}
+            onZoomIn={() => zoomStep(1)}
+            onZoomOut={() => zoomStep(-1)}
+            onFitWidth={fitToWidth}
+            canZoomIn={zoomPercent < MAX_ZOOM * 100}
+            canZoomOut={zoomPercent > MIN_ZOOM * 100}
+            close={close}
+          />
+        )}
         leading={
           hasOutline && (
             <OutlineToggle
@@ -1157,15 +1174,14 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       >
         <PageNavigation current={currentPage} count={pageCount} onGo={goToPageAsked} />
         <HeaderDivider />
-        <ZoomControls
+        <PdfZoomControls
           percent={zoomPercent}
           fitWidth={zoom.fit}
+          minPercent={MIN_ZOOM * 100}
+          maxPercent={MAX_ZOOM * 100}
           onZoomIn={() => zoomStep(1)}
           onZoomOut={() => zoomStep(-1)}
-          onFitWidth={() => {
-            measure();
-            setZoom({ fit: true });
-          }}
+          onFitWidth={fitToWidth}
         />
         <button
           type="button"
@@ -1177,7 +1193,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
             if (findOpen) closeFind();
             else openFind();
           }}
-          className="viewer-icon-button"
+          className="viewer-icon-button viewer-secondary-tool"
         >
           <SearchLineIcon />
         </button>
@@ -1447,7 +1463,7 @@ function PageNavigation({
         title={t("viewer.page.previous")}
         disabled={current <= 1}
         onClick={() => onGo(current - 1)}
-        className="viewer-icon-button"
+        className="viewer-icon-button viewer-page-step"
       >
         <PreviousPageIcon />
       </button>
@@ -1462,70 +1478,9 @@ function PageNavigation({
         title={t("viewer.page.next")}
         disabled={current >= count}
         onClick={() => onGo(current + 1)}
-        className="viewer-icon-button"
+        className="viewer-icon-button viewer-page-step"
       >
         <NextPageIcon />
-      </button>
-    </>
-  );
-}
-
-/** Zoom out, the zoom level, zoom in, and fit to the width (the zoom a PDF opens at). */
-function ZoomControls({
-  percent,
-  fitWidth,
-  onZoomIn,
-  onZoomOut,
-  onFitWidth,
-}: {
-  percent: number;
-  fitWidth: boolean;
-  onZoomIn(): void;
-  onZoomOut(): void;
-  onFitWidth(): void;
-}) {
-  const t = useT();
-  return (
-    <>
-      <button
-        type="button"
-        data-testid="pdf-zoom-out"
-        aria-label={t("viewer.zoom.out")}
-        title={t("viewer.zoom.out")}
-        disabled={percent <= MIN_ZOOM * 100}
-        onClick={onZoomOut}
-        className="viewer-icon-button"
-      >
-        <ZoomOutIcon />
-      </button>
-      <span
-        data-testid="pdf-zoom-level"
-        title={t("viewer.zoom.level", { percent })}
-        className="viewer-zoom-level"
-      >
-        {percent}%
-      </span>
-      <button
-        type="button"
-        data-testid="pdf-zoom-in"
-        aria-label={t("viewer.zoom.in")}
-        title={t("viewer.zoom.in")}
-        disabled={percent >= MAX_ZOOM * 100}
-        onClick={onZoomIn}
-        className="viewer-icon-button"
-      >
-        <ZoomInIcon />
-      </button>
-      <button
-        type="button"
-        data-testid="pdf-fit-width"
-        aria-label={t("viewer.zoom.fitWidth")}
-        aria-pressed={fitWidth}
-        title={t("viewer.zoom.fitWidth")}
-        onClick={onFitWidth}
-        className="viewer-icon-button"
-      >
-        <FitWidthIcon />
       </button>
     </>
   );

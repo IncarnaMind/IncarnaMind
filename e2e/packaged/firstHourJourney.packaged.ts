@@ -685,6 +685,33 @@ async function runFullJourney(
     );
     await window.keyboard.press("Escape");
 
+    // Verify viewer Check and ⋯ controls are never clipped or scrolled out of sight at 1100px with sidebar open + two panes.
+    const assertViewerHeadersUnclipped = async () => {
+      const headers = window.locator('[data-testid="viewer-header"]:visible');
+      const count = await headers.count();
+      expect(count).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < count; i++) {
+        const header = headers.nth(i);
+        const overflow = await header.evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(overflow, `viewer-header[${i}] must not overflow horizontally`).toBeLessThanOrEqual(
+          0,
+        );
+        const hBox = await header.boundingBox();
+        const cBox = await header.getByTestId("note-check").boundingBox();
+        const mBox = await header.getByTestId("document-file-menu").boundingBox();
+        expect(hBox && cBox && mBox).toBeTruthy();
+        if (hBox && cBox && mBox) {
+          expect(cBox.x).toBeGreaterThanOrEqual(hBox.x - 0.5);
+          expect(cBox.x + cBox.width).toBeLessThanOrEqual(hBox.x + hBox.width + 0.5);
+          expect(mBox.x).toBeGreaterThanOrEqual(hBox.x - 0.5);
+          expect(mBox.x + mBox.width).toBeLessThanOrEqual(hBox.x + hBox.width + 0.5);
+        }
+      }
+    };
+    if (width !== 1100) await sizeWindow(app, window, 1100, 800);
+    await assertViewerHeadersUnclipped();
+    if (width !== 1100) await sizeWindow(app, window, width, height);
+
     // Return to our summary Note tab for export.
     const noteTab = window.locator(`[data-testid="mind-tab"][data-mind-id="${summaryMindId}"]`);
     await pointAndClick(window, noteTab);
@@ -870,6 +897,9 @@ async function runFullJourney(
       await expect(window.getByTestId("first-run-setup")).toHaveCount(0);
       await expect(window.getByTestId("plus-menu")).toBeVisible({ timeout: 30_000 });
       await waitForDocumentsReady(window, [corpus.pdfName, corpus.docxName, corpus.xlsxName]);
+      // A restart shows what was on screen before quit: no Applied change card pops up over the collapsed Ask bar.
+      await expect(window.getByTestId("applied-change-narrow")).toHaveCount(0);
+      await expect(window.getByTestId("applied-change-card")).toHaveCount(0);
       await captureStill(app, window, runTag, "10a-restarted", width, height, captureBothWidths);
 
       const openHomeFromSidebar = async () => {

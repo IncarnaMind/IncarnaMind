@@ -1316,3 +1316,84 @@ test("a Citation's quote is washed in its check's colour, with its mark beside t
   ).toMatch(/^"Source Serif 4"/);
   await app.close();
 });
+
+test("Check and ⋯ are never clipped or scrolled out of sight at 1100 and 900px with two panes and the sidebar open, in English and Chinese (#4239)", async () => {
+  const guide = join(sources, "Guide.pdf");
+  await writeFile(guide, GUIDE);
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  await useLocalChatModel(window);
+  if (await window.getByTestId("assistant-fold").isVisible()) {
+    await pointAndClick(window, window.getByTestId("assistant-fold"));
+    await motionSettled(window);
+  }
+  await addDocuments(window, [guide]);
+  await newMind(window);
+  await openDocumentBeside(window, /./);
+
+  const ensureSidebarOpen = async () => {
+    const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hidden.count()) > 0) {
+      await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+      await expect(hidden).toHaveCount(0);
+    }
+    await motionSettled(window);
+  };
+  const assertCheckAndMoreInHeader = async (header: Locator, where: string) => {
+    await motionSettled(window);
+    await expectToolbarClear(header, where);
+    const headerBox = await boxOf(header);
+    const check = header.getByTestId("note-check");
+    const more = header.getByTestId("document-file-menu");
+    await expect(check, `${where}: Check visible`).toBeVisible();
+    await expect(more, `${where}: ⋯ visible`).toBeVisible();
+    const checkBox = await boxOf(check);
+    const moreBox = await boxOf(more);
+    expect(checkBox.x, `${where}: Check left`).toBeGreaterThanOrEqual(headerBox.x - 0.5);
+    expect(checkBox.x + checkBox.width, `${where}: Check right`).toBeLessThanOrEqual(
+      headerBox.x + headerBox.width + 0.5,
+    );
+    expect(moreBox.x, `${where}: ⋯ left`).toBeGreaterThanOrEqual(headerBox.x - 0.5);
+    expect(moreBox.x + moreBox.width, `${where}: ⋯ right`).toBeLessThanOrEqual(
+      headerBox.x + headerBox.width + 0.5,
+    );
+  };
+
+  const viewer = window.getByTestId("viewer");
+  const header = viewer.getByTestId("viewer-header");
+  for (const language of ["en", "zh-CN"] as const) {
+    await setLanguage(window, language);
+    for (const width of [1100, 900] as const) {
+      await setWindowSize(app, window, width, 800);
+      await expect.poll(() => window.evaluate(() => globalThis.innerWidth)).toBe(width);
+      await ensureSidebarOpen();
+      if (!(await header.isVisible())) await openDocumentBeside(window, /./);
+      await expect(header).toBeVisible();
+      await assertCheckAndMoreInHeader(header, `${language} at ${width}px`);
+
+      // At 1100px with two panes and the sidebar open, folded tools remain reachable from ⋯.
+      if (width === 1100) {
+        const more = header.getByTestId("document-file-menu");
+        await pointAndClick(window, more);
+        const findItem = window.getByTestId("pdf-menu-find");
+        await expect(findItem, `${language} 1100px: Find in ⋯`).toBeVisible();
+        await expect(window.getByTestId("viewer-menu-area-select")).toBeVisible();
+        await pointAndClick(window, findItem);
+        await expect(viewer.getByTestId("pdf-find-bar")).toBeVisible();
+        await window.keyboard.press("Escape");
+        await expect(viewer.getByTestId("pdf-find-bar")).toHaveCount(0);
+      }
+    }
+    // Also verify the narrower 330px pane width directly (equivalent to two panes inside 900px + sidebar),
+    // where Zoom also folds into ⋯ while Check and ⋯ stay unclipped.
+    await setWindowSize(app, window, 1100, 800);
+    await ensureSidebarOpen();
+    await setViewerWidth(window, 330);
+    await assertCheckAndMoreInHeader(header, `${language} at 330px viewer`);
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    await expect(window.getByTestId("pdf-menu-zoom-in")).toBeVisible();
+    await window.keyboard.press("Escape");
+  }
+
+  await app.close();
+});

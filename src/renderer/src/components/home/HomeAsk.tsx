@@ -1,6 +1,12 @@
 import { type KeyboardEvent, useState } from "react";
 import { type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
-import { askFirstAgent, useNoModel, useOwnAiRunsHere, useReadAgentsToAsk } from "../../askYourAi";
+import {
+  askFirstAgent,
+  ownAiRunsHereNow,
+  useNoModel,
+  useOwnAiRunsHere,
+  useReadAgentsToAsk,
+} from "../../askYourAi";
 import { menuKeysLabel } from "../../commands/keymap";
 import { commands } from "../../commands/registry";
 import { core } from "../../core";
@@ -70,7 +76,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     let mindId: string | null = null;
     try {
       mindId = (await core.createMind()).id;
-      const went = runsInBackground(agent, runsHere)
+      const went = runsInBackground(agent, ownAiRunsHereNow())
         ? await askInNote(
             mindId,
             { words: typed, quote: "", selection: null, caret: "" },

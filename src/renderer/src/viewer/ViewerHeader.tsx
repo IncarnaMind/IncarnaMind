@@ -38,6 +38,7 @@ import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
 import { checksFile, FileCheckButton } from "./FileCheckButton";
+import { NarrowHeaderTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
@@ -86,6 +87,8 @@ interface ViewerHeaderProps {
    * line under the toolbar says so, after the one that says the Document changed.
    */
   placeGone?: boolean;
+  /** View-specific tools moved into the `⋯` menu when the toolbar is too narrow to show them. */
+  moreTools?: (close: () => void, width: number, hasCheck: boolean) => ReactNode;
 }
 
 const HeaderControls = createContext<((props: ViewerHeaderProps | null) => void) | null>(null);
@@ -132,6 +135,7 @@ function Toolbar({
   onRetry,
   showingCited = false,
   placeGone = false,
+  moreTools,
 }: ViewerHeaderProps) {
   const t = useT();
   const language = useLanguage();
@@ -291,7 +295,7 @@ ${sourceOf(document)}`
                 : t("viewer.area.selectTip", { key: isMacOS() ? "⌥" : "Alt" })
             }
             onClick={() => areaMode.setActive(!areaMode.active)}
-            className="viewer-icon-button"
+            className="viewer-icon-button viewer-area-select"
           >
             <AreaIcon />
           </button>
@@ -320,7 +324,7 @@ ${sourceOf(document)}`
             aria-label={t(document.web ? "webPages.openLive" : "documents.copy.open")}
             title={document.web ? document.web.address : t("documents.copy.open")}
             onClick={openExternally}
-            className="viewer-icon-button"
+            className="viewer-icon-button viewer-open-externally"
           >
             <OpenExternallyIcon />
           </button>
@@ -362,13 +366,26 @@ ${sourceOf(document)}`
               "document.moveTo": () =>
                 moveFromMenu(header.current, { kind: "document", id: document.id }),
             }}
-            more={
-              tabId
-                ? (close) => (
+            more={(close) => {
+              const width = header.current?.clientWidth ?? Number.POSITIVE_INFINITY;
+              return (
+                <>
+                  <NarrowHeaderTools
+                    width={width}
+                    hasCheck={hasCheck}
+                    preview={preview}
+                    keep={keep}
+                    areaActive={areaMode?.active}
+                    onToggleArea={areaMode ? () => areaMode.setActive(!areaMode.active) : undefined}
+                    close={close}
+                  />
+                  {moreTools?.(close, width, hasCheck)}
+                  {tabId && (
                     <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
-                  )
-                : undefined
-            }
+                  )}
+                </>
+              );
+            }}
             className="viewer-icon-button"
           />
         )}
