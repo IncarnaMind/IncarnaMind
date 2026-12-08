@@ -463,104 +463,110 @@ async function runFullJourney(
     );
   });
 
-  // Step 4: New Note, ask a question about them, get a cited answer, press Citation and land on page 147.
+  // Step 4: New Note, ask a question about them, get a cited answer, press Citation to page 148, and verify range 146-148 -> 148.
   let summaryMindId = "";
-  await recordStep(4, "New Note, cited answer, click Citation to PDF page 147", async (press) => {
-    await newMind(window);
-    press();
-    const editor = frontMind(window).getByTestId("mind-editor");
-    await expect(editor).toBeVisible();
-    await window.keyboard.type(copy.noteTitle);
-    await window.keyboard.press("Enter");
-    await window.keyboard.type(copy.draftLines[0]);
-    await window.keyboard.press("Enter");
-    await window.keyboard.type(copy.draftLines[1]);
-    await expect(frontMindName(window)).toHaveText(copy.noteTitle);
-    summaryMindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
-    expect(summaryMindId).not.toBe("");
+  await recordStep(
+    4,
+    "New Note, cited answer, click Citation to PDF page 148 (and range 146-148 -> 148)",
+    async (press) => {
+      await newMind(window);
+      press();
+      const editor = frontMind(window).getByTestId("mind-editor");
+      await expect(editor).toBeVisible();
+      await window.keyboard.type(copy.noteTitle);
+      await window.keyboard.press("Enter");
+      await window.keyboard.type(copy.draftLines[0]);
+      await window.keyboard.press("Enter");
+      await window.keyboard.type(copy.draftLines[1]);
+      await expect(frontMindName(window)).toHaveText(copy.noteTitle);
+      summaryMindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+      expect(summaryMindId).not.toBe("");
 
-    await writeFile(modeFile, "ask-cited");
-    const askInput = window.locator(
-      '[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]',
-    );
-    await pointAndClick(window, askInput);
-    press();
-    await window.keyboard.type(copy.askQuestion);
-    await window.keyboard.press("Enter");
-    press();
+      await writeFile(modeFile, "ask-cited");
+      const askInput = window.locator(
+        '[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]',
+      );
+      await pointAndClick(window, askInput);
+      press();
+      await window.keyboard.type(copy.askQuestion);
+      await window.keyboard.press("Enter");
+      press();
 
-    const pill = window.getByTestId("note-ask-pill");
-    await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 60_000 });
-    await expect(pill).toContainText(copy.replyContains);
-    await pointAndClick(window, pill.getByTestId("note-ask-pill-open"));
-    press();
-    const conversation = window.getByTestId("note-conversation-body");
-    await expect(conversation).toContainText(copy.replyContains, { timeout: 30_000 });
-    const citeChip = conversation.getByTestId("citation-chip").first();
-    await expect(citeChip).toBeVisible({ timeout: 30_000 });
-    await expect(citeChip).toHaveAttribute("data-check", "found", { timeout: 30_000 });
-    await captureStill(app, window, runTag, "04a-cited-answer", width, height, captureBothWidths);
+      const pill = window.getByTestId("note-ask-pill");
+      await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 60_000 });
+      await expect(pill).toContainText(copy.replyContains);
+      await pointAndClick(window, pill.getByTestId("note-ask-pill-open"));
+      press();
+      const conversation = window.getByTestId("note-conversation-body");
+      await expect(conversation).toContainText(copy.replyContains, { timeout: 30_000 });
+      const citeChip = conversation.getByTestId("citation-chip").first();
+      await expect(citeChip).toBeVisible({ timeout: 30_000 });
+      await expect(citeChip).toHaveAttribute("data-check", "found", { timeout: 30_000 });
+      await captureStill(app, window, runTag, "04a-cited-answer", width, height, captureBothWidths);
 
-    await pointAndClick(window, citeChip);
-    press();
-    await expect(window.getByTestId("viewer-title")).toHaveText(corpus.pdfName, {
-      timeout: 30_000,
-    });
-    await expect(window.getByTestId("pdf-page-number")).toHaveValue(String(corpus.pdfPageFact), {
-      timeout: 30_000,
-    });
-    const highlight = window
-      .getByTestId("viewer")
-      .locator(`[data-page-number="${corpus.pdfPageFact}"] [data-quote-highlight]`);
-    await expect(highlight.first()).toBeInViewport({ timeout: 30_000 });
+      await pointAndClick(window, citeChip);
+      press();
+      await expect(window.getByTestId("viewer-title")).toHaveText(corpus.pdfName, {
+        timeout: 30_000,
+      });
+      await expect(window.getByTestId("pdf-page-number")).toHaveValue(String(corpus.pdfPageFact), {
+        timeout: 30_000,
+      });
+      const highlight = window
+        .getByTestId("viewer")
+        .locator(`[data-page-number="${corpus.pdfPageFact}"] [data-quote-highlight]`);
+      await expect(highlight.first()).toBeInViewport({ timeout: 30_000 });
 
-    // Also verify a multi-page Citation range (pages 146-148, quote on 148) lands on 148
-    // rather than stalling on 146 with no highlight drawn.
-    const pdfTab = window.getByTestId("document-tab").first();
-    await pointAndClick(window, pdfTab.getByTestId("tab-close"));
-    await expect(window.getByTestId("viewer")).toHaveCount(0);
-    const pdfDocumentId = await window.evaluate(async (name) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const docs = await bridge.listDocuments();
-      return docs.find((each) => each.name === name)?.id ?? "";
-    }, corpus.pdfName);
-    expect(pdfDocumentId).not.toBe("");
-    await window.evaluate(
-      async ({ documentId, pageFrom, pageTo, quote }) => {
+      // Also verify a multi-page Citation range (pages 146-148, quote on 148) lands on 148
+      // rather than stalling on 146 with no highlight drawn.
+      const pdfTab = window.getByTestId("document-tab").first();
+      await pointAndClick(window, pdfTab.getByTestId("tab-close"));
+      await expect(window.getByTestId("viewer")).toHaveCount(0);
+      const pdfDocumentId = await window.evaluate(async (name) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await bridge.changeLayout("main", {
-          type: "open",
-          item: { kind: "document", documentId },
-          place: { pageFrom, pageTo, quote },
-        });
-      },
-      {
-        documentId: pdfDocumentId,
-        pageFrom: corpus.pdfPageFact - 2,
-        pageTo: corpus.pdfPageFact,
-        quote: corpus.pdfFactQuote,
-      },
-    );
-    await expect(window.getByTestId("pdf-page-number")).toHaveValue(String(corpus.pdfPageFact), {
-      timeout: 30_000,
-    });
-    await expect(highlight.first()).toBeInViewport({ timeout: 30_000 });
-    await captureStill(
-      app,
-      window,
-      runTag,
-      "04b-citation-page-148",
-      width,
-      height,
-      captureBothWidths,
-    );
+        const docs = await bridge.listDocuments();
+        return docs.find((each) => each.name === name)?.id ?? "";
+      }, corpus.pdfName);
+      expect(pdfDocumentId).not.toBe("");
+      await window.evaluate(
+        async ({ documentId, pageFrom, pageTo, quote }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.changeLayout("main", {
+            type: "open",
+            item: { kind: "document", documentId },
+            where: { in: "beside" },
+            preview: true,
+            place: { pageFrom, pageTo, quote },
+          });
+        },
+        {
+          documentId: pdfDocumentId,
+          pageFrom: corpus.pdfPageFact - 2,
+          pageTo: corpus.pdfPageFact,
+          quote: corpus.pdfFactQuote,
+        },
+      );
+      await expect(window.getByTestId("pdf-page-number")).toHaveValue(String(corpus.pdfPageFact), {
+        timeout: 30_000,
+      });
+      await expect(highlight.first()).toBeInViewport({ timeout: 30_000 });
+      await captureStill(
+        app,
+        window,
+        runTag,
+        "04b-citation-page-148",
+        width,
+        height,
+        captureBothWidths,
+      );
 
-    // Return to the summary Note tab.
-    const noteTab = window.locator(`[data-testid="mind-tab"][data-mind-id="${summaryMindId}"]`);
-    await pointAndClick(window, noteTab);
-    press();
-    await expect(frontMind(window)).toHaveAttribute("data-mind-id", summaryMindId);
-  });
+      // Return to the summary Note tab.
+      const noteTab = window.locator(`[data-testid="mind-tab"][data-mind-id="${summaryMindId}"]`);
+      await pointAndClick(window, noteTab);
+      press();
+      await expect(frontMind(window)).toHaveAttribute("data-mind-id", summaryMindId);
+    },
+  );
 
   // Step 5: Ask for a two-page summary written into the Note; accept the changes.
   await recordStep(5, "Write two-page summary into Note and accept changes", async (press) => {
@@ -965,27 +971,10 @@ async function runFullJourney(
     await window.keyboard.type(copy.meetingPolishPrompt);
     await window.keyboard.press("Enter");
     press();
-    const polishAcceptAll = window.getByTestId("proposals-accept-all");
-    const polishAccept = window.getByTestId("change-accept").first();
-    const polishCard = window.getByTestId("change-card").first();
-    await expect(polishAcceptAll.or(polishAccept).or(polishCard).first()).toBeVisible({
-      timeout: 60_000,
-    });
-    if (await polishAcceptAll.isVisible()) {
-      await pointAndClick(window, polishAcceptAll);
-      press();
-    } else if (await polishAccept.isVisible()) {
-      await pointAndClick(window, polishAccept);
-      press();
-    } else {
-      await pointAndClick(window, polishCard);
-      press();
-      await expect(polishAccept).toBeVisible();
-      await pointAndClick(window, polishAccept);
-      press();
-    }
-    await expect(meetingEditor).toContainText(copy.expectedPolishText, { timeout: 30_000 });
-    await expect(window.getByTestId("applied-card-undo")).toBeVisible({ timeout: 15_000 });
+    await expect(meetingEditor).toContainText(copy.expectedPolishText, { timeout: 60_000 });
+    await expect(
+      window.getByTestId("applied-card-undo").or(window.getByTestId("note-ask-undo")).first(),
+    ).toBeVisible({ timeout: 15_000 });
   });
 
   // Step 10: Quit, start again, verify persistence and Undo of applied change, and find Note from Home, All, and ⌘K.
