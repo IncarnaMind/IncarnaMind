@@ -122,6 +122,9 @@ const { useNoteAsks, useNoteColumns } = await import("../../src/renderer/src/own
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
 const { WindowColumnContext } = await import("../../src/renderer/src/components/tabs/windowColumn");
 const { TabPlaceContext } = await import("../../src/renderer/src/components/tabs/tabItems");
+const { resolveNoteAskStopTarget } = await import(
+  "../../src/renderer/src/components/noteAsk/noteAskStop"
+);
 const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk.tsx";
 const { NoteAsk } = (await import(/* @vite-ignore */ noteAskPath)) as {
   NoteAsk: ComponentType<{ mindId: string; editor: Editor }>;
@@ -304,6 +307,60 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
     });
     expect(stopped).toEqual(["conv-b"]);
     stopped.length = 0;
+
+    // Pressing Escape inside the open column composer stops the shown conversation (conv-b), never mind-a.
+    const colInput = slot.querySelector('[data-testid="note-ask-input"]') as HTMLElement | null;
+    expect(colInput).not.toBeNull();
+    const reactPropsKey = colInput
+      ? Object.keys(colInput).find((key) => key.startsWith("__reactProps$"))
+      : undefined;
+    const onKeyDown = reactPropsKey
+      ? (
+          colInput as unknown as Record<
+            string,
+            {
+              onKeyDown?: (event: {
+                key: string;
+                currentTarget: HTMLElement | null;
+                preventDefault: () => void;
+                nativeEvent: { isComposing: boolean };
+              }) => void;
+            }
+          >
+        )[reactPropsKey]?.onKeyDown
+      : undefined;
+    expect(onKeyDown).toBeTypeOf("function");
+    await act(async () => {
+      onKeyDown?.({
+        key: "Escape",
+        currentTarget: colInput,
+        preventDefault: () => undefined,
+        nativeEvent: { isComposing: false },
+      });
+    });
+    expect(stopped).toEqual(["conv-b"]);
+    stopped.length = 0;
+
+    // Pure target resolution: shownAsk.conversationId wins over a stale prop conversationId, and
+    // a folded foot pending turn with null conversationId falls back to this Note's mindId.
+    expect(
+      resolveNoteAskStopTarget({
+        inColumn: true,
+        mindId: NOTE_A.id,
+        conversationId: "conv-stale",
+        shownAsk: workingAsk("conv-b", NOTE_B.id),
+        thisNoteRunningAsk: workingAsk("conv-a", NOTE_A.id),
+      }),
+    ).toEqual({ canStop: true, stopKey: "conv-b" });
+    expect(
+      resolveNoteAskStopTarget({
+        inColumn: false,
+        mindId: NOTE_A.id,
+        conversationId: "conv-b",
+        shownAsk: workingAsk("conv-b", NOTE_B.id),
+        thisNoteRunningAsk: { ...workingAsk("pending", NOTE_A.id), conversationId: null },
+      }),
+    ).toEqual({ canStop: true, stopKey: NOTE_A.id });
 
     // 2. Column open showing an idle conversation while conv-a, conv-b, conv-c are still running:
     //    no Stop button is shown (never stops a run that is not shown).

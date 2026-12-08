@@ -8,6 +8,7 @@ import {
   MIND_PROPOSAL_REQUESTS_FIELD,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
+  WORD_CHANGE_ID,
 } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { targetHash } from "../src/shared/proposals";
@@ -74,6 +75,8 @@ async function arriveProposal(
     appendOnly?: boolean;
     /** When true with appendOnly, inserts without a leading space so adjacent proposals share an exact boundary. */
     noSpace?: boolean;
+    /** When true, marks the proposal request as a Word tracked change (`theirs: true`). */
+    wordChange?: boolean;
   },
 ): Promise<void> {
   const bytes = await window.evaluate(async (id) => {
@@ -114,12 +117,21 @@ async function arriveProposal(
       textNode.format(0, currentText.length, { [PROPOSAL_DELETE_MARK]: ref });
       textNode.insert(currentText.length, spec.replacement, { [PROPOSAL_INSERT_MARK]: ref });
     }
-    doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(spec.requestId, {
-      source: "edit-with-ai",
-      action: "instruction",
-      reason: "Clarify wording",
-      createdAt: "2026-12-08T12:00:00.000Z",
-    });
+    doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(
+      spec.requestId,
+      spec.wordChange
+        ? {
+            source: "word-change",
+            author: "Reviewer",
+            date: "2026-12-08T12:00:00.000Z",
+          }
+        : {
+            source: "edit-with-ai",
+            action: "instruction",
+            reason: "Clarify wording",
+            createdAt: "2026-12-08T12:00:00.000Z",
+          },
+    );
   });
 
   const diff = Array.from(Y.encodeStateAsUpdate(doc, before));
@@ -131,6 +143,171 @@ async function arriveProposal(
     { id: mindId, update: diff },
   );
 }
+
+async function applyMindDocEdit(
+  window: Page,
+  mindId: string,
+  edit: (doc: Y.Doc) => void,
+): Promise<void> {
+  const bytes = await window.evaluate(async (id) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const { state } = await bridge.openMind(id);
+    return Array.from(state);
+  }, mindId);
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, new Uint8Array(bytes));
+  const before = Y.encodeStateVector(doc);
+  doc.transact(() => edit(doc));
+  const diff = Array.from(Y.encodeStateAsUpdate(doc, before));
+  await window.evaluate(
+    async ({ id, update }) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.applyMindUpdate(id, new Uint8Array(update));
+    },
+    { id: mindId, update: diff },
+  );
+}
+
+/** Withdraws a waiting proposal from paragraph `paragraphIndex` as another window/sync would. */
+async function withdrawProposal(
+  window: Page,
+  mindId: string,
+  paragraphIndex: number,
+): Promise<void> {
+  await applyMindDocEdit(window, mindId, (doc) => {
+    const para = doc.getXmlFragment(MIND_CONTENT_FIELD).get(paragraphIndex);
+    if (!(para instanceof Y.XmlElement)) throw new Error(`Paragraph ${paragraphIndex} not found`);
+    const text = para.get(0);
+    if (!(text instanceof Y.XmlText))
+      throw new Error(`Text in paragraph ${paragraphIndex} missing`);
+    let at = 0;
+    for (const run of text.toDelta() as {
+      insert: string;
+      attributes?: Record<string, unknown>;
+    }[]) {
+      const len = run.insert.length;
+      if (run.attributes?.[PROPOSAL_INSERT_MARK]) {
+        text.delete(at, len);
+      } else {
+        if (run.attributes?.[PROPOSAL_DELETE_MARK]) {
+          text.format(at, len, { [PROPOSAL_DELETE_MARK]: null });
+        }
+        at += len;
+      }
+    }
+  });
+}
+
+/** Replaces a waiting proposal in one Yjs update, as an AI revision would. */
+async function reviseProposal(
+  window: Page,
+  mindId: string,
+  spec: { paragraphIndex: number; proposalId: string; requestId: string; replacement: string },
+): Promise<void> {
+  await applyMindDocEdit(window, mindId, (doc) => {
+    const para = doc.getXmlFragment(MIND_CONTENT_FIELD).get(spec.paragraphIndex);
+    if (!(para instanceof Y.XmlElement)) {
+      throw new Error(`Paragraph ${spec.paragraphIndex} not found`);
+    }
+    const text = para.get(0);
+    if (!(text instanceof Y.XmlText)) {
+      throw new Error(`Text in paragraph ${spec.paragraphIndex} missing`);
+    }
+    let at = 0;
+    for (const run of text.toDelta() as {
+      insert: string;
+      attributes?: Record<string, unknown>;
+    }[]) {
+      const len = run.insert.length;
+      if (run.attributes?.[PROPOSAL_INSERT_MARK]) {
+        text.delete(at, len);
+      } else {
+        if (run.attributes?.[PROPOSAL_DELETE_MARK]) {
+          text.format(at, len, { [PROPOSAL_DELETE_MARK]: null });
+        }
+        at += len;
+      }
+    }
+    const plain = text.toString();
+    const ref = { id: spec.proposalId, request: spec.requestId, target: targetHash(plain) };
+    text.format(0, plain.length, { [PROPOSAL_DELETE_MARK]: ref });
+    text.insert(plain.length, spec.replacement, { [PROPOSAL_INSERT_MARK]: ref });
+    doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(spec.requestId, {
+      source: "edit-with-ai",
+      action: "instruction",
+      reason: "Clarify wording",
+      createdAt: "2026-12-08T12:00:00.000Z",
+    });
+  });
+}
+
+/** Edits words inside a paragraph's deleted run so its waiting proposal becomes out-of-date. */
+async function makeProposalOutOfDate(
+  window: Page,
+  mindId: string,
+  paragraphIndex: number,
+): Promise<void> {
+  await applyMindDocEdit(window, mindId, (doc) => {
+    const para = doc.getXmlFragment(MIND_CONTENT_FIELD).get(paragraphIndex);
+    if (!(para instanceof Y.XmlElement)) throw new Error(`Paragraph ${paragraphIndex} not found`);
+    const text = para.get(0);
+    if (!(text instanceof Y.XmlText))
+      throw new Error(`Text in paragraph ${paragraphIndex} missing`);
+    text.delete(4, 4);
+  });
+}
+
+async function placeCaretAtRun(
+  window: Page,
+  paragraphIndex: number,
+  runText: string,
+  offset: number,
+): Promise<void> {
+  await window.evaluate(
+    ({ para, text, at }) => {
+      const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+      const p = ed.querySelectorAll(":scope > p")[para] as HTMLElement;
+      ed.focus();
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      let node: Node | null = walker.nextNode();
+      while (node) {
+        if (node.textContent === text) break;
+        node = walker.nextNode();
+      }
+      if (!node) throw new Error(`Text run "${text}" not found in paragraph ${para}`);
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.collapse(true);
+      const sel = document.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    },
+    { para: paragraphIndex, text: runText, at: offset },
+  );
+}
+
+const currentProposalTexts = (window: Page) =>
+  window.evaluate(() => {
+    const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+    return [...ed.querySelectorAll(".proposal-current")].map((el) => el.textContent ?? "");
+  });
+
+const currentParagraphIndices = (window: Page) =>
+  window.evaluate(() => {
+    const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+    const ps = [...ed.querySelectorAll(":scope > p")];
+    return ps
+      .map((p, i) => (p.querySelector(".proposal-current") !== null ? i : -1))
+      .filter((i) => i >= 0);
+  });
+
+const caretParagraphIndex = (window: Page) =>
+  window.evaluate(() => {
+    const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+    const ps = [...ed.querySelectorAll(":scope > p")];
+    const anchor = document.getSelection()?.anchorNode;
+    return anchor ? ps.findIndex((p) => p.contains(anchor)) : -1;
+  });
 
 const PARAGRAPHS = [
   "Zero paragraph reserved for arrival before current.",
@@ -334,17 +511,33 @@ test("narrow review bar keeps current fixed on arrivals (before/at/after/typing)
     await expect(pos).toHaveText("1/6");
     await expect(paragraphs.nth(0).locator(".proposal-current")).not.toHaveCount(0);
 
-    // 9. Resolving the last remaining change clears everything; Undo brings it back.
-    // Accept 5 of the remaining 6 via bar so 1 stays, then resolve the final one via keyboard.
-    for (let left = 6; left > 1; left--) {
+    // 9. Refused accept on a LATER card (2/6, not card 1!) stays put across narrow bar and Cmd+Enter (#4243 B4).
+    await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+    await expect(pos).toHaveText("2/6");
+    await makeProposalOutOfDate(window, mindId, 1);
+    await expect(paragraphs.nth(1).locator(".proposal-stale")).not.toHaveCount(0);
+    await pointAndClick(window, footBar.getByTestId("changes-foot-accept"));
+    await expect(pos).toHaveText("2/6");
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+    await window.keyboard.press("ControlOrMeta+Enter");
+    await expect(pos).toHaveText("2/6");
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+    // Reject the out-of-date card so remaining 5 are clean.
+    await pointAndClick(window, footBar.getByTestId("changes-foot-reject"));
+    await expect(pos).toHaveText("2/5");
+
+    // 10. Resolving the last remaining change clears everything; Undo brings it back.
+    for (let left = 5; left > 1; left--) {
       await pointAndClick(window, footBar.getByTestId("changes-foot-accept"));
     }
     await expect(footBar).toHaveCount(0);
     await expect(editor.locator("ins.proposal-insert")).toHaveCount(1);
     await window.keyboard.press("ControlOrMeta+Enter");
     await expect(editor.locator("ins.proposal-insert")).toHaveCount(0);
+    await expect(editor.locator(".proposal-current")).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+z");
     await expect(editor.locator("ins.proposal-insert")).toHaveCount(1);
+    await expect(editor.locator(".proposal-current")).not.toHaveCount(0);
   } finally {
     await app.close();
   }
@@ -476,7 +669,20 @@ test("wide margin review keeps current fixed on arrivals (before/at/after/typing
     await expect(pos).toHaveText("1 of 6");
     await expect(cards.nth(0).locator('[data-open="true"]')).toHaveCount(1);
 
-    // 8. Resolving the last remaining card clears all cards; Undo restores it.
+    // 8. Refused accept on a LATER card (2 of 6, not card 1!) stays put across Cmd+Enter (and card hides Accept) (#4243 B4).
+    await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+    await expect(pos).toHaveText("2 of 6");
+    await expect(cards.nth(1).locator('[data-open="true"]')).toHaveCount(1);
+    await makeProposalOutOfDate(window, mindId, 1);
+    await expect(paragraphs.nth(1).locator(".proposal-stale")).not.toHaveCount(0);
+    await expect(cards.nth(1).getByTestId("change-accept")).toHaveCount(0);
+    await window.keyboard.press("ControlOrMeta+Enter");
+    await expect(pos).toHaveText("2 of 6");
+    await expect(cards.nth(1).locator('[data-open="true"]')).toHaveCount(1);
+    await pointAndClick(window, cards.nth(1).getByTestId("change-reject"));
+    await expect(pos).toHaveText("2 of 5");
+
+    // 9. Resolving the last remaining card clears all cards and selection; Undo restores card and opens it.
     while ((await cards.count()) > 1) {
       await pointAndClick(window, cards.first().getByTestId("change-accept"));
     }
@@ -484,46 +690,380 @@ test("wide margin review keeps current fixed on arrivals (before/at/after/typing
     await expect(footBar).toHaveCount(0);
     await pointAndClick(window, cards.first().getByTestId("change-accept"));
     await expect(cards).toHaveCount(0);
+    await expect(editor.locator(".proposal-current")).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+z");
     await expect(cards).toHaveCount(1);
+    await expect(cards.first().locator('[data-open="true"]')).toHaveCount(1);
+    await expect(editor.locator(".proposal-current")).not.toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
 
-    // 9. Adjacent boundary disambiguation (including a single-character insertion):
-    //    rejecting middle proposal B from [A][B][C] focuses C at A.to === C.from; pressing Cmd+Enter
-    //    must accept ONLY C ("!") and leave preceding proposal A waiting.
-    await pointAndClick(window, cards.first().getByTestId("change-accept"));
-    await expect(cards).toHaveCount(0);
-    await arriveProposal(window, mindId, {
+test("stale Undo flag, withdrawn or revised changes, and tab-return Undo keep current and caret steady in narrow bar and wide margin (#4243 B1 & B3)", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  await dismissChatSetup(window);
+  await setLocalChatModel(window);
+  try {
+    await setLanguage(window, "en");
+    const otherNote = await writeNote(window, "Other tab note", [{ text: "Plain note body." }]);
+
+    for (const mode of ["narrow", "wide"] as const) {
+      await setWindowSize(app, window, mode === "narrow" ? 1100 : 1440, 860);
+      const mindId = await seedNoteWithFourChanges(window, `B1 B3 ${mode}`);
+      if (mode === "wide") {
+        // Collapse sidebar if currently open so wide side cards render beside the Note.
+        if ((await window.getByTestId("change-cards-layer").count()) === 0) {
+          await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        }
+        await expect(window.getByTestId("change-cards-layer")).toBeVisible();
+      } else if ((await window.getByTestId("change-cards-layer").count()) > 0) {
+        await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
+      }
+
+      const editor = window.getByTestId("mind-editor");
+      const paragraphs = editor.locator(":scope > p");
+      const footBar = window.getByTestId("changes-foot-bar");
+      const pos = footBar.getByTestId("changes-foot-position");
+      const fmt = (n: number, total: number) =>
+        mode === "narrow" ? `${n}/${total}` : `${n} of ${total}`;
+
+      await expect(pos).toHaveText(fmt(1, 4));
+      await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+      await expect(pos).toHaveText(fmt(2, 4));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([2]);
+
+      // B1-1 (S6 / S6w): Undo of own typing in plain paragraph must NOT arm undoPopped for a later arrival.
+      await pointAndClick(window, paragraphs.nth(6));
+      await window.keyboard.press("End");
+      await window.keyboard.type(" hello");
+      await window.waitForTimeout(600);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(paragraphs.nth(6)).not.toContainText("hello");
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 0,
+        proposalId: `b1-new-${mode}`,
+        requestId: `req-b1-new-${mode}`,
+        replacement: "NEW.",
+        appendOnly: true,
+      });
+      // Bar updates 2/4 -> 3/5 (p2 stays current), caret stays in paragraph 6 (never jumps to paragraph 0!).
+      await expect(pos).toHaveText(fmt(3, 5));
+      await expect.poll(() => caretParagraphIndex(window)).toBe(6);
+      if (mode === "narrow") {
+        await expect.poll(() => currentParagraphIndices(window)).toEqual([2]);
+      } else {
+        await expect.poll(() => currentParagraphIndices(window)).toEqual([]);
+      }
+
+      // B1-2 (S6d): Undo of a single typed char then arrival after current also keeps current & caret put.
+      await window.keyboard.type("x");
+      await window.waitForTimeout(600);
+      await window.keyboard.press("ControlOrMeta+z");
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 5,
+        proposalId: `b1-late-${mode}`,
+        requestId: `req-b1-late-${mode}`,
+        replacement: "LATE.",
+        appendOnly: true,
+      });
+      await expect(pos).toHaveText(fmt(3, 6));
+      await expect.poll(() => caretParagraphIndex(window)).toBe(6);
+
+      // B1-3 (S6c): Legit Undo of an Accept returns to the undone card, then stepping + arrival stays put.
+      await pointAndClick(window, paragraphs.nth(2).locator("ins.proposal-insert").first());
+      await expect(pos).toHaveText(fmt(3, 6));
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(pos).toHaveText(fmt(3, 5));
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(pos).toHaveText(fmt(3, 6));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([2]);
+      await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+      await expect(pos).toHaveText(fmt(4, 6));
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 0,
+        proposalId: `b1-after-undo-${mode}`,
+        requestId: `req-b1-after-undo-${mode}`,
+        replacement: "AFTER-UNDO.",
+        appendOnly: true,
+      });
+      // p3 (paragraph 3) stays current (5/7), never stolen by arrival in paragraph 0.
+      await expect(pos).toHaveText(fmt(5, 7));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([3]);
+
+      // B3-1: Withdraw a non-current later change (paragraph 5) -> current stays on paragraph 3 (5/6), caret stays in 3.
+      await withdrawProposal(window, mindId, 5);
+      await expect(pos).toHaveText(fmt(5, 6));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([3]);
+      await expect.poll(() => caretParagraphIndex(window)).toBe(3);
+
+      // B3-2: Withdraw a non-current earlier change (paragraph 0) -> current stays on paragraph 3, single highlight.
+      await withdrawProposal(window, mindId, 0);
+      await expect(pos).toHaveText(fmt(3, 4));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([3]);
+      await expect.poll(() => caretParagraphIndex(window)).toBe(3);
+
+      // B3-3: AI revises a later change (paragraph 4 swapped in one update) -> current stays on paragraph 3 (3/4).
+      await reviseProposal(window, mindId, {
+        paragraphIndex: 4,
+        proposalId: `p4-rev-${mode}`,
+        requestId: `req-p4-rev-${mode}`,
+        replacement: "Revised fourth paragraph v2.",
+      });
+      await expect(pos).toHaveText(fmt(3, 4));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([3]);
+      await expect.poll(() => caretParagraphIndex(window)).toBe(3);
+
+      // B3-4: AI revises the CURRENT change (paragraph 3 swapped in one update) -> stays on 3/4 (paragraph 3, NOT 4/4!).
+      await reviseProposal(window, mindId, {
+        paragraphIndex: 3,
+        proposalId: `p3-rev-${mode}`,
+        requestId: `req-p3-rev-${mode}`,
+        replacement: "Revised third paragraph v2.",
+      });
+      await expect(pos).toHaveText(fmt(3, 4));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([3]);
+
+      // B3-5: Withdrawing the CURRENT change (paragraph 3) moves to nearest after it (paragraph 4, 3/3) without moving caret.
+      await pointAndClick(window, paragraphs.nth(6));
+      await expect.poll(() => caretParagraphIndex(window)).toBe(6);
+      await withdrawProposal(window, mindId, 3);
+      await expect(pos).toHaveText(fmt(3, 3));
+      await expect.poll(() => caretParagraphIndex(window)).toBe(6);
+
+      // B1-4 (S11): Accept card 2, leave the Note to another Note and return, Undo returns to card 2.
+      await pointAndClick(window, paragraphs.nth(2).locator("ins.proposal-insert").first());
+      await expect(pos).toHaveText(fmt(2, 3));
+      await window.keyboard.press("ControlOrMeta+Enter");
+      if (mode === "narrow") await expect(pos).toHaveText("2/2");
+      else await expect(footBar).toHaveCount(0);
+      await openFromAllByKey(window, `mind:${otherNote}`);
+      await expect(window.getByTestId("mind-editor")).toContainText("Plain note body.");
+      await openFromAllByKey(window, `mind:${mindId}`);
+      await expect(window.getByTestId("mind-editor").locator(":scope > p")).toHaveCount(
+        PARAGRAPHS.length,
+      );
+      if (mode === "wide" && (await window.getByTestId("change-cards-layer").count()) === 0) {
+        await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+      }
+      await pointAndClick(window, paragraphs.nth(6));
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(pos).toHaveText(fmt(2, 3));
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([2]);
+      if (mode === "wide") {
+        await expect(
+          window.getByTestId("change-card").nth(1).locator('[data-open="true"]'),
+        ).toHaveCount(1);
+      }
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("adjacent boundary shortcuts resolve only the shown current change and draw only one change as current across wide margin and narrow bar (#4243 B2)", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  await dismissChatSetup(window);
+  await setLocalChatModel(window);
+  try {
+    await setLanguage(window, "en");
+
+    for (const mode of ["narrow", "wide"] as const) {
+      await setWindowSize(app, window, mode === "narrow" ? 1100 : 1440, 860);
+      const mindId = await writeNote(window, `Boundary ${mode}`, [
+        { text: "Start " },
+        { text: "Plain tail paragraph." },
+      ]);
+      await openFromAllByKey(window, `mind:${mindId}`);
+      const editor = window.getByTestId("mind-editor");
+      await expect(editor.locator(":scope > p")).toHaveCount(2);
+
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 0,
+        proposalId: `adj-a-${mode}`,
+        requestId: `req-adj-a-${mode}`,
+        replacement: "AAA",
+        appendOnly: true,
+        noSpace: true,
+      });
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 0,
+        proposalId: `adj-b-${mode}`,
+        requestId: `req-adj-b-${mode}`,
+        replacement: "BBB",
+        appendOnly: true,
+        noSpace: true,
+      });
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 0,
+        proposalId: `adj-c-${mode}`,
+        requestId: `req-adj-c-${mode}`,
+        replacement: "CCC",
+        appendOnly: true,
+        noSpace: true,
+      });
+
+      if (mode === "wide") {
+        if ((await window.getByTestId("change-cards-layer").count()) === 0) {
+          await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        }
+        await expect(window.getByTestId("change-card")).toHaveCount(3);
+      } else {
+        if ((await window.getByTestId("change-cards-layer").count()) > 0) {
+          await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        }
+        await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+      }
+
+      // 1. Hand-placed caret at A|B boundary: ONLY AAA is drawn current & open, Cmd+Enter resolves ONLY AAA.
+      await placeCaretAtRun(window, 0, "BBB", 0);
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["AAA"]);
+      if (mode === "wide") {
+        await expect(
+          window.getByTestId("change-card").nth(0).locator('[data-open="true"]'),
+        ).toHaveCount(1);
+        await expect(window.locator('[data-testid="change-card"] [data-open="true"]')).toHaveCount(
+          1,
+        );
+      }
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator(`[data-proposal-id="adj-a-${mode}"]`)).toHaveCount(0);
+      await expect(editor.locator(`[data-proposal-id="adj-b-${mode}"]`)).toHaveCount(1);
+      await expect(editor.locator(`[data-proposal-id="adj-c-${mode}"]`)).toHaveCount(1);
+      // Undo restores AAA.
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator(`[data-proposal-id="adj-a-${mode}"]`)).toHaveCount(1);
+
+      // 2. Hand-placed caret at B|C boundary: ONLY BBB is drawn current & open, Cmd+Backspace rejects ONLY BBB.
+      await placeCaretAtRun(window, 0, "CCC", 0);
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["BBB"]);
+      if (mode === "wide") {
+        await expect(
+          window.getByTestId("change-card").nth(1).locator('[data-open="true"]'),
+        ).toHaveCount(1);
+        await expect(window.locator('[data-testid="change-card"] [data-open="true"]')).toHaveCount(
+          1,
+        );
+      }
+      await window.keyboard.press("ControlOrMeta+Backspace");
+      await expect(editor.locator(`[data-proposal-id="adj-b-${mode}"]`)).toHaveCount(0);
+      await expect(editor.locator(`[data-proposal-id="adj-a-${mode}"]`)).toHaveCount(1);
+      await expect(editor.locator(`[data-proposal-id="adj-c-${mode}"]`)).toHaveCount(1);
+
+      // 3. After rejecting BBB, caret sits at A|C: ONLY CCC is drawn current (NEVER both AAA and CCC!),
+      //    and Cmd+Enter accepts ONLY CCC, leaving AAA waiting.
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["CCC"]);
+      if (mode === "wide") {
+        await expect(
+          window.getByTestId("change-card").nth(1).locator('[data-open="true"]'),
+        ).toHaveCount(1);
+        await expect(window.locator('[data-testid="change-card"] [data-open="true"]')).toHaveCount(
+          1,
+        );
+      }
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator(`[data-proposal-id="adj-c-${mode}"]`)).toHaveCount(0);
+      await expect(editor.locator(`[data-proposal-id="adj-a-${mode}"]`)).toHaveCount(1);
+      // Undo of CCC at A|C restores CCC as the single current highlight and open margin card (not AAA).
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator(`[data-proposal-id="adj-c-${mode}"]`)).toHaveCount(1);
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["CCC"]);
+      if (mode === "wide") {
+        await expect(
+          window.getByTestId("change-card").nth(1).locator('[data-open="true"]'),
+        ).toHaveCount(1);
+        await expect(window.locator('[data-testid="change-card"] [data-open="true"]')).toHaveCount(
+          1,
+        );
+      }
+    }
+
+    // 4. Wide margin with ONLY 2 adjacent cards (no foot bar): hand-placed caret at A|B resolves ONLY AAA.
+    await setWindowSize(app, window, 1440, 860);
+    const twoWideId = await writeNote(window, "Two adjacent wide", [{ text: "Lead " }]);
+    await openFromAllByKey(window, `mind:${twoWideId}`);
+    if ((await window.getByTestId("change-cards-layer").count()) === 0) {
+      await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+    }
+    await arriveProposal(window, twoWideId, {
       paragraphIndex: 0,
-      proposalId: "adj-a",
-      requestId: "req-adj-a",
+      proposalId: "two-a",
+      requestId: "req-two-a",
       replacement: "AAA",
       appendOnly: true,
       noSpace: true,
     });
-    await arriveProposal(window, mindId, {
+    await arriveProposal(window, twoWideId, {
       paragraphIndex: 0,
-      proposalId: "adj-b",
-      requestId: "req-adj-b",
+      proposalId: "two-b",
+      requestId: "req-two-b",
       replacement: "BBB",
       appendOnly: true,
       noSpace: true,
     });
-    await arriveProposal(window, mindId, {
+    await expect(window.getByTestId("change-card")).toHaveCount(2);
+    await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
+    await placeCaretAtRun(window, 0, "BBB", 0);
+    await expect.poll(() => currentProposalTexts(window)).toEqual(["AAA"]);
+    await window.keyboard.press("ControlOrMeta+Enter");
+    await expect(
+      window.getByTestId("mind-editor").locator('[data-proposal-id="two-a"]'),
+    ).toHaveCount(0);
+    await expect(
+      window.getByTestId("mind-editor").locator('[data-proposal-id="two-b"]'),
+    ).toHaveCount(1);
+
+    // 5. Narrow mode [Word][BBB][CCC]: rejecting BBB hides the narrow foot bar, yet shortcutTargetIds
+    //    keeps ONLY CCC highlighted and targeted so Cmd+Enter accepts ONLY CCC and leaves Word waiting.
+    await setWindowSize(app, window, 1100, 860);
+    const wordAdjId = await writeNote(window, "Word adjacent narrow", [{ text: "Base " }]);
+    await openFromAllByKey(window, `mind:${wordAdjId}`);
+    if ((await window.getByTestId("change-cards-layer").count()) > 0) {
+      await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+    }
+    const wordId = `${WORD_CHANGE_ID}1`;
+    await arriveProposal(window, wordAdjId, {
       paragraphIndex: 0,
-      proposalId: "adj-c",
-      requestId: "req-adj-c",
+      proposalId: wordId,
+      requestId: "req-w-1",
+      replacement: "Word",
+      appendOnly: true,
+      noSpace: true,
+      wordChange: true,
+    });
+    await arriveProposal(window, wordAdjId, {
+      paragraphIndex: 0,
+      proposalId: "ai-b",
+      requestId: "req-ai-b",
+      replacement: "BBB",
+      appendOnly: true,
+      noSpace: true,
+    });
+    await arriveProposal(window, wordAdjId, {
+      paragraphIndex: 0,
+      proposalId: "ai-c",
+      requestId: "req-ai-c",
       replacement: "!",
       appendOnly: true,
       noSpace: true,
     });
-    await expect(cards).toHaveCount(3);
-    await pointAndClick(window, cards.nth(1).getByTestId("change-reject"));
-    await expect(cards).toHaveCount(2);
+    await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+    await pointAndClick(
+      window,
+      window.getByTestId("changes-foot-bar").getByTestId("changes-foot-reject"),
+    );
+    await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
+    await expect.poll(() => currentProposalTexts(window)).toEqual(["!"]);
     await window.keyboard.press("ControlOrMeta+Enter");
-    // Only adj-c ("!") was accepted; adj-a ("AAA") must still wait!
-    await expect(cards).toHaveCount(1);
-    await expect(editor.locator('[data-proposal-id="adj-a"]')).toHaveCount(1);
-    await expect(editor.locator('[data-proposal-id="adj-c"]')).toHaveCount(0);
+    await expect(
+      window.getByTestId("mind-editor").locator('[data-proposal-id="ai-c"]'),
+    ).toHaveCount(0);
+    await expect(
+      window.getByTestId("mind-editor").locator(`[data-proposal-id="${wordId}"]`),
+    ).toHaveCount(1);
   } finally {
     await app.close();
   }
@@ -655,29 +1195,66 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     await expect(column.getByTestId("note-ask-stop")).toHaveCount(0);
     await expect(column.getByTestId("note-ask-send")).toBeVisible();
 
-    // Select convC (still running in Note Gamma) in the column, then close the column so Note Alpha's foot shows.
+    // Select convC (still running in Note Gamma) in the open column, then narrow to 900 px so the
+    // open conversation falls back upward (slot === null) while still showing Note Gamma's run (#4243 B4).
     await pickConversation("Check Gamma");
     await expect(column.getByTestId("note-ask-working-note")).toContainText("Note Gamma");
+    await setWindowSize(app, window, 900, 860);
+    await expect(column).toHaveCount(0);
+    await expect(askBox).toBeVisible();
+    await expect(askBox.getByTestId("note-ask-working-note")).toContainText("Note Gamma");
+    await expect(askBox.getByTestId("note-ask-stop")).toBeVisible();
+    // Pressing Stop in the 900 px narrow open fallback stops ONLY Note Gamma's shown run (convA keeps running!).
+    await pointAndClick(window, askBox.getByTestId("note-ask-stop"));
+    await expect.poll(runningIds, { timeout: 20_000 }).toEqual([started.convA]);
+    await expect(askBox.getByTestId("note-ask-stop")).toHaveCount(0);
+    await expect(askBox.getByTestId("note-ask-send")).toBeVisible();
+
+    // Start a fresh run in Note Beta, restore 1440 px, select it in the open column, then close the column
+    // so Note Alpha's folded foot shows.
+    const convD = await window.evaluate(
+      async ({ b, pairing }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const runD = await bridge.askInNote({
+          mindId: b,
+          pairingId: pairing,
+          conversationId: null,
+          words: "Check Beta second run",
+        });
+        return runD.kind === "started" ? runD.conversationId : "";
+      },
+      { b: noteB, pairing: pairingId },
+    );
+    expect(convD).not.toBe("");
+    await expect.poll(runningIds, { timeout: 20_000 }).toEqual([started.convA, convD].sort());
+
+    await setWindowSize(app, window, 1440, 900);
+    await expect(column).toBeVisible();
+    await pickConversation("Check Beta second run");
+    await expect(column.getByTestId("note-ask-working-note")).toContainText("Note Beta");
     await pointAndClick(window, column.getByTestId("conversation-name"));
     await pointAndClick(window, window.getByTestId("note-column-close"));
     await expect(column).toHaveCount(0);
 
-    // In Note Alpha's foot (with convC selected), Stop stops ONLY Note Alpha's run (convA); convC keeps running!
+    // In Note Alpha's foot (with convD selected), Stop stops ONLY Note Alpha's run (convA); convD keeps running!
     await expect(askBox).toBeVisible();
-    await expect(askBox.getByTestId("note-ask-working-note")).toContainText("Note Gamma");
+    await expect(askBox.getByTestId("note-ask-working-note")).toContainText("Note Beta");
     await expect(askBox.getByTestId("note-ask-stop")).toBeVisible();
     await pointAndClick(window, askBox.getByTestId("note-ask-stop"));
 
-    await expect.poll(runningIds, { timeout: 20_000 }).toEqual([started.convC]);
-    // Now Note Alpha has no running turn -> Note Alpha's foot shows NO Stop button even though convC runs.
+    await expect.poll(runningIds, { timeout: 20_000 }).toEqual([convD]);
+    // Now Note Alpha has no running turn -> Note Alpha's foot shows NO Stop button even though convD runs.
     await expect(askBox.getByTestId("note-ask-stop")).toHaveCount(0);
     await expect(askBox.getByTestId("note-ask-send")).toBeVisible();
 
-    // Switch to Note Gamma and stop convC cleanly from its foot.
-    await openFromAllByKey(window, `mind:${noteC}`);
-    const gammaFoot = window.locator(`[data-testid="note-ask"][data-mind-id="${noteC}"]`);
-    await expect(gammaFoot.getByTestId("note-ask-stop")).toBeVisible();
-    await pointAndClick(window, gammaFoot.getByTestId("note-ask-stop"));
+    // Re-open the column (still showing convD in Note Beta while Note Alpha is in front) and press Escape
+    // inside the column composer: Escape stops the shown conversation (convD), never mind-a (#4243 B4).
+    await pointAndClick(window, askBox.getByTestId("note-ask-handle-toggle"));
+    await expect(column).toBeVisible();
+    await expect(column.getByTestId("note-ask-working-note")).toContainText("Note Beta");
+    const colInput = column.getByTestId("note-ask-input");
+    await pointAndClick(window, colInput);
+    await window.keyboard.press("Escape");
     await expect.poll(runningIds, { timeout: 20_000 }).toEqual([]);
   } finally {
     await app.close();

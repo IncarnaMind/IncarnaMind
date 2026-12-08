@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeChangeCardId,
   type CardSnapshot,
   nextCardAfterRemoved,
   resolveSteppedCard,
@@ -107,12 +108,14 @@ describe("changeStepper (#4243)", () => {
     expect(intentionalCaret).toEqual({ currentId: "d", activeIndex: 3, restoredCard: null });
   });
 
-  // protects=resolving any waiting change advances to the next waiting change after the resolved one and wraps to the first at the end; fails_when=resolving jumps back to index 0 mid-list or steps backward at the end
+  // protects=resolving any waiting change via User Accept/Reject advances to the next waiting change after the resolved one and wraps to the first at the end; fails_when=resolving jumps back to index 0 mid-list or steps backward at the end
   it("advances to the next waiting change after a resolution and wraps at the end", () => {
     const prev = [card("a"), card("b"), card("c"), card("d")];
     const seen = new Set(["a", "b", "c", "d"]);
 
     // Resolving middle card "b" (e.g. via Cmd+Enter with caret leaving proposals) advances to "c".
+    const nextAfterMiddle = nextCardAfterRemoved(prev, [card("a"), card("c"), card("d")]);
+    expect(nextAfterMiddle?.id).toBe("c");
     const afterMiddle = resolveSteppedCard({
       cards: [card("a"), card("c"), card("d")],
       prevCards: prev,
@@ -121,10 +124,13 @@ describe("changeStepper (#4243)", () => {
       activeId: null,
       prevActiveId: "b",
       undoPopped: false,
+      advancedId: nextAfterMiddle?.id ?? null,
     });
     expect(afterMiddle).toEqual({ currentId: "c", activeIndex: 1, restoredCard: null });
 
     // Resolving first card "a" advances to "b".
+    const nextAfterFirst = nextCardAfterRemoved(prev, [card("b"), card("c"), card("d")]);
+    expect(nextAfterFirst?.id).toBe("b");
     const afterFirst = resolveSteppedCard({
       cards: [card("b"), card("c"), card("d")],
       prevCards: prev,
@@ -133,10 +139,13 @@ describe("changeStepper (#4243)", () => {
       activeId: null,
       prevActiveId: "a",
       undoPopped: false,
+      advancedId: nextAfterFirst?.id ?? null,
     });
     expect(afterFirst).toEqual({ currentId: "b", activeIndex: 0, restoredCard: null });
 
     // Resolving the last card "d" wraps to "a" (index 0), NOT backward to "c".
+    const nextAfterLast = nextCardAfterRemoved(prev, [card("a"), card("b"), card("c")]);
+    expect(nextAfterLast?.id).toBe("a");
     const afterLast = resolveSteppedCard({
       cards: [card("a"), card("b"), card("c")],
       prevCards: prev,
@@ -145,10 +154,13 @@ describe("changeStepper (#4243)", () => {
       activeId: null,
       prevActiveId: "d",
       undoPopped: false,
+      advancedId: nextAfterLast?.id ?? null,
     });
     expect(afterLast).toEqual({ currentId: "a", activeIndex: 0, restoredCard: null });
 
     // Resolving a non-current card "c" (e.g. direct card Accept in wide margin) advances to "d".
+    const nextAfterNonCurrent = nextCardAfterRemoved(prev, [card("a"), card("b"), card("d")]);
+    expect(nextAfterNonCurrent?.id).toBe("d");
     const afterNonCurrent = resolveSteppedCard({
       cards: [card("a"), card("b"), card("d")],
       prevCards: prev,
@@ -157,6 +169,7 @@ describe("changeStepper (#4243)", () => {
       activeId: null,
       prevActiveId: null,
       undoPopped: false,
+      advancedId: nextAfterNonCurrent?.id ?? null,
     });
     expect(afterNonCurrent).toEqual({ currentId: "d", activeIndex: 2, restoredCard: null });
 
@@ -169,9 +182,124 @@ describe("changeStepper (#4243)", () => {
       activeId: null,
       prevActiveId: "a",
       undoPopped: false,
+      advancedId: null,
     });
     expect(afterOnly).toEqual({ currentId: null, activeIndex: 0, restoredCard: null });
     expect(nextCardAfterRemoved([card("a")], [])).toBeNull();
+  });
+
+  // protects=a change withdrawn or revised without User Accept/Reject leaves current where it is (or on its replacement / nearest after it if current itself vanished); fails_when=non-user removal triggers nextCardAfterRemoved and jumps current to another card
+  it("keeps current fixed when another change is withdrawn or revised, and stays in place when current is revised", () => {
+    const prev = [card("p1"), card("p2"), card("p3"), card("p4"), card("p5")];
+    const seen = new Set(["p1", "p2", "p3", "p4", "p5"]);
+
+    // Withdrawing a later change (p4) leaves current on p2 (2 of 4), not jumping to p5.
+    const withdrawAfter = resolveSteppedCard({
+      cards: [card("p1"), card("p2"), card("p3"), card("p5")],
+      prevCards: prev,
+      seenIds: seen,
+      steppedId: "p2",
+      activeId: "p2",
+      prevActiveId: "p2",
+      undoPopped: false,
+    });
+    expect(withdrawAfter).toEqual({ currentId: "p2", activeIndex: 1, restoredCard: null });
+
+    // Withdrawing an earlier change (p1) leaves current on p2 (1 of 4).
+    const withdrawBefore = resolveSteppedCard({
+      cards: [card("p2"), card("p3"), card("p4"), card("p5")],
+      prevCards: prev,
+      seenIds: seen,
+      steppedId: "p2",
+      activeId: "p2",
+      prevActiveId: "p2",
+      undoPopped: false,
+    });
+    expect(withdrawBefore).toEqual({ currentId: "p2", activeIndex: 0, restoredCard: null });
+
+    // AI revising a later change (p4 -> p4-rev) leaves current on p2 (2 of 5).
+    const reviseLater = resolveSteppedCard({
+      cards: [card("p1"), card("p2"), card("p3"), card("p4-rev"), card("p5")],
+      prevCards: prev,
+      seenIds: seen,
+      steppedId: "p2",
+      activeId: "p2",
+      prevActiveId: "p2",
+      undoPopped: false,
+    });
+    expect(reviseLater).toEqual({ currentId: "p2", activeIndex: 1, restoredCard: null });
+
+    // AI revising the current change (p2 -> p2-rev) stays at index 1 (p2-rev), not jumping to p3.
+    const reviseCurrent = resolveSteppedCard({
+      cards: [card("p1"), card("p2-rev"), card("p3"), card("p4"), card("p5")],
+      prevCards: prev,
+      seenIds: seen,
+      steppedId: "p2",
+      activeId: "p2-rev",
+      prevActiveId: "p2",
+      undoPopped: false,
+    });
+    expect(reviseCurrent).toEqual({ currentId: "p2-rev", activeIndex: 1, restoredCard: null });
+
+    // Withdrawing the current change itself (p2 gone) moves to nearest after it (p3, index 1).
+    const withdrawCurrent = resolveSteppedCard({
+      cards: [card("p1"), card("p3"), card("p4"), card("p5")],
+      prevCards: prev,
+      seenIds: seen,
+      steppedId: "p2",
+      activeId: null,
+      prevActiveId: "p2",
+      undoPopped: false,
+    });
+    expect(withdrawCurrent).toEqual({ currentId: "p3", activeIndex: 1, restoredCard: null });
+
+    // Withdrawing the last card while it was current falls back to the nearest remaining card (p4).
+    const withdrawLast = resolveSteppedCard({
+      cards: [card("p1"), card("p2"), card("p3"), card("p4")],
+      prevCards: prev,
+      seenIds: seen,
+      steppedId: "p5",
+      activeId: null,
+      prevActiveId: "p5",
+      undoPopped: false,
+    });
+    expect(withdrawLast).toEqual({ currentId: "p4", activeIndex: 3, restoredCard: null });
+  });
+
+  // protects=activeChangeCardId opens the same single Change Card at a shared boundary as `.proposal-current` and keyboard shortcuts (#4243); fails_when=narrow card opens the adjacent preceding proposal instead of stepped/shortcut target
+  it("resolves activeChangeCardId to the stepped or shortcut target at a shared boundary", () => {
+    const cards = [card("a"), card("c")];
+    const empty = new Set<string>();
+    expect(
+      activeChangeCardId({
+        cards,
+        selectedIds: empty,
+        steppedIds: new Set(["c"]),
+        shortcutTargetIds: new Set(["c"]),
+        shownId: "a",
+        atSelIds: ["a", "c"],
+      }),
+    ).toBe("c");
+    expect(
+      activeChangeCardId({
+        cards,
+        selectedIds: empty,
+        steppedIds: empty,
+        shortcutTargetIds: new Set(["c"]),
+        shownId: "a",
+        atSelIds: ["a", "c"],
+      }),
+    ).toBe("c");
+    expect(
+      activeChangeCardId({
+        cards,
+        selectedIds: empty,
+        steppedIds: empty,
+        shortcutTargetIds: empty,
+        shownId: "a",
+        atSelIds: ["a", "c"],
+      }),
+    ).toBe("a");
   });
 
   // protects=Undo restores focus to the undone change (both via previously seen id and via UndoManager pop after tab reopen), while Undo of unrelated typing keeps current fixed; fails_when=undone change is ignored or unrelated Undo moves current

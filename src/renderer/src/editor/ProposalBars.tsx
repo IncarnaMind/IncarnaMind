@@ -22,13 +22,19 @@ import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
-import { setSelectedCardIds, setSteppedCardIds } from "./changeCardDecorations";
+import {
+  setSelectedCardIds,
+  setSteppedCardIds,
+  shortcutProposalIdsIn,
+} from "./changeCardDecorations";
 import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
 import {
   type CardSnapshot,
+  clearResolvedAdvanceTarget,
   focusProposal,
   resolveCardsAndAdvance,
+  resolvedAdvanceTargetOf,
   resolveSteppedCard,
 } from "./changeStepper";
 import { undoStackOf } from "./editorUndo";
@@ -416,7 +422,12 @@ function WaitingChangesFootBar({
     const stack = undoStackOf(editor);
     if (!stack) return;
     const onPopped = (event: { type: "undo" | "redo" }) => {
-      if (event.type === "undo") undoPopped.current = true;
+      if (event.type === "undo") {
+        undoPopped.current = true;
+        queueMicrotask(() => {
+          undoPopped.current = false;
+        });
+      }
     };
     stack.on("stack-item-popped", onPopped);
     return () => stack.off("stack-item-popped", onPopped);
@@ -440,7 +451,12 @@ function WaitingChangesFootBar({
       }
       const cards = groupChangeCards(current.state.doc, all).filter((card) => !card.theirs);
       // Only the caret entering a waiting change moves the stepper, never pointer hover (#4226).
-      const selected = pendingAtSelection(current.state).find((each) => !each.theirs) ?? null;
+      const atSel = pendingAtSelection(current.state);
+      const shortcutIds = shortcutProposalIdsIn(current.state);
+      const selected =
+        atSel.find((each) => !each.theirs && shortcutIds.includes(each.id)) ??
+        atSel.find((each) => !each.theirs) ??
+        null;
       const activeCard =
         selected && !selected.theirs ? cards.find((card) => card.ids.includes(selected.id)) : null;
       return {
@@ -466,6 +482,7 @@ function WaitingChangesFootBar({
     activeId: state.activeId,
     prevActiveId: prevSelectedId.current,
     undoPopped: undoPopped.current,
+    advancedId: resolvedAdvanceTargetOf(editor),
   });
 
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
@@ -480,6 +497,7 @@ function WaitingChangesFootBar({
       for (const id of card.ids) seenIds.current.add(id);
     }
     undoPopped.current = false;
+    clearResolvedAdvanceTarget(editor);
     if (resolvedCurrentId !== steppedId) setSteppedId(resolvedCurrentId);
     if (restoredCard && !editor.isDestroyed) {
       clearHovered(editor);

@@ -50,6 +50,8 @@ export interface StepperInput<T extends CardSnapshot = CardSnapshot> {
   activeId: string | null;
   prevActiveId: string | null;
   undoPopped: boolean;
+  /** Card id explicitly advanced to by the User's own Accept/Reject (`resolveCardsAndAdvance`). */
+  advancedId?: string | null;
 }
 
 export interface StepperResult<T extends CardSnapshot = CardSnapshot> {
@@ -62,12 +64,12 @@ export interface StepperResult<T extends CardSnapshot = CardSnapshot> {
  * Resolves which waiting card is current on this render:
  * 1. An undone card (reappearing after having been seen before, or appearing on an Undo pop)
  *    reclaims current.
- * 2. When one or more cards were resolved/removed, the next waiting change after the resolved one
- *    becomes current, wrapping at the end.
+ * 2. When the User's own Accept/Reject explicitly advanced to a card, that card becomes current.
  * 3. When the User moves the caret into an already-existing card, that card becomes current. A
  *    newly arriving card landing under the caret never steals current.
- * 4. Otherwise the current card stays put (matching by any proposal id in the card so a same-
- *    request merge that prepends a proposal still keeps current on that card).
+ * 4. Otherwise the current card stays put (even when another card is withdrawn or revised). If
+ *    the current card itself vanished without a User resolution, moves to the nearest card at or
+ *    after its former position without moving the caret.
  */
 export function resolveSteppedCard<T extends CardSnapshot>({
   cards,
@@ -77,6 +79,7 @@ export function resolveSteppedCard<T extends CardSnapshot>({
   activeId,
   prevActiveId,
   undoPopped,
+  advancedId = null,
 }: StepperInput<T>): StepperResult<T> {
   if (cards.length === 0) {
     return { currentId: null, activeIndex: 0, restoredCard: null };
@@ -96,14 +99,15 @@ export function resolveSteppedCard<T extends CardSnapshot>({
     return { currentId: restoredCard.id, activeIndex: Math.max(0, activeIndex), restoredCard };
   }
 
-  const afterRemoved = nextCardAfterRemoved(prevCards, cards);
-  if (afterRemoved) {
-    const activeIndex = cards.findIndex((card) => card.id === afterRemoved.id);
-    return {
-      currentId: afterRemoved.id,
-      activeIndex: Math.max(0, activeIndex),
-      restoredCard: null,
-    };
+  if (advancedId !== null) {
+    const advancedIndex = cards.findIndex((card) => cardMatchesId(card, advancedId));
+    if (advancedIndex >= 0) {
+      return {
+        currentId: cards[advancedIndex]?.id ?? null,
+        activeIndex: advancedIndex,
+        restoredCard: null,
+      };
+    }
   }
 
   let currentId = steppedId;
@@ -121,10 +125,80 @@ export function resolveSteppedCard<T extends CardSnapshot>({
   }
 
   const foundIndex = currentId ? cards.findIndex((card) => cardMatchesId(card, currentId)) : -1;
-  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
+  if (foundIndex >= 0) {
+    return {
+      currentId: cards[foundIndex]?.id ?? null,
+      activeIndex: foundIndex,
+      restoredCard: null,
+    };
+  }
+
+  if (currentId !== null && prevCards.length > 0) {
+    const prevCurrentIndex = prevCards.findIndex((prev) => cardMatchesId(prev, currentId));
+    if (prevCurrentIndex >= 0) {
+      const beforeCurrent = prevCards.slice(0, prevCurrentIndex);
+      let lastBeforeIndex = -1;
+      for (let i = 0; i < cards.length; i++) {
+        const card = cards[i];
+        if (card && beforeCurrent.some((prev) => cardHasAnyId(card, prev.ids))) {
+          lastBeforeIndex = i;
+        }
+      }
+      const fallbackIndex = Math.min(lastBeforeIndex + 1, cards.length - 1);
+      return {
+        currentId: cards[fallbackIndex]?.id ?? null,
+        activeIndex: fallbackIndex,
+        restoredCard: null,
+      };
+    }
+  }
+
   return {
-    currentId: cards[activeIndex]?.id ?? null,
-    activeIndex,
+    currentId: cards[0]?.id ?? null,
+    activeIndex: 0,
     restoredCard: null,
   };
+}
+
+/**
+ * Resolves which Change Card is shown as open in the margin or narrow overlay (#4243), matching
+ * the single `.proposal-current` highlight and boundary shortcut target.
+ */
+export function activeChangeCardId(input: {
+  cards: readonly CardSnapshot[];
+  selectedIds: ReadonlySet<string>;
+  steppedIds: ReadonlySet<string>;
+  shortcutTargetIds: ReadonlySet<string>;
+  shownId: string | null;
+  atSelIds: readonly string[];
+}): string | null {
+  const { cards, selectedIds, steppedIds, shortcutTargetIds, shownId, atSelIds } = input;
+  if (cards.length === 0) return null;
+  if (selectedIds.size > 0) {
+    const opened = cards.find((card) => card.ids.some((id) => selectedIds.has(id)));
+    if (opened) return opened.id;
+  }
+  if (shownId !== null && !atSelIds.includes(shownId)) {
+    const hovered = cards.find((card) => card.ids.includes(shownId));
+    if (hovered) return hovered.id;
+  }
+  if (atSelIds.length > 0) {
+    for (const preferred of [steppedIds, shortcutTargetIds]) {
+      if (preferred.size === 0) continue;
+      const matched = atSelIds.find((id) => preferred.has(id));
+      if (matched) {
+        const byPreferred = cards.find((card) => card.ids.includes(matched));
+        if (byPreferred) return byPreferred.id;
+      }
+    }
+  }
+  if (shownId !== null) {
+    const byShown = cards.find((card) => card.ids.includes(shownId));
+    if (byShown) return byShown.id;
+  }
+  if (atSelIds.length > 0) {
+    const bySel = cards.find((card) => atSelIds.some((id) => card.ids.includes(id)));
+    if (bySel) return bySel.id;
+  }
+  return null;
 }

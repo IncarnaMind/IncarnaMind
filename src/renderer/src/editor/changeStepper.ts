@@ -85,6 +85,15 @@ export function focusProposal(
 export const shortcutProposalIdsAtSelection = (editor: Editor): string[] =>
   shortcutProposalIdsIn(editor.state);
 
+const resolvedAdvanceTargets = new WeakMap<Editor, string>();
+
+export const resolvedAdvanceTargetOf = (editor: Editor): string | null =>
+  resolvedAdvanceTargets.get(editor) ?? null;
+
+export const clearResolvedAdvanceTarget = (editor: Editor): void => {
+  resolvedAdvanceTargets.delete(editor);
+};
+
 /**
  * Accepts or rejects waiting proposals and, when at least one non-theirs Change Card resolved,
  * moves focus (and wide-margin card selection) to the next waiting change after the resolved one,
@@ -114,12 +123,14 @@ export function resolveCardsAndAdvance(
   const nextCard = nextCardAfterRemoved(beforeCards, afterCards);
   const beside = useChangeCardsLayout.getState().byMind[mindId]?.beside ?? false;
   if (nextCard) {
+    resolvedAdvanceTargets.set(editor, nextCard.id);
     clearHovered(editor);
     focusProposal(editor, nextCard);
     setShortcutTargetIds(editor, nextCard.ids);
     if (beside) setSelectedCardIds(editor, nextCard.ids);
     return { resolved: true, nextCard };
   }
+  resolvedAdvanceTargets.delete(editor);
   setShortcutTargetIds(editor, []);
   if (beside) setSelectedCardIds(editor, []);
   editor.commands.focus();

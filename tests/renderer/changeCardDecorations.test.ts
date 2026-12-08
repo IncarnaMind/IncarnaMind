@@ -8,6 +8,7 @@ import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../
 import {
   ChangeCardMarks,
   changeCardMarksKey,
+  setSelectedCardIds,
   setShortcutTargetIds,
   setSteppedCardIds,
   shortcutProposalIdsIn,
@@ -178,30 +179,58 @@ describe("ChangeCardMarks with Yjs updates", () => {
     expect(editor.view.dom.querySelectorAll(".proposal-current")).toHaveLength(0);
   });
 
-  // protects=shortcutTargetIds stays pinned to the advanced Change Card even when the narrow foot bar hides and clears steppedIds, and clears as soon as the User moves the selection away (#4243); fails_when=clearing steppedIds drops shortcutTargetIds or moving selection leaves a stale shortcutTargetIds behind
-  test("keeps shortcutTargetIds across foot-bar steppedIds clearing and clears it on selection movement", () => {
+  // protects=at a shared boundary only one change is drawn `.proposal-current` and targeted by keyboard shortcuts — matching selectedIds, steppedIds, shortcutTargetIds (surviving foot-bar hide), or the first card on hand-placed caret — while non-empty range selections still resolve every touched proposal (#4243); fails_when=two adjacent changes look current at once, clearing steppedIds drops shortcutTargetIds, or a hand-placed boundary caret resolves both adjacent changes
+  test("highlights and targets only one change at a shared boundary across stepped, hidden-bar, and hand-placed caret states", () => {
     const doc = new Y.Doc();
     onTestFinished(() => doc.destroy());
     const editor = openEditor(doc);
     const insertMark = editor.schema.marks.proposalInsert;
     if (!insertMark) throw new Error("proposalInsert mark missing");
     const tr = editor.state.tr
-      .insert(1, editor.schema.text("Word", [insertMark.create({ id: "w", request: "req-w" })]))
-      .insert(5, editor.schema.text("!", [insertMark.create({ id: "c", request: "req-c" })]));
-    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 5)));
+      .insert(1, editor.schema.text("AAA", [insertMark.create({ id: "a", request: "req-a" })]))
+      .insert(4, editor.schema.text("BBB", [insertMark.create({ id: "b", request: "req-b" })]))
+      .insert(7, editor.schema.text("CCC", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 4)));
 
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+
+    // 1. Hand-placed caret at A|B: only A is drawn current and targeted by shortcut.
+    expect(currentTexts()).toEqual(["AAA"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a"]);
+
+    // 2. Hand-placed caret at B|C: only B is drawn current and targeted by shortcut.
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 7)));
+    expect(currentTexts()).toEqual(["BBB"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["b"]);
+
+    // 3. Explicit selectedIds alone at B|C narrows to C (wide margin card click / Undo).
+    setSelectedCardIds(editor, ["c"]);
+    expect(currentTexts()).toEqual(["CCC"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+    setSelectedCardIds(editor, []);
+
+    // 4. Explicit steppedIds alone at B|C narrows to C (narrow foot bar step).
     setSteppedCardIds(editor, ["c"]);
-    setShortcutTargetIds(editor, ["c"]);
-    // Narrow foot bar hides (only 1 AI card remains next to a Word change) -> steppedIds clears.
-    setSteppedCardIds(editor, []);
-    expect([...shortcutTargetIdsIn(editor.state)]).toEqual(["c"]);
+    expect(currentTexts()).toEqual(["CCC"]);
     expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
 
-    // User moves selection away -> shortcutTargetIds clears automatically.
+    // 5. Narrow foot bar hides with shortcutTargetIds pinned -> steppedIds clears, shortcutTargetIds keeps ONLY C current & targeted.
+    setShortcutTargetIds(editor, ["c"]);
+    setSteppedCardIds(editor, []);
+    expect([...shortcutTargetIdsIn(editor.state)]).toEqual(["c"]);
+    expect(currentTexts()).toEqual(["CCC"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+
+    // 5. User moves caret away -> shortcutTargetIds clears automatically.
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2)));
     expect([...shortcutTargetIdsIn(editor.state)]).toEqual([]);
-    // Moving back to the shared boundary without a focused card targets both boundary proposals.
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 5)));
-    expect(shortcutProposalIdsIn(editor.state)).toEqual(["w", "c"]);
+    expect(currentTexts()).toEqual(["AAA"]);
+
+    // 6. Non-empty range selection across A and B still targets both (range review).
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2, 6)),
+    );
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a", "b"]);
   });
 });

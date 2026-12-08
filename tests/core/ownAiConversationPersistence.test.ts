@@ -455,6 +455,23 @@ describe("own-AI note conversation state lives in the core", () => {
       words: "Never installed program",
     });
     expect(linkResult).toEqual({ kind: "link" });
+
+    // Ticked-only pairing whose program is not installed (cold, never warm/installed) reports missing, not link.
+    const ticked = await absent.core.setOwnAiProgram("gemini-cli", true);
+    const geminiPairing = ticked.pairings.find((each) => each.client === "gemini-cli");
+    expect(geminiPairing).toBeDefined();
+    expect(ticked.tickedOnly).toContain(geminiPairing?.id);
+    const tickedMissing = await absent.core.askInNote({
+      mindId: absent.noteA.id,
+      pairingId: geminiPairing?.id ?? "",
+      conversationId: null,
+      words: "Ticked-only missing program",
+    });
+    expect(tickedMissing).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+      pairing: { id: geminiPairing?.id },
+    });
   });
 
   it("sends a queued follow-up when Stop interrupts the first turn during status preflight", async () => {

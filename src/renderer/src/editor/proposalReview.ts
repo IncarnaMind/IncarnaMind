@@ -747,7 +747,6 @@ function decorationsFor(
   state: EditorState,
   proposals: readonly PendingProposal[],
   applied: readonly PendingProposal[],
-  current: string | null,
   target: { from: number; to: number } | null,
   t: Translate,
 ): DecorationSet {
@@ -773,16 +772,16 @@ function decorationsFor(
         const visual = VISUAL_NODES.has(doc.nodeAt(range.from)?.type.name ?? "");
         decorations.push(
           Decoration.node(range.from, range.to, {
-            class: `proposal-node proposal-node--${range.node}${theirs}${stale}${proposal.id === current ? " proposal-current" : ""}`,
+            class: `proposal-node proposal-node--${range.node}${theirs}${stale}`,
             "data-proposal-id": proposal.id,
             ...(range.node === "delete" &&
               visual && { "data-removed": t("proposal.removedBlock") }),
           }),
         );
-      } else if (proposal.id === current || stale) {
+      } else if (stale) {
         decorations.push(
           Decoration.inline(range.from, range.to, {
-            class: `${proposal.id === current ? "proposal-current" : ""}${stale}`.trim(),
+            class: stale.trim(),
           }),
         );
       }
@@ -850,17 +849,10 @@ export const ProposalReview = Extension.create<{
               applied: [],
               hovered: null,
               target: null,
-              decorations: decorationsFor(
-                state,
-                proposals,
-                [],
-                proposalsAt(proposals, state.selection)[0]?.id ?? null,
-                null,
-                t,
-              ),
+              decorations: decorationsFor(state, proposals, [], null, t),
             };
           },
-          apply(tr, value, oldState, state): ReviewState {
+          apply(tr, value, _oldState, state): ReviewState {
             const meta = tr.getMeta(proposalReviewKey) as Meta | undefined;
             let { proposals, applying, applied, hovered, target, known } = value;
             const found =
@@ -894,13 +886,11 @@ export const ProposalReview = Extension.create<{
             else if (tr.selectionSet) hovered = null;
             if (meta && "target" in meta) target = meta.target;
             if (hovered && !proposals.some((each) => each.id === hovered)) hovered = null;
-            const current = proposalsAt(proposals, state.selection)[0]?.id ?? null;
             const unchanged =
               !(meta && "relabel" in meta) &&
               proposals === value.proposals &&
               applied === value.applied &&
-              target === value.target &&
-              current === (proposalsAt(value.proposals, oldState.selection)[0]?.id ?? null);
+              target === value.target;
             return {
               proposals,
               applying,
@@ -910,7 +900,7 @@ export const ProposalReview = Extension.create<{
               target,
               decorations: unchanged
                 ? value.decorations.map(tr.mapping, tr.doc)
-                : decorationsFor(state, proposals, applied, current, target, t),
+                : decorationsFor(state, proposals, applied, target, t),
             };
           },
         },
