@@ -5,7 +5,7 @@ import { actOnAppliedEdit } from "../appliedEdits";
 import { useComposer } from "../composer";
 import { holdsAiText } from "../editor/aiText";
 import { type AppliedAction, type AppliedLine, appliedLineIn } from "../editor/appliedEditLine";
-import { resolveCardsAndAdvance } from "../editor/changeStepper";
+import { resolveCardsAndAdvance, shortcutProposalIdsAtSelection } from "../editor/changeStepper";
 import { selectionForEdit } from "../editor/editSelection";
 import { explainSelection } from "../editor/explainSelection";
 import { noteHolding } from "../editor/noteKeymap";
@@ -51,7 +51,7 @@ function resolveAt(ctx: CommandContext, outcome: "accept" | "reject"): void {
   const editor = noteOnProposal(ctx);
   const note = noteHandle.current;
   if (!editor || note?.editor !== editor) return;
-  const ids = pendingAtSelection(editor.state).map((each) => each.id);
+  const ids = shortcutProposalIdsAtSelection(editor);
   resolveCardsAndAdvance(editor, note.mindId, ids, outcome);
 }
 

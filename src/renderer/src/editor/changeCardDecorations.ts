@@ -184,3 +184,6 @@ export function setSteppedCardIds(editor: Editor, ids: readonly string[]): void 
 
 export const selectedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
   changeCardMarksKey.getState(state)?.selectedIds ?? EMPTY_IDS;
+
+export const steppedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
+  changeCardMarksKey.getState(state)?.steppedIds ?? EMPTY_IDS;

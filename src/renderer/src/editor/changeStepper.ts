@@ -4,7 +4,12 @@
 import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { resolveProposalsIn } from "../editWithAi";
-import { setSelectedCardIds } from "./changeCardDecorations";
+import {
+  selectedCardIdsIn,
+  setSelectedCardIds,
+  setSteppedCardIds,
+  steppedCardIdsIn,
+} from "./changeCardDecorations";
 import { type ChangeCardGroup, groupChangeCards } from "./changeCards";
 import { useChangeCardsLayout } from "./changeCardsLayout";
 import {
@@ -13,7 +18,12 @@ import {
   nextCardAfterRemoved,
   resolveSteppedCard,
 } from "./changeStepperState";
-import { clearHovered, type PendingProposal, pendingIn } from "./proposalReview";
+import {
+  clearHovered,
+  type PendingProposal,
+  pendingAtSelection,
+  pendingIn,
+} from "./proposalReview";
 
 export { type CardSnapshot, nextCardAfterRemoved, resolveSteppedCard };
 
@@ -79,6 +89,31 @@ export function focusProposal(
 }
 
 /**
+ * Proposal ids targeted by a keyboard Accept/Reject shortcut at the current selection:
+ * - For a non-empty selection, every proposal the selection touches (range review).
+ * - For a collapsed caret sitting on a shared boundary between two adjacent proposals (e.g. after
+ *   advancing onto a single-character insertion whose `from` equals the preceding proposal's `to`),
+ *   narrows to the focused/stepped card so the adjacent preceding proposal is not resolved too.
+ */
+export function shortcutProposalIdsAtSelection(editor: Editor): string[] {
+  const atSel = pendingAtSelection(editor.state);
+  if (atSel.length <= 1 || !editor.state.selection.empty) {
+    return atSel.map((each) => each.id);
+  }
+  const selected = selectedCardIdsIn(editor.state);
+  if (selected.size > 0) {
+    const matched = atSel.filter((each) => selected.has(each.id));
+    if (matched.length > 0) return matched.map((each) => each.id);
+  }
+  const stepped = steppedCardIdsIn(editor.state);
+  if (stepped.size > 0) {
+    const matched = atSel.filter((each) => stepped.has(each.id));
+    if (matched.length > 0) return matched.map((each) => each.id);
+  }
+  return atSel.map((each) => each.id);
+}
+
+/**
  * Accepts or rejects waiting proposals and, when at least one non-theirs Change Card resolved,
  * moves focus (and wide-margin card selection) to the next waiting change after the resolved one,
  * wrapping to the first waiting change at the end. Refused accepts stay put.
@@ -90,19 +125,15 @@ export function resolveCardsAndAdvance(
   outcome: "accept" | "reject",
 ): { resolved: boolean; nextCard: ChangeCardGroup | null } {
   if (editor.isDestroyed || ids.length === 0) return { resolved: false, nextCard: null };
-  const beforeCards = groupChangeCards(
-    editor.state.doc,
-    pendingIn(editor.state).filter((each) => !each.theirs),
-  );
+  const nonTheirsCards = () =>
+    groupChangeCards(editor.state.doc, pendingIn(editor.state)).filter((card) => !card.theirs);
+  const beforeCards = nonTheirsCards();
   const targeted = beforeCards.filter((card) => cardHasAnyId(card, ids));
   resolveProposalsIn(editor, mindId, ids, outcome);
   if (editor.isDestroyed) return { resolved: false, nextCard: null };
   if (targeted.length === 0) return { resolved: false, nextCard: null };
 
-  const afterCards = groupChangeCards(
-    editor.state.doc,
-    pendingIn(editor.state).filter((each) => !each.theirs),
-  );
+  const afterCards = nonTheirsCards();
   const anyRemoved = targeted.some(
     (card) => !afterCards.some((after) => cardHasAnyId(after, card.ids)),
   );
@@ -114,9 +145,11 @@ export function resolveCardsAndAdvance(
     clearHovered(editor);
     focusProposal(editor, nextCard);
     if (beside) setSelectedCardIds(editor, nextCard.ids);
+    else setSteppedCardIds(editor, nextCard.ids);
     return { resolved: true, nextCard };
   }
   if (beside) setSelectedCardIds(editor, []);
+  else setSteppedCardIds(editor, []);
   editor.commands.focus();
   return { resolved: true, nextCard: null };
 }

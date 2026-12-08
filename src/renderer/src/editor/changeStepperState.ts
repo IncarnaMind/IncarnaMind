@@ -109,7 +109,13 @@ export function resolveSteppedCard<T extends CardSnapshot>({
   let currentId = steppedId;
   if (activeId !== null && activeId !== prevActiveId) {
     const activeCard = cards.find((card) => cardMatchesId(card, activeId));
-    if (activeCard && (prevCards.length === 0 || isPreviouslyPresent(activeCard))) {
+    const sameActiveCard =
+      activeCard !== undefined && prevActiveId !== null && cardMatchesId(activeCard, prevActiveId);
+    if (
+      activeCard &&
+      !sameActiveCard &&
+      (prevCards.length === 0 || isPreviouslyPresent(activeCard))
+    ) {
       currentId = activeCard.id;
     }
   }

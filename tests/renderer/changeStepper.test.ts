@@ -80,6 +80,19 @@ describe("changeStepper (#4243)", () => {
     });
     expect(underCaret).toEqual({ currentId: "b", activeIndex: 1, restoredCard: null });
 
+    // If a second proposal from "d"'s request then prepends "d0" to that card while the caret
+    // stays stationary on "d", activeId changes from "d" to "d0" for the same card: "b" stays current.
+    const prependedUnderCaret = resolveSteppedCard({
+      cards: [card("a"), card("b"), card("c"), card("d0", ["d0", "d"])],
+      prevCards: [card("a"), card("b"), card("c"), card("d")],
+      seenIds: new Set(["a", "b", "c", "d"]),
+      steppedId: "b",
+      activeId: "d0",
+      prevActiveId: "d",
+      undoPopped: false,
+    });
+    expect(prependedUnderCaret).toEqual({ currentId: "b", activeIndex: 1, restoredCard: null });
+
     // Once "d" already existed on the previous render, moving the caret into "d" DOES select it.
     const nextRenderCards = [card("a"), card("b"), card("c"), card("d")];
     const intentionalCaret = resolveSteppedCard({

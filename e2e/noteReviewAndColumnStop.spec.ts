@@ -20,6 +20,7 @@ import {
   launchApp,
   pointAndClick,
   removeDataFolder,
+  setLanguage,
   useLocalChatModel as setLocalChatModel,
   setWindowSize,
   writeNote,
@@ -46,7 +47,15 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => {
-  for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
+  let firstError: unknown;
+  for (const folder of [dataDir, sources, home, bin]) {
+    try {
+      await removeDataFolder(folder);
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  if (firstError !== undefined) throw firstError;
 });
 
 /**
@@ -63,6 +72,8 @@ async function arriveProposal(
     replacement: string;
     /** When true, appends an additional inline insertion at the end of the paragraph instead of replacing the whole text. */
     appendOnly?: boolean;
+    /** When true with appendOnly, inserts without a leading space so adjacent proposals share an exact boundary. */
+    noSpace?: boolean;
   },
 ): Promise<void> {
   const bytes = await window.evaluate(async (id) => {
@@ -92,9 +103,13 @@ async function arriveProposal(
       ...(spec.appendOnly ? {} : { target: targetHash(currentText) }),
     };
     if (spec.appendOnly) {
-      textNode.insert(currentText.length, ` ${spec.replacement}`, {
-        [PROPOSAL_INSERT_MARK]: ref,
-      });
+      textNode.insert(
+        currentText.length,
+        spec.noSpace ? spec.replacement : ` ${spec.replacement}`,
+        {
+          [PROPOSAL_INSERT_MARK]: ref,
+        },
+      );
     } else {
       textNode.format(0, currentText.length, { [PROPOSAL_DELETE_MARK]: ref });
       textNode.insert(currentText.length, spec.replacement, { [PROPOSAL_INSERT_MARK]: ref });
@@ -169,6 +184,7 @@ test("narrow review bar keeps current fixed on arrivals (before/at/after/typing)
   await dismissChatSetup(window);
   await setLocalChatModel(window);
   try {
+    await setLanguage(window, "en");
     // 1100px with sidebar open -> narrow mode (side cards fold into narrow foot bar).
     await setWindowSize(app, window, 1100, 860);
     const mindId = await seedNoteWithFourChanges(window, "Narrow stepper review");
@@ -340,6 +356,7 @@ test("wide margin review keeps current fixed on arrivals (before/at/after/typing
   await dismissChatSetup(window);
   await setLocalChatModel(window);
   try {
+    await setLanguage(window, "en");
     await setWindowSize(app, window, 1440, 900);
     const mindId = await seedNoteWithFourChanges(window, "Wide margin stepper review");
     // Collapse sidebar after opening the Note so wide side Change Cards render beside it.
@@ -469,6 +486,44 @@ test("wide margin review keeps current fixed on arrivals (before/at/after/typing
     await expect(cards).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+z");
     await expect(cards).toHaveCount(1);
+
+    // 9. Adjacent boundary disambiguation (including a single-character insertion):
+    //    rejecting middle proposal B from [A][B][C] focuses C at A.to === C.from; pressing Cmd+Enter
+    //    must accept ONLY C ("!") and leave preceding proposal A waiting.
+    await pointAndClick(window, cards.first().getByTestId("change-accept"));
+    await expect(cards).toHaveCount(0);
+    await arriveProposal(window, mindId, {
+      paragraphIndex: 0,
+      proposalId: "adj-a",
+      requestId: "req-adj-a",
+      replacement: "AAA",
+      appendOnly: true,
+      noSpace: true,
+    });
+    await arriveProposal(window, mindId, {
+      paragraphIndex: 0,
+      proposalId: "adj-b",
+      requestId: "req-adj-b",
+      replacement: "BBB",
+      appendOnly: true,
+      noSpace: true,
+    });
+    await arriveProposal(window, mindId, {
+      paragraphIndex: 0,
+      proposalId: "adj-c",
+      requestId: "req-adj-c",
+      replacement: "!",
+      appendOnly: true,
+      noSpace: true,
+    });
+    await expect(cards).toHaveCount(3);
+    await pointAndClick(window, cards.nth(1).getByTestId("change-reject"));
+    await expect(cards).toHaveCount(2);
+    await window.keyboard.press("ControlOrMeta+Enter");
+    // Only adj-c ("!") was accepted; adj-a ("AAA") must still wait!
+    await expect(cards).toHaveCount(1);
+    await expect(editor.locator('[data-proposal-id="adj-a"]')).toHaveCount(1);
+    await expect(editor.locator('[data-proposal-id="adj-c"]')).toHaveCount(0);
   } finally {
     await app.close();
   }

@@ -425,11 +425,12 @@ function WaitingChangesFootBar({
   const state = useEditorState({
     editor,
     selector: ({ editor: current }): FootState => {
+      const all = pendingIn(current.state);
       const waiting: PendingProposal[] = [];
       const agentNames: string[] = [];
       let allAgents = true;
       let stale = false;
-      for (const each of pendingIn(current.state)) {
+      for (const each of all) {
         if (each.theirs) continue;
         waiting.push(each);
         stale ||= each.outOfDate;
@@ -437,7 +438,7 @@ function WaitingChangesFootBar({
         if (agent === null) allAgents = false;
         else if (!agentNames.includes(agent)) agentNames.push(agent);
       }
-      const cards = groupChangeCards(current.state.doc, waiting);
+      const cards = groupChangeCards(current.state.doc, all).filter((card) => !card.theirs);
       // Only the caret entering a waiting change moves the stepper, never pointer hover (#4226).
       const selected = pendingAtSelection(current.state).find((each) => !each.theirs) ?? null;
       const activeCard =
