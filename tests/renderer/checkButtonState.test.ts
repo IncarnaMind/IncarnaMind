@@ -3,7 +3,9 @@ import {
   type CheckButtonInput,
   checkButtonOf,
 } from "../../src/renderer/src/editor/checkButtonState";
+import type { FileCheckOutcome } from "../../src/renderer/src/itemCheck";
 import type { NoteState } from "../../src/renderer/src/noteState";
+import { itemCheckButtonView } from "../../src/renderer/src/viewer/fileCheckProblem";
 import { translate } from "../../src/shared/i18n";
 
 /*
@@ -45,9 +47,20 @@ for (const language of ["en", "zh-CN"] as const) {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
   const words = {
-    en: { check: "Check", look: "2 need a look", checked: "Checked", running: "Checking… 1 of 2" },
+    en: {
+      check: "Check",
+      checkAgain: "Check again",
+      failed: "Check failed",
+      failedShort: "Failed",
+      look: "2 need a look",
+      checked: "Checked",
+      running: "Checking… 1 of 2",
+    },
     "zh-CN": {
       check: "核对",
+      checkAgain: "重新核对",
+      failed: "核对失败",
+      failedShort: "失败",
       look: "需要留意 2 处",
       checked: "已核对",
       running: "正在核对 1/2…",
@@ -55,10 +68,16 @@ for (const language of ["en", "zh-CN"] as const) {
   }[language];
 
   describe(`the Note's Check button (${language})`, () => {
-    // protects=#3794: a Note with sentences not checked yet shows Check and their number, the press that checks; fails_when=it shows a mark with no word, or counts what needs a look as not checked
-    test("sentences not checked yet: Check and their number", () => {
+    // protects=#3794: a Note with sentences not checked yet shows Check with no count, so a number on Check always means what needs a look
+    test("sentences not checked yet: Check without a sentence count", () => {
       const view = checkButtonOf(input(), t, language);
-      expect(view).toMatchObject({ kind: "check", words: words.check, count: "2" });
+      expect(view).toMatchObject({
+        kind: "check",
+        words: words.check,
+        count: null,
+        tone: "neutral",
+      });
+      expect(view?.title).toContain(translate(language, "health.toCheck", { count: "2" }));
     });
 
     // protects=#3794: while a check runs it says how far it has got, "Checking… 1 of 2"; fails_when=the count is missing once known, or the run reads as Check
@@ -116,8 +135,8 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toBe(language === "en" ? "Checking…" : "正在核对…");
     });
 
-    // protects=#3794: what needs a look is said in words with its count, and opens the card; fails_when=it reads Checked, or loses its count in the tight row
-    test("what needs a look, with its count kept for a tight row", () => {
+    // protects=#3794: what needs a look is said in words with its count, preserves the worst finding's mark (e.g. contradicted ≠), and opens the card
+    test("what needs a look, with its count and worst finding's mark kept", () => {
       const view = checkButtonOf(
         input({
           state: {
@@ -125,7 +144,7 @@ for (const language of ["en", "zh-CN"] as const) {
             kind: "needs-look",
             look: 2,
             tone: "warning",
-            mark: "unsupported",
+            mark: "contradicted",
             toCheck: 0,
             notChecked: 0,
           },
@@ -133,11 +152,17 @@ for (const language of ["en", "zh-CN"] as const) {
         t,
         language,
       );
-      expect(view).toMatchObject({ kind: "look", words: words.look, short: "2", tone: "warning" });
+      expect(view).toMatchObject({
+        kind: "look",
+        words: words.look,
+        short: "2",
+        tone: "warning",
+        mark: "contradicted",
+      });
     });
 
-    // protects=#3794: a Note whose every sentence is checked reads Checked, quietly; fails_when=it reads Check with nothing to check
-    test("every sentence checked: Checked", () => {
+    // protects=#3794: a Note whose every sentence is checked reads Checked with the green check
+    test("every sentence checked: Checked, green check", () => {
       const view = checkButtonOf(
         input({
           state: {
@@ -161,7 +186,7 @@ for (const language of ["en", "zh-CN"] as const) {
       });
     });
 
-    // protects=#2313: a checked Note with a sentence a check can't settle never rests on the ✓, and its tooltip names what is left; fails_when=the button shows the green ✓ beside an unsettled sentence
+    // protects=#2313: a checked Note with a sentence a check can't settle never rests on the ✓, and its tooltip names what is left; fails_when=the button shows the ✓ beside an unsettled sentence
     test("checked with a sentence a check can't settle: no ✓", () => {
       const view = checkButtonOf(
         input({
@@ -185,7 +210,7 @@ for (const language of ["en", "zh-CN"] as const) {
       );
     });
 
-    // protects=#3794: before any whole check, sentences waiting keep the button the one-press Check, so the first check is never two presses, while what needs a look stays in its tooltip; fails_when=what needs a look hides the Check
+    // protects=#3794: before any whole check, sentences waiting keep the button the one-press Check, never showing a number, while what needs a look stays in its tooltip
     test("before a whole check, sentences waiting beside what needs a look: still Check", () => {
       const view = checkButtonOf(
         input({
@@ -202,13 +227,13 @@ for (const language of ["en", "zh-CN"] as const) {
         t,
         language,
       );
-      expect(view).toMatchObject({ kind: "check", count: "1" });
+      expect(view).toMatchObject({ kind: "check", words: words.check, count: null });
       expect(view?.title).toBe(
         `${translate(language, "health.toCheck.one", { count: "1" })} · ${words.look}`,
       );
     });
 
-    // protects=#3840: once a whole check has run, a sentence edited or added since leaves its verdict on the button, never the filled Check; the tooltip names what waits; fails_when=the button turns back into Check N over what needs a look
+    // protects=#3840: once a whole check has run, a sentence edited or added since leaves what needs a look on the button; the tooltip names what waits
     test("after a whole check, sentences edited or added keep what needs a look", () => {
       const view = checkButtonOf(
         input({
@@ -232,8 +257,8 @@ for (const language of ["en", "zh-CN"] as const) {
       );
     });
 
-    // protects=#3840: a Note all supported by a whole check, with one sentence added, edited or asking for a new check since, reads Checked without the ✓, never the filled Check; fails_when=it reads Check 1, or keeps the green ✓ over a sentence no check has read
-    test("after a whole check, a sentence added, edited or asking for a new check: Checked, no ✓", () => {
+    // Out of date after an edit when all prior sentences passed: primary Check again in one press, no count
+    test("after a whole check, a sentence added or edited when nothing needs a look: Check again", () => {
       for (const state of [
         { ...NOT_CHECKED, toCheck: 1, notChecked: 1 },
         { ...NOT_CHECKED, mark: "recheck" as const, toCheck: 1, notChecked: 1 },
@@ -249,16 +274,54 @@ for (const language of ["en", "zh-CN"] as const) {
       ]) {
         const view = checkButtonOf(input({ wholeCheck: true, state }), t, language);
         expect(view).toMatchObject({
-          kind: "checked",
-          words: words.checked,
+          kind: "check",
+          outdated: true,
+          words: words.checkAgain,
           count: null,
           tone: "neutral",
-          mark: "notChecked",
+          mark: "check",
         });
       }
     });
 
-    // protects=#3840: the button and its tooltip never say the check's time or the sentences that can be cited, which the card says once; a Note left only with sentences to cite reads Checked with the margin's ring and "+"; fails_when=the tooltip repeats the time or the can-be-cited count, or the button's words are the can-be-cited count
+    // Failed run shows quiet framed neutral pill with alert mark and Check failed
+    test("failed check: quiet framed neutral pill with alert mark and Check failed", () => {
+      const view = checkButtonOf(input({ failed: "The model stopped halfway." }), t, language);
+      expect(view).toMatchObject({
+        kind: "failed",
+        words: words.failed,
+        short: words.failedShort,
+        tone: "neutral",
+        mark: "unsupported",
+        title: "The model stopped halfway.",
+      });
+    });
+
+    // Cannot be checked (every sentence cantCheck): muted not-pressable unavailable state
+    test("only uncheckable sentences: disabled unavailable state", () => {
+      const view = checkButtonOf(
+        input({
+          state: {
+            ...NOT_CHECKED,
+            kind: "checked",
+            checkable: 1,
+            cantCheck: 1,
+            toCheck: 0,
+            notChecked: 0,
+          },
+        }),
+        t,
+        language,
+      );
+      expect(view).toMatchObject({
+        kind: "unavailable",
+        words: words.check,
+        tone: "neutral",
+        disabled: true,
+      });
+    });
+
+    // protects=#3840: the button and its tooltip never say the check's time or the sentences that can be cited, which the card says once; a Note left only with sentences to cite reads Checked with the margin's ring and "+"
     test("no time and no can-be-cited count on the button or its tooltip", () => {
       const canBeCited = translate(language, "health.state.canBeCited", { count: "2" });
       const clean = checkButtonOf(
@@ -328,6 +391,63 @@ for (const language of ["en", "zh-CN"] as const) {
     // protects=#3794: a Note with no sentence a check is for shows no button; fails_when=a Note with nothing to check reads Check
     test("nothing to check: no button", () => {
       expect(checkButtonOf(input({ state: null }), t, language)).toBeNull();
+    });
+
+    test("file Check button: non-failure outcomes stay Check; only real failure is Failed; empty file is unavailable", () => {
+      const base = {
+        state: null,
+        wholeCheck: false,
+        hasCheckDoc: false,
+        referenceCount: 0,
+        running: null,
+        asked: null,
+        appRunning: false,
+      };
+      const nonFailures: FileCheckOutcome[] = [
+        { kind: "no-documents", folderId: null },
+        { kind: "no-folder" },
+        { kind: "only-cited", folderId: "folder-1" },
+        { kind: "busy", mindId: "mind-1" },
+        { kind: "local-mode" },
+        { kind: "not-ready", readiness: { ready: false, reason: "no-provider" } },
+        { kind: "not-asked", reason: "no-documents" },
+        { kind: "not-asked", reason: "not-ready" },
+      ];
+      for (const outcome of nonFailures) {
+        const view = itemCheckButtonView({ ...base, outcome }, t, language);
+        expect(view).toMatchObject({ kind: "check", words: words.check });
+        expect(view.disabled).not.toBe(true);
+      }
+
+      const failed = itemCheckButtonView(
+        {
+          ...base,
+          outcome: { kind: "failed", error: { kind: "network", message: "offline" } },
+        },
+        t,
+        language,
+      );
+      expect(failed).toMatchObject({ kind: "failed", words: words.failed, tone: "neutral" });
+
+      const nothing = itemCheckButtonView({ ...base, outcome: { kind: "nothing" } }, t, language);
+      expect(nothing).toMatchObject({
+        kind: "unavailable",
+        words: words.check,
+        title: translate(language, "checkButton.nothingToCheck"),
+        disabled: true,
+      });
+
+      const emptyFile = itemCheckButtonView(
+        { ...base, hasCheckDoc: true, outcome: undefined },
+        t,
+        language,
+      );
+      expect(emptyFile).toMatchObject({
+        kind: "unavailable",
+        words: words.check,
+        title: translate(language, "checkButton.nothingToCheck"),
+        disabled: true,
+      });
     });
   });
 }

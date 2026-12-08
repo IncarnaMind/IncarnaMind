@@ -68,13 +68,13 @@
    * the 28px Tags button.
    */
   .viewer-title-slot {
-    @apply flex min-w-0 shrink items-center gap-1.5 overflow-hidden;
+    @apply flex min-w-0 shrink items-center gap-1 overflow-hidden;
   }
   .viewer-name-area {
     @apply flex min-w-7 flex-1 basis-0 items-center gap-1 overflow-hidden;
   }
   .viewer-title {
-    @apply ml-1 min-w-10 shrink truncate text-ui text-ink;
+    @apply ml-0.5 min-w-16 shrink truncate text-ui text-ink;
   }
   /* Keep open, on a preview: a small secondary button, as on the design. */
   .viewer-keep {

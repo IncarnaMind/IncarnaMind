@@ -47,7 +47,7 @@ export const messages = {
   "agents.ownCheck.problem.signed-out.apiKey":
     "{agent} 在这里没有可用于后台核对的 API 密钥。请改在这篇笔记的对话里让它核对。",
   "agents.ownCheck.problem.signed-out.other":
-    "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“再次核对”。",
+    "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“重新核对”。",
   "agents.ownCheck.problem.stalled": "{agent} 没有回应了，核对已停止。再试一次。",
   "agents.ownCheck.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
   "agents.ownCheck.problem.timeout": "{agent} 超过 15 分钟仍未完成，核对已停止。再试一次。",

@@ -1,5 +1,7 @@
+import { useState } from "react";
 import type { ReferenceCheck, ReferenceService } from "../../../core/api";
 import { formatNames } from "../../../shared/references";
+import { ChevronRightLineIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
 import type { Translate } from "../objects";
 
@@ -111,11 +113,45 @@ function markText(reference: ListedCheck, t: Translate): string {
     : t(`references.mark.${reference.mark}`, { service });
 }
 
+function ReferenceRow({
+  reference,
+  onShow,
+  t,
+}: {
+  reference: ListedCheck;
+  onShow(blockId: string): void;
+  t: Translate;
+}) {
+  return (
+    <li>
+      <button
+        type="button"
+        data-testid="reference-check"
+        data-mark={reference.mark}
+        className="mind-reference"
+        onClick={() => onShow(reference.blockId)}
+      >
+        <span className="mind-reference-text" title={reference.reference}>
+          {reference.reference}
+        </span>
+        <span className="mind-reference-reason">{markText(reference, t)}</span>
+        {details(reference, t).map((detail) => (
+          <span key={detail.text} title={detail.title} className="mind-reference-detail">
+            {detail.text}
+          </span>
+        ))}
+      </button>
+      {reference.record && (
+        <RecordLine record={reference.record} found={reference.mark === "found"} />
+      )}
+    </li>
+  );
+}
+
 /**
- * A checked reference list's entries, under its line, by mark, those
- * that need a look first: each with its mark, why, and the record it
- * matched, with the service it came from. Clicking one, or Enter on it,
- * moves to its Block.
+ * A checked reference list's entries, grouped by result: not found first, then mismatches, then
+ * unchecked, with found entries folded into a single expandable row. Each row leads with the
+ * reference itself on one line so the list can be scanned, with its reason underneath.
  */
 export function ReferenceCheckList({
   references,
@@ -125,41 +161,123 @@ export function ReferenceCheckList({
   onShow(blockId: string): void;
 }) {
   const t = useT();
-  const listed = ORDER.flatMap((mark) => references.filter((reference) => reference.mark === mark));
+  const language = useLanguage();
+  const [foundOpen, setFoundOpen] = useState(false);
+  const format = (value: number) => new Intl.NumberFormat(language).format(value);
+
+  const notFound = [
+    ...references.filter((reference) => reference.mark === "not-found"),
+    ...references.filter((reference) => reference.mark === "not-listed"),
+  ];
+  const mismatch = references.filter((reference) => reference.mark === "mismatch");
+  const notChecked = references.filter((reference) => reference.mark === "not-checked");
+  const found = references.filter((reference) => reference.mark === "found");
+
+  const groups: {
+    key: string;
+    label: string;
+    dot: string;
+    items: readonly ListedCheck[];
+  }[] = [
+    ...(notFound.length > 0
+      ? [
+          {
+            key: "not-found",
+            label: t(notFound.length === 1 ? "references.notFound.one" : "references.notFound", {
+              count: format(notFound.length),
+            }),
+            dot: MARK_DOT["not-found"],
+            items: notFound,
+          },
+        ]
+      : []),
+    ...(mismatch.length > 0
+      ? [
+          {
+            key: "mismatch",
+            label: t(mismatch.length === 1 ? "references.mismatch.one" : "references.mismatch", {
+              count: format(mismatch.length),
+            }),
+            dot: MARK_DOT.mismatch,
+            items: mismatch,
+          },
+        ]
+      : []),
+    ...(notChecked.length > 0
+      ? [
+          {
+            key: "not-checked",
+            label: t(
+              notChecked.length === 1 ? "references.notChecked.one" : "references.notChecked",
+              { count: format(notChecked.length) },
+            ),
+            dot: MARK_DOT["not-checked"],
+            items: notChecked,
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <ul
+    <section
       data-testid="references-list"
       aria-label={t("references.listLabel")}
       className="mind-references"
     >
-      {listed.map((reference) => (
-        <li key={`${reference.blockId}\n${reference.reference}`}>
+      {groups.map((group) => (
+        <div
+          key={group.key}
+          className="mind-reference-group"
+          data-testid={`references-group-${group.key}`}
+        >
+          <div className="mind-reference-group-head">
+            <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${group.dot}`} />
+            <span>{group.label}</span>
+          </div>
+          <ul className="mind-reference-group-list">
+            {group.items.map((reference) => (
+              <ReferenceRow
+                key={`${reference.blockId}\n${reference.reference}`}
+                reference={reference}
+                onShow={onShow}
+                t={t}
+              />
+            ))}
+          </ul>
+        </div>
+      ))}
+      {found.length > 0 && (
+        <div className="mind-reference-group" data-testid="references-group-found">
           <button
             type="button"
-            data-testid="reference-check"
-            data-mark={reference.mark}
-            className="mind-reference"
-            onClick={() => onShow(reference.blockId)}
+            data-testid="references-found-toggle"
+            aria-expanded={foundOpen}
+            className="mind-reference-found-toggle"
+            onClick={() => setFoundOpen((was) => !was)}
           >
-            <span className="mind-reference-mark">
-              <span
-                aria-hidden="true"
-                className={`size-1.5 shrink-0 rounded-full ${MARK_DOT[reference.mark]}`}
-              />
-              {markText(reference, t)}
+            <ChevronRightLineIcon
+              className={`size-3.5 shrink-0 text-ink-meta${foundOpen ? " rotate-90" : ""}`}
+            />
+            <span>
+              {t(found.length === 1 ? "references.found.one" : "references.found", {
+                count: format(found.length),
+              })}
             </span>
-            <span className="mind-reference-text">{reference.reference}</span>
-            {details(reference, t).map((detail) => (
-              <span key={detail.text} title={detail.title} className="mind-reference-detail">
-                {detail.text}
-              </span>
-            ))}
           </button>
-          {reference.record && (
-            <RecordLine record={reference.record} found={reference.mark === "found"} />
+          {foundOpen && (
+            <ul className="mind-reference-group-list">
+              {found.map((reference) => (
+                <ReferenceRow
+                  key={`${reference.blockId}\n${reference.reference}`}
+                  reference={reference}
+                  onShow={onShow}
+                  t={t}
+                />
+              ))}
+            </ul>
           )}
-        </li>
-      ))}
-    </ul>
+        </div>
+      )}
+    </section>
   );
 }

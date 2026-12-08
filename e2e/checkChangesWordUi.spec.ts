@@ -615,7 +615,7 @@ test("Check popover single-line heading, single header Check button, applied Und
     // Check popover heading stays strictly one line at 900px in EN & ZH, and no bottom Check button exists.
     await expect(noteCheckOnLine(window)).toHaveCount(0);
     const headerCheck = noteCheck(window);
-    await expect(headerCheck).toBeVisible();
+    await expect(headerCheck).toBeEnabled();
     await shot(window, "single-check-button-en-light-1440");
 
     await setWindowSize(app, window, 900, 720);

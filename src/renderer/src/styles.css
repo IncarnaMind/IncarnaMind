@@ -1466,12 +1466,39 @@
 
   /* A verified document's references line (#818), in the Verify card. */
   .mind-verify {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
     min-width: 0;
     margin: -16px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
+  }
+  .mind-verify--sticky {
+    position: sticky;
+    top: -6px;
+    z-index: 2;
+    background: var(--color-sheet);
+    border-bottom: 1px solid var(--color-rule);
+    padding-bottom: 6px;
+  }
+  .mind-verify-done {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .mind-verify-actions {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
   }
   .mind-verify-link {
     border-radius: 4px;
@@ -1485,21 +1512,62 @@
   .mind-verify-problem {
     margin: -8px 0 16px;
   }
-  /* A checked reference list's entries, under its line: those that need a look first. */
+  /* A checked reference list's entries, grouped by result: those that need a look first. */
   .mind-references {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 8px;
     margin: -8px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
+  }
+  .mind-reference-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mind-reference-group-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0 2px;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+  }
+  .mind-reference-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .mind-reference-found-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
+    margin-left: -8px;
+    border-radius: 6px;
+    font-size: var(--text-small);
+    line-height: 18px;
+    color: var(--color-ink-secondary);
+    text-align: left;
+
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
   }
   .mind-reference {
     display: flex;
     flex-direction: column;
     gap: 2px;
     width: 100%;
+    min-width: 0;
     padding: 6px 8px;
     margin-left: -8px;
     border-radius: 6px;
@@ -1510,24 +1578,24 @@
       background: var(--color-hover);
     }
   }
-  .mind-reference-mark {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .mind-reference-text {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-ink);
   }
-  .mind-reference-text {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow-wrap: anywhere;
-  }
+  .mind-reference-reason,
   .mind-reference-detail {
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
   }
   .mind-reference-record {
-    margin: -4px 0 4px;
+    margin: -2px 0 4px;
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
     overflow-wrap: anywhere;
   }
@@ -2049,6 +2117,10 @@
   .note-check-mark--wide {
     width: 18px;
   }
+  /* Word-only pills hide their icon at normal width; ultra-narrow compact strips show the circle mark. */
+  .note-check-mark--compact-only {
+    display: none;
+  }
   .note-check-short {
     display: none;
   }
@@ -2065,10 +2137,16 @@
       width: 6px;
       height: 6px;
       border-radius: 3px;
-      background: var(--color-accent);
+      background: var(--color-ink-secondary);
     }
   }
-  /* Sentences wait: the app's primary button. */
+  .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: mind-pulse 1.6s ease-in-out infinite;
+  }
+  :root:not([data-motion="on"]) .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: none;
+  }
+  /* Never checked or out of date after an edit: the app's primary button, one press. */
   .note-check-button[data-state="check"] {
     background: var(--color-ink);
     color: var(--color-on-primary);
@@ -2081,7 +2159,37 @@
       transform: scale(0.98);
     }
   }
-  /* What needs a look: the warning colour on its wash, as the margin marks it. */
+  /* Checking in progress: neutral framed pill with pulsing dot. */
+  .note-check-button[data-state="checking"] {
+    background: var(--color-chip);
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* All supported, failed, or passive status: quiet framed neutral pill, no colour. */
+  .note-check-button[data-state="checked"],
+  .note-check-button[data-state="failed"],
+  .note-check-button[data-state="said"] {
+    background: var(--color-sheet);
+    color: var(--color-ink-secondary);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* Cannot be checked (empty, waiting changes, unreadable): stays in place, quiet and muted. */
+  .note-check-button[data-state="unavailable"] {
+    background: transparent;
+    color: var(--color-ink-meta);
+    box-shadow: inset 0 0 0 1px var(--color-rule);
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.72;
+    }
+    &:disabled:hover,
+    &:disabled:active {
+      background: transparent;
+      color: var(--color-ink-meta);
+    }
+  }
+  /* What needs a look: warning wash and ink, as the margin marks it. */
   .note-check-button[data-state="look"] {
     background: var(--color-warning-wash);
     color: var(--color-warning);
@@ -2098,6 +2206,9 @@
   /* A mark of what is left, as the margin draws those sentences' own: never the checked green. */
   .note-check-button[data-tone="neutral"]:not([data-state="check"]) .note-check-mark {
     color: var(--color-ink-meta);
+  }
+  .note-check-button[data-state="failed"] .note-check-mark {
+    color: var(--color-ink-secondary);
   }
   .note-check-button[data-state="said"][data-tone="warning"] {
     color: var(--color-warning);
@@ -2151,6 +2262,9 @@
     .note-check-button {
       gap: 4px;
       padding: 0 8px;
+    }
+    .note-check-mark--compact-only {
+      display: inline-flex;
     }
     .note-check-words {
       position: absolute;
@@ -9417,10 +9531,9 @@
       animation: none;
     }
   }
-  /* An Answer just finished: its checks come in one after another, top to bottom. */
+  /* Arriving check marks fade in together with opacity only, no cascade (DESIGN.md, Motion). */
   .margin-check--reveal {
-    animation: margin-check-in 160ms ease-out backwards;
-    animation-delay: var(--reveal-delay, 0ms);
+    animation: margin-check-in 150ms ease-out backwards;
   }
   /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). Driven by
      attributes on `.margin-checks` rather than `:has()` on `.mind-column`, which rescans the Note
@@ -16387,7 +16500,6 @@
 @keyframes margin-check-in {
   from {
     opacity: 0;
-    transform: translateX(-4px);
   }
 }
 

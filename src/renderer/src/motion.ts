@@ -48,10 +48,10 @@ export interface FadeToken {
   readonly ease: "easeIn" | "easeOut";
 }
 
-/** `fade`: entering opacity, streamed words, reduced-motion cross-fades of panels. */
-export const fade: FadeToken = { duration: 0.2, ease: "easeOut" };
-/** `fade.quick`: exits, and reduced-motion cross-fades of small things. */
-export const fadeQuick: FadeToken = { duration: 0.12, ease: "easeIn" };
+/** `fade`: entering opacity, streamed words, reduced-motion cross-fades of panels (DESIGN.md: 150 ms). */
+export const fade: FadeToken = { duration: 0.15, ease: "easeOut" };
+/** `fade.quick`: exits, and reduced-motion cross-fades of small things (DESIGN.md: 100 ms). */
+export const fadeQuick: FadeToken = { duration: 0.1, ease: "easeIn" };
 
 export interface PhysicsSpring {
   type: "spring";
