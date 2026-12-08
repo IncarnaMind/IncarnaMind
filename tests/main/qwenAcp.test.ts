@@ -9,6 +9,7 @@ import {
   readdir,
   readFile,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
@@ -60,6 +61,7 @@ import {
 } from "../../src/main/qwenAcp";
 import {
   qwenProjectRulesFromChoice,
+  qwenProtectedSettingsDenyRules,
   recordedQwenProjectRulesFor,
 } from "../../src/main/qwenProjectRules";
 import { kindWords, ownCheckProblemKey } from "../../src/renderer/src/components/agents/agentWords";
@@ -2514,6 +2516,12 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       model: unknown;
       permissions?: { allow?: string[]; deny?: string[] };
     };
+    expect(Object.keys(afterTurn3).sort()).toEqual([
+      "model",
+      "permissions",
+      "privacy",
+      "telemetry",
+    ]);
     expect(afterTurn3).toMatchObject({
       privacy: { usageStatisticsEnabled: false },
       telemetry: { enabled: false },
@@ -2637,6 +2645,12 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         model: unknown;
         permissions?: { allow?: string[]; deny?: string[] };
       };
+      expect(Object.keys(afterRec).sort()).toEqual([
+        "model",
+        "permissions",
+        "privacy",
+        "telemetry",
+      ]);
       expect(afterRec).toMatchObject({
         privacy: { usageStatisticsEnabled: false },
         telemetry: { enabled: false },
@@ -2713,7 +2727,13 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       }),
     ).toEqual([]);
 
-    // Valid cases that hold: leading env assignment, subset label (when echo is read-only), adversarial mismatch.
+    // Valid cases that hold: leading env assignment, 2-word subcommand prefix, subset label, adversarial mismatch.
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: npm install *"), {
+        kind: "command",
+        value: "npm install express",
+      }),
+    ).toEqual(["Bash(npm install *)"]);
     expect(
       qwenProjectRulesFromChoice(projectOpt("Always Allow in project: touch *"), {
         kind: "command",
@@ -3004,10 +3024,11 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(asksB).toHaveLength(1);
     expect(await recordedQwenProjectRulesFor(convB)).toEqual(["Bash(touch *)"]);
 
-    // 3. Deleting and recreating the conversation folder at the same path drops the old recorded rule.
+    // 3. Replacing the conversation folder at the same path without an intervening lookup drops the old rule.
+    const convBNext = join(dir, "conv-b-next");
+    await mkdir(convBNext, { recursive: true });
     await rm(convB, { recursive: true, force: true });
-    expect(await recordedQwenProjectRulesFor(convB)).toBeUndefined();
-    await mkdir(convB, { recursive: true });
+    await rename(convBNext, convB);
     const asksReused: OwnAiAsk[] = [];
     const endReused = await runQwenConversation({
       path: cli,
@@ -3029,6 +3050,29 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     });
     expect(endReused).toEqual({ kind: "finished", reply: "CARD:cancel" });
     expect(asksReused).toHaveLength(1);
+
+    // 4. QWEN_HOME tilde and relative overrides resolve like Qwen Code itself.
+    const tildeHomeDir = join(home, "qwen-work");
+    await mkdir(tildeHomeDir, { recursive: true });
+    const realTildeHome = await realpath(tildeHomeDir);
+    const tildeDeny = await qwenProtectedSettingsDenyRules(convA, {
+      HOME: home,
+      QWEN_HOME: "~/qwen-work",
+    });
+    expect(tildeDeny).toContain("Edit(~/qwen-work/**)");
+    expect(tildeDeny).toContain("Write(~/qwen-work/**)");
+    expect(tildeDeny).toContain(
+      `Edit(//${realTildeHome.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+
+    const relDir = join(convA, "custom-qwen");
+    await mkdir(relDir, { recursive: true });
+    const realRelDir = await realpath(relDir);
+    const relDeny = await qwenProtectedSettingsDenyRules(convA, {
+      HOME: home,
+      QWEN_HOME: "custom-qwen",
+    });
+    expect(relDeny).toContain(`Write(//${realRelDir.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`);
   });
 });
 

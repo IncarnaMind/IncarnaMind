@@ -48,61 +48,36 @@ export function clearRecordedQwenProjectRules(cwd?: string): void {
   recordedQwenProjectRules.delete(resolve(cwd));
 }
 
-function splitSimpleCommands(command: string): string[] | null {
-  const segments: string[] = [];
-  let current = "";
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i] ?? "";
-    if (escaped) {
-      current += ch;
-      escaped = false;
-      continue;
-    }
-    if (!inSingle && ch === "\\") {
-      current += ch;
-      escaped = true;
-      continue;
-    }
-    if (!inDouble && ch === "'") {
-      inSingle = !inSingle;
-      current += ch;
-      continue;
-    }
-    if (!inSingle && ch === '"') {
-      inDouble = !inDouble;
-      current += ch;
-      continue;
-    }
-    if (inDouble && (ch === "`" || (ch === "$" && command[i + 1] === "("))) return null;
-    if (!inSingle && !inDouble) {
-      if (ch === "(" || ch === ")" || ch === "`" || ch === "{" || ch === "}") return null;
-      if (ch === ";" || ch === "\n" || ch === "\r" || ch === "&" || ch === "|") {
-        if ((ch === "&" || ch === "|") && command[i + 1] === ch) i++;
-        segments.push(current);
-        current = "";
-        continue;
-      }
-    }
-    current += ch;
-  }
-  if (inSingle || inDouble || escaped) return null;
-  segments.push(current);
-  return segments;
+interface ShellToken {
+  text: string;
+  quoted: boolean;
 }
 
-function tokenizeSimpleCommand(segment: string): Array<{ text: string; quoted: boolean }> | null {
-  const tokens: Array<{ text: string; quoted: boolean }> = [];
+function parseSimpleCommands(command: string): ShellToken[][] | null {
+  const commands: ShellToken[][] = [];
+  let tokens: ShellToken[] = [];
   let buf = "";
   let inToken = false;
   let quoted = false;
   let inSingle = false;
   let inDouble = false;
   let escaped = false;
-  for (let i = 0; i < segment.length; i++) {
-    const ch = segment[i] ?? "";
+  const flushToken = () => {
+    if (!inToken) return;
+    tokens.push({ text: buf, quoted });
+    buf = "";
+    inToken = false;
+    quoted = false;
+  };
+  const flushCommand = () => {
+    flushToken();
+    if (tokens.length > 0) {
+      commands.push(tokens);
+      tokens = [];
+    }
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
     if (escaped) {
       buf += ch;
       inToken = true;
@@ -126,32 +101,32 @@ function tokenizeSimpleCommand(segment: string): Array<{ text: string; quoted: b
       quoted = true;
       continue;
     }
-    if (!inSingle && !inDouble && (ch === " " || ch === "\t")) {
-      if (inToken) {
-        tokens.push({ text: buf, quoted });
-        buf = "";
-        inToken = false;
-        quoted = false;
+    if (inDouble && (ch === "`" || (ch === "$" && command[i + 1] === "("))) return null;
+    if (!inSingle && !inDouble) {
+      if (ch === "(" || ch === ")" || ch === "`" || ch === "{" || ch === "}") return null;
+      if (ch === ";" || ch === "\n" || ch === "\r" || ch === "&" || ch === "|") {
+        if ((ch === "&" || ch === "|") && command[i + 1] === ch) i++;
+        flushCommand();
+        continue;
       }
-      continue;
+      if (ch === " " || ch === "\t") {
+        flushToken();
+        continue;
+      }
     }
     buf += ch;
     inToken = true;
   }
   if (inSingle || inDouble || escaped) return null;
-  if (inToken) tokens.push({ text: buf, quoted });
-  return tokens;
+  flushCommand();
+  return commands;
 }
 
-function extractCommandFirstWords(command: string): string[] | null {
-  const segments = splitSimpleCommands(command);
-  if (!segments) return null;
-  const words: string[] = [];
+function extractCommandCandidates(command: string): string[] | null {
+  const commands = parseSimpleCommands(command);
+  if (!commands || commands.length === 0) return null;
   const seen = new Set<string>();
-  for (const segment of segments) {
-    if (segment.trim() === "") continue;
-    const tokens = tokenizeSimpleCommand(segment);
-    if (!tokens || tokens.length === 0) return null;
+  for (const tokens of commands) {
     let idx = 0;
     while (idx < tokens.length) {
       const tok = tokens[idx];
@@ -160,12 +135,13 @@ function extractCommandFirstWords(command: string): string[] | null {
     }
     const word = tokens[idx]?.text ?? "";
     if (word === "" || FORBIDDEN_WORD_CHAR.test(word)) return null;
-    if (!seen.has(word)) {
-      seen.add(word);
-      words.push(word);
+    seen.add(`${word} *`);
+    const sub = tokens[idx + 1]?.text ?? "";
+    if (sub !== "" && !sub.startsWith("-") && !FORBIDDEN_WORD_CHAR.test(sub)) {
+      seen.add(`${word} ${sub} *`);
     }
   }
-  return words.length > 0 ? words : null;
+  return seen.size > 0 ? [...seen] : null;
 }
 
 function matchLabelToCandidates(suffix: string, candidates: readonly string[]): string[] | null {
@@ -196,23 +172,19 @@ function matchLabelToCandidates(suffix: string, candidates: readonly string[]): 
 
 function webFetchHostOf(action: NoteAction): string | null {
   if (action.kind !== "web") return null;
-  const raw = action.value.trim();
-  if (raw !== "") {
+  for (const candidate of [
+    action.value.trim(),
+    action.host ? `http://${action.host.trim()}` : "",
+  ]) {
+    if (candidate === "") continue;
     try {
-      const host = new URL(raw).hostname.trim().toLowerCase();
+      const host = new URL(candidate).hostname.trim().toLowerCase();
       if (host !== "" && SAFE_HOST.test(host)) return host;
     } catch {
-      // Fall through to action.host.
+      // Try fallback.
     }
   }
-  const fallback = (action.host ?? "").trim().toLowerCase();
-  if (fallback === "") return null;
-  try {
-    const host = new URL(`http://${fallback}`).hostname.trim().toLowerCase();
-    return host !== "" && SAFE_HOST.test(host) ? host : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 export function qwenProjectRulesFromChoice(option: NoteAskOption, action: NoteAction): string[] {
@@ -221,9 +193,8 @@ export function qwenProjectRulesFromChoice(option: NoteAskOption, action: NoteAc
     const suffixMatch = /^always allow in project:\s*(.+)$/i.exec(label);
     const suffix = suffixMatch?.[1]?.trim() ?? "";
     if (suffix === "") return [];
-    const words = extractCommandFirstWords(action.value);
-    if (!words) return [];
-    const candidates = words.map((word) => `${word} *`);
+    const candidates = extractCommandCandidates(action.value);
+    if (!candidates) return [];
     const aligned = matchLabelToCandidates(suffix, candidates);
     return aligned ? aligned.map((pattern) => `Bash(${pattern})`) : [];
   }
@@ -297,18 +268,34 @@ export async function qwenProtectedSettingsDenyRules(
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<string[]> {
   const patterns = new Set<string>(["~/.qwen/**", ".qwen/**"]);
-  const addDir = async (dir: string | undefined) => {
+  const addDir = async (dir: string | undefined, base?: string) => {
     const trimmed = dir?.trim();
     if (!trimmed) return;
-    const resolved = resolve(trimmed);
+    const resolved = base ? resolve(base, trimmed) : resolve(trimmed);
     patterns.add(qwenAbsDirPattern(resolved));
     const real = await realpath(resolved).catch(() => resolved);
     if (real !== resolved) patterns.add(qwenAbsDirPattern(real));
   };
   const home = environment.HOME?.trim() || environment.USERPROFILE?.trim() || homedir();
+  const realCwd = await realpath(cwd).catch(() => resolve(cwd));
   await addDir(join(home, ".qwen"));
-  if (environment.QWEN_HOME?.trim()) await addDir(environment.QWEN_HOME.trim());
-  await addDir(join(await realpath(cwd).catch(() => resolve(cwd)), ".qwen"));
+  const qwenHome = environment.QWEN_HOME?.trim();
+  if (qwenHome) {
+    if (qwenHome === "~" || qwenHome.startsWith("~/") || qwenHome.startsWith("~\\")) {
+      const segs =
+        qwenHome === "~"
+          ? []
+          : qwenHome
+              .slice(2)
+              .split(/[/\\]+/)
+              .filter(Boolean);
+      patterns.add(segs.length > 0 ? `~/${segs.join("/")}/**` : "~/**");
+      await addDir(join(home, ...segs));
+    } else {
+      await addDir(qwenHome, realCwd);
+    }
+  }
+  await addDir(join(realCwd, ".qwen"));
   const rules: string[] = [];
   for (const pattern of patterns) rules.push(`Edit(${pattern})`, `Write(${pattern})`);
   return rules;
