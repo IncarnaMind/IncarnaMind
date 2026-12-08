@@ -16,7 +16,7 @@ import type * as Y from "yjs";
 import { useAskedAgent } from "../askedAgent";
 import { useNoModel } from "../askYourAi";
 import { useCheckDecision } from "../checkDecision";
-import { setCheckCardOpen, useChecks } from "../checks";
+import { dismissCheckProblem, setCheckCardOpen, useChecks } from "../checks";
 import { useTabPlace } from "../components/tabs/tabItems";
 import { buttonStyle } from "../components/ui";
 import { useScrollFade } from "../components/useScrollFade";
@@ -148,8 +148,13 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
   useWatchAddedDocuments(editor, mindId);
   const justChecked = useJustChecked(editor, running !== undefined || backgroundRun);
+  const noModel = useNoModel();
   const problemState = useChecks((state) => state.problems[mindId]);
-  const problem = problemState !== undefined;
+  const staleNotReady = problemState?.kind === "not-ready" && !noModel;
+  useEffect(() => {
+    if (staleNotReady) dismissCheckProblem(mindId);
+  }, [mindId, staleNotReady]);
+  const problem = problemState !== undefined && !staleNotReady;
   const askingMind = useMindCheck((state) => state.asking[mindId] !== undefined);
   const askingContradictions = useContradictions((state) => state.asking[mindId] !== undefined);
   const place = useCardPlace(mindId);
@@ -180,12 +185,18 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     editor,
     selector: ({ editor: current }) => pendingIn(current.state).length,
   });
+  const checkFailed =
+    problemState !== undefined &&
+    !staleNotReady &&
+    (problemState.kind === "failed" ||
+      problemState.kind === "find-failed" ||
+      problemState.kind === "not-ready");
   const baseView = checkButtonOf(
     {
       state,
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
-      failed: problem ? t("checks.problem.failed") : null,
+      failed: checkFailed ? t("checks.problem.failed") : null,
       waiting,
       justChecked,
       wholeCheck,
@@ -197,14 +208,13 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     baseView ??
     (waitingChanges > 0
       ? {
-          kind: "unavailable",
+          kind: "said",
           words: t("mindCheck.command"),
           count: null,
           short: null,
           title: t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting"),
           tone: "neutral",
           mark: "check",
-          disabled: true,
           fresh: false,
           widest: t("checkButton.checking.uncounted"),
         }

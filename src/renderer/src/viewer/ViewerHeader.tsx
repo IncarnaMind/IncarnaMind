@@ -37,7 +37,7 @@ import { useRename } from "../useRename";
 import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
-import { FileCheckButton } from "./FileCheckButton";
+import { checksFile, FileCheckButton } from "./FileCheckButton";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
@@ -221,7 +221,7 @@ function Toolbar({
     ) : null;
   }
 
-  const hasCheck = Boolean(document && !viewingOldVersion);
+  const hasCheck = Boolean(document && !viewingOldVersion && checksFile(document));
 
   return (
     <>

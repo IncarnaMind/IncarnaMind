@@ -112,7 +112,6 @@ export function checkButtonOf(
         (total > 0
           ? t("checkButton.checking", { done: format(done), total: format(total) })
           : t("checkButton.checking.uncounted")),
-      short: total > 0 ? `${format(done)}/${format(total)}` : null,
       title: input.running.words,
       mark: "running",
       fresh: true,
