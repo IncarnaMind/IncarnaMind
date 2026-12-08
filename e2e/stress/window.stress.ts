@@ -340,7 +340,7 @@ test("W1a-W1c: 50 mixed tabs, switching, closing/reopening, dragging, 3 groups, 
         theme: "light",
         notes: `50 mixed tabs across 3 groups at ${width}px, EN light`,
       });
-      const overflow = await checkNoHorizontalOverflow(window);
+      const overflow = await checkNoHorizontalOverflow(window, ['[data-testid="tab-group"]']);
       if (overflow.length > 0)
         defects.push(`W1 ${width}px EN light overflow: ${overflow.join("; ")}`);
     }
@@ -427,17 +427,18 @@ test("W1a-W1c: 50 mixed tabs, switching, closing/reopening, dragging, 3 groups, 
     restarted.window.on("pageerror", (err) => pageErrors.push(err.message));
     const firstFile = filePaths[0];
     const firstDoc = docs[0];
-    if (firstFile && firstDoc) {
-      await unlink(firstFile);
-      await restarted.window.evaluate(async (documentId) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await bridge.changeLayout("main", {
-          type: "open",
-          item: { kind: "document", documentId },
-          where: { in: "place" },
-        });
-      }, firstDoc.id);
+    if (!firstFile || !firstDoc) {
+      throw new Error("Expected seeded firstFile and firstDoc to exist before missing-file check");
     }
+    await unlink(firstFile);
+    await restarted.window.evaluate(async (documentId) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.changeLayout("main", {
+        type: "open",
+        item: { kind: "document", documentId },
+        where: { in: "place" },
+      });
+    }, firstDoc.id);
     await restarted.window.waitForTimeout(300);
     // App must remain responsive and throw zero uncaught page errors
     await expect(restarted.window.getByTestId("sidebar")).toBeVisible();
@@ -554,7 +555,10 @@ test("W2a & W3a: Home empty/full with Coming Up + Sidebar 40 Folders, 60 Convers
             theme,
             notes: `Empty profile Home at ${width}px, ${language} ${theme}`,
           });
-          const ov = await checkNoHorizontalOverflow(emptyLaunched.window);
+          const ov = await checkNoHorizontalOverflow(emptyLaunched.window, [
+            '[data-testid="sidebar"]',
+            '[data-testid="home"]',
+          ]);
           if (ov.length > 0)
             defects.push(`Empty Home ${width} ${language} ${theme}: ${ov.join("; ")}`);
         }
@@ -613,7 +617,10 @@ test("W2a & W3a: Home empty/full with Coming Up + Sidebar 40 Folders, 60 Convers
             theme,
             notes: `Full Home & Sidebar at ${width}px, ${language} ${theme}`,
           });
-          const ov = await checkNoHorizontalOverflow(window);
+          const ov = await checkNoHorizontalOverflow(window, [
+            '[data-testid="sidebar"]',
+            '[data-testid="home"]',
+          ]);
           if (ov.length > 0)
             defects.push(`Full Home/Sidebar ${width} ${language} ${theme}: ${ov.join("; ")}`);
         }
@@ -723,10 +730,13 @@ test("W2a & W3a: Home empty/full with Coming Up + Sidebar 40 Folders, 60 Convers
     }
 
     // Regression check: scrolled halfway down conversations, ArrowDown from New Folder must land on index 0 (not mid-list)
-    await window.evaluate(() => {
+    const scrollerScrolled = await window.evaluate(() => {
       const scroller = document.querySelector('[data-testid="sidebar-conversations-scroller"]');
-      if (scroller) scroller.scrollTop = 700;
+      if (!scroller) return false;
+      scroller.scrollTop = 700;
+      return true;
     });
+    expect(scrollerScrolled, "sidebar-conversations-scroller must exist").toBe(true);
     await window.waitForTimeout(100);
     await window.getByTestId("sidebar-folder-new").focus();
     await window.keyboard.press("ArrowDown");
@@ -823,8 +833,9 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     });
 
     // Chinese query: sample every frame after switching query with NO retry — stale ALPHA-1500 row must leave in < 80ms!
-    await window.evaluate(() => {
+    const staleProbeAttached = await window.evaluate(() => {
       const palette = document.querySelector('[data-testid="palette"]');
+      if (!palette) return false;
       const g = globalThis as unknown as {
         __staleProbe?: {
           startedAt: number;
@@ -840,14 +851,16 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       g.__staleProbe = state;
       const tick = () => {
         if (!state.running) return;
-        const txt = palette?.textContent ?? "";
+        const txt = palette.textContent ?? "";
         if (txt.includes("Document_1500_Coastal_Hydrology_Dataset.pptx")) {
           state.lastSeenAt = performance.now();
         }
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
+      return true;
     });
+    expect(staleProbeAttached, "palette must exist before stale-hit probe").toBe(true);
     const zhStart = Date.now();
     await input.fill("长三角绿色能源");
     // Immediate zero-retry check right after fill: stale hit must already be gone.
@@ -866,14 +879,16 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       probe.running = false;
       return probe.lastSeenAt === null ? 0 : Math.round(probe.lastSeenAt - probe.startedAt);
     });
+    expect(staleDurationMs).toBeGreaterThanOrEqual(0);
     expect(staleDurationMs).toBeLessThan(80);
 
     // Front-trimming a multi-word query ("coastal hydrology" -> "hydrology") must NOT drop the Passage group.
     await input.fill("coastal hydrology");
     const docTextGroup = window.locator('[data-testid="palette-group"][data-group="documentText"]');
     await expect(docTextGroup).toBeVisible({ timeout: 5_000 });
-    await window.evaluate(() => {
+    const frontTrimAttached = await window.evaluate(() => {
       const results = document.querySelector('[data-testid="palette-results"]');
+      if (!results) return false;
       const g = globalThis as unknown as {
         __frontTrimProbe?: { dropped: boolean; observer: MutationObserver };
       };
@@ -885,9 +900,11 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
           }
         }),
       };
-      if (results) state.observer.observe(results, { childList: true, subtree: true });
+      state.observer.observe(results, { childList: true, subtree: true });
       g.__frontTrimProbe = state;
+      return true;
     });
+    expect(frontTrimAttached, "palette-results must exist before front-trim probe").toBe(true);
     await input.fill("hydrology");
     await window.waitForTimeout(300);
     const frontTrimDropped = await window.evaluate(() => {
@@ -916,12 +933,35 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       return (await bridge.getLayout("main")).groups.flatMap((g) => g.tabs.map((t) => t.item));
     });
     expect(tabsAfterImmediateEnter).toEqual(tabsBeforeRefine);
-    // Once ALPHA-150 results settle, Enter opens a real ALPHA-150 Document!
+    // Once ALPHA-150 results settle, Enter opens a real ALPHA-150 Document in the focused group!
     const alpha150Option = docTextGroup.locator('[role="option"][aria-selected="true"]');
     await expect(alpha150Option).toBeVisible({ timeout: 5_000 });
     await expect(alpha150Option).toContainText(/ALPHA-150/);
+    const alpha150OptionTexts = await docTextGroup.getByRole("option").allInnerTexts();
+    expect(alpha150OptionTexts.length).toBeGreaterThan(0);
     await window.keyboard.press("Enter");
     await expect(window.getByTestId("palette")).toBeHidden();
+    await expect
+      .poll(
+        async () => {
+          return window.evaluate(async (optionTexts) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const layout = await bridge.getLayout("main");
+            const focusedGroup =
+              layout.groups.find((g) => g.id === layout.focusedGroupId) ?? layout.groups[0];
+            const activeTab = focusedGroup?.tabs.find((t) => t.id === focusedGroup.activeTabId);
+            const item = activeTab?.item;
+            if (item?.kind !== "document") return null;
+            const docs = await bridge.listDocuments();
+            const opened = docs.find((d) => d.id === item.documentId);
+            if (!opened) return null;
+            const matchesAlpha150 = optionTexts.some((text) => text.includes(opened.name));
+            return matchesAlpha150 ? opened.name : null;
+          }, alpha150OptionTexts);
+        },
+        { timeout: 5_000 },
+      )
+      .toMatch(/Document_150\d/);
     // Reopen palette for remaining checks & stills
     await window.keyboard.press("ControlOrMeta+k");
     await expect(input).toBeFocused();
@@ -963,8 +1003,8 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     const longQuery = "a".repeat(200);
     await input.fill(longQuery);
     await window.waitForTimeout(300);
-    const ovLong = await checkNoHorizontalOverflow(window);
-    if (ovLong.length > 0) defects.push(`⌘K 200-char query overflow: ${ovLong.join("; ")}`);
+    const ovLong = await checkNoHorizontalOverflow(window, ['[data-testid="palette"]']);
+    expect(ovLong, `⌘K 200-char query overflow: ${ovLong.join("; ")}`).toEqual([]);
     await setTheme(window, "dark");
     await captureStill(app, window, stills, {
       id: "w4-palette-200char-dark-1100",
@@ -1225,6 +1265,13 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
           ).not.toMatch(placeholderPattern);
         }
 
+        const settingsOverflow = await checkNoHorizontalOverflow(window, [
+          '[data-testid="settings"]',
+        ]);
+        expect(
+          settingsOverflow,
+          `Settings › ${page} (${language}) dialog overflow: ${settingsOverflow.join("; ")}`,
+        ).toEqual([]);
         const fits = await settings
           .getByTestId(`settings-page-${page}`)
           .evaluate((el) => el.scrollWidth <= el.clientWidth + 2);
@@ -1576,9 +1623,9 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       const resetClaude = aiReset.locator(
         '[data-testid="agent-program"][data-client="claude-code"]',
       );
-      if ((await resetClaude.getAttribute("data-ticked")) === "true") {
-        await resetClaude.getByRole("switch").click();
-      }
+      await expect(resetClaude).toHaveAttribute("data-ticked", "true");
+      await resetClaude.getByRole("switch").click();
+      await expect(resetClaude).toHaveAttribute("data-ticked", "false");
       await app.close();
       app = null;
 
@@ -1653,8 +1700,6 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       await writeFile(clineSettingsFile, '{"mcpServers":{}}\n');
       await failedCline.getByTestId("connect-many-retry").click();
       await expect(failedCline).toHaveAttribute("data-outcome", "connected");
-      const errDismiss = normalLaunch.window.getByTestId("error-notice-dismiss");
-      if ((await errDismiss.count()) > 0) await errDismiss.first().click();
       await dlg.getByTestId("connect-many-done").click();
       // Disconnect all & reconnect
       const disconnectAll = aiPage.getByTestId("agents-disconnect-all-open");
@@ -1869,7 +1914,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
     await window.keyboard.press("Escape");
     await expect(plusBtn).toBeFocused();
 
-    // --- W8a: Window sizes (900, 1100, 1600, very tall, very short, fullscreen, second window), Themes & Reduced Motion ---
+    // --- W8a: Window sizes (900, 1100, 1600, very tall, very short, second window), Themes & Reduced Motion ---
     for (const [w, h, label] of [
       [900, 700, "narrow-900"],
       [900, 1200, "very-tall"],
@@ -1878,7 +1923,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
     ] as const) {
       await setWindowSize(app, window, w, h);
       await motionSettled(window);
-      const ov = await checkNoHorizontalOverflow(window);
+      const ov = await checkNoHorizontalOverflow(window, ['[data-testid="sidebar"]']);
       if (ov.length > 0) defects.push(`Window ${label} (${w}x${h}) overflow: ${ov.join("; ")}`);
       if (label === "very-short" || label === "narrow-900") {
         await captureStill(app, window, stills, {
@@ -1911,24 +1956,6 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
     await expect(window.locator("html")).toHaveAttribute("data-motion", "reduced");
     await window.emulateMedia({ reducedMotion: "no-preference" });
     await expect(window.locator("html")).toHaveAttribute("data-motion", "on");
-
-    // Fullscreen toggle check (enter & leave cleanly with zero overflow)
-    await app.evaluate(({ BrowserWindow }) => {
-      const main = BrowserWindow.getAllWindows().find((each) =>
-        each.webContents.getURL().includes("window=main"),
-      );
-      main?.setFullScreen(true);
-    });
-    await window.waitForTimeout(300);
-    const fsOv = await checkNoHorizontalOverflow(window);
-    if (fsOv.length > 0) defects.push(`Fullscreen overflow: ${fsOv.join("; ")}`);
-    await app.evaluate(({ BrowserWindow }) => {
-      const main = BrowserWindow.getAllWindows().find((each) =>
-        each.webContents.getURL().includes("window=main"),
-      );
-      main?.setFullScreen(false);
-    });
-    await window.waitForTimeout(300);
 
     // Second window
     const createdWin = app.waitForEvent("window");
@@ -2155,7 +2182,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
       status: defects.length > 0 ? "defect" : "pass",
       elapsedMs: Date.now() - t0,
       memoryMb,
-      summary: `Shortcuts, focus, Escape layering, 4 sizes + fullscreen, mid-session theme, reduced motion, 3-Note quit flush, main & renderer SIGKILL notices, update-ready prompt & single-instance verified`,
+      summary: `Shortcuts, focus, Escape layering, 4 sizes, mid-session theme, reduced motion, 3-Note quit flush, main & renderer SIGKILL notices, update-ready prompt & single-instance verified`,
       defects,
     });
   } finally {

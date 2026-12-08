@@ -247,34 +247,65 @@ export async function measureMotionMedian(
 }
 
 /**
- * Checks whether any major container overflows horizontally beyond the viewport.
+ * Checks whether any major container (including top-layer showModal dialogs and fixed overlays)
+ * overflows beyond the viewport. Any selector listed in `requiredSelectors` fails if absent or hidden.
  */
-export async function checkNoHorizontalOverflow(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+export async function checkNoHorizontalOverflow(
+  page: Page,
+  requiredSelectors: string[] = [],
+): Promise<string[]> {
+  return page.evaluate((required) => {
     const issues: string[] = [];
     const vw = globalThis.innerWidth;
+    const vh = globalThis.innerHeight;
     if (document.documentElement.scrollWidth > vw + 1) {
       issues.push(`documentElement scrollWidth ${document.documentElement.scrollWidth} > ${vw}`);
     }
-    const selectors = [
+    const defaults = [
       '[data-testid="sidebar"]',
       '[data-testid="home"]',
       '[data-testid="settings"]',
       '[data-testid="palette"]',
     ];
+    const requiredSet = new Set(required);
+    const selectors = [...new Set([...defaults, ...required])];
     for (const sel of selectors) {
       const el = document.querySelector<HTMLElement>(sel);
-      if (!el || el.offsetParent === null) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.right > vw + 2) {
-        issues.push(`${sel} right=${Math.round(rect.right)} > vw=${vw}`);
+      const hiddenByAncestor = el?.closest('[data-hidden="true"], [inert]') !== null;
+      const visible =
+        el !== null &&
+        !hiddenByAncestor &&
+        el.getClientRects().length > 0 &&
+        (typeof el.checkVisibility !== "function" || el.checkVisibility());
+      if (!visible) {
+        if (requiredSet.has(sel)) {
+          issues.push(`${sel} is absent or not visible`);
+        }
+        continue;
       }
-      if (el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).overflowX !== "auto") {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const isFixedOrDialog = style.position === "fixed" || el.tagName === "DIALOG";
+      if (rect.left < -2 || rect.right > vw + 2) {
+        issues.push(
+          `${sel} horizontal bounds [${Math.round(rect.left)}, ${Math.round(rect.right)}] exceed viewport 0..${vw}`,
+        );
+      }
+      if (isFixedOrDialog && (rect.top < -2 || rect.bottom > vh + 2)) {
+        issues.push(
+          `${sel} vertical bounds [${Math.round(rect.top)}, ${Math.round(rect.bottom)}] exceed viewport 0..${vh}`,
+        );
+      }
+      if (
+        el.scrollWidth > el.clientWidth + 2 &&
+        style.overflowX !== "auto" &&
+        style.overflowX !== "scroll"
+      ) {
         issues.push(`${sel} scrollWidth=${el.scrollWidth} > clientWidth=${el.clientWidth}`);
       }
     }
     return issues;
-  });
+  }, requiredSelectors);
 }
 
 /**
