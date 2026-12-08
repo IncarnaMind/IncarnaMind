@@ -1,4 +1,6 @@
-import { chmod, mkdir, realpath, rm, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readFile, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -35,6 +37,15 @@ import {
   setWindowSize,
   showSettingsPage,
 } from "../app";
+import {
+  devToolsPort,
+  freePort,
+  killCopies,
+  prepareLifecycleApps,
+  startLifecycleCopy,
+  waitForHelpersToEnd,
+  windowsOf,
+} from "../lifecycle";
 import { startAnotherCopy } from "../secondCopy";
 import {
   type CaseMetric,
@@ -278,11 +289,21 @@ test("W1a-W1c: 50 mixed tabs, switching, closing/reopening, dragging, 3 groups, 
     }
     await expect(group2Strip.getByRole("tab")).toHaveCount(2);
 
-    // Move divider between groups
-    const divider = window.locator('[data-testid="tab-group-divider"], [role="separator"]').first();
-    if ((await divider.count()) > 0) {
-      await dragBy(window, divider, 80);
-    }
+    // Move divider between groups and assert group widths actually changed
+    const divider = window.getByTestId("group-divider").first();
+    await expect(divider).toBeVisible();
+    const widthsBeforeDivider = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.getLayout("main")).groups.map((g) => g.width);
+    });
+    await dragBy(window, divider, 80);
+    const widthsAfterDivider = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.getLayout("main")).groups.map((g) => g.width);
+    });
+    expect(Math.abs((widthsAfterDivider[0] ?? 0) - (widthsBeforeDivider[0] ?? 0))).toBeGreaterThan(
+      0.01,
+    );
 
     // Capture stills at 900, 1100, 1600 px in EN & zh-CN, light & dark
     for (const width of [900, 1100, 1600] as const) {
@@ -377,6 +398,8 @@ test("W1a-W1c: 50 mixed tabs, switching, closing/reopening, dragging, 3 groups, 
       .toBe(false);
 
     // Delete the underlying file of the first document and focus its tab
+    const pageErrors: string[] = [];
+    restarted.window.on("pageerror", (err) => pageErrors.push(err.message));
     const firstFile = filePaths[0];
     const firstDoc = docs[0];
     if (firstFile && firstDoc) {
@@ -391,8 +414,14 @@ test("W1a-W1c: 50 mixed tabs, switching, closing/reopening, dragging, 3 groups, 
       }, firstDoc.id);
     }
     await restarted.window.waitForTimeout(300);
-    // App must remain responsive and not throw an uncaught error
+    // App must remain responsive and throw zero uncaught page errors
     await expect(restarted.window.getByTestId("sidebar")).toBeVisible();
+    expect(pageErrors).toEqual([]);
+    expect(tabMenuMotion.layoutProps).toEqual([]);
+    expect(switchMotion.layoutProps).toEqual([]);
+    expect(tabMenuMotion.droppedFrames).toBe(0);
+    expect(switchMotion.droppedFrames).toBeLessThanOrEqual(2);
+    expect(defects, defects.join("\n")).toEqual([]);
 
     metrics.push({
       id: "W1a-W1c",
@@ -587,20 +616,18 @@ test("W2a & W3a: Home empty/full with Coming Up + Sidebar 40 Folders, 60 Convers
     const folderCards = window.locator(
       '[data-testid="home-folder-card"], [data-testid="folder-card"]',
     );
-    if ((await folderCards.count()) > 0) {
-      await folderCards.first().click();
-      await expect(window.getByTestId("all-page")).toBeVisible();
-      await window.getByTestId("sidebar-home").click();
-    }
+    await expect(folderCards.first()).toBeVisible();
+    await folderCards.first().click();
+    await expect(window.getByTestId("all-page")).toBeVisible();
+    await window.getByTestId("sidebar-home").click();
 
     // Verify Coming up "Take notes" link opens a Meeting Note and returns cleanly
     const takeNotes = window.getByTestId("home-coming-up").getByRole("button").first();
-    if ((await takeNotes.count()) > 0) {
-      await takeNotes.click();
-      await expect(window.getByTestId("mind-editor")).toBeVisible();
-      await window.getByTestId("sidebar-home").click();
-      await expect(window.getByTestId("home")).toBeVisible();
-    }
+    await expect(takeNotes).toBeVisible();
+    await takeNotes.click();
+    await expect(window.getByTestId("mind-editor")).toBeVisible();
+    await window.getByTestId("sidebar-home").click();
+    await expect(window.getByTestId("home")).toBeVisible();
 
     // Sidebar hide/show motion probe under 40 folders + 60 conversations stress
     const sidebarMotion = await measureMotionMoment(
@@ -664,12 +691,27 @@ test("W2a & W3a: Home empty/full with Coming Up + Sidebar 40 Folders, 60 Convers
       visitedTexts.add(txt);
       await window.keyboard.press("ArrowDown");
     }
-    if (visitedTexts.size < 100) {
+    if (visitedTexts.size < 104) {
       defects.push(
         `Sidebar ArrowDown only reached ${visitedTexts.size} unique rows out of 104 (Home+Search+All+40 Folders+New Folder+60 Conversations)`,
       );
     }
 
+    // Regression check: scrolled halfway down conversations, ArrowDown from New Folder must land on index 0 (not mid-list)
+    await window.evaluate(() => {
+      const scroller = document.querySelector('[data-testid="sidebar-conversations-scroller"]');
+      if (scroller) scroller.scrollTop = 700;
+    });
+    await window.waitForTimeout(100);
+    await window.getByTestId("sidebar-folder-new").focus();
+    await window.keyboard.press("ArrowDown");
+    const landedIndex = await window.evaluate(
+      () => (document.activeElement as HTMLElement | null)?.dataset.conversationIndex ?? null,
+    );
+    expect(landedIndex).toBe("0");
+    expect(sidebarMotion.layoutProps).toEqual([]);
+    expect(sidebarMotion.droppedFrames).toBeLessThanOrEqual(1);
+    expect(defects, defects.join("\n")).toEqual([]);
     memoryMb = await totalAppMemoryMb(app);
     metrics.push({
       id: "W2a/W3a",
@@ -784,7 +826,7 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
 
     // No-result query
     await input.fill("zzzz-absolutely-no-matching-item-9999");
-    await window.waitForTimeout(300);
+    await expect(window.getByTestId("palette")).toContainText("No matches");
     await captureStill(app, window, stills, {
       id: "w4-palette-no-result-1100",
       caseId: "W4a",
@@ -853,6 +895,9 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     await noteOpt.click();
     await expect(window.getByTestId("mind-editor")).toBeVisible();
 
+    expect(paletteMotion.layoutProps).toEqual([]);
+    expect(paletteMotion.droppedFrames).toBeLessThanOrEqual(2);
+    expect(defects, defects.join("\n")).toEqual([]);
     memoryMb = await totalAppMemoryMb(app);
     metrics.push({
       id: "W4a",
@@ -1122,58 +1167,79 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
     // 2. Settings › AI states: too-old, signed-out, one-fails-while-others-connect, disconnect, reconnect
     const aiSettingsData = await createWorktreeTempDir("w6-ai-settings");
     try {
-      // State: too-old
+      // State: too-old & signed-out — tick Claude Code ON, open a Note, send a question and assert BOTH real notices
       await writeFile(modeFile, "too-old");
-      const tooOldLaunch = await launchApp(aiSettingsData, {
-        fakeChat: true,
+      const claudeBin = join(appsDir, "claude");
+      const problemLaunch = await launchApp(aiSettingsData, {
         home,
         agentApps: [appsDir],
+        ownAi: claudeBin,
+        extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
       });
-      app = tooOldLaunch.app;
-      await dismissChatSetup(tooOldLaunch.window);
-      await acceptPlainTextKeys(tooOldLaunch.window);
-      await openSettings(tooOldLaunch.window, "ai");
-      await tooOldLaunch.window.waitForTimeout(400);
-      await captureStill(app, tooOldLaunch.window, stills, {
+      app = problemLaunch.app;
+      await acceptPlainTextKeys(problemLaunch.window);
+      await dismissChatSetup(problemLaunch.window);
+      const aiProblemPage = await openSettings(problemLaunch.window, "ai");
+      const claudeRow = aiProblemPage.locator(
+        '[data-testid="agent-program"][data-client="claude-code"]',
+      );
+      await expect(claudeRow).toBeVisible();
+      await claudeRow.getByRole("switch").click();
+      await acceptPlainTextKeys(problemLaunch.window);
+      await expect(claudeRow).toHaveAttribute("data-ticked", "true", { timeout: 10_000 });
+      await closeSettings(problemLaunch.window);
+      await newMind(problemLaunch.window);
+      const activeGroup = problemLaunch.window.getByTestId("tab-group").first();
+      const askInput = activeGroup.getByTestId("note-ask-input");
+      await expect(askInput).toBeVisible({ timeout: 10_000 });
+      await askInput.fill("Make it shorter");
+      await askInput.press("Enter");
+      await expect(activeGroup).toContainText("Claude Code 2.0.1 is older than IncarnaMind needs", {
+        timeout: 15_000,
+      });
+      await captureStill(app, problemLaunch.window, stills, {
         id: "w6-settings-ai-too-old-en-1100",
         caseId: "W6a",
-        screen: "Settings › AI (too old)",
+        screen: "AI connection (too old)",
         state: "too-old",
         width: 1100,
         height: 820,
         language: "en",
         theme: "light",
-        notes: "Settings › AI with Claude Code reporting too-old version",
+        notes: "Real too-old notice when Claude Code reports version 2.0.1",
       });
-      await app.close();
-      app = null;
 
-      // State: signed-out
+      // Switch to signed-out (touch claudeBin so version cache re-checks) -> send again -> assert real signed-out notice
       await writeFile(modeFile, "signed-out");
-      const signedOutLaunch = await launchApp(aiSettingsData, {
-        fakeChat: true,
-        home,
-        agentApps: [appsDir],
+      await writeFile(claudeBin, await readFile(claudeBin, "utf8"));
+      await askInput.fill("Make it shorter");
+      await askInput.press("Enter");
+      await expect(activeGroup).toContainText("isn’t signed in on this computer", {
+        timeout: 15_000,
       });
-      app = signedOutLaunch.app;
-      await dismissChatSetup(signedOutLaunch.window);
-      await openSettings(signedOutLaunch.window, "ai");
-      await signedOutLaunch.window.waitForTimeout(400);
-      await captureStill(app, signedOutLaunch.window, stills, {
+      await captureStill(app, problemLaunch.window, stills, {
         id: "w6-settings-ai-signed-out-en-1100",
         caseId: "W6a",
-        screen: "Settings › AI (signed out)",
+        screen: "AI connection (signed out)",
         state: "signed-out",
         width: 1100,
         height: 820,
         language: "en",
         theme: "light",
-        notes: "Settings › AI with Claude Code & Codex signed-out",
+        notes: "Real signed-out notice when Claude Code is not signed in",
       });
+      // Untick Claude Code so later Connect-all sub-case starts clean
+      const aiReset = await openSettings(problemLaunch.window, "ai");
+      const resetClaude = aiReset.locator(
+        '[data-testid="agent-program"][data-client="claude-code"]',
+      );
+      if ((await resetClaude.getAttribute("data-ticked")) === "true") {
+        await resetClaude.getByRole("switch").click();
+      }
       await app.close();
       app = null;
 
-      // State: not-found (empty appsDir)
+      // State: not-found (empty appsDir) -> assert 0 detected programs
       const notFoundLaunch = await launchApp(aiSettingsData, {
         fakeChat: true,
         home,
@@ -1181,8 +1247,8 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       });
       app = notFoundLaunch.app;
       await dismissChatSetup(notFoundLaunch.window);
-      await openSettings(notFoundLaunch.window, "ai");
-      await notFoundLaunch.window.waitForTimeout(300);
+      const notFoundPage = await openSettings(notFoundLaunch.window, "ai");
+      await expect(notFoundPage.getByTestId("agent-program")).toHaveCount(0);
       await captureStill(app, notFoundLaunch.window, stills, {
         id: "w6-settings-ai-not-found-en-1100",
         caseId: "W6a",
@@ -1238,11 +1304,14 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
         theme: "light",
         notes: "Connect all when Cline config fails: others connect, Cline fails with Try again",
       });
+      await setWindowSize(app, normalLaunch.window, 1440, 900);
       // Fix Cline's file and click Try again so Cline connects without disturbing others
       await rm(clineSettingsFile, { recursive: true, force: true });
       await writeFile(clineSettingsFile, '{"mcpServers":{}}\n');
       await failedCline.getByTestId("connect-many-retry").click();
       await expect(failedCline).toHaveAttribute("data-outcome", "connected");
+      const errDismiss = normalLaunch.window.getByTestId("error-notice-dismiss");
+      if ((await errDismiss.count()) > 0) await errDismiss.first().click();
       await dlg.getByTestId("connect-many-done").click();
       // Disconnect all & reconnect
       const disconnectAll = aiPage.getByTestId("agents-disconnect-all-open");
@@ -1259,6 +1328,7 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       await expect(dlg.getByTestId("connect-many-result")).toBeVisible();
       await dlg.getByTestId("connect-many-done").click();
       expect(await aiPage.getByTestId("agent-pairing").count()).toBeGreaterThanOrEqual(4);
+      expect(defects, defects.join("\n")).toEqual([]);
       memoryMb = await totalAppMemoryMb(app);
       await app.close();
       app = null;
@@ -1493,6 +1563,24 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
     await window.emulateMedia({ reducedMotion: "no-preference" });
     await expect(window.locator("html")).toHaveAttribute("data-motion", "on");
 
+    // Fullscreen toggle check (enter & leave cleanly with zero overflow)
+    await app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find((each) =>
+        each.webContents.getURL().includes("window=main"),
+      );
+      main?.setFullScreen(true);
+    });
+    await window.waitForTimeout(300);
+    const fsOv = await checkNoHorizontalOverflow(window);
+    if (fsOv.length > 0) defects.push(`Fullscreen overflow: ${fsOv.join("; ")}`);
+    await app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find((each) =>
+        each.webContents.getURL().includes("window=main"),
+      );
+      main?.setFullScreen(false);
+    });
+    await window.waitForTimeout(300);
+
     // Second window
     const createdWin = app.waitForEvent("window");
     await runCommand(window, "window.new", "New Window");
@@ -1628,13 +1716,98 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
         "This window stopped unexpectedly and reopened. Your last changes may not have been saved.",
       );
 
+    // 5. Update-ready states via scripted updater (updateFailure.cjs pending-install scenario)
+    await app.close();
+    app = null;
+    const updData = await createWorktreeTempDir("w9-upd-data");
+    const updHome = await createWorktreeTempDir("w9-upd-home");
+    const updTag = `--incarnamind-stress-upd=${randomUUID()}`;
+    try {
+      const updApps = await prepareLifecycleApps(updHome);
+      const nextPort = await freePort();
+      const updCopy = startLifecycleCopy(
+        updData,
+        updHome,
+        [updTag, "--remote-debugging-port=0", "-r", resolve(__dirname, "../updateFailure.cjs")],
+        {
+          ...updApps.env,
+          INCARNAMIND_TEST_HOOKS: "0",
+          INCARNAMIND_TEST_UPDATE_FOLDER: updHome,
+          INCARNAMIND_TEST_UPDATE_APP: resolve(__dirname, "../.."),
+          INCARNAMIND_TEST_UPDATE_FIRST: "1",
+          INCARNAMIND_TEST_UPDATE_SCENARIO: "pending-install",
+          INCARNAMIND_TEST_UPDATE_NEXT_PORT: String(nextPort),
+          INCARNAMIND_TEST_UPDATE_LANGUAGE: "en",
+          INCARNAMIND_TEST_UPDATE_REPAIR_ACTION: "quit",
+        },
+      );
+      const updPort = await devToolsPort(updCopy);
+      await expect.poll(() => windowsOf(updPort), { timeout: 45_000 }).toBe(1);
+      const readEvents = async () => {
+        const eventsPath = join(updHome, "events.jsonl");
+        if (!existsSync(eventsPath))
+          return [] as Array<{ kind: string; options?: { message?: string; buttons?: string[] } }>;
+        return (await readFile(eventsPath, "utf8"))
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map(
+            (line) =>
+              JSON.parse(line) as {
+                kind: string;
+                options?: { message?: string; buttons?: string[] };
+              },
+          );
+      };
+      await writeFile(join(updHome, "begin"), "");
+      await expect
+        .poll(async () => (await readEvents()).some((e) => e.kind === "wrapper-downloaded"), {
+          timeout: 20_000,
+        })
+        .toBe(true);
+      if (process.platform === "darwin") {
+        await writeFile(join(updHome, "prepare-native"), "");
+      }
+      await expect
+        .poll(async () => (await readEvents()).some((e) => e.kind === "ready-prompt"), {
+          timeout: 20_000,
+        })
+        .toBe(true);
+      const updEvents = await readEvents();
+      const readyPrompt = updEvents.find((e) => e.kind === "ready-prompt");
+      expect(readyPrompt?.options?.message).toContain("is ready to install");
+      expect(readyPrompt?.options?.buttons).toContain("Restart now");
+      await expect
+        .poll(async () => (await readEvents()).some((e) => e.kind === "install-requested"), {
+          timeout: 15_000,
+        })
+        .toBe(true);
+    } finally {
+      await expect.poll(() => killCopies(updTag), { timeout: 20_000 }).toEqual([]);
+      await waitForHelpersToEnd(updData);
+      await removeWorktreeTempDir(updData);
+      await removeWorktreeTempDir(updHome);
+    }
+
+    for (const m of [
+      smallMenuMotion,
+      smallSettingsMotion,
+      smallPaletteMotion,
+      smallSidebarMotion,
+    ]) {
+      expect(m.layoutProps).toEqual([]);
+      expect(m.droppedFrames).toBeLessThanOrEqual(1);
+    }
+    expect(idleRunningAnims).toBe(0);
+    expect(defects, defects.join("\n")).toEqual([]);
+
     metrics.push({
       id: "W7a/W8a/W9a",
-      name: "Shortcuts, focus, Escape, sizes/themes/motion, unsaved quit (3 Notes), SIGKILL & second start",
+      name: "Shortcuts, focus, Escape, sizes/themes/motion, unsaved quit (3 Notes), SIGKILL, renderer crash, update-ready & second start",
       status: defects.length > 0 ? "defect" : "pass",
       elapsedMs: Date.now() - t0,
       memoryMb,
-      summary: `Shortcuts, focus, Escape layering, 4 sizes, mid-session theme, reduced motion, 3-Note quit flush, SIGKILL notice & single-instance verified`,
+      summary: `Shortcuts, focus, Escape layering, 4 sizes + fullscreen, mid-session theme, reduced motion, 3-Note quit flush, main & renderer SIGKILL notices, update-ready prompt & single-instance verified`,
       defects,
     });
   } finally {
