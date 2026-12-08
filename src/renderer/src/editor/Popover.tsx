@@ -107,8 +107,12 @@ export function Popover({
     dismiss.current("escape");
   });
 
-  // First, so it is copied while it still shows: closed, it shrinks back toward its anchor.
-  useExitToward(ref, () => (anchor instanceof Element ? anchor : anchor.getBoundingClientRect()));
+  const isMenu = role === "menu";
+  // First, so it is copied while it still shows: menus fade out in place; popovers shrink toward their anchor.
+  useExitToward(
+    ref,
+    isMenu ? null : () => (anchor instanceof Element ? anchor : anchor.getBoundingClientRect()),
+  );
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -148,13 +152,15 @@ export function Popover({
         if (element.style.bottom !== bottom) element.style.bottom = bottom;
         if (element.style.visibility !== visibility) element.style.visibility = visibility;
         if (!shown) {
-          // Hidden until placed, so it can only grow from its anchor and take the focus now.
-          enterFrom(element, anchor.getBoundingClientRect(), {
-            left: x,
-            top: y,
-            width: element.offsetWidth,
-            height: element.offsetHeight,
-          });
+          // Menus appear at once; non-menu popovers (History, Citation card) grow from their anchor.
+          if (!isMenu) {
+            enterFrom(element, anchor.getBoundingClientRect(), {
+              left: x,
+              top: y,
+              width: element.offsetWidth,
+              height: element.offsetHeight,
+            });
+          }
           focusFirst.current?.current?.focus();
         }
         shown = true;
@@ -228,7 +234,7 @@ export function Popover({
       document.removeEventListener("keydown", dismissOnEscape, true);
       if (element.matches(":popover-open")) element.hidePopover();
     };
-  }, [anchor, placement, still, fromBottom]);
+  }, [anchor, placement, still, fromBottom, isMenu]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it has a role, a dialog's unless the caller gives another (e.g. menu).
