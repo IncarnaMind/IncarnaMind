@@ -194,12 +194,12 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         const lookupMs = Date.now() - startMs;
         expect(services.requests.length).toBeGreaterThan(0);
 
-        // Ruling 4: summary uses combined "not found" count without Crossref/OpenAlex names
+        // Summary and rows agree: not-listed entries say "not in Crossref or OpenAlex" (never "not found")
         const summaryText = await line.getByTestId("references-done").innerText();
         expect(summaryText).toContain("80 references");
-        expect(summaryText).toContain("15 not found");
+        expect(summaryText).toContain("15 not in Crossref or OpenAlex");
         expect(summaryText).toContain("5 don’t match");
-        expect(summaryText).not.toMatch(/Crossref|OpenAlex/i);
+        expect(summaryText).not.toContain("not found");
 
         // Ruling 5: initially shows 20 issue rows (15 not-found + 5 mismatch) + folded "60 found"
         const listed = window.getByTestId("reference-check");
@@ -274,13 +274,13 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           `Per-entry reference mismatches:\n${refMismatches.join("\n")}`,
         ).toEqual([]);
 
-        // Verify Chinese + narrow 900px layout + combined "未找到"
+        // Verify Chinese + narrow 900px layout + aligned "在 Crossref 和 OpenAlex 中都没有" wording
         await setLanguage(window, "zh-CN");
         await setWindowSize(app, window, 900, 700);
         const zhSummary = await line.getByTestId("references-done").innerText();
         expect(zhSummary).toContain("80");
-        expect(zhSummary).toContain("15 条未找到");
-        expect(zhSummary).not.toMatch(/Crossref|OpenAlex/i);
+        expect(zhSummary).toContain("15 条在 Crossref 和 OpenAlex 中都没有");
+        expect(zhSummary).not.toContain("未找到");
 
         // Keyboard jump to first flagged reference
         await listed.first().focus();

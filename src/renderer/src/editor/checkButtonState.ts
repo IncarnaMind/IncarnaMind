@@ -1,5 +1,8 @@
+import type { ChatReadiness } from "../../../core/api";
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import type { CheckProblem } from "../checks";
+import { noModelSetUp } from "../noModelSetUp";
 import {
   type NoteState,
   type NoteStateMark,
@@ -244,6 +247,20 @@ export function checkButtonOf(
     tone: state.tone === "warning" || state.tone === "error" ? "warning" : "neutral",
     mark: state.mark,
   };
+}
+
+/**
+ * Whether a stored not-ready Check problem is now stale: a stored no-provider problem clears as
+ * soon as any provider is set up (even while consent is still needed); other stored reasons stay
+ * guarded until a model is ready and consented (#4241).
+ */
+export function isStaleNotReadyProblem(
+  problem: CheckProblem | undefined,
+  readiness: ChatReadiness | null,
+): boolean {
+  if (problem?.kind !== "not-ready" || readiness === null) return false;
+  if (problem.readiness.reason === "no-provider") return !noModelSetUp(readiness);
+  return readiness.ready === true && readiness.consent !== "needed";
 }
 
 /** The running words with `sentences` all checked, or the uncounted words when none are counted. */

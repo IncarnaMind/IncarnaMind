@@ -131,8 +131,3 @@ export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButto
   }
   return null;
 }
-
-/** The order a check's marks appear in: top to bottom, then left to right within a line. */
-export function revealOrder<T extends { top: number; left: number }>(marks: readonly T[]): T[] {
-  return [...marks].sort((a, b) => a.top - b.top || a.left - b.left);
-}

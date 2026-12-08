@@ -233,16 +233,21 @@ describe("ReferenceCheckList groups issues and folds found works into one row (#
       dom.root.render(createElement(ReferenceCheckList, { references, onShow }));
     });
 
-    // Only the 15 not-found + 5 mismatch rows are expanded initially; 60 found are folded.
+    // Only the 15 not-listed + 5 mismatch rows are expanded initially; 60 found are folded.
     expect(dom.container.querySelectorAll('[data-testid="reference-check"]')).toHaveLength(20);
     const groupOrder = [
       ...dom.container.querySelectorAll('[data-testid^="references-group-"]'),
     ].map((el) => el.getAttribute("data-testid"));
     expect(groupOrder).toEqual([
-      "references-group-not-found",
+      "references-group-not-listed",
       "references-group-mismatch",
       "references-group-found",
     ]);
+    const notListedGroup = dom.container.querySelector(
+      '[data-testid="references-group-not-listed"]',
+    );
+    expect(notListedGroup?.textContent).toContain("15 not in Crossref or OpenAlex");
+    expect(notListedGroup?.textContent).not.toContain("15 not found");
 
     const foundToggle = dom.container.querySelector<HTMLButtonElement>(
       '[data-testid="references-found-toggle"]',

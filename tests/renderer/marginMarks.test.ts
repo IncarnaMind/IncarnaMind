@@ -1,10 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-  MARK_GAP,
-  MARK_HEIGHT,
-  placeMarginMarks,
-  revealOrder,
-} from "../../src/renderer/src/editor/marginMarks";
+import { MARK_GAP, MARK_HEIGHT, placeMarginMarks } from "../../src/renderer/src/editor/marginMarks";
 
 /*
  * The check marks in the Mind's right margin (DESIGN.md, Check marks): each level
@@ -130,22 +125,5 @@ describe("A mark further down", () => {
     expect(spots[2]?.top).toBe((spots[1]?.top ?? 0) + MARK_HEIGHT + MARK_GAP);
     expect(spots[2]?.left).toBe(GAP);
     expect(spots[3]?.left).toBe(GAP + 19 + MARK_GAP);
-  });
-});
-
-describe("The reveal", () => {
-  test("comes top to bottom, then left to right within a line", () => {
-    const order = revealOrder([
-      { top: 40, left: 60 },
-      { top: 0, left: 60 },
-      { top: 40, left: 8 },
-      { top: 0, left: 8 },
-    ]);
-    expect(order).toEqual([
-      { top: 0, left: 8 },
-      { top: 0, left: 60 },
-      { top: 40, left: 8 },
-      { top: 40, left: 60 },
-    ]);
   });
 });

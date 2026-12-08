@@ -13,7 +13,7 @@ import { MARK_HEIGHT } from "../editor/marginMarks";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
-import { markTexts, textNodes } from "./domQuote";
+import { markTexts, textNodes, unmarkMarks } from "./domQuote";
 import { useVersionContentHash } from "./useDocumentFile";
 
 /** How far left of its line a mark stands, and how far apart two on one line stand. */
@@ -30,17 +30,8 @@ interface PlacedMark {
 }
 
 /** Takes the check's underlines out of `root`, leaving the file's text as it was. */
-export function unmarkChecksInDom(root: Element): void {
-  const parents = new Set<Node>();
-  for (const mark of root.querySelectorAll("mark[data-file-check]")) {
-    const parent = mark.parentNode;
-    if (!parent) continue;
-    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
-    parent.removeChild(mark);
-    parents.add(parent);
-  }
-  for (const parent of parents) parent.normalize();
-}
+export const unmarkChecksInDom = (root: Element): void =>
+  unmarkMarks(root, "mark[data-file-check]");
 
 /**
  * Marks each claim's sentence in `root`, washed as the Note washes it; returns the first piece of

@@ -6,6 +6,7 @@
 import { FOOTNOTE_MARK_CHAR } from "./figures";
 import {
   findNeedle,
+  matchAt,
   needleOf,
   type PieceRange,
   type TextPiece,
@@ -16,6 +17,13 @@ import {
 
 export interface PreparedPieces {
   find(quote: string, accept?: (ranges: PieceRange[]) => boolean): PieceRange[] | null;
+}
+
+interface OptionalUnit {
+  index: number;
+  removed: boolean;
+  beforeChar: string;
+  afterChar: string;
 }
 
 /** Binary search for the first piece whose end offset is greater than `pos`. */
@@ -56,8 +64,49 @@ function rangesToPieces(
 }
 
 /**
+ * Matches of `needle` that cross an optional line-end hyphen in a way `liveChars.indexOf`
+ * wouldn't see (e.g. quoting "inter-national" against "inter-\\nnational", or "foobar" against
+ * a compound "foo-\\nBar"). Scans only a `needle.length`-unit window around each triggered hyphen.
+ */
+function optionalCrossings(
+  units: Units,
+  needle: string,
+  optionals: readonly OptionalUnit[],
+): { first: number; last: number }[] {
+  const hits: { first: number; last: number }[] = [];
+  if (optionals.length === 0) return hits;
+  const firstChar = needle[0];
+  if (!firstChar) return hits;
+  const seen = new Set<number>();
+  for (const opt of optionals) {
+    const triggered = opt.removed
+      ? needle.includes(`${opt.beforeChar}-`)
+      : needle.includes(`${opt.beforeChar}${opt.afterChar}`) || needle.includes("- ");
+    if (!triggered) continue;
+    let start = opt.index;
+    let liveLeft = needle.length;
+    while (start > 0 && liveLeft > 0) {
+      start -= 1;
+      if (!units[start]?.removed) liveLeft -= 1;
+    }
+    for (let first = start; first <= opt.index; first++) {
+      if (seen.has(first)) continue;
+      const unit = units[first];
+      if (!unit || unit.removed || unit.char !== firstChar) continue;
+      const last = matchAt(units, needle, first);
+      if (last >= opt.index) {
+        seen.add(first);
+        hits.push({ first, last });
+      }
+    }
+  }
+  hits.sort((a, b) => a.first - b.first);
+  return hits;
+}
+
+/**
  * Prepares `pieces` once so many quotes can be matched against them in O(log P) piece lookup
- * and fast substring search over the normalised text.
+ * and fast substring search over the normalised text, even when a paragraph ends in "-".
  */
 export function preparePieces(pieces: readonly TextPiece[]): PreparedPieces {
   const parts: string[] = [];
@@ -76,57 +125,101 @@ export function preparePieces(pieces: readonly TextPiece[]): PreparedPieces {
   const text = parts.join("");
   const units: Units = textUnits(text);
 
-  let hasOptional = false;
   let liveCount = 0;
+  const optionals: OptionalUnit[] = [];
   for (let index = 0; index < units.length; index++) {
     const unit = units[index];
     if (!unit) continue;
-    if (unit.optional) hasOptional = true;
     if (!unit.removed) liveCount += 1;
+    if (unit.optional) {
+      let beforeChar = "";
+      for (let b = index - 1; b >= 0; b--) {
+        if (!units[b]?.removed) {
+          beforeChar = units[b]?.char ?? "";
+          break;
+        }
+      }
+      let afterChar = "";
+      for (let a = index + 1; a < units.length; a++) {
+        if (!units[a]?.removed) {
+          afterChar = units[a]?.char ?? "";
+          break;
+        }
+      }
+      optionals.push({ index, removed: Boolean(unit.removed), beforeChar, afterChar });
+    }
   }
 
-  let liveChars: string | null = null;
-  let liveUnitIdx: Int32Array | null = null;
-  if (!hasOptional) {
-    const chars: string[] = new Array(liveCount);
-    const indices = new Int32Array(liveCount);
-    let cursor = 0;
-    for (let index = 0; index < units.length; index++) {
-      const unit = units[index];
-      if (!unit || unit.removed) continue;
-      chars[cursor] = unit.char;
-      indices[cursor] = index;
-      cursor += 1;
-    }
-    liveChars = chars.join("");
-    liveUnitIdx = indices;
+  const chars: string[] = new Array(liveCount);
+  const liveUnitIdx = new Int32Array(liveCount);
+  let cursor = 0;
+  for (let index = 0; index < units.length; index++) {
+    const unit = units[index];
+    if (!unit || unit.removed) continue;
+    chars[cursor] = unit.char;
+    liveUnitIdx[cursor] = index;
+    cursor += 1;
   }
+  const liveChars = chars.join("");
+
+  const findWithFallback = (
+    needle: string,
+    accept?: (ranges: PieceRange[]) => boolean,
+  ): PieceRange[] | null => {
+    const acceptRanges = accept
+      ? (ranges: readonly TextRange[]) => accept(rangesToPieces(pieces, offsets, ranges))
+      : undefined;
+    let found = findNeedle(units, needle, undefined, false, acceptRanges);
+    if ((!found || found === "ambiguous") && acceptRanges) {
+      found = findNeedle(units, needle);
+    }
+    if (!found || found === "ambiguous") return null;
+    return rangesToPieces(pieces, offsets, found);
+  };
 
   return {
     find(quote: string, accept?: (ranges: PieceRange[]) => boolean): PieceRange[] | null {
       const needle = needleOf(quote);
       if (!needle) return null;
-      if (liveChars !== null && liveUnitIdx !== null && !needle.includes(FOOTNOTE_MARK_CHAR)) {
-        let from = 0;
-        let firstMatch: PieceRange[] | null = null;
-        while (from <= liveChars.length - needle.length) {
-          const at = liveChars.indexOf(needle, from);
-          if (at < 0) break;
-          const first = units[liveUnitIdx[at] as number];
-          const last = units[liveUnitIdx[at + needle.length - 1] as number];
-          if (first && last) {
-            const ranges = rangesToPieces(pieces, offsets, [{ start: first.start, end: last.end }]);
-            firstMatch ??= ranges;
-            if (!accept || accept(ranges)) return ranges;
-          }
-          from = at + 1;
+      if (needle.includes(FOOTNOTE_MARK_CHAR)) return findWithFallback(needle, accept);
+
+      const extra = optionalCrossings(units, needle, optionals);
+      let extraIdx = 0;
+      let from = 0;
+      let firstMatch: PieceRange[] | null = null;
+      let lastStart = -1;
+      let lastEnd = -1;
+
+      const consider = (firstIdx: number, lastIdx: number): PieceRange[] | null => {
+        const first = units[firstIdx];
+        const last = units[lastIdx];
+        if (!first || !last) return null;
+        if (first.start === lastStart && last.end === lastEnd) return null;
+        lastStart = first.start;
+        lastEnd = last.end;
+        const ranges = rangesToPieces(pieces, offsets, [{ start: first.start, end: last.end }]);
+        firstMatch ??= ranges;
+        return !accept || accept(ranges) ? ranges : null;
+      };
+
+      while (from <= liveChars.length - needle.length || extraIdx < extra.length) {
+        const at = from <= liveChars.length - needle.length ? liveChars.indexOf(needle, from) : -1;
+        const liveFirst = at >= 0 ? (liveUnitIdx[at] as number) : Number.POSITIVE_INFINITY;
+        const nextExtra = extra[extraIdx];
+        if (nextExtra && nextExtra.first <= liveFirst) {
+          extraIdx += 1;
+          const hit = consider(nextExtra.first, nextExtra.last);
+          if (hit) return hit;
+          continue;
         }
-        if (firstMatch) return firstMatch;
-        if (!needle.includes("...")) return null;
+        if (at < 0) break;
+        const hit = consider(liveFirst, liveUnitIdx[at + needle.length - 1] as number);
+        if (hit) return hit;
+        from = at + 1;
       }
-      const found = findNeedle(units, needle);
-      if (!found || found === "ambiguous") return null;
-      return rangesToPieces(pieces, offsets, found);
+      if (firstMatch) return firstMatch;
+      if (!needle.includes("...")) return null;
+      return findWithFallback(needle, accept);
     },
   };
 }

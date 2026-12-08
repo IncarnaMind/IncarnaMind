@@ -45,7 +45,7 @@ import { CheckButton } from "./CheckButton";
 import { CheckFasterLine } from "./CheckFasterLine";
 import { ContradictionAsk, ContradictionLine } from "./ContradictionLine";
 import { useCheckThisMindPlan } from "./changedSentences";
-import { type CheckButtonView, checkButtonOf } from "./checkButtonState";
+import { type CheckButtonView, checkButtonOf, isStaleNotReadyProblem } from "./checkButtonState";
 import {
   CARD_MARGIN,
   firstHeightOf,
@@ -148,11 +148,9 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
   useWatchAddedDocuments(editor, mindId);
   const justChecked = useJustChecked(editor, running !== undefined || backgroundRun);
-  const chatReady = useAppStore(
-    (state) => state.chatReadiness?.ready === true && state.chatReadiness.consent !== "needed",
-  );
+  const chatReadiness = useAppStore((state) => state.chatReadiness);
   const problemState = useChecks((state) => state.problems[mindId]);
-  const staleNotReady = problemState?.kind === "not-ready" && chatReady;
+  const staleNotReady = isStaleNotReadyProblem(problemState, chatReadiness);
   useEffect(() => {
     if (staleNotReady) dismissCheckProblem(mindId);
   }, [mindId, staleNotReady]);
