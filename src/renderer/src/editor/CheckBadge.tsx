@@ -148,7 +148,9 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
   useWatchAddedDocuments(editor, mindId);
   const justChecked = useJustChecked(editor, running !== undefined || backgroundRun);
-  const chatReady = useAppStore((state) => state.chatReadiness?.ready === true);
+  const chatReady = useAppStore(
+    (state) => state.chatReadiness?.ready === true && state.chatReadiness.consent !== "needed",
+  );
   const problemState = useChecks((state) => state.problems[mindId]);
   const staleNotReady = problemState?.kind === "not-ready" && chatReady;
   useEffect(() => {
