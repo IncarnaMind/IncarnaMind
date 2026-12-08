@@ -813,12 +813,44 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         await acceptPlainTextKeys(window);
         await dismissChatSetup(window);
         await setWindowSize(app, window, 1440, 900);
-        const { folderId } = await setupFolderAndAgent(window, "Incremental Check", [corpusPath]);
-        const mindId = await writeNote(
-          window,
-          "Incremental 30",
-          truth.map((t) => ({ text: t.text })),
-          { folderId },
+        const { folderId, docs } = await setupFolderAndAgent(window, "Incremental Check", [
+          corpusPath,
+        ]);
+        const corpusDoc = docs[0]!;
+        const citedIndex = 5;
+        const citedTruth = truth[citedIndex]!;
+        const inlineCiteAttr: CitationAttributes = {
+          documentId: corpusDoc.id,
+          documentName: corpusDoc.name,
+          contentHash: corpusDoc.contentHash,
+          passageId: null,
+          pageFrom: null,
+          pageTo: null,
+          location: null,
+          quote: citedTruth.sourceQuote ?? citedTruth.text,
+          check: "found",
+          checkReason: null,
+        };
+        const initialUpdate = Array.from(
+          blocksUpdate(
+            truth.map((t, i) =>
+              mindNode(
+                "paragraph",
+                { id: randomUUID() },
+                i === citedIndex ? [t.text, mindNode("citation", { ...inlineCiteAttr })] : [t.text],
+              ),
+            ),
+          ),
+        );
+        const mindId = await window.evaluate(
+          async ({ title, update, folder }) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const mind = await bridge.createMind({ title, folderId: folder });
+            await bridge.applyMindUpdate(mind.id, new Uint8Array(update));
+            await bridge.closeMind(mind.id);
+            return mind.id;
+          },
+          { title: "Incremental 30", update: initialUpdate, folder: folderId },
         );
         await openFromAllByKey(window, `mind:${mindId}`);
         await runNoteCheckAndTime(window, 30);
@@ -914,14 +946,35 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
           ],
           "case-12-after-edit-on-screen",
         );
-        // Every one of the 27 unedited sentences must keep its exact markId, state, reason, evidence, and citations untouched.
+        // Every one of the 27 unedited sentences must keep its exact markId, state, says, evidence, unsupported, change, checkedAt, and inline citations untouched.
         const editedSet = new Set(targetParagraphIndices);
         const untouchedTruth = truth.filter((_, i) => !editedSet.has(i));
         expect(untouchedTruth).toHaveLength(27);
-        for (const orig of untouchedTruth) {
+        const untouchedBefore = untouchedTruth.map((orig) => {
           const before = marksBefore.find((m) => m.text.includes(orig.text.slice(0, 48)));
-          const after = marksAfter.find((m) => m.text.includes(orig.text.slice(0, 48)));
           expect(before, `missing before mark for "${orig.text.slice(0, 50)}"`).toBeDefined();
+          return before!;
+        });
+        expect(
+          untouchedBefore.some((m) => Boolean(m.says)),
+          "untouched marks must carry non-empty says explanations",
+        ).toBe(true);
+        expect(
+          untouchedBefore.some((m) => m.evidence !== null),
+          "untouched marks must carry non-empty evidence",
+        ).toBe(true);
+        expect(
+          untouchedBefore.some((m) => Boolean(m.unsupported?.reason)),
+          "untouched marks must carry non-empty unsupported.reason",
+        ).toBe(true);
+        expect(
+          untouchedBefore.some((m) => m.inlineCitations.length > 0),
+          "untouched marks must carry at least one inline Citation",
+        ).toBe(true);
+        for (let i = 0; i < untouchedTruth.length; i++) {
+          const orig = untouchedTruth[i]!;
+          const before = untouchedBefore[i]!;
+          const after = marksAfter.find((m) => m.text.includes(orig.text.slice(0, 48)));
           expect(after, `missing after mark for "${orig.text.slice(0, 50)}"`).toBeDefined();
           expect(after).toEqual(before);
         }

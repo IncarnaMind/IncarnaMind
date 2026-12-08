@@ -221,14 +221,13 @@ function Toolbar({
     ) : null;
   }
 
-  const checkable = Boolean(
+  const hasCheck = Boolean(
     document &&
       !viewingOldVersion &&
       checksFile(document) &&
       document.status !== "failed" &&
       document.status !== "no-text",
   );
-  const staticCheck = Boolean(document && !viewingOldVersion && !checkable);
 
   return (
     <>
@@ -238,7 +237,7 @@ function Toolbar({
         {...(document ? objectMenu.rowProps : {})}
         ref={header}
         className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
-          checkable ? " viewer-header--check" : staticCheck ? " viewer-header--check-static" : ""
+          hasCheck ? " viewer-header--check" : ""
         }${listInPlace ? " viewer-header--list-only" : ""}`}
       >
         {leading}

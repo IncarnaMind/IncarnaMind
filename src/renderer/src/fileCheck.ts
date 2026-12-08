@@ -15,7 +15,6 @@ import {
   type ListBlock,
   type ListedReference,
 } from "../../shared/referenceList";
-import { referenceBlockIds } from "../../shared/referenceSkip";
 import { readVerification, type Verification } from "../../shared/verification";
 import { core } from "./core";
 import type { ShownClaim } from "./editor/claimChecks";
@@ -87,25 +86,14 @@ export function fileCheckMarks(
 /** The check document's text lines, as a reference list is read from them. */
 function listBlocksOf(root: ReturnType<typeof parseCheckDoc>["root"]): ListBlock[] {
   const blocks: ListBlock[] = [];
-  const walk = (node: ReturnType<typeof parseCheckDoc>["root"], inTable: boolean) => {
-    const nextInTable = inTable || node.type.name === "table";
-    if (node.isTextblock) {
-      const id: unknown = node.attrs.id;
-      if (typeof id === "string") {
-        blocks.push({
-          id,
-          heading: node.type.name === "heading",
-          text: node.textContent,
-          inTable: nextInTable,
-        });
-      }
-      return;
+  root.descendants((node) => {
+    if (!node.isTextblock) return true;
+    const id: unknown = node.attrs.id;
+    if (typeof id === "string") {
+      blocks.push({ id, heading: node.type.name === "heading", text: node.textContent });
     }
-    node.forEach((child) => {
-      walk(child, nextInTable);
-    });
-  };
-  walk(root, false);
+    return false;
+  });
   return blocks;
 }
 
@@ -141,15 +129,13 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
   const parsed = parseCheckDoc(checkDoc.state);
   try {
     const verification = readVerification(parsed.doc.getMap(MIND_SETTINGS_FIELD));
-    const blocks = listBlocksOf(parsed.root);
-    const refBlocks = verification?.workbook ? new Set<string>() : referenceBlockIds(blocks);
-    const evaluation = evaluateCheck(parsed, context, refBlocks.size > 0 ? refBlocks : undefined);
+    const evaluation = evaluateCheck(parsed, context);
     return {
       checkDoc,
       evaluation,
       verification,
       marks: fileCheckMarks(evaluation.claims, verification),
-      references: checkableReferences(blocks),
+      references: checkableReferences(listBlocksOf(parsed.root)),
       cellNames: verification?.workbook ? cellNamesOf(parsed.root) : {},
     };
   } finally {

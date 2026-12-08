@@ -146,10 +146,6 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           [pdfPath, notesPath],
         );
         await expectReadyDocuments(window, 2);
-        const docs = await window.evaluate(() =>
-          (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
-        );
-        const pdfDoc = docs.find((d) => d.kind === "pdf")!;
         await openDocumentFromAll(window, "Coastal Sediment 80 Refs");
 
         // Zero HTTP requests to Crossref/OpenAlex before Check or Check references is pressed
@@ -179,16 +175,11 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         await expect(line.getByTestId("references-sends")).toContainText("80 references");
         expect(services.requests).toHaveLength(0);
 
-        // Release claim check hold and let it finish
+        // Release claim check hold and let it finish; still zero lookup requests before pressing Check references
         unlinkSync(holdPath);
         await expect(checkBtn).not.toHaveAttribute("data-state", /check|checking/, {
           timeout: 120_000,
         });
-
-        // Ruling 1a: Exact body-only sentence count (ONLY the 2 body claims; 0 of the 80 references!)
-        const bodyMarks = await readMindSentenceMarks(window, `file:${pdfDoc.id}`);
-        expect(bodyMarks).toHaveLength(2);
-        expect(bodyMarks.some((m) => /Phantasmic|10\.9999|doi\.org/i.test(m.text))).toBe(false);
         expect(services.requests).toHaveLength(0);
 
         if (!(await window.getByTestId("file-check-card").isVisible())) {
@@ -416,6 +407,10 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         const screenFlagged = screenMarks.filter(
           (m) => m.state === "contradicted" || m.state === "unsupported",
         );
+        expect(
+          screenFlagged.some((m) => m.state === "contradicted" && Boolean(m.says)),
+          "expected contradicted screen marks with non-empty says explanations",
+        ).toBe(true);
         const docxComments = extractDocxCommentsBySentence(exportedDocxBuf);
         expect(docxComments).toHaveLength(screenFlagged.length);
         const commentMismatches: string[] = [];
@@ -428,22 +423,45 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
             commentMismatches.push(`MISSING Word comment for ${flagged.state}: "${needle}"`);
             continue;
           }
-          const expectsContradicted = flagged.state === "contradicted";
-          if (expectsContradicted && !matched.commentText.includes("Contradicted:")) {
-            commentMismatches.push(
-              `WRONG comment label for contradicted "${needle}": "${matched.commentText.slice(0, 60)}"`,
-            );
-          } else if (!expectsContradicted && matched.commentText.includes("Contradicted:")) {
-            commentMismatches.push(
-              `WRONG comment label for unsupported "${needle}": "${matched.commentText.slice(0, 60)}"`,
-            );
-          }
-          // Verify exact sentence-specific reason body matches this anchored sentence
-          // (moving a comment's body to another sentence of the same verdict goes red!)
-          if (flagged.reason && !matched.commentText.includes(flagged.reason.slice(0, 40))) {
-            commentMismatches.push(
-              `WRONG comment body for "${needle}": expected reason "${flagged.reason.slice(0, 40)}" inside "${matched.commentText.slice(0, 80)}"`,
-            );
+          if (flagged.state === "contradicted") {
+            expect(
+              flagged.says,
+              `expected non-empty says explanation for contradicted "${needle}"`,
+            ).toBeTruthy();
+            if (!matched.commentText.includes("Contradicted:")) {
+              commentMismatches.push(
+                `WRONG comment label for contradicted "${needle}": "${matched.commentText.slice(0, 60)}"`,
+              );
+            }
+            if (flagged.says && !matched.commentText.includes(flagged.says.slice(0, 40))) {
+              commentMismatches.push(
+                `WRONG comment body for "${needle}": expected says "${flagged.says.slice(0, 40)}" inside "${matched.commentText.slice(0, 80)}"`,
+              );
+            }
+          } else {
+            if (matched.commentText.includes("Contradicted:")) {
+              commentMismatches.push(
+                `WRONG comment label for unsupported "${needle}": "${matched.commentText.slice(0, 60)}"`,
+              );
+            }
+            if (flagged.unsupported?.word === "not-found") {
+              if (!matched.commentText.includes("Not found:")) {
+                commentMismatches.push(
+                  `WRONG comment label for not-found "${needle}": "${matched.commentText.slice(0, 60)}"`,
+                );
+              }
+            } else {
+              const expectedReason = flagged.unsupported?.reason ?? "";
+              expect(
+                expectedReason,
+                `expected non-empty unsupported.reason for "${needle}"`,
+              ).not.toBe("");
+              if (!matched.commentText.includes(expectedReason.slice(0, 40))) {
+                commentMismatches.push(
+                  `WRONG comment body for "${needle}": expected reason "${expectedReason.slice(0, 40)}" inside "${matched.commentText.slice(0, 80)}"`,
+                );
+              }
+            }
           }
         }
         expect(

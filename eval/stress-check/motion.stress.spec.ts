@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import * as Y from "yjs";
 import { openFromAllByKey } from "../../e2e/all";
 import {
   acceptPlainTextKeys,
@@ -22,7 +24,7 @@ import {
   setWindowSize,
   writeNote,
 } from "../../e2e/app";
-import type { CoreBridge } from "../../src/core/api";
+import { type CoreBridge, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { buildReferenceCorpus, buildTruthNote, type TruthSentence } from "./fixtures";
 
 const RESULTS_DIR = resolve(__dirname, "..", "results");
@@ -51,10 +53,12 @@ const LAYOUT_PROPERTIES = new Set([
 
 interface RecordedAnimation {
   target: string;
+  animationName: string;
   properties: string[];
   layoutProperties: string[];
   duration: number | string;
   delay: number;
+  revealDelayVar: string;
   easing: string;
   playState: string;
   iterations: number | string;
@@ -68,6 +72,7 @@ interface MotionSample {
   droppedFrames: number;
   maxFrameMs: number;
   p95FrameMs: number;
+  realMarkRevealCount: number;
   animations: RecordedAnimation[];
   layoutViolations: RecordedAnimation[];
 }
@@ -94,13 +99,16 @@ async function measureMoment(
         active: boolean;
         deltas: number[];
         last: number;
+        realMarkRevealCount: number;
         seen: Map<string, Record<string, unknown>>;
       };
     };
+    const revealedMarks = new WeakSet<Element>();
     const rec = {
       active: true,
       deltas: [] as number[],
       last: performance.now(),
+      realMarkRevealCount: 0,
       seen: new Map<string, Record<string, unknown>>(),
     };
     win.__motionRec = rec;
@@ -109,6 +117,19 @@ async function measureMoment(
         const eff = anim.effect as KeyframeEffect | null;
         const el = eff?.target as HTMLElement | null;
         const testId = el?.getAttribute?.("data-testid") ?? "";
+        const animName =
+          "animationName" in anim && typeof anim.animationName === "string"
+            ? anim.animationName
+            : "";
+        if (
+          testId === "claim-mark" &&
+          animName === "margin-check-in" &&
+          el &&
+          !revealedMarks.has(el)
+        ) {
+          revealedMarks.add(el);
+          rec.realMarkRevealCount += 1;
+        }
         const cls =
           typeof el?.className === "string" ? el.className.split(/\s+/).slice(0, 2).join(".") : "";
         const target = `${el?.tagName?.toLowerCase() ?? "unknown"}${testId ? `[${testId}]` : cls ? `.${cls}` : ""}`;
@@ -121,13 +142,16 @@ async function measureMoment(
         }
         const timing = eff?.getTiming?.();
         const delay = typeof timing?.delay === "number" ? timing.delay : 0;
-        const key = `${target}|${[...props].sort().join(",")}|${String(timing?.duration ?? "")}|${delay}`;
+        const revealDelayVar = el?.style?.getPropertyValue("--reveal-delay")?.trim() ?? "";
+        const key = `${target}|${animName}|${[...props].sort().join(",")}|${String(timing?.duration ?? "")}|${delay}|${revealDelayVar}`;
         if (!rec.seen.has(key)) {
           rec.seen.set(key, {
             target,
+            animationName: animName,
             properties: [...props],
             duration: timing?.duration ?? "auto",
             delay,
+            revealDelayVar,
             easing: timing?.easing ?? "linear",
             playState: anim.playState,
             iterations: timing?.iterations ?? 1,
@@ -153,13 +177,24 @@ async function measureMoment(
       __motionRec?: {
         active: boolean;
         deltas: number[];
+        realMarkRevealCount: number;
         seen: Map<string, Record<string, unknown>>;
       };
     };
     const rec = win.__motionRec;
-    if (!rec) return { deltas: [] as number[], anims: [] as Record<string, unknown>[] };
+    if (!rec) {
+      return {
+        deltas: [] as number[],
+        realMarkRevealCount: 0,
+        anims: [] as Record<string, unknown>[],
+      };
+    }
     rec.active = false;
-    return { deltas: rec.deltas, anims: [...rec.seen.values()] };
+    return {
+      deltas: rec.deltas,
+      realMarkRevealCount: rec.realMarkRevealCount,
+      anims: [...rec.seen.values()],
+    };
   });
 
   const sorted = [...raw.deltas].sort((a, b) => a - b);
@@ -171,10 +206,12 @@ async function measureMoment(
     const properties = (a.properties as string[]) ?? [];
     return {
       target: String(a.target ?? ""),
+      animationName: String(a.animationName ?? ""),
       properties,
       layoutProperties: properties.filter((p) => LAYOUT_PROPERTIES.has(p)),
       duration: a.duration as number | string,
       delay: typeof a.delay === "number" ? a.delay : 0,
+      revealDelayVar: String(a.revealDelayVar ?? ""),
       easing: String(a.easing ?? ""),
       playState: String(a.playState ?? ""),
       iterations: a.iterations as number | string,
@@ -189,6 +226,7 @@ async function measureMoment(
     droppedFrames,
     maxFrameMs,
     p95FrameMs,
+    realMarkRevealCount: raw.realMarkRevealCount,
     animations,
     layoutViolations,
   };
@@ -331,40 +369,100 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
           expect(marksSample.layoutViolations, "check-marks-arriving layout animations").toEqual(
             [],
           );
-          // Assert arriving claim marks use opacity-only fade (150ms), zero slide (transform), and zero stagger delay!
-          const markRevealCss = await window.evaluate(() => {
-            const probe = document.createElement("button");
-            probe.className = "margin-check claim-mark margin-check--reveal";
-            probe.style.setProperty("--reveal-delay", "120ms");
-            document.body.append(probe);
-            const style = getComputedStyle(probe);
-            const name = style.animationName;
-            const duration = style.animationDuration;
-            const delay = style.animationDelay;
-            const anim = probe.getAnimations()[0];
-            const frames = (anim?.effect as KeyframeEffect | null)?.getKeyframes?.() ?? [];
-            const animatedProps = new Set<string>();
-            for (const f of frames) {
-              for (const k of Object.keys(f)) {
-                if (!["offset", "computedOffset", "easing", "composite"].includes(k)) {
-                  animatedProps.add(k);
-                }
-              }
+          // Assert REAL [data-testid="claim-mark"] buttons transitioning from checking -> settled
+          // run margin-check-in with opacity-only fade (150ms), zero slide (transform), and zero stagger delay.
+          // Restoring main's 40ms stagger or translateX(-4px) fails these assertions.
+          const revealSentences = Array.from({ length: 5 }, (_, i) => ({
+            id: randomUUID(),
+            text: `Reveal check sentence ${i + 1} states port volume rose by ${10 + i}% in 2025.`,
+          }));
+          const revealMind = await writeNote(
+            window,
+            `Reveal Marks ${cfg.scale}`,
+            revealSentences.map((s) => ({
+              text: s.text,
+              check: { id: s.id, state: "checking" },
+            })),
+            { folderId },
+          );
+          await openFromAllByKey(window, `mind:${revealMind}`);
+          await expect(frontMind(window)).toHaveAttribute("data-mind-id", revealMind);
+          await expect(
+            window.locator('[data-testid="claim-mark"][data-check="checking"]'),
+          ).toHaveCount(5);
+
+          const beforeBytes = await window.evaluate(async (id) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const snap = (await bridge.readMindContents([id]))[0];
+            return snap ? Array.from(snap.state) : [];
+          }, revealMind);
+          const ydoc = new Y.Doc();
+          Y.applyUpdate(ydoc, Uint8Array.from(beforeBytes));
+          const sv = Y.encodeStateVector(ydoc);
+          const frag = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+          ydoc.transact(() => {
+            for (let i = 0; i < revealSentences.length; i++) {
+              const para = frag.get(i);
+              if (!(para instanceof Y.XmlElement)) continue;
+              const txt = para.get(0);
+              if (!(txt instanceof Y.XmlText)) continue;
+              txt.format(0, txt.length, {
+                claimCheck: {
+                  id: revealSentences[i]!.id,
+                  state: "contradicted",
+                  says: `Sentence ${i + 1} differs from the register.`,
+                },
+              });
             }
-            probe.remove();
-            return { name, duration, delay, animatedProps: [...animatedProps] };
           });
-          expect(markRevealCss.name).toBe("margin-check-in");
-          expect(markRevealCss.duration).toBe("0.15s");
-          expect(markRevealCss.delay).toBe("0s");
-          expect(markRevealCss.animatedProps).toEqual(["opacity"]);
-          const markAnims = marksSample.animations.filter((a) => a.target.includes("claim-mark"));
-          for (const anim of markAnims) {
-            expect(anim.properties, "arriving claim mark must animate opacity only").toEqual([
+          const settleUpdate = Array.from(Y.encodeStateAsUpdate(ydoc, sv));
+
+          const revealSample = await measureMoment(
+            window,
+            "real-claim-marks-reveal",
+            cfg.scale,
+            false,
+            async () => {
+              await window.evaluate(
+                async ({ id, bytes }) => {
+                  const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+                  await bridge.applyMindUpdate(id, new Uint8Array(bytes));
+                },
+                { id: revealMind, bytes: settleUpdate },
+              );
+              await expect(
+                window.locator('[data-testid="claim-mark"][data-check="contradicted"]'),
+              ).toHaveCount(5);
+            },
+          );
+          expect(
+            revealSample.layoutViolations,
+            "real-claim-marks-reveal layout animations",
+          ).toEqual([]);
+          expect(
+            revealSample.realMarkRevealCount,
+            "at least 5 real claim-mark buttons must run margin-check-in reveal",
+          ).toBeGreaterThanOrEqual(5);
+          const realRevealAnims = revealSample.animations.filter(
+            (a) => a.target.includes("claim-mark") && a.animationName === "margin-check-in",
+          );
+          expect(
+            realRevealAnims.length,
+            "must capture real margin-check-in animations on claim-mark buttons",
+          ).toBeGreaterThan(0);
+          for (const anim of realRevealAnims) {
+            expect(anim.duration, "real claim mark fade must be 150ms").toBe(150);
+            expect(anim.delay, "real claim mark fade must have zero stagger delay").toBe(0);
+            expect(
+              anim.revealDelayVar === "" || anim.revealDelayVar === "0ms",
+              `real claim mark --reveal-delay must be unset or 0ms, got "${anim.revealDelayVar}"`,
+            ).toBe(true);
+            expect(anim.properties, "real claim mark must animate opacity only").toEqual([
               "opacity",
             ]);
-            expect(anim.delay, "arriving claim mark must have zero stagger delay").toBe(0);
           }
+          await openFromAllByKey(window, `mind:${mindA}`);
+          await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindA);
 
           // 2. Claim card popover open + close
           const contradicted = window

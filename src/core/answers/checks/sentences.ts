@@ -80,12 +80,6 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
-import {
-  perCellWorkbookReader,
-  referenceBlocksOf,
-  topLevelBlockId,
-  verificationReader,
-} from "./referenceBlocks";
 import type { WorkbookCells } from "./verifyTables";
 
 const BREAK = "hardBreak";
@@ -420,6 +414,17 @@ const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
 const isTableCellParagraph = (element: Y.XmlElement): boolean =>
   element.parent instanceof Y.XmlElement && element.parent.nodeName === "tableCell";
 
+function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
+  let cached: boolean | undefined;
+  return () => {
+    if (cached === undefined) {
+      const workbook = doc ? verificationOf(doc)?.workbook : undefined;
+      cached = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
+    }
+    return cached;
+  };
+}
+
 /** The sentences a mark from `from` to `to` lies on, and their words as a check reads them. */
 function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: number) {
   const touched = frame.spans.filter((span) => span.from < to && span.to > from);
@@ -615,7 +620,16 @@ export function recordCiteNote(blocks: Y.XmlFragment): (place?: RecordCitePlace)
   return (place) => ({ paragraphs: read, ...(place && { place }) });
 }
 
-export { topLevelBlockId };
+/**
+ * The id of the top-level Block a sentence is in: its own paragraph's, or the table's or list's
+ * that holds the paragraph. A write is named by its top-level Blocks.
+ */
+export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "blockId">): string {
+  let at: Y.XmlElement = sentence.element;
+  while (at.parent instanceof Y.XmlElement) at = at.parent;
+  const id = at.getAttribute(BLOCK_ID_ATTRIBUTE);
+  return typeof id === "string" ? id : sentence.blockId;
+}
 
 /**
  * Every sentence of the Mind's paragraphs, in order, but those holding a change still waiting.
@@ -627,13 +641,10 @@ export function everySentence(
   { headings = false }: { headings?: boolean } = {},
 ): SelectedSentence[] {
   const figures = figuresByBlock(blocks);
-  const readVerification = verificationReader(blocks.doc);
-  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc, readVerification);
-  const allBlocks = textBlocks(blocks, { charts: true });
-  const referenceBlocks = referenceBlocksOf(readVerification, allBlocks, textOf);
-  return allBlocks.flatMap(({ element, busy }) => {
+  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
+  return textBlocks(blocks, { charts: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (busy || typeof blockId !== "string" || referenceBlocks?.has(blockId)) return [];
+    if (busy || typeof blockId !== "string") return [];
     if (element.nodeName === CHART_NODE) {
       const sentence = chartSentence(element, figures.get(blockId) ?? []);
       return sentence && changesIn(element, 0, 1).length === 0 ? [sentence] : [];

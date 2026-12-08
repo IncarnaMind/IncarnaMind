@@ -1043,16 +1043,43 @@ test.describe("UI/UX Full-Window Capture Suite for Check (#4226)", () => {
           "look (contradicted ≠)",
         );
 
-        // File 6: Cannot be checked (Image) + verify narrow viewer header fits without overflow
+        // File 6: Cannot be checked (Image) + verify Tags stays visible and Check pill fits inside header at 900, 1100, and 1600
         await openDocumentAt(window, { documentId: imgDoc.id });
         await expect(fileBtn).toHaveAttribute("data-state", "unavailable");
         await expect(fileBtn).toBeDisabled();
-        await setWindowSize(app, window, 900, 700);
-        const headerOverflow = await window.evaluate(() => {
-          const header = document.querySelector<HTMLElement>('[data-testid="viewer-header"]');
-          return header ? header.scrollWidth - header.clientWidth : 999;
-        });
-        expect(headerOverflow).toBeLessThanOrEqual(2);
+        for (const [width, height] of [
+          [1600, 1000],
+          [1100, 800],
+          [900, 700],
+        ] as const) {
+          await setWindowSize(app, window, width, height);
+          const header = window.getByTestId("viewer-header");
+          await expect(
+            header.getByTestId("document-tags-menu"),
+            `Tags button must stay visible on image header at ${width}px`,
+          ).toBeVisible();
+          await expect(fileBtn).toBeVisible();
+          const fit = await window.evaluate(() => {
+            const hdr = document.querySelector<HTMLElement>('[data-testid="viewer-header"]');
+            const pill = hdr?.querySelector<HTMLElement>(
+              '[data-testid="file-check"] [data-testid="note-check"]',
+            );
+            if (!hdr || !pill) return null;
+            const hr = hdr.getBoundingClientRect();
+            const pr = pill.getBoundingClientRect();
+            return {
+              overflow: hdr.scrollWidth - hdr.clientWidth,
+              pillRightDiff: pr.right - hr.right,
+              pillLeftDiff: pr.left - hr.left,
+            };
+          });
+          expect(fit, `viewer-header fit at ${width}px`).not.toBeNull();
+          expect(fit!.overflow, `viewer-header overflow at ${width}px`).toBeLessThanOrEqual(2);
+          expect(fit!.pillRightDiff, `Check pill right edge at ${width}px`).toBeLessThanOrEqual(1);
+          expect(fit!.pillLeftDiff, `Check pill left edge at ${width}px`).toBeGreaterThanOrEqual(
+            -1,
+          );
+        }
         await snapPair(
           "file-state-6-unavailable",
           "File Check Control — 6. Cannot be checked (Image)",

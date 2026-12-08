@@ -118,8 +118,6 @@ export interface SentenceInput {
   unchecked?: ReadonlySet<string>;
   /** Blocks an outside AI wrote or changed since the last whole check (#3862), by Block id. */
   uncheckedBlocks?: ReadonlySet<string>;
-  /** Blocks left out of claim checks altogether (such as a file's reference list). */
-  excludedBlocks?: ReadonlySet<string>;
   /** The marks the User keeps as their own view, at their places. */
   kept?: readonly KeptMark[];
   omitted?: readonly KeptMark[];
@@ -483,7 +481,6 @@ function eachSentence(
   const disjointClaims = claimsDisjoint(input.claims);
   const skipped = input.skipped ?? new Set<string>();
   const uncheckedBlocks = input.uncheckedBlocks ?? new Set<string>();
-  const excludedBlocks = input.excludedBlocks;
   const kept = input.kept ?? [];
   const verification = input.verification ?? null;
   const workbook = verification?.workbook ?? input.workbook ?? null;
@@ -513,14 +510,6 @@ function eachSentence(
       });
     };
     if (UNCOUNTED.has(node.type.name) || hasWaitingProposal(node)) return;
-    const ownBlockId = node.attrs[BLOCK_ID_ATTRIBUTE];
-    if (
-      excludedBlocks &&
-      ((typeof ownBlockId === "string" && excludedBlocks.has(ownBlockId)) ||
-        (typeof blockId === "string" && excludedBlocks.has(blockId)))
-    ) {
-      return;
-    }
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&
@@ -744,7 +733,53 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
   return health;
 }
 
-export { type HealthSummary, healthSummary } from "./healthSummary";
+/** What a check found and what is left of a Mind, for the card's one summary line (#1941). */
+export interface HealthSummary {
+  /** The covered claims a check found supported. */
+  supported: number;
+  /**
+   * What needs a look: the claims, counted once each however many things are wrong with one
+   * (D276), and the Citations not found on them, which the reason names separately (#1941).
+   */
+  look: { claims: number; contradicted: number; unsupported: number; notFound: number };
+  /** The claims nothing has checked yet. */
+  toCheck: number;
+  /** The supported claims that cite nowhere, so they still need a Citation. */
+  noCitation: number;
+  /** The claims Supported, not yet cited (#3019). */
+  notYetCited: number;
+}
+
+/**
+ * The card's one summary, counted and decided from the same `NoteHealth` its
+ * rows show, so the two can never disagree (#1941): "everything checked" only
+ * when nothing is left — no sentence that needs a look, none not checked, none
+ * Supported, not yet cited, and no file a narrowed check couldn't read (#1915).
+ * A supported sentence with no Citation counts as done (#2831). Null while a
+ * check runs or a problem shows: the card says that in its place.
+ */
+export function healthSummary(
+  health: NoteHealth,
+  { running, problem, unread }: { running: boolean; problem: boolean; unread: number },
+): { kind: "all" } | { kind: "left"; summary: HealthSummary } | null {
+  if (running || problem || health.checkable === 0 || health.checking.length > 0) return null;
+  const summary: HealthSummary = {
+    supported: health.supported,
+    look: {
+      claims: health.lookClaims.length,
+      contradicted: health.contradicted.length,
+      unsupported: health.unsupported.length,
+      notFound: health.lookNotFound.length,
+    },
+    toCheck: health.toCheck.length,
+    noCitation: health.noCitation.length,
+    notYetCited: health.notYetCited.length,
+  };
+  // A supported sentence counts as done: finding a Citation for it is the check's job (#2831).
+  const left = summary.look.claims + summary.toCheck + summary.notYetCited;
+  if (left > 0) return { kind: "left", summary };
+  return unread > 0 ? null : { kind: "all" };
+}
 
 /**
  * Every sentence a check reads that no check covers now, where it is and what

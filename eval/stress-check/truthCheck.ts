@@ -12,6 +12,7 @@ export interface SentenceMark {
   text: string;
   markId: string;
   state: string;
+  says: string | null;
   reason: string | null;
   evidence: ClaimCheckAttributes["evidence"];
   unsupported: ClaimCheckAttributes["unsupported"];
@@ -110,6 +111,7 @@ export async function readMindSentenceMarks(window: Page, mindId: string): Promi
           text: prefix ? `${prefix}${sentenceText}` : sentenceText,
           markId,
           state: info.state,
+          says: info.parsed.says ?? null,
           reason: info.parsed.reason ?? null,
           evidence: info.parsed.evidence,
           unsupported: info.parsed.unsupported,
@@ -308,7 +310,7 @@ export async function readOnScreenFileDomMarks(window: Page): Promise<OnScreenDo
       if (!span) continue;
       const br = btn.getBoundingClientRect();
       const bMid = br.top + br.height / 2;
-      const aligned = bMid >= span.top - 24 && bMid <= span.bottom + 24;
+      const aligned = bMid >= span.top - 10 && bMid <= span.bottom + 10;
       out.push({
         claimId: id,
         state,

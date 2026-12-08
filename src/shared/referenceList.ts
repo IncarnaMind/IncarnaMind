@@ -9,17 +9,16 @@ import { ARXIV_ID, normalizeDoi } from "./references";
 const HEADING =
   /^(?:[\dIVX]+\.?\s*)?(?:references|reference list|bibliography|works cited|literature cited|literature|参考文献|参考资料|引用文献)\s*[:：]?$/i;
 /** Paragraphs that end a list no heading closes. */
-export const AFTER_LIST =
+const AFTER_LIST =
   /^(?:[\dA-Z]{1,3}\.?\s+)?(?:acknowledge?ments?|appendix|appendices|supplementary material|致谢|附录)/i;
 /** Where a numbered entry starts inside a Block, as a PDF's list can come out: "[12] ", "。[12]" or "12. ". */
-export const NUMBERED =
-  /\s(?=\[\d{1,3}\])|(?<=[.。])(?=\[\d{1,3}\])|(?<=[.)])\s+(?=\d{1,3}\.\s+\p{Lu})/u;
+const NUMBERED = /\s(?=\[\d{1,3}\])|(?<=[.。])(?=\[\d{1,3}\])|(?<=[.)])\s+(?=\d{1,3}\.\s+\p{Lu})/u;
 /** "[12]", "12." or "12)", with or without a space after it, but not a DOI's "10.1016". */
 const NUMBER_START = /^(?:\[\d{1,3}\]|\d{1,3}[.)](?!\d))/;
-export const PARTICLES = "(?:(?:van|von|de|der|den|du|da|di|del|della|le|la|ten|ter)\\s+)*";
-export const NAME = "\\p{Lu}[\\p{L}'’-]+";
+const PARTICLES = "(?:(?:van|von|de|der|den|du|da|di|del|della|le|la|ten|ter)\\s+)*";
+const NAME = "\\p{Lu}[\\p{L}'’-]+";
 /** How an entry starts with its authors, as styles write them; not "However, the" or "We thank". */
-export const ENTRY_START = new RegExp(
+const ENTRY_START = new RegExp(
   [
     // "Maas, Andrew L", "Tieleman, T.", "Amari, Shun-Ichi.", "van der Maaten, L."
     `^${PARTICLES}${NAME},\\s+(?:\\p{Lu}\\.|${NAME}(?:,|\\.|\\s+\\p{Lu}\\b|\\s+and\\b))`,
@@ -41,7 +40,7 @@ const VENUE_WORD =
   /\b(?:proc|proceedings|journal|conference|symposium|workshop|press|report|thesis|review|letters|transactions|arxiv|preprint|edition|publisher|(?:vol|pp|no)\.)/i;
 const VENUE_MARK =
   /(?:^|[.,;]\s+)In\s+\p{Lu}|\b\p{Lu}{2,}\b|\d+\s*\(\d+\)|\d+\s*[-–—]\s*\d+|doi|https?:\/\//u;
-export const endsReference = (text: string) => VENUE_WORD.test(text) || VENUE_MARK.test(text);
+const endsReference = (text: string) => VENUE_WORD.test(text) || VENUE_MARK.test(text);
 /** An entry's paragraphs before its year, DOI or number run no longer than this. */
 const LONGEST_OPENING = 400;
 /** The longest paragraph read as the end of a last numbered entry broken over two. */
@@ -53,7 +52,7 @@ export const ARXIV_IN_TEXT = new RegExp(
   `(?:arxiv\\s*[:：]\\s*|arxiv\\.org/(?:abs|pdf)/|\\bcorr,?\\s*abs/)${ARXIV_ID.source}`,
   "i",
 );
-export const YEARS = /(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)/g;
+const YEARS = /(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)/g;
 /** What every reference holds one of, a year or a date standing in for one, as styles write them. */
 const REFERENCE_SIGN = new RegExp(
   [
@@ -105,7 +104,6 @@ export interface ListBlock {
   id: string;
   heading: boolean;
   text: string;
-  inTable?: boolean;
 }
 
 export interface ListedReference {
@@ -174,16 +172,9 @@ function partsOf(blocks: readonly ListBlock[]): Part[] {
 /** A heading: a list starts at one that names it, and ends at any other. */
 const isHeading = (part: Part) => part.heading || HEADING.test(part.text);
 
-/** A piece of an entry a PDF broke off: an ASCII DOI/address token, a single-word venue, or lower-case continuation. */
-const ASCII_TOKEN = /^[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+$/u;
-const SINGLE_VENUE_WORD = /^[A-Z][A-Za-z-]{1,30}$/;
+/** A piece of an entry a PDF broke off: a DOI or address alone, or words going on in lower case. */
 const continues = (text: string) =>
-  (ASCII_TOKEN.test(text) && (/[./:-]/.test(text) || SINGLE_VENUE_WORD.test(text))) ||
-  (/^\p{Ll}/u.test(text) && !REFERENCE_SIGN.test(text));
-
-interface ParsedEntry extends ListedReference {
-  blockIds: string[];
-}
+  !/\s/.test(text) || (/^\p{Ll}/u.test(text) && !REFERENCE_SIGN.test(text));
 
 /**
  * The entries of a reference list, in order; none without a heading that
@@ -192,7 +183,7 @@ interface ParsedEntry extends ListedReference {
  * until the next number, and one whose authors stand alone goes on into the
  * paragraph with its year. The list ends at a paragraph that is neither.
  */
-function referenceEntries(blocks: readonly ListBlock[]): ParsedEntry[] {
+function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
   const parts = partsOf(blocks);
   const numberedLater = (from: number) => {
     for (const part of parts.slice(from + 1)) {
@@ -201,14 +192,15 @@ function referenceEntries(blocks: readonly ListBlock[]): ParsedEntry[] {
     }
     return false;
   };
-  const entries: ParsedEntry[] = [];
+  const entries: ListedReference[] = [];
+  // An object, so the closures below and the loop see one state.
   const state: {
     listing: boolean;
-    current: ParsedEntry | null;
-    opening: ParsedEntry | null;
+    current: ListedReference | null;
+    opening: ListedReference | null;
   } = { listing: false, current: null, opening: null };
   const start = (part: Part) => {
-    state.current = { blockId: part.blockId, text: part.text, blockIds: [part.blockId] };
+    state.current = { blockId: part.blockId, text: part.text };
     entries.push(state.current);
   };
   const closeOpening = () => {
@@ -221,9 +213,8 @@ function referenceEntries(blocks: readonly ListBlock[]): ParsedEntry[] {
     state.listing = false;
     state.current = null;
   };
-  const append = (entry: ParsedEntry, part: Part) => {
-    entry.text = `${entry.text} ${part.text}`;
-    if (!entry.blockIds.includes(part.blockId)) entry.blockIds.push(part.blockId);
+  const append = (entry: ListedReference, text: string) => {
+    entry.text = `${entry.text} ${text}`;
   };
   for (const [at, part] of parts.entries()) {
     const { text } = part;
@@ -241,9 +232,10 @@ function referenceEntries(blocks: readonly ListBlock[]): ParsedEntry[] {
     const startsEntry = numbered || ENTRY_START.test(text);
     if (state.opening && startsEntry) closeOpening();
     if (state.opening && REFERENCE_SIGN.test(text) && !endsReference(text)) {
+      // A dated sentence after an undated entry is prose, not the entry's end.
       end();
     } else if (state.opening) {
-      append(state.opening, part);
+      append(state.opening, text);
       if (REFERENCE_SIGN.test(text)) closeOpening();
       else if (state.opening.text.length > LONGEST_OPENING) {
         state.opening = null;
@@ -257,13 +249,13 @@ function referenceEntries(blocks: readonly ListBlock[]): ParsedEntry[] {
         REFERENCE_SIGN.test(text) &&
         endsReference(text) &&
         text.length <= SHORT_PART;
-      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, part);
+      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, text);
       else end();
     } else if (startsEntry) {
       if (REFERENCE_SIGN.test(text)) start(part);
-      else state.opening = { blockId: part.blockId, text, blockIds: [part.blockId] };
+      else state.opening = { blockId: part.blockId, text };
     } else if (state.current && continues(text)) {
-      append(state.current, part);
+      append(state.current, text);
     } else if (entries.length === 0 && REFERENCE_SIGN.test(text)) {
       start(part);
     } else {
@@ -275,16 +267,4 @@ function referenceEntries(blocks: readonly ListBlock[]): ParsedEntry[] {
 }
 
 export const checkableReferences = (blocks: readonly ListBlock[]): ListedReference[] =>
-  referenceEntries(blocks)
-    .filter((entry) => isCheckable(entry.text))
-    .map(({ blockId, text }) => ({ blockId, text }));
-
-/** Checkable entries with all Block ids merged into each entry (opening + broken continuations). */
-export const checkableReferenceGroups = (
-  blocks: readonly ListBlock[],
-): (ListedReference & { blockIds: readonly string[] })[] =>
   referenceEntries(blocks).filter((entry) => isCheckable(entry.text));
-
-/** Whether a Block's text is a reference-list heading such as "References" or "参考文献". */
-export const isReferenceHeading = (text: string): boolean =>
-  HEADING.test(text.replace(/\s+/g, " ").trim());
