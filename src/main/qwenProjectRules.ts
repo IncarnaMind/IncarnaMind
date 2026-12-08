@@ -6,10 +6,11 @@
  */
 import { realpathSync, statSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { NoteAskOption } from "../core/agents/noteAskOptions";
 import type { NoteAction } from "../core/api";
+
+export { qwenProtectedSettingsDenyRules } from "./qwenSettingsDeny";
 
 interface RecordedEntry {
   dev: number;
@@ -278,51 +279,4 @@ export async function recordedQwenProjectRulesFor(cwd: string): Promise<string[]
     return undefined;
   }
   return entry.rules.size > 0 ? [...entry.rules] : undefined;
-}
-
-const qwenAbsPathPattern = (pathStr: string, globSuffix: string): string =>
-  `//${pathStr.replace(/\\/g, "/").replace(/\/+$/, "").replace(/^\/+/, "")}${globSuffix}`;
-
-const realOrParent = async (resolved: string): Promise<string> =>
-  (await realpath(resolved).catch(() => null)) ??
-  (await realpath(dirname(resolved))
-    .then((parent) => join(parent, basename(resolved)))
-    .catch(() => resolved));
-
-/**
- * Deny rules written into `<conversation>/.qwen/settings.json` on every turn so `Allow All Edits`
- * (`auto-edit`) cannot overwrite `~/.qwen`, `~/.env`, or `<conversation>/.qwen`.
- */
-export async function qwenProtectedSettingsDenyRules(
-  cwd: string,
-  environment: Readonly<Record<string, string | undefined>>,
-): Promise<string[]> {
-  const patterns = new Set<string>(["~/.qwen/**", "~/.env", ".qwen/**"]);
-  const addPath = async (target: string | undefined, globSuffix: string, base?: string) => {
-    const trimmed = target?.trim();
-    if (!trimmed) return;
-    const resolved = base ? resolve(base, trimmed) : resolve(trimmed);
-    patterns.add(qwenAbsPathPattern(resolved, globSuffix));
-    const real = await realOrParent(resolved);
-    if (real !== resolved) patterns.add(qwenAbsPathPattern(real, globSuffix));
-  };
-  const home = environment.HOME?.trim() || environment.USERPROFILE?.trim() || homedir();
-  const realCwd = await realpath(cwd).catch(() => resolve(cwd));
-  await addPath(join(home, ".qwen"), "/**");
-  await addPath(join(home, ".env"), "");
-  const qwenHome = environment.QWEN_HOME?.trim();
-  if (qwenHome) {
-    if (/^~(?:[/\\]|$)/.test(qwenHome)) {
-      const segs = qwenHome
-        .slice(2)
-        .split(/[/\\]+/)
-        .filter(Boolean);
-      patterns.add(segs.length > 0 ? `~/${segs.join("/")}/**` : "~/**");
-      await addPath(join(home, ...segs), "/**");
-    } else {
-      await addPath(qwenHome, "/**", realCwd);
-    }
-  }
-  await addPath(join(realCwd, ".qwen"), "/**");
-  return [...patterns].flatMap((pattern) => [`Edit(${pattern})`, `Write(${pattern})`]);
 }

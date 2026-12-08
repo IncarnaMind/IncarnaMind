@@ -3149,6 +3149,63 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(envDeny).toContain(
       `Write(//${join(realHome, ".env").replace(/\\/g, "/").replace(/^\/+/, "")})`,
     );
+
+    // 6. QWEN_HOME resolved from ~/.qwen/.env or ~/.env is denied with Qwen Code's precedence (#4228).
+    const fromHomeEnv = join(dir, "qwen-from-home-env");
+    const fromQwenEnv = join(dir, "qwen-from-qwen-env");
+    await mkdir(fromHomeEnv, { recursive: true });
+    await mkdir(fromQwenEnv, { recursive: true });
+    const realFromHomeEnv = await realpath(fromHomeEnv);
+    const realFromQwenEnv = await realpath(fromQwenEnv);
+
+    await writeFile(join(home, ".env"), `\uFEFFexport QWEN_HOME: "${fromHomeEnv}"\n`, "utf8");
+    const homeEnvDeny = await qwenProtectedSettingsDenyRules(convA, { HOME: home });
+    expect(homeEnvDeny).toContain(
+      `Edit(//${realFromHomeEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+    expect(homeEnvDeny).toContain(
+      `Write(//${realFromHomeEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+
+    await mkdir(join(home, ".qwen"), { recursive: true });
+    await writeFile(join(home, ".qwen", ".env"), `QWEN_HOME=${fromQwenEnv}\n`, "utf8");
+    const qwenEnvDeny = await qwenProtectedSettingsDenyRules(convA, { HOME: home });
+    expect(qwenEnvDeny).toContain(
+      `Edit(//${realFromQwenEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+    expect(qwenEnvDeny).not.toContain(
+      `Edit(//${realFromHomeEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+
+    const passedEnvWins = await qwenProtectedSettingsDenyRules(convA, {
+      HOME: home,
+      QWEN_HOME: "~/qwen-work",
+    });
+    expect(passedEnvWins).toContain("Edit(~/qwen-work/**)");
+    expect(passedEnvWins).not.toContain(
+      `Edit(//${realFromQwenEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+
+    const emptyPassedEnvWins = await qwenProtectedSettingsDenyRules(convA, {
+      HOME: home,
+      QWEN_HOME: "",
+    });
+    expect(emptyPassedEnvWins).not.toContain(
+      `Edit(//${realFromQwenEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+
+    await writeFile(join(home, ".qwen", ".env"), "QWEN_HOME=\n", "utf8");
+    const emptyQwenEnvFallsBack = await qwenProtectedSettingsDenyRules(convA, { HOME: home });
+    expect(emptyQwenEnvFallsBack).toContain(
+      `Edit(//${realFromHomeEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
+
+    await writeFile(join(home, ".qwen", ".env"), "QWEN_HOME=~/env-tilde-qwen\n", "utf8");
+    const tildeEnvDeny = await qwenProtectedSettingsDenyRules(convA, { HOME: home });
+    expect(tildeEnvDeny).toContain("Edit(~/env-tilde-qwen/**)");
+    expect(tildeEnvDeny).toContain(
+      `Write(//${join(realHome, "env-tilde-qwen").replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+    );
   });
 
   it("never records WebFetch(host) for read_mcp_resource (kind fetch) so a later web_fetch to that host still shows a card (#4228)", async () => {
