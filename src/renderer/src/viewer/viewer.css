@@ -464,7 +464,7 @@
     }
   }
   @container viewer (width < 400px) {
-    .viewer-text-backdrop:has(.transcript-page) {
+    .viewer-text-backdrop.transcript-backdrop {
       @apply px-2 pt-2;
     }
     .transcript-page {
