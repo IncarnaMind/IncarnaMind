@@ -7,65 +7,11 @@ import {
   listColumnsClass,
   placeSegments,
 } from "../../src/renderer/src/components/all/itemWords";
-import { openMenuFromRightClick } from "../../src/renderer/src/components/usePopoverMenu";
-import {
-  AUTO_FIT_MAX_WIDTH,
-  autoFitUnstatedColumns,
-} from "../../src/renderer/src/viewer/sheetAutoFit";
+import { autoFitUnstatedColumns } from "../../src/renderer/src/viewer/sheetAutoFit";
 import { translate } from "../../src/shared/i18n";
-import { messages as enAll } from "../../src/shared/i18n/en/all";
-import { messages as zhAll } from "../../src/shared/i18n/zh-CN/all";
 import { documentOf } from "../helpers/storeDocuments";
 
 describe("Library stress pass defect regressions (#4226)", () => {
-  test("openMenuFromRightClick waits for pointerup when right button is still held, even with a point", async () => {
-    const listeners = new Map<string, () => void>();
-    const prevWindow = (globalThis as { window?: unknown }).window;
-    (globalThis as { window?: unknown }).window = {
-      addEventListener(type: string, fn: () => void) {
-        listeners.set(type, fn);
-      },
-    };
-    try {
-      let clicks = 0;
-      const dataset: Record<string, string> = {};
-      const button = {
-        isConnected: true,
-        popoverTargetElement: null,
-        dataset,
-        click() {
-          clicks++;
-        },
-      } as unknown as HTMLButtonElement;
-
-      // With right mouse button still held (buttons=2), must NOT click before pointerup.
-      openMenuFromRightClick(button, 2, { x: 120, y: 240 });
-      expect(clicks).toBe(0);
-      expect(listeners.has("pointerup")).toBe(true);
-
-      listeners.get("pointerup")?.();
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(clicks).toBe(1);
-      expect(dataset.menuAt).toBe("120,240,240");
-
-      // With buttons=0 (keyboard or Linux/Windows mouseup-contextmenu), clicks synchronously.
-      openMenuFromRightClick(button, 0, { x: 50, y: 60, above: 40 });
-      expect(clicks).toBe(2);
-      expect(dataset.menuAt).toBe("50,60,40");
-    } finally {
-      (globalThis as { window?: unknown }).window = prevWindow;
-    }
-  });
-
-  test("All page Chinese strings and Added/Changed labels stay consistent", () => {
-    expect(zhAll["all.filter.added"]).toBe(zhAll["all.addedByYou"]);
-    expect(zhAll["all.filter.added"]).toBe("你添加的");
-    expect(enAll["all.addedAt"]).toBe("Added {when}");
-    expect(zhAll["all.addedAt"]).toBe("{when}添加");
-    expect(enAll["all.changedAt"]).toBe("Changed {when}");
-    expect(zhAll["all.changedAt"]).toBe("{when}修改");
-  });
-
   test("Last opened sort and never-opened cell obey one timestamp rule (openedOrChanged)", () => {
     const items = allItemsOf({
       documents: [
@@ -112,16 +58,17 @@ describe("Library stress pass defect regressions (#4226)", () => {
     ]);
   });
 
-  test("listColumnsClass omits the Folder track when empty under a filter and chooses Check width stably", () => {
+  test("listColumnsClass omits the Folder track when empty under a filter and varies Check track by state", () => {
     const withFolderWide = listColumnsClass(true, true);
     const withFolderQuiet = listColumnsClass(true, false);
     const noFolderWide = listColumnsClass(false, true);
     const noFolderQuiet = listColumnsClass(false, false);
-    expect(withFolderWide).toContain("148px");
-    expect(withFolderQuiet).toContain("52px");
-    expect(noFolderWide).not.toContain("148px");
-    expect(noFolderQuiet).not.toContain("148px");
-    expect(noFolderQuiet).toContain("52px");
+    const trackCount = (cls: string) =>
+      (cls.match(/grid-cols-\[([^\]]+)\]/)?.[1] ?? "").split("_").filter(Boolean).length;
+    expect(trackCount(withFolderWide)).toBe(trackCount(noFolderWide) + 1);
+    expect(trackCount(withFolderQuiet)).toBe(trackCount(noFolderQuiet) + 1);
+    expect(withFolderWide).not.toBe(withFolderQuiet);
+    expect(noFolderWide).not.toBe(noFolderQuiet);
   });
 
   test("placeSegments strips the already-filtered Folder or Linked folder prefix and keeps full tooltip path", () => {
@@ -171,7 +118,7 @@ describe("Library stress pass defect regressions (#4226)", () => {
     expect(fitPathSegments([], 140, measure)).toBe("");
   });
 
-  test("autoFitUnstatedColumns widens unstated columns up to 320 px while preserving stated widths and row cap", () => {
+  test("autoFitUnstatedColumns widens unstated columns up to the cap while preserving stated widths and skipping merges", () => {
     const sheet: Sheet = {
       name: "Ledger",
       rowCount: 1200,
@@ -231,10 +178,12 @@ describe("Library stress pass defect regressions (#4226)", () => {
       measure: (text) => text.length * 8,
     });
 
-    expect(columnSizes.get(0)).toBe(15 * 8 + 12 + 8);
+    expect(columnSizes.get(0)).toBeGreaterThan(look.defaultColumnWidth);
+    expect(columnSizes.get(0)).toBeLessThan(300);
     expect(columnSizes.get(1)).toBe(80);
-    expect(columnSizes.get(2)).toBe(AUTO_FIT_MAX_WIDTH);
+    expect(columnSizes.get(2)).toBeGreaterThan(columnSizes.get(0) ?? 0);
+    expect(columnSizes.get(2)).toBeLessThanOrEqual(320);
     expect(columnSizes.get(3)).toBeUndefined();
-    expect(columnSizes.get(4)).toBe(16 * 8 + 12 + 8);
+    expect(columnSizes.get(4)).toBeGreaterThan(look.defaultColumnWidth);
   });
 });

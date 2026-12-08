@@ -299,37 +299,27 @@ async function runLibraryMotionProbes(
   const idle = await measureIdleCpu(app, window, 3000);
   const totalDroppedFrames = records.reduce((sum, r) => sum + r.droppedFrames, 0);
   const anyLayoutAnimated = records.some((r) => r.layoutAnimated);
-  // Menus appear at once on open (DESIGN.md, Motion): 0 open animations on menu elements.
-  const menuOpenRecords = records.filter(
-    (r) => r.moment === "plus-menu-open" || r.moment === "filter-popover-open",
-  );
-  const menuOpenAnimations = menuOpenRecords.reduce((sum, r) => sum + r.animations.length, 0);
-  // Bound: 0 dropped frames on small content; <= 2 across 11 moments at 2,000 items because
+  // Bound: 0 dropped frames on small content; <= 2 across 13 moments at 2,000 items because
   // Chromium's first style/composite pass when opening a popover over a large grid can take one frame > 32 ms.
   const maxDroppedFramesBound = scaleLabel === "small" ? 0 : 2;
   const pass =
     !anyLayoutAnimated &&
-    menuOpenAnimations === 0 &&
     totalDroppedFrames <= maxDroppedFramesBound &&
     idle.runningLoopAnimations.length === 0;
   recordResult(`Motion-${scaleLabel}`, {
     pass,
+    momentCount: records.length,
     totalDroppedFrames,
     maxDroppedFramesBound,
     boundReason:
       scaleLabel === "small"
-        ? "Small Library expects 0 frames > 32 ms across all moments"
-        : "At 2,000 items, allows up to 2 frames > 32 ms across 11 moments for Chromium composite spikes",
+        ? "Small Library expects 0 frames > 32 ms across all 13 moments"
+        : "At 2,000 items, allows up to 2 frames > 32 ms across 13 moments for Chromium composite spikes",
     anyLayoutAnimated,
-    menuOpenAnimations,
     idle,
     moments: records,
   });
   expect(anyLayoutAnimated, `Motion-${scaleLabel}: no layout property animated`).toBe(false);
-  expect(
-    menuOpenAnimations,
-    `Motion-${scaleLabel}: menus appear at once with no open animation`,
-  ).toBe(0);
   expect(
     totalDroppedFrames,
     `Motion-${scaleLabel}: dropped frames within bound (${maxDroppedFramesBound})`,
@@ -436,9 +426,9 @@ test.describe
           await expect(page280.locator("[data-quote-highlight]").first()).toBeVisible({
             timeout: 30_000,
           });
-          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
-            timeout: 30_000,
-          });
+          const pdfMark = window.getByTestId("viewer").getByTestId("viewer-quote-mark");
+          await expect(pdfMark).toBeVisible({ timeout: 30_000 });
+          await expect(pdfMark).toBeInViewport({ timeout: 30_000 });
           // Drive Fit width and assert via computed styles + live bounding boxes that cited words remain drawn.
           const fitWidthBtn = window.getByTestId("pdf-fit-width");
           if ((await fitWidthBtn.getAttribute("aria-pressed")) !== "true") {
@@ -541,9 +531,9 @@ test.describe
               contentHash: docxDoc?.contentHash,
             },
           });
-          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
-            timeout: 20_000,
-          });
+          const quoteMark = window.getByTestId("viewer").getByTestId("viewer-quote-mark");
+          await expect(quoteMark).toBeVisible({ timeout: 20_000 });
+          await expect(quoteMark).toBeInViewport({ timeout: 20_000 });
         });
         await captureStill(window, {
           id: "viewer-docx-50-1440-en-light",
@@ -599,9 +589,9 @@ test.describe
               contentHash: pptxDoc?.contentHash,
             },
           });
-          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
-            timeout: 20_000,
-          });
+          const quoteMark = window.getByTestId("viewer").getByTestId("viewer-quote-mark");
+          await expect(quoteMark).toBeVisible({ timeout: 20_000 });
+          await expect(quoteMark).toBeInViewport({ timeout: 20_000 });
         });
         await captureStill(window, {
           id: "viewer-pptx-30-1440-en-light",
@@ -664,9 +654,9 @@ test.describe
               contentHash: xlsxDoc?.contentHash,
             },
           });
-          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
-            timeout: 20_000,
-          });
+          const quoteMark = window.getByTestId("viewer").getByTestId("viewer-quote-mark");
+          await expect(quoteMark).toBeVisible({ timeout: 20_000 });
+          await expect(quoteMark).toBeInViewport({ timeout: 20_000 });
         });
         await captureStill(window, {
           id: "viewer-xlsx-1200-1440-en-light",
@@ -752,9 +742,9 @@ test.describe
               contentHash: zhWebDoc?.contentHash,
             },
           });
-          await expect(window.getByTestId("viewer").getByTestId("viewer-quote-mark")).toBeVisible({
-            timeout: 20_000,
-          });
+          const quoteMark = window.getByTestId("viewer").getByTestId("viewer-quote-mark");
+          await expect(quoteMark).toBeVisible({ timeout: 20_000 });
+          await expect(quoteMark).toBeInViewport({ timeout: 20_000 });
         });
         recordResult("L6a", {
           pass: true,
@@ -887,11 +877,19 @@ test.describe
                 beforeCloseReady = docs.filter((d) => d.status === "ready").length;
                 return docs.length > 0;
               },
-              { timeout: 60_000, intervals: [20, 40, 60] },
+              { timeout: 60_000, intervals: [10, 15, 25] },
             )
             .toBe(true);
           const interruptedDuringIntake = beforeCloseCount < 400;
           const interruptedDuringProcessing = beforeCloseReady < 400;
+          expect(
+            interruptedDuringIntake,
+            `L9a must quit during intake (saw ${beforeCloseCount}/400 registered)`,
+          ).toBe(true);
+          expect(
+            interruptedDuringProcessing,
+            `L9a must quit during processing (saw ${beforeCloseReady}/400 ready)`,
+          ).toBe(true);
           await closeStressApp(firstRun, { keepHome: true });
           await linkPromise;
           first = null;
@@ -970,11 +968,19 @@ test.describe
                 beforeKillReady = docs.filter((d) => d.status === "ready").length;
                 return docs.length > 0;
               },
-              { timeout: 60_000, intervals: [20, 40, 60] },
+              { timeout: 60_000, intervals: [10, 15, 25] },
             )
             .toBe(true);
           const interruptedDuringIntake = beforeKillCount < 400;
           const interruptedDuringProcessing = beforeKillReady < 400;
+          expect(
+            interruptedDuringIntake,
+            `L9b must SIGKILL during intake (saw ${beforeKillCount}/400 registered)`,
+          ).toBe(true);
+          expect(
+            interruptedDuringProcessing,
+            `L9b must SIGKILL during processing (saw ${beforeKillReady}/400 ready)`,
+          ).toBe(true);
           const pid = firstRun.pid;
           expect(pid).toBeGreaterThan(0);
           process.kill(pid, "SIGKILL");
@@ -1249,6 +1255,27 @@ test.describe
         });
         await window.keyboard.press("Escape");
         await window.getByTestId("all-folder-clear").click();
+
+        // Assert decided kind tiles & glyphs on screen (CSV -> workbook, RTF -> word, transcript -> meeting, image/html -> file).
+        for (const [kind, tone] of [
+          ["csv", "workbook"],
+          ["rtf", "word"],
+          ["transcript", "meeting"],
+          ["image", "file"],
+          ["html", "file"],
+        ] as const) {
+          await filterButton.click();
+          await filterMenu.locator(`[data-testid="all-filter-kind"][data-value="${kind}"]`).click();
+          await window.keyboard.press("Escape");
+          const kindRow = window.getByTestId("all-row").first();
+          await expect(kindRow).toBeVisible();
+          const mark = kindRow.getByTestId("all-kind-mark");
+          await expect(mark).toHaveAttribute("data-kind-tone", tone);
+          await expect(mark.locator(`svg[data-kind="${kind}"]`)).toHaveCount(1);
+          await filterButton.click();
+          await filterMenu.getByTestId("all-filter-clear").click();
+          await window.keyboard.press("Escape");
+        }
 
         // Switch filter pills (added / ai / all)
         await window.locator('[data-testid="all-filter"][data-value="added"]').click();
@@ -1761,6 +1788,12 @@ test.describe
           expect(byName("Locked-accounts")?.status).toBe("failed");
           expect(byName("Empty-notes")?.status).toBe("no-text");
           expect(byName("Empty-scan")?.status).toBe("failed");
+          // Assert plain-words failure display (no raw stack traces or technical error codes).
+          for (const failedName of ["Broken-report", "Broken-memo", "Empty-scan"]) {
+            const rowText = await documentInAll(window, failedName).first().innerText();
+            expect(rowText.trim().length).toBeGreaterThan(0);
+            expect(rowText).not.toMatch(/Error:|TypeError|ENOENT|SQLITE_|at\s+\w+\s*\(/);
+          }
 
           await captureMatrix(
             app,
@@ -1793,6 +1826,8 @@ test.describe
           await expectDocumentStatus(window, "Locked-accounts", "ready", { timeout: 30_000 });
 
           const hostileIdle = await measureIdleCpu(app, window, 1500);
+          expect(hostileIdle.runningLoopAnimations.length).toBe(0);
+          expect(hostileIdle.avgCpuPercent).toBeLessThan(20);
           recordResult("L10a", {
             pass: true,
             statuses: settled.map((d) => ({ name: d.name, status: d.status, failure: d.failure })),
@@ -1830,7 +1865,8 @@ test.describe
           const problem = window.locator('[role="alert"], [data-testid="error-banner"]');
           await expect(problem.first()).toBeVisible({ timeout: 15_000 });
           const problemText = await problem.first().innerText();
-          expect(problemText.trim().length).toBeGreaterThan(0);
+          expect(problemText.trim()).toMatch(/disk is full|couldn’t|didn’t work/i);
+          expect(problemText).not.toMatch(/SQLITE_|Error:|at\s+\w+\s*\(/);
 
           // App must still be alive and responsive, DB intact
           const db = openDatabase(join(dataDir, "incarnamind.db"));

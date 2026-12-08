@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { startsWith } from "../matcher";
-import { type Box, exit } from "../motion";
+import { type Box, enterFrom, exitToward } from "../motion";
 import { isSlidingTo, type Point } from "./submenuSlide";
 import { useFocusReturn } from "./useFocusReturn";
 
@@ -62,6 +62,12 @@ function windowButtonsReach(): { left: number; right: number } {
   return reaches;
 }
 
+/** What a menu grows from and shrinks to: the pointer if it opened there, else its button. */
+function sourceOf(button: HTMLElement | null): Element | Box | null {
+  const point = pointOf(button);
+  return point ? { left: point.x, top: point.y, width: 0, height: 0 } : button;
+}
+
 /**
  * Below the button, or above it if the window is too short; with `side` "above", above it, or
  * below if the window is too short for that. A popover that
@@ -95,8 +101,13 @@ function place(
     : align === "end" && !atPoint
       ? { left: box.right - width, top: box.top, bottom: box.bottom }
       : box;
-  const gap = atPoint ? 0 : GAP_PX;
-  const left = Math.max(EDGE_PX, Math.min(anchor.left, window.innerWidth - width - EDGE_PX));
+  // At the pointer the menu overlaps it by 1px, so letting go of the button lands inside the menu
+  // and doesn't dismiss it.
+  const gap = atPoint ? -1 : GAP_PX;
+  const left = Math.max(
+    EDGE_PX,
+    Math.min(anchor.left - (atPoint ? 1 : 0), window.innerWidth - width - EDGE_PX),
+  );
   const below = anchor.bottom + gap;
   // The window buttons are covered by a menu that reaches them, so it stays under the band (#1517).
   const buttons = windowButtonsReach();
@@ -271,10 +282,10 @@ function clearAutofocus(menu: HTMLElement | null): void {
 
 /**
  * Opens a menu from its ⋯ button for a right-click, so the right-click menu
- * and the ⋯ menu are one. With `at` it opens at that point, and, if it doesn't fit below,
- * above `at.above` (the top of the row a key opened it on, so it doesn't cover the row);
- * without, under the button. When a mouse button is still held (`buttons`), opening waits
- * until it is let go, as a release outside the menu's rounded corner would light-dismiss it.
+ * and the ⋯ menu are one. With `at` it opens at once at that point, and, if it doesn't fit below,
+ * above `at.above` (the top of the row a key opened it on, so it doesn't cover the row). Without, it opens under the button: at once, or, with
+ * a mouse button still held (`buttons`), once it is let go, as letting go
+ * outside the menu would close it.
  */
 export function openMenuFromRightClick(
   button: HTMLButtonElement,
@@ -283,15 +294,21 @@ export function openMenuFromRightClick(
 ): void {
   // The popover itself, not aria-expanded, which lags a render behind a menu that was just dismissed.
   const expanded = button.popoverTargetElement?.matches(":popover-open") ?? false;
-  if (expanded) return;
-  const open = () => {
-    if (!button.isConnected) return;
+  if (at) {
+    if (expanded) return;
     // Where the menu opens instead of under the button; cleared when it closes.
-    if (at) button.dataset.menuAt = `${at.x},${at.y},${at.above ?? at.y}`;
+    button.dataset.menuAt = `${at.x},${at.y},${at.above ?? at.y}`;
     button.click();
-  };
-  if (buttons === 0) open();
-  else window.addEventListener("pointerup", () => setTimeout(open), { once: true });
+    return;
+  }
+  if (expanded) return;
+  if (buttons === 0) button.click();
+  else {
+    const open = () => {
+      if (button.isConnected) button.click();
+    };
+    window.addEventListener("pointerup", () => setTimeout(open), { once: true });
+  }
 }
 
 /**
@@ -342,6 +359,8 @@ export function usePopoverMenu({
   const first = focus === "first";
   /** Whether the User has pressed a key or the pointer in the menu since it opened. */
   const touched = useRef(false);
+  /** Whether it has grown from its button since it opened. */
+  const entered = useRef(false);
   const apex = useRef<Point | null>(null);
   const crossing = useRef<{ row: Element; timer: number } | null>(null);
   /** Where the User was when the menu opened, to give the focus back to. */
@@ -372,20 +391,24 @@ export function usePopoverMenu({
   // its `toggle` event comes only after a frame is drawn, too late to place it.
   // It takes the focus once it shows: here if it already does, or else as the browser shows
   // it (`autofocusFirst`), as a popover that hasn't shown can't be focused.
-  // Menus appear at once on open (DESIGN.md, Motion) and are usable immediately.
+  // It grows from the button from that first frame (DESIGN.md, Motion), and is usable at once.
   useLayoutEffect(() => {
     if (!open) {
+      entered.current = false;
       delete button.current?.dataset.menuAt;
       return;
     }
     const anchor = button.current;
-    place(
+    const box = place(
       anchor,
       menu.current,
       anchor && outer.current ? outer.current(anchor) : null,
       align,
       side,
     );
+    // Once each time it opens: a menu that stays open is never animated again.
+    if (menu.current && box && !entered.current) enterFrom(menu.current, sourceOf(anchor), box);
+    entered.current = true;
     if (quiet.current) return;
     if (menu.current?.matches(":popover-open")) focusFirst(menu.current, first);
     else autofocusFirst(menu.current, first);
@@ -503,9 +526,10 @@ export function usePopoverMenu({
       id,
       popover: "auto" as const,
       // Before it shows, so a menu that renders its items only while open has them when it paints.
-      // Closing, a leaving copy fades out in place (DESIGN.md, Motion).
+      // Closing, it is copied as it shows, and the copy shrinks back toward the button.
       onBeforeToggle: (event: ToggleEvent<HTMLDivElement>) => {
-        if (event.newState === "closed" && menu.current) exit(menu.current, {});
+        if (event.newState === "closed" && menu.current)
+          exitToward(menu.current, sourceOf(button.current));
         // Untouched from the moment it opens, not from a render after: keys can come first.
         if (event.newState === "closed") quiet.current = false;
         if (event.newState === "open") {
@@ -630,6 +654,7 @@ export function useSubmenu() {
       ],
     }).then(({ x, y }) => {
       Object.assign(submenu.style, { left: `${x}px`, top: `${y}px` });
+      enterFrom(submenu, anchor);
     });
   };
 
@@ -662,7 +687,7 @@ export function useSubmenu() {
         if (event.newState === "open") {
           menu.current?.toggleAttribute("data-pointer-open", pointerLast);
           placeBeside();
-        } else if (menu.current) exit(menu.current, {});
+        } else if (menu.current) exitToward(menu.current, item.current);
       },
       onKeyDown: (event: KeyboardEvent) => {
         menu.current?.removeAttribute("data-pointer-open");
