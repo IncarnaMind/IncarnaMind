@@ -45,6 +45,7 @@ import {
   TrashLineIcon,
 } from "../icons";
 import { SidebarToggle } from "../SidebarToggle";
+import { formatRemovedAutorunNotice } from "./autorunNotice";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./groupNoteSteps";
@@ -526,9 +527,7 @@ function Turn({
   const finishedSteps = steps.filter(
     (step) => step.kind !== "said" && step.kind !== "removedAutorun",
   );
-  const removedAutorun = [
-    ...new Set(steps.flatMap((step) => (step.kind === "removedAutorun" ? step.paths : []))),
-  ];
+  const removedAutorunNotice = formatRemovedAutorunNotice(steps, t);
   const groupedFinished = useMemo(() => (finished ? groupNoteSteps(steps) : []), [finished, steps]);
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
@@ -644,9 +643,9 @@ function Turn({
           {t(`ownAsk.mode.${trail?.mode ?? turn.mode}` as MessageKey, { agent })}
         </p>
       )}
-      {removedAutorun.length > 0 && (
+      {removedAutorunNotice !== null && (
         <p data-testid="own-removed-autorun" className="note-column-notice">
-          {t("ownAsk.removedAutorun", { names: removedAutorun.join(", ") })}
+          {removedAutorunNotice}
         </p>
       )}
       {state === "working" && !trail && (

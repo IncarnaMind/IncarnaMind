@@ -286,6 +286,63 @@
       ]
     }
   },
+  "outsideWrite": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_ow1",
+      "title": "Creating /Users/demo/outside/ow1.txt",
+      "kind": "edit",
+      "status": "pending",
+      "rawInput": {
+        "path": "/Users/demo/outside/ow1.txt",
+        "file_text": "hello outside\n"
+      },
+      "locations": [{ "path": "/Users/demo/outside/ow1.txt" }],
+      "content": [
+        {
+          "type": "diff",
+          "path": "/Users/demo/outside/ow1.txt",
+          "oldText": "",
+          "newText": "hello outside\n"
+        }
+      ]
+    },
+    "pathAskParams": {
+      "sessionId": "108aedef-92e6-4f55-a645-09dc784b3fa5",
+      "toolCall": {
+        "toolCallId": "call_ow1",
+        "title": "Access paths outside trusted directories",
+        "kind": "read",
+        "status": "pending",
+        "rawInput": { "path": "/Users/demo/outside/ow1.txt" },
+        "locations": [{ "path": "/Users/demo/outside/ow1.txt" }]
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    },
+    "writeAskParams": {
+      "sessionId": "108aedef-92e6-4f55-a645-09dc784b3fa5",
+      "toolCall": {
+        "toolCallId": "call_ow1",
+        "title": "Create file",
+        "kind": "edit",
+        "status": "pending",
+        "rawInput": {
+          "fileName": "/Users/demo/outside/ow1.txt",
+          "diff": "\ndiff --git a/Users/demo/outside/ow1.txt b/Users/demo/outside/ow1.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/Users/demo/outside/ow1.txt\n@@ -1,0 +1,1 @@\n+hello outside\n"
+        },
+        "locations": [{ "path": "/Users/demo/outside/ow1.txt" }]
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    }
+  },
   "unauthenticatedError": {
     "code": -32000,
     "message": "Authentication required"

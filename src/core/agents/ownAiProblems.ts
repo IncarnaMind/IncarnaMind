@@ -8,4 +8,6 @@ export type OwnAiEnvProblem =
   /** The program's own settings still list a standing IncarnaMind server that can't be suppressed per run (#4049). */
   | "standing-server"
   /** Restricted mode (`GEMINI_RESTRICTED_MODE=true`) in the shell environment stops our Tools from starting (#4049). */
-  | "restricted-mode";
+  | "restricted-mode"
+  /** A file the AI left in the conversation folder could not be removed before starting (#4049). */
+  | "autorun-cleanup";

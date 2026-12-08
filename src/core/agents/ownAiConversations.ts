@@ -180,6 +180,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   "unsafe-settings": "unsafe-settings",
   "standing-server": "standing-server",
   "restricted-mode": "restricted-mode",
+  "autorun-cleanup": "autorun-cleanup",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
@@ -3840,8 +3841,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const now = current;
       if (!now) return;
       if (step.kind === "removedAutorun") {
-        if (step.paths.length > 0) {
-          now.steps.push({ kind: "removedAutorun", paths: [...step.paths] });
+        if (step.paths.length > 0 || step.failedPath !== undefined) {
+          now.steps.push({
+            kind: "removedAutorun",
+            paths: [...step.paths],
+            ...(step.omitted !== undefined && step.omitted > 0 && { omitted: step.omitted }),
+            ...(step.failedPath !== undefined && { failedPath: step.failedPath }),
+          });
           tellWorking();
         }
         return;

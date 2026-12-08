@@ -83,7 +83,7 @@ export type OwnAiProgress =
    */
   | { kind: "outside" }
   /** IncarnaMind removed autorun files (hooks/extensions) from the conversation folder before start (#4049). */
-  | { kind: "removedAutorun"; paths: readonly string[] };
+  | { kind: "removedAutorun"; paths: readonly string[]; omitted?: number; failedPath?: string };
 
 /**
  * Whether a run's step comes only once the agent has begun its session, and so keeps it: its

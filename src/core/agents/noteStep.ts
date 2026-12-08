@@ -11,7 +11,7 @@ import type {
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
-  | { kind: "removedAutorun"; paths: readonly string[] }
+  | { kind: "removedAutorun"; paths: readonly string[]; omitted?: number; failedPath?: string }
   | {
       kind: "reasoning";
       id: string;

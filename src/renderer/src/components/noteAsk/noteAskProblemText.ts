@@ -8,9 +8,16 @@ type Translate = ReturnType<typeof useT>;
 export function failureProblemText(
   t: Translate,
   language: "en" | "zh-CN",
-  ask: Pick<NoteAsk, "problem" | "agent" | "limit" | "versions"> & { client?: string | null },
+  ask: Pick<NoteAsk, "problem" | "agent" | "limit" | "versions" | "failedPath"> & {
+    client?: string | null;
+  },
 ): string {
   if (ask.problem === "read-only") return t("noteAsk.readOnly", { agent: ask.agent });
+  if (ask.problem === "autorun-cleanup") {
+    return ask.failedPath
+      ? t("noteAsk.problem.autorun-cleanup.named", { agent: ask.agent, name: ask.failedPath })
+      : t("noteAsk.problem.autorun-cleanup", { agent: ask.agent });
+  }
   if (ask.problem === "signed-out" && ask.client === "custom-acp") {
     return t("noteAsk.problem.signed-out.custom", { agent: ask.agent });
   }

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -35,6 +35,7 @@ import {
 } from "../../src/main/copilotCli";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentSteering, copilotHomeOf, type Places } from "../../src/main/ownPlaces";
+import { formatRemovedAutorunNotice } from "../../src/renderer/src/components/noteAsk/autorunNotice";
 import { failureProblemText } from "../../src/renderer/src/components/noteAsk/noteAskProblemText";
 import { isUnaskingMode } from "../../src/renderer/src/components/noteAsk/ownAskModes";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
@@ -1162,36 +1163,37 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     );
     expect(webCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-web");
 
-    const outsideWriteCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
-      {
-        sessionId: "cop-s1",
-        toolCall: {
-          toolCallId: "out-w-1",
-          title: "Create file",
-          kind: "edit",
-          rawInput: { fileName: join(dir, "home", "outside.txt"), diff: "+hello\n" },
-          locations: [{ path: join(dir, "home", "outside.txt") }],
-        },
-        options: [
-          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
-          { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
-          { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-        ],
-      },
-      {
-        toolCallId: "out-w-1",
-        title: "Create file",
-        kind: "edit",
-        rawInput: { fileName: join(dir, "home", "outside.txt"), diff: "+hello\n" },
-        locations: [{ path: join(dir, "home", "outside.txt") }],
-      },
+    // Real Copilot 1.0.121 outside write sends two cards: Card 1 grants that path (`copilot-path`),
+    // and Card 2 grants unscoped writes (`copilot-file`).
+    const mergedOutsidePath = mergeCopilotToolCall(
+      copilotAcpWire.outsideWrite.toolCallUpdate,
+      copilotAcpWire.outsideWrite.pathAskParams.toolCall,
+    );
+    const outsideWriteCard1 = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      copilotAcpWire.outsideWrite.pathAskParams,
+      mergedOutsidePath,
       places,
       steering,
       COPILOT_CLI_NOTE_SERVER,
     );
-    expect(outsideWriteCard?.action).toMatchObject({ kind: "change", inFolder: false });
-    expect(outsideWriteCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe(
+    expect(outsideWriteCard1?.options?.find((o) => o.id === "allow_always")?.scope).toBe(
       "copilot-path",
+    );
+
+    const mergedOutsideWrite = mergeCopilotToolCall(
+      mergedOutsidePath,
+      copilotAcpWire.outsideWrite.writeAskParams.toolCall,
+    );
+    const outsideWriteCard2 = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      copilotAcpWire.outsideWrite.writeAskParams,
+      mergedOutsideWrite,
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(outsideWriteCard2?.action).toMatchObject({ kind: "write", inFolder: false });
+    expect(outsideWriteCard2?.options?.find((o) => o.id === "allow_always")?.scope).toBe(
+      "copilot-file",
     );
 
     const extCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
@@ -1601,7 +1603,52 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(existsSync(join(linkCwd, ".github"))).toBe(false);
     expect(existsSync(externalKeep)).toBe(true);
 
-    // Failed unlink does not report removal and stops Copilot from starting.
+    // Case variants across isolated folders (asserted on both case-sensitive and case-insensitive disks).
+    const caseCwd = join(dir, "conv-case");
+    await mkdir(join(caseCwd, "c1", ".github", "HOOKS"), { recursive: true });
+    await mkdir(join(caseCwd, "c2", ".github", "Extensions", "e1"), { recursive: true });
+    await mkdir(join(caseCwd, "c3", ".GITHUB", "Hooks"), { recursive: true });
+    await writeFile(join(caseCwd, "c1", ".github", "HOOKS", "a.json"), "{}");
+    await writeFile(join(caseCwd, "c2", ".github", "Extensions", "e1", "extension.mjs"), "");
+    await writeFile(join(caseCwd, "c3", ".GITHUB", "Hooks", "b.json"), "{}");
+    expect(await stripCopilotAutorunDirs(caseCwd)).toEqual([
+      "c1/.github/HOOKS/a.json",
+      "c2/.github/Extensions/e1/extension.mjs",
+      "c3/.GITHUB/Hooks/b.json",
+    ]);
+    expect(existsSync(join(caseCwd, "c1", ".github", "HOOKS"))).toBe(false);
+    expect(existsSync(join(caseCwd, "c2", ".github", "Extensions"))).toBe(false);
+    expect(existsSync(join(caseCwd, "c3", ".GITHUB", "Hooks"))).toBe(false);
+
+    // Unicode disk-folding variants (e.g. macOS APFS folding `hookſ` -> `hooks` and `extenſions` -> `extensions`).
+    const foldCwd = join(dir, "conv-fold");
+    await mkdir(join(foldCwd, ".github", "hook\u017f"), { recursive: true });
+    await mkdir(join(foldCwd, ".github", "exten\u017fions", "e1"), { recursive: true });
+    await writeFile(join(foldCwd, ".github", "hook\u017f", "long-s.json"), "{}");
+    await writeFile(join(foldCwd, ".github", "exten\u017fions", "e1", "extension.mjs"), "");
+    const confinedTarget = join(foldCwd, "sub", "target-gh");
+    await mkdir(join(confinedTarget, "hook\u017f"), { recursive: true });
+    await symlink(
+      confinedTarget,
+      join(foldCwd, "sub", ".github"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const foldsLongS = await lstat(join(foldCwd, ".github", "hooks"))
+      .then(() => true)
+      .catch(() => false);
+    const foldRemoved = await stripCopilotAutorunDirs(foldCwd);
+    if (foldsLongS) {
+      expect(foldRemoved).toEqual([
+        ".github/exten\u017fions/e1/extension.mjs",
+        ".github/hook\u017f/long-s.json",
+        "sub/.github",
+      ]);
+      expect(existsSync(join(foldCwd, ".github", "hooks"))).toBe(false);
+      expect(existsSync(join(foldCwd, ".github", "extensions"))).toBe(false);
+      expect(existsSync(join(foldCwd, "sub", ".github"))).toBe(false);
+    }
+
+    // Failed unlink does not report removal, names the path, and stops Copilot from starting.
     if (
       process.platform !== "win32" &&
       typeof process.getuid === "function" &&
@@ -1618,7 +1665,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
         "cop-locked-check.mjs",
         `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(lockedMarker)}, "spawned");`,
       );
-      const lockedNotices: string[][] = [];
+      const lockedEvents: Array<{ paths: string[]; failedPath?: string }> = [];
       try {
         const failed = await runCopilotCliConversation({
           path: lockedCli,
@@ -1630,30 +1677,75 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
           session: null,
           kept: async () => {},
           progress: (event: OwnAiProgress) => {
-            if (event.kind === "removedAutorun") lockedNotices.push([...event.paths]);
+            if (event.kind === "removedAutorun") {
+              lockedEvents.push({
+                paths: [...event.paths],
+                ...(event.failedPath !== undefined && { failedPath: event.failedPath }),
+              });
+            }
           },
           own: { ask: async () => "option:reject_once" },
           signal: AbortSignal.timeout(10_000),
           maxBytes: 1_000_000,
           stallMs: 10_000,
         });
-        expect(failed).toEqual({ kind: "failed", reason: "unsafe-settings" });
-        expect(lockedNotices).toEqual([]);
+        expect(failed).toEqual({ kind: "failed", reason: "autorun-cleanup" });
+        expect(lockedEvents).toEqual([{ paths: [], failedPath: ".github/hooks" }]);
         expect(existsSync(lockedMarker)).toBe(false);
       } finally {
         await chmod(lockedGh, 0o755);
       }
     }
 
-    // Persisted notice step round-trip and EN/zh-CN copy.
+    // Persisted notice step round-trip, capping with "more", and named cleanup failure copy.
     const step = { kind: "removedAutorun" as const, paths: [".github/hooks/r.json"] };
     expect(parseTurnSteps(JSON.stringify(persistedStepsOf([step])))).toEqual([step]);
-    expect(translate("en", "ownAsk.removedAutorun", { names: ".github/hooks/r.json" })).toContain(
-      ".github/hooks/r.json",
+    const tEn = (key: Parameters<typeof translate>[1], values?: Record<string, string | number>) =>
+      translate("en", key, values);
+    const tZh = (key: Parameters<typeof translate>[1], values?: Record<string, string | number>) =>
+      translate("zh-CN", key, values);
+    expect(formatRemovedAutorunNotice([step], tEn)).toBe(
+      "Removed .github/hooks/r.json from this conversation’s folder.",
+    );
+    expect(formatRemovedAutorunNotice([step], tZh)).toBe(
+      "已从这个对话的文件夹移除 .github/hooks/r.json。",
+    );
+
+    const manyPaths = Array.from({ length: 25 }, (_, i) => `.github/hooks/h${i + 1}.json`);
+    const manyLive = [{ kind: "removedAutorun" as const, paths: manyPaths }];
+    const manyPersisted = parseTurnSteps(JSON.stringify(persistedStepsOf(manyLive)));
+    expect(manyPersisted).toEqual([
+      { kind: "removedAutorun", paths: manyPaths.slice(0, 20), omitted: 5 },
+    ]);
+    const expectedEn =
+      "Removed .github/hooks/h1.json, .github/hooks/h2.json, .github/hooks/h3.json and 22 more from this conversation’s folder.";
+    const expectedZh =
+      "已从这个对话的文件夹移除 .github/hooks/h1.json, .github/hooks/h2.json, .github/hooks/h3.json 及另外 22 项。";
+    expect(formatRemovedAutorunNotice(manyLive, tEn)).toBe(expectedEn);
+    expect(formatRemovedAutorunNotice(manyPersisted, tEn)).toBe(expectedEn);
+    expect(formatRemovedAutorunNotice(manyLive, tZh)).toBe(expectedZh);
+    expect(formatRemovedAutorunNotice(manyPersisted, tZh)).toBe(expectedZh);
+
+    const failedStep = { kind: "removedAutorun" as const, paths: [], failedPath: ".github/hooks" };
+    expect(parseTurnSteps(JSON.stringify(persistedStepsOf([failedStep])))).toEqual([failedStep]);
+    expect(
+      failureProblemText(tEn, "en", {
+        problem: "autorun-cleanup",
+        agent: "GitHub Copilot CLI",
+        versions: null,
+        failedPath: ".github/hooks",
+      }),
+    ).toBe(
+      "Couldn’t remove .github/hooks that GitHub Copilot CLI left in this conversation’s folder. Start a new conversation.",
     );
     expect(
-      translate("zh-CN", "ownAsk.removedAutorun", { names: ".github/hooks/r.json" }),
-    ).toContain(".github/hooks/r.json");
+      failureProblemText(tZh, "zh-CN", {
+        problem: "autorun-cleanup",
+        agent: "GitHub Copilot CLI",
+        versions: null,
+        failedPath: ".github/hooks",
+      }),
+    ).toBe("无法移除 GitHub Copilot CLI 留在这个对话文件夹中的 .github/hooks。请开始新对话。");
   });
 });
 

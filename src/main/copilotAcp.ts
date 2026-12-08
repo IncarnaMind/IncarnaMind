@@ -24,7 +24,7 @@ import {
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import { COPILOT_ACP_ASKS } from "./copilotAsks";
-import { stripCopilotAutorunDirs } from "./copilotAutorun";
+import { AutorunCleanupError, stripCopilotAutorunDirs } from "./copilotAutorun";
 
 /** Per-session server name in GitHub Copilot CLI Note conversations, distinct from standing `"incarnamind"`. */
 export const COPILOT_CLI_NOTE_SERVER = NOTE_SESSION_SERVER;
@@ -47,16 +47,22 @@ export function classifyCopilotCliError(error: unknown): OwnAiFailure {
 
 async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
   const removed: string[] = [];
+  let failedPath: string | undefined;
   try {
     await stripCopilotAutorunDirs(run.cwd, { signal: run.signal, removed });
   } catch (error) {
     if (run.signal.aborted) throw error;
+    failedPath = error instanceof AutorunCleanupError ? error.relativePath : undefined;
     console.error("Could not clean Copilot autorun folders:", error);
-    return { kind: "failed", reason: "unsafe-settings" };
+    return { kind: "failed", reason: "autorun-cleanup" };
   } finally {
     const unique = [...new Set(removed)].sort();
-    if (unique.length > 0) {
-      run.progress?.({ kind: "removedAutorun", paths: unique });
+    if (unique.length > 0 || failedPath !== undefined) {
+      run.progress?.({
+        kind: "removedAutorun",
+        paths: unique,
+        ...(failedPath !== undefined && { failedPath }),
+      });
     }
   }
   run.signal.throwIfAborted();

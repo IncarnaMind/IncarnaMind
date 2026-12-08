@@ -152,8 +152,8 @@ export const messages = {
   "ownAsk.option.allow_once": "Allow",
   "ownAsk.option.reject_always": "Always deny",
   "ownAsk.option.reject_once": "Deny",
-  "ownAsk.removedAutorun":
-    "Removed {names} from this conversation’s folder so it won’t run commands by itself.",
+  "ownAsk.removedAutorun": "Removed {names} from this conversation’s folder.",
+  "ownAsk.removedAutorun.more": "Removed {names} and {count} more from this conversation’s folder.",
   "ownAsk.runs.background": "in the background",
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
   "ownAsk.scope.copilot-action": "Every action of this kind, for this conversation.",
