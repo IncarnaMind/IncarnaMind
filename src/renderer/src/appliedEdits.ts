@@ -61,7 +61,13 @@ import {
   recordHeldReason,
   syncHeldOutsideProposals,
 } from "./appliedHeld";
-import { foldMatch, foldStepsInStack, mergeTurnFacts, turnFolds } from "./appliedTurnFold";
+import {
+  combineTurnFold,
+  foldMatch,
+  foldStepsInStack,
+  liveStepsOf,
+  rememberTurnFold,
+} from "./appliedTurnFold";
 
 export { type HeldReason, heldReasonOf, syncHeldOutsideProposals };
 
@@ -1229,7 +1235,7 @@ export function applyArrived(
       beforeBlocks =
         foldInto?.fold.beforeBlocks ??
         snapshotFragment(contentBlocks, (ref) => requests.has(ref.request));
-      if (foldInto) edit.steps.push(...foldInto.edit.steps);
+      if (foldInto) edit.steps.push(...liveStepsOf(foldInto.edit));
       asEditStep(edit, editor, () => {
         resolved = writeAccepted(
           edit.doc,
@@ -1245,10 +1251,8 @@ export function applyArrived(
       const entries = aiUseOfAccepted(edit.doc, mindId, resolved, new Date().toISOString());
       if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
     }
-    const allRequests = foldInto ? new Set([...foldInto.fold.requests, ...requests]) : requests;
-    const allFacts = foldInto ? mergeTurnFacts(foldInto.fold.facts, facts) : facts;
-    const allPlanned = foldInto ? [...foldInto.fold.planned, ...planned] : planned;
-    foldInto?.fold.cancelOffer?.();
+    const merged = combineTurnFold(foldInto, requests, facts, planned);
+    const { requests: allRequests, facts: allFacts, planned: allPlanned } = merged;
     const noteSteps = application ? null : followSteps(editor, edit.steps);
     edit.followed ??= noteSteps;
     const changes = editor.isDestroyed
@@ -1302,16 +1306,7 @@ export function applyArrived(
         }
       } else {
         offer = offerEditorUndo(editor, (t) => changeFact(t, said, null), pageUndoPlace);
-        if (turn) {
-          turnFolds.set(edit, {
-            turn,
-            requests: allRequests,
-            facts: allFacts,
-            planned: allPlanned,
-            beforeBlocks,
-            cancelOffer: offer,
-          });
-        }
+        if (turn) rememberTurnFold(edit, { turn, ...merged, beforeBlocks, cancelOffer: offer });
       }
     }
     if (onRollback && rollbackTracker) {
@@ -1426,7 +1421,7 @@ export function applyArrivedInHistory(
     doc,
     request: null,
     drawing: null,
-    steps: foldInto ? [...foldInto.edit.steps] : [],
+    steps: foldInto ? [...liveStepsOf(foldInto.edit)] : [],
     more: [],
     followed: null,
     leftOut: [],
@@ -1460,10 +1455,8 @@ export function applyArrivedInHistory(
     history.stopCapturing();
   }
   if (foldInto) edit.steps = foldStepsInStack(edit.steps, history);
-  const allRequests = foldInto ? new Set([...foldInto.fold.requests, ...requests]) : requests;
-  const allFacts = foldInto ? mergeTurnFacts(foldInto.fold.facts, facts) : facts;
-  const allPlanned = foldInto ? [...foldInto.fold.planned, ...planned] : planned;
-  foldInto?.fold.cancelOffer?.();
+  const merged = combineTurnFold(foldInto, requests, facts, planned);
+  const { requests: allRequests, facts: allFacts, planned: allPlanned } = merged;
   const entries = aiUseOfAccepted(doc, mindId, resolved, new Date().toISOString());
   if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
   const accepted = resolved.map((each) => each.id);
@@ -1490,15 +1483,7 @@ export function applyArrivedInHistory(
       silent: true,
     },
   );
-  if (turn) {
-    turnFolds.set(edit, {
-      turn,
-      requests: allRequests,
-      facts: allFacts,
-      planned: allPlanned,
-      cancelOffer,
-    });
-  }
+  if (turn) rememberTurnFold(edit, { turn, ...merged, cancelOffer });
   return "applied";
 }
 

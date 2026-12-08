@@ -1358,7 +1358,7 @@ export interface AgentAccess {
   /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
   preloadCheckTask?(mindId: string): Promise<string | null>;
   /** Revalidates live reach and records disclosure/activity once when the preloaded check offer is delivered (#4213). */
-  deliverPreloadedCheckTask?(): string | null;
+  deliverPreloadedCheckTask?(record?: boolean): string | null;
   /** Marks the Note with the agent's results, each on the Citations IncarnaMind can confirm. */
   reportCheck(input: AgentReportInput): Promise<AgentReported>;
   /** Runs code over what the agent may read, in IncarnaMind's sandbox (#3363). */
@@ -14345,8 +14345,8 @@ export function createAgentAccess(
       );
     },
 
-    deliverPreloadedCheckTask() {
-      return preloadOffer.deliver();
+    deliverPreloadedCheckTask(record?: boolean) {
+      return preloadOffer.deliver(record);
     },
 
     checkMindYourself(input) {

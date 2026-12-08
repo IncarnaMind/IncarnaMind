@@ -262,13 +262,14 @@ export function resolvePreparedPreloadDelivery<R>(
     onFallback(plainSent: R | undefined): void;
     onDisclose(docIds: readonly string[], passageCount: number): void;
   },
+  record = true,
 ): string {
   if (prepared.passageDocIds.length === 0) return prepared.taskJson;
   if (!prepared.passageDocIds.every((id) => liveReach.has(id))) {
-    callbacks.onFallback(prepared.plainSent);
+    if (record) callbacks.onFallback(prepared.plainSent);
     return prepared.plainFallbackJson ?? prepared.taskJson;
   }
-  if (!prepared.delivered) {
+  if (record && !prepared.delivered) {
     prepared.delivered = true;
     callbacks.onDisclose(prepared.passageDocIds, prepared.passageCount);
   }

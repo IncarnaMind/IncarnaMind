@@ -77,35 +77,40 @@ export function createPreloadOfferState<R>(deps: {
         nextSilent = undefined;
       }
     },
-    deliver(): string | null {
+    deliver(record = true): string | null {
       if (!prepared) return null;
       const current = prepared;
-      return resolvePreparedPreloadDelivery(current, deps.liveReach(), {
-        onFallback: (plainSent) => {
-          if (pending?.mindId === current.mindId) pending = { ...pending, sent: plainSent };
+      return resolvePreparedPreloadDelivery(
+        current,
+        deps.liveReach(),
+        {
+          onFallback: (plainSent) => {
+            if (pending?.mindId === current.mindId) pending = { ...pending, sent: plainSent };
+          },
+          onDisclose: (docIds, count) => {
+            deps.recordDisclosure(docIds);
+            try {
+              deps.recordActivity({
+                pairingId: deps.pairingId,
+                tool: "check_mind_yourself",
+                summary: deps.clipSummary(current.mindTitle),
+                outcome: "done",
+                problem: null,
+                count,
+                documentIds: [...docIds],
+                effects: [
+                  { action: "read", scope: { kind: "mind", mindId: current.mindId } },
+                  deps.readDocumentsEffect,
+                ],
+                durationMs: 0,
+              });
+            } catch (error) {
+              deps.reportError(error);
+            }
+          },
         },
-        onDisclose: (docIds, count) => {
-          deps.recordDisclosure(docIds);
-          try {
-            deps.recordActivity({
-              pairingId: deps.pairingId,
-              tool: "check_mind_yourself",
-              summary: deps.clipSummary(current.mindTitle),
-              outcome: "done",
-              problem: null,
-              count,
-              documentIds: [...docIds],
-              effects: [
-                { action: "read", scope: { kind: "mind", mindId: current.mindId } },
-                deps.readDocumentsEffect,
-              ],
-              durationMs: 0,
-            });
-          } catch (error) {
-            deps.reportError(error);
-          }
-        },
-      });
+        record,
+      );
     },
   };
 }

@@ -1789,7 +1789,7 @@ export function createAgents(options: AgentsOptions) {
       programVersion(): string | null;
       setPartDelivery(verified: boolean): void;
       prepareCheckTask(): Promise<string | null>;
-      deliverPreloadedCheckTask(): string | null;
+      deliverPreloadedCheckTask(record?: boolean): string | null;
       end(): Promise<void>;
     } {
       let version: string | null = null;
@@ -1820,7 +1820,8 @@ export function createAgents(options: AgentsOptions) {
           if (task !== null) sharedAccess = candidate;
           return task;
         },
-        deliverPreloadedCheckTask: () => sharedAccess?.deliverPreloadedCheckTask?.() ?? null,
+        deliverPreloadedCheckTask: (record?: boolean) =>
+          sharedAccess?.deliverPreloadedCheckTask?.(record) ?? null,
       };
     },
 

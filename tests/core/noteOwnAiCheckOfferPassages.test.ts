@@ -52,6 +52,7 @@ async function setupHarness(
   files: { name: string; content: string }[],
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
   client: "antigravity" | "claude-code" = "antigravity",
+  { autoDeliver = true }: { autoDeliver?: boolean } = {},
 ) {
   const runs: RunRequest[] = [];
   let runError: unknown = null;
@@ -66,7 +67,11 @@ async function setupHarness(
       runs.push(request);
       request.started?.();
       try {
-        return await act(await connectLegacyAgent(request.server as AgentLaunch), request);
+        const effective =
+          autoDeliver && request.deliverPrompt
+            ? { ...request, prompt: request.deliverPrompt() }
+            : request;
+        return await act(await connectLegacyAgent(request.server as AgentLaunch), effective);
       } catch (error) {
         runError = error;
         throw error;
@@ -470,16 +475,49 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
 
     expect((offerSeen as unknown as AgentCheckTask | null)?.passages?.length).toBeGreaterThan(0);
     const activity = await core.listAgentActivity(pairingId);
-    const preloadRow = activity.find(
-      (row) => row.tool === "check_mind_yourself" && row.documentIds.includes(docA.id),
-    );
-    expect(preloadRow).toBeDefined();
-    expect(preloadRow?.outcome).toBe("done");
-    expect(preloadRow?.count).toBeGreaterThan(0);
+    const preloadRows = activity.filter((row) => row.tool === "check_mind_yourself");
+    expect(preloadRows).toHaveLength(1);
+    expect(preloadRows[0]?.documentIds).toContain(docA.id);
+    expect(preloadRows[0]?.outcome).toBe("done");
+    expect(preloadRows[0]?.count).toBeGreaterThan(0);
   });
 
-  // protects=moving a Document out of the agent's reach before prompt delivery falls back to the plain no-Passages offer (#4213); fails_when=out-of-reach Passage text still ships via deliverPrompt
-  it("falls back to the plain no-Passages offer at prompt delivery if an offered Document leaves reach", async () => {
+  // protects=a run that fails before deliverPrompt sends text writes zero Activity rows for the preloaded offer (#4213); fails_when=Activity is recorded when building the request rather than when deliverPrompt runs
+  it("writes zero Activity rows when a run fails before deliverPrompt sends the prompt", async () => {
+    const docAText = "# Harbour Schedule\n\nThe morning ferry departs at 07:40 daily.\n";
+    const { core, docs, mindId, mindClient, pairingId } = await setupHarness(
+      [{ name: "Harbour-Schedule.md", content: docAText }],
+      async () => ({ kind: "failed", reason: "other" }),
+      "antigravity",
+      { autoDeliver: false },
+    );
+    const docA = docs[0];
+    if (!docA) throw new Error("Expected docA");
+
+    writeMind(mindClient, [
+      citedParagraph("The morning ferry departs at 07:40 daily.", [
+        await citationOf(core, docA, "The morning ferry departs at 07:40 daily."),
+      ]),
+    ]);
+    await mindClient.settled();
+
+    const ended = new Promise<string>((resolve) => {
+      const off = core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") {
+          off();
+          resolve(event.state);
+        }
+      });
+    });
+    await core.askInNote({ mindId, pairingId, words: "Check this note against my Documents." });
+    expect(await ended).toBe("failed");
+
+    const activity = await core.listAgentActivity(pairingId);
+    expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
+  });
+
+  // protects=moving a Document out of the agent's reach before prompt delivery falls back to the plain no-Passages offer and writes zero Activity rows (#4213); fails_when=out-of-reach Passage text still ships via deliverPrompt or an Activity row is written before delivery
+  it("falls back to the plain no-Passages offer at prompt delivery if an offered Document leaves reach, with zero Activity rows", async () => {
     const docAText = "# Confidential Brief\n\nProject Atlas budget is $14.5 million.\n";
     let deliveredOffer: AgentCheckTask | null = null;
     let movedDocId = "";
@@ -494,6 +532,8 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
         deliveredOffer = extractPreloadedOffer(deliveredPrompt);
         return { kind: "finished", reply: "Delivered after move." };
       },
+      "antigravity",
+      { autoDeliver: false },
     );
     const docA = docs[0];
     if (!docA) throw new Error("Expected docA");
@@ -515,6 +555,8 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     expect(task).not.toBeNull();
     expect(task?.passages).toBeUndefined();
     expect(task?.how).toContain("For each sentence: search the Documents with `search`");
+    const activity = await core.listAgentActivity(pairingId);
+    expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
   });
 
   // protects=page 2 handed back by report_check after an offered page with Passages keeps the short rulesRepeated line (#4213); fails_when=howFor repeats the full rules block on page 2

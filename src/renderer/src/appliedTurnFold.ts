@@ -2,7 +2,7 @@ import * as Y from "yjs";
 import type { FragmentBlockSnapshot } from "../../shared/appliedBlockRevert";
 import type { ChangeCounts } from "./changeFacts";
 import type { planChanges } from "./editor/arrivedChanges";
-import type { UndoStack, UndoStep } from "./editor/editorUndo";
+import type { FollowedSteps, UndoStack, UndoStep } from "./editor/editorUndo";
 
 export interface TurnFold {
   turn: string;
@@ -15,12 +15,31 @@ export interface TurnFold {
 
 export const turnFolds = new WeakMap<object, TurnFold>();
 
+/** Note-input turns whose incremental early/end writes fold into one Undo step (#4213). */
+const foldableTurns = new Set<string>();
+
+export const markTurnFoldable = (turn: string): void => {
+  foldableTurns.add(turn);
+};
+
+export const unmarkTurnFoldable = (turn: string): void => {
+  foldableTurns.delete(turn);
+};
+
 export function foldMatch<T extends { mindId: string; followed: { onTop(): boolean } | null }>(
   prior: T | undefined,
   mindId: string,
   turn: string | undefined,
 ): { edit: T; fold: TurnFold } | null {
-  if (!prior || !turn || prior.mindId !== mindId || !prior.followed?.onTop()) return null;
+  if (
+    !prior ||
+    !turn ||
+    !foldableTurns.has(turn) ||
+    prior.mindId !== mindId ||
+    !prior.followed?.onTop()
+  ) {
+    return null;
+  }
   const fold = turnFolds.get(prior);
   return fold && fold.turn === turn ? { edit: prior, fold } : null;
 }
@@ -42,6 +61,37 @@ export function mergeTurnFacts(earlier: ChangeCounts, added: ChangeCounts): Chan
     ...((earlier.tablesRemoved || added.tablesRemoved) && { tablesRemoved: true as const }),
     ...(removed && { removed }),
   };
+}
+
+export function combineTurnFold(
+  foldInto: { fold: TurnFold } | null,
+  requests: ReadonlySet<string>,
+  facts: ChangeCounts,
+  planned: ReturnType<typeof planChanges>,
+): {
+  requests: ReadonlySet<string>;
+  facts: ChangeCounts;
+  planned: ReturnType<typeof planChanges>;
+} {
+  if (!foldInto) return { requests, facts, planned };
+  foldInto.fold.cancelOffer?.();
+  return {
+    requests: new Set([...foldInto.fold.requests, ...requests]),
+    facts: mergeTurnFacts(foldInto.fold.facts, facts),
+    planned: [...foldInto.fold.planned, ...planned],
+  };
+}
+
+export function rememberTurnFold(edit: object, fold: TurnFold | null): void {
+  if (fold) turnFolds.set(edit, fold);
+}
+
+export function liveStepsOf(edit: {
+  steps: UndoStep[];
+  followed: FollowedSteps | null;
+}): UndoStep[] {
+  const followed = edit.followed as (FollowedSteps & { inNote?: () => UndoStep[] }) | null;
+  return followed && typeof followed.inNote === "function" ? followed.inNote() : edit.steps;
 }
 
 export function foldStepsInStack(steps: UndoStep[], stack: UndoStack | undefined): UndoStep[] {

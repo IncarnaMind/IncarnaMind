@@ -259,7 +259,7 @@ interface ConversationTurnGrant {
   programVersion?(): string | null;
   setPartDelivery?(verified: boolean): void;
   prepareCheckTask?(): Promise<string | null>;
-  deliverPreloadedCheckTask?(): string | null;
+  deliverPreloadedCheckTask?(record?: boolean): string | null;
   end(): Promise<void>;
 }
 
@@ -4817,7 +4817,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     let preloadedCheckTask: string | undefined;
     let checkPreloadAttempted = false;
-    const promptForTurn = (resume: boolean) => {
+    const promptForTurn = (resume: boolean, recordDelivery = false) => {
       const wordsNow = turn.fix ? fixWordsFor(pairing.id, mindId, turn.fix) : turn.request;
       if (turn.fix && wordsNow !== turn.request) {
         turn.request = wordsNow;
@@ -4852,7 +4852,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         folderParts,
         options.noteEmpty?.(mindId) ?? false,
         sealedCheck,
-        preloadedCheckTask && (grant.deliverPreloadedCheckTask?.() ?? preloadedCheckTask),
+        preloadedCheckTask &&
+          (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
       );
     };
     const runOnce = async (resume: boolean, sid: string) => {
@@ -4894,10 +4895,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               own: { ask: trace ? traceQuestion(trace, ask) : ask, meanwhile },
               ...(trace && { trace }),
               instructions: instructionsOf(options.language?.() ?? null),
-              prompt: promptForTurn(resume),
-              buildPrompt: () => promptForTurn(resume),
+              prompt: promptForTurn(resume, false),
+              buildPrompt: () => promptForTurn(resume, false),
               ...((turn.fix !== undefined || preloadedCheckTask !== undefined) && {
-                deliverPrompt: () => promptForTurn(resume),
+                deliverPrompt: () => promptForTurn(resume, true),
               }),
               onProgramVersion: (reported) =>
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),

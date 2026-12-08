@@ -18,6 +18,8 @@ import {
   type NoteRequestStart,
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import { pendingProposals, recordProposalRequest } from "../../src/shared/proposals";
 
@@ -102,7 +104,7 @@ const { AppliedEditLine, appliedLineIn } = await import(
 const { undoStackOf } = await import("../../src/renderer/src/editor/editorUndo");
 const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
 const { useAskedChanges } = await import("../../src/renderer/src/askedChanges");
-const { undoAppliedChange } = await import("../../src/renderer/src/appliedEdits");
+const { applyArrived, undoAppliedChange } = await import("../../src/renderer/src/appliedEdits");
 
 const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({
   conversationId: "c1",
@@ -426,6 +428,157 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       expect(paragraphs(editor)).not.toContain("Second AI block.");
       expect(paragraphs(editor)[0]).toContain("TYPED");
       expect(paragraphs(editor)).toContain("First AI block.");
+    } finally {
+      done();
+    }
+  });
+
+  // protects=undoing then redoing write 1 before write 2 lands still folds both writes into one Undo step (#4213); fails_when=fold splices a stale pre-redo UndoStep, leaving two steps where the second Cmd+Z does nothing
+  test("folds write 2 into the redone Undo step after Cmd+Z then Cmd+Shift+Z of write 1", async () => {
+    const { doc, editor, done } = openNote(2);
+    try {
+      const base = await beginTurn("redo-fold");
+      writeProposals(doc, "r-rf1", { adds: ["First after redo."] });
+      const a1 = [row("r-rf1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+
+      // Cmd+Z then Cmd+Shift+Z replaces the UndoStep instance on the Yjs undo stack.
+      undoStackOf(editor)?.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("First after redo.");
+      undoStackOf(editor)?.redo();
+      await settle();
+      expect(paragraphs(editor)).toContain("First after redo.");
+
+      writeProposals(doc, "r-rf2", { adds: ["Second after redo."] });
+      const a2 = [...a1, row("r-rf2")];
+      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(paragraphs(editor)).toContain("First after redo.");
+      expect(paragraphs(editor)).toContain("Second after redo.");
+
+      // One Cmd+Z removes BOTH writes cleanly.
+      undoStackOf(editor)?.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("First after redo.");
+      expect(paragraphs(editor)).not.toContain("Second after redo.");
+      expect(paragraphs(editor)).toHaveLength(2);
+    } finally {
+      done();
+    }
+  });
+
+  // protects=turn folding checks turn id and never folds across turns or non-foldable assistant rewrites like Use all (#4213); fails_when=turn 2 folds into turn 1 or Use all folds into its earlier write
+  test("never folds a second turn's write into an earlier turn or folds non-foldable assistant rewrites", async () => {
+    const { doc, editor, done } = openNote(2);
+    try {
+      // Turn 1: two writes folded into 1 Undo step.
+      const t1 = await beginTurn("turn-one");
+      writeProposals(doc, "r-t1-a", { adds: ["Turn 1 write A."] });
+      const a1 = [row("r-t1-a")];
+      tell(event({ ...t1, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      writeProposals(doc, "r-t1-b", { adds: ["Turn 1 write B."] });
+      const a2 = [...a1, row("r-t1-b")];
+      tell(event({ ...t1, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      tell(event({ ...t1, state: "landed", applied: a2, reply: "Done 1." }));
+      await settle();
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+
+      // Turn 2: a separate turn's write must NOT fold into Turn 1's step.
+      const t2 = await beginTurn("turn-two");
+      writeProposals(doc, "r-t2-a", { adds: ["Turn 2 write A."] });
+      const b1 = [row("r-t2-a")];
+      tell(event({ ...t2, applied: b1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      tell(event({ ...t2, state: "landed", applied: b1, reply: "Done 2." }));
+      await settle();
+      expect(undoStackOf(editor)?.undoStack.length).toBe(2);
+
+      // One Cmd+Z removes ONLY Turn 2, preserving Turn 1's two writes.
+      undoStackOf(editor)?.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("Turn 2 write A.");
+      expect(paragraphs(editor)).toContain("Turn 1 write A.");
+      expect(paragraphs(editor)).toContain("Turn 1 write B.");
+
+      // Direct non-foldable applyArrived with the same turn id (assistant "Use all") keeps 2 separate steps.
+      writeProposals(doc, "r-asst-1", { adds: ["From 2 docs."] });
+      applyArrived(
+        editor,
+        "m1",
+        new Set(["r-asst-1"]),
+        { created: false, changed: 0, wrote: 1, tables: 0 },
+        { turn: "ans-shared" },
+      );
+      const beforeUseAll = undoStackOf(editor)?.undoStack.length ?? 0;
+      writeProposals(doc, "r-asst-2", { adds: ["From all 7 docs."] });
+      applyArrived(
+        editor,
+        "m1",
+        new Set(["r-asst-2"]),
+        { created: false, changed: 0, wrote: 1, tables: 0 },
+        { turn: "ans-shared" },
+      );
+      expect(undoStackOf(editor)?.undoStack.length).toBe(beforeUseAll + 1);
+    } finally {
+      done();
+    }
+  });
+
+  // protects=a write that strikes even one word inside a person's paragraph waits for turn end rather than applying early (#4213); fails_when=removesOwnText only checks whole-block deletes and applies an inline word edit early
+  test("waits for turn end when a write strikes a single word inside a person's paragraph", async () => {
+    const { doc, editor, done } = openNote(2);
+    try {
+      const base = await beginTurn("inline-strike");
+      doc.transact(() => {
+        recordProposalRequest(doc, "r-word", {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "p1",
+          createdAt: "2026-11-28T10:00:00.000Z",
+          requested: "edit",
+          instruction: "tighten wording",
+        });
+        const firstBlock = doc.getXmlFragment(MIND_CONTENT_FIELD).get(0);
+        if (!(firstBlock instanceof Y.XmlElement)) throw new Error("Expected paragraph");
+        const textNode = firstBlock.get(0);
+        if (!(textNode instanceof Y.XmlText)) throw new Error("Expected XmlText");
+        // Strike one word ("ordinary") inline and insert "simple" beside it.
+        const current = textNode.toString();
+        const at = current.indexOf("ordinary");
+        expect(at).toBeGreaterThan(0);
+        textNode.format(at, "ordinary".length, {
+          [PROPOSAL_DELETE_MARK]: { id: "c-word-1", request: "r-word", kind: "delete" },
+        });
+        textNode.insert(at + "ordinary".length, "simple", {
+          [PROPOSAL_INSERT_MARK]: { id: "c-word-1", request: "r-word", kind: "insert" },
+        });
+      }, "core");
+
+      const a1 = [row("r-word", { changed: 1, added: 0 })];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+
+      // Must NOT apply early because it strikes one of the person's own words.
+      expect(undoStackOf(editor)?.undoStack.length).toBe(0);
+      expect(appliedLineIn(editor.state)).toBeNull();
+      expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).length).toBeGreaterThan(0);
+
+      // Once the turn ends, the small inline edit (well under 50%) applies cleanly.
+      tell(event({ ...base, state: "landed", applied: a1, reply: "Done." }));
+      await settle();
+      expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toHaveLength(0);
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(paragraphs(editor)[0]).toContain("simple");
+      expect(paragraphs(editor)[0]).not.toContain("ordinary");
     } finally {
       done();
     }

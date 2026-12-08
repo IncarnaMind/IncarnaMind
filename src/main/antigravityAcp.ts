@@ -73,6 +73,7 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
   serverName: ANTIGRAVITY_NOTE_SERVER,
   asks: GENERAL_ACP_ASKS,
   defaultMode: "default",
+  listsToolsPerSession: true,
   // Antigravity has no full-access ACP session mode; `--dangerously-skip-permissions` skips most
   // checks in "On its own" and IncarnaMind answers remaining asks with `allow_once`.
   permissionModes: {

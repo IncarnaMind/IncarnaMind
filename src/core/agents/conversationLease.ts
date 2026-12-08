@@ -112,7 +112,8 @@ export function createConversationLease(
           partDelivery = verified;
         },
         prepareCheckTask: () => deps.prepareCheckTask(turnAccess, pairingId, front.mindId),
-        deliverPreloadedCheckTask: () => turnAccess.deliverPreloadedCheckTask?.() ?? null,
+        deliverPreloadedCheckTask: (record?: boolean) =>
+          turnAccess.deliverPreloadedCheckTask?.(record) ?? null,
         end: async () => {
           if (activeAccess === turnAccess) activeAccess = null;
         },

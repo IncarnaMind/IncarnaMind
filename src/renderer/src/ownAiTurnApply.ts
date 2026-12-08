@@ -1,6 +1,7 @@
 import { MIND_CONTENT_FIELD, type NoteChangeApplied, type NoteTurnEvent } from "../../core/api";
 import { removesOwnText, requestedRequests, whyItWaits } from "../../shared/askedChanges";
 import { pendingProposals } from "../../shared/proposals";
+import { markTurnFoldable, unmarkTurnFoldable } from "./appliedTurnFold";
 import type { ChangedMind } from "./changedMinds";
 import { historyEditor } from "./editor/keptHistories";
 import { mindEditor } from "./editor/openEditors";
@@ -107,6 +108,7 @@ export function applyTurnChanges(
   appliedRequestsByTurn.set(event.turnId, done);
   const askedFrom = currentTabOf(useAppStore.getState().layout)?.item ?? null;
   const { turnId } = event;
+  markTurnFoldable(turnId);
   const previous = applying.get(turnId) ?? Promise.resolve();
   const applied = previous
     .then(() => import("./askedChanges"))
@@ -136,4 +138,7 @@ export function applyTurnChanges(
 /** Clears per-turn early-apply tracking once the turn has reached a terminal state. */
 export function finishTurnApplyTracking(turnId: string): void {
   appliedRequestsByTurn.delete(turnId);
+  const inflight = applying.get(turnId);
+  if (inflight) void inflight.finally(() => unmarkTurnFoldable(turnId));
+  else unmarkTurnFoldable(turnId);
 }
