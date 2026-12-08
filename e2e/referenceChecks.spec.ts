@@ -149,7 +149,9 @@ test("a checked file's references are looked up, and the invented one is flagged
   await screenshot(window, "references-start-en");
   await pointAndClick(window, line.getByTestId("references-check"));
 
-  await expect(line.getByTestId("references-done")).toHaveText("Checked 4 references·1 not found");
+  await expect(line.getByTestId("references-done")).toHaveText(
+    "Checked 4 references·1 not in Crossref or OpenAlex",
+  );
   // The one that needs a look comes first, with the found ones folded into one disclosure row.
   const listed = window.getByTestId("reference-check");
   await expect(listed).toHaveCount(1);
@@ -207,7 +209,9 @@ test("in Chinese and a narrow window, and in local mode, where it says why and o
     "会把 4 条参考文献的原文发送给 Crossref、OpenAlex 或 arXiv。",
   );
   await pointAndClick(window, line.getByTestId("references-check"));
-  await expect(line.getByTestId("references-done")).toHaveText("已核对 4 条参考文献·1 条未找到");
+  await expect(line.getByTestId("references-done")).toHaveText(
+    "已核对 4 条参考文献·1 条在 Crossref 和 OpenAlex 中都没有",
+  );
   await expect(window.getByTestId("reference-check").first()).toContainText(
     "Crossref 和 OpenAlex 中都没有",
   );
@@ -247,7 +251,9 @@ test("Stop ends a check; offline, it stops at the first failure with one problem
   // Back online, Try again checks them.
   services.fail(null);
   await pointAndClick(window, stopped.getByTestId("references-try-again"));
-  await expect(line.getByTestId("references-done")).toHaveText("Checked 4 references·1 not found");
+  await expect(line.getByTestId("references-done")).toHaveText(
+    "Checked 4 references·1 not in Crossref or OpenAlex",
+  );
   await expect(stopped).toHaveCount(0);
   await app.close();
 });
