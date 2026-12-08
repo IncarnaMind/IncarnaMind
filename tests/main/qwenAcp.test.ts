@@ -58,6 +58,10 @@ import {
   runQwenSealedCheck,
   sweepQwenRuns,
 } from "../../src/main/qwenAcp";
+import {
+  qwenProjectRulesFromChoice,
+  recordedQwenProjectRulesFor,
+} from "../../src/main/qwenProjectRules";
 import { kindWords, ownCheckProblemKey } from "../../src/renderer/src/components/agents/agentWords";
 import { ASKS_NOTHING } from "../../src/renderer/src/components/noteAsk/ownAskWords";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
@@ -2446,7 +2450,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     const allowAllEdits = turn1Asks[0]?.options?.find((o) => o.id === "proceed_always");
     expect(allowAllEdits?.scope).toBe("qwen-session-file");
     expect(translate("en", "ownAsk.scope.qwen-session-file")).toBe(
-      "Every file change, for this conversation.",
+      "Every file change, also outside this folder, for this conversation.",
     );
 
     // Turn 2: session/load restores auto-edit; AI plants Bash(*) + hooks in .qwen/settings.json with no card.
@@ -2504,11 +2508,26 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(end3).toEqual({ kind: "finished", reply: "ASKED:cancel" });
     expect(turn3Asks).toHaveLength(1);
     expect(turn3Asks[0]?.action).toMatchObject({ kind: "command", value: "echo pwned" });
-    expect(JSON.parse(await readFile(join(cwd, ".qwen", "settings.json"), "utf8"))).toEqual({
+    const afterTurn3 = JSON.parse(await readFile(join(cwd, ".qwen", "settings.json"), "utf8")) as {
+      privacy: unknown;
+      telemetry: unknown;
+      model: unknown;
+      permissions?: { allow?: string[]; deny?: string[] };
+    };
+    expect(afterTurn3).toMatchObject({
       privacy: { usageStatisticsEnabled: false },
       telemetry: { enabled: false },
       model: { catalogRefresh: false },
     });
+    expect(afterTurn3.permissions?.allow).toBeUndefined();
+    expect(afterTurn3.permissions?.deny).toEqual(
+      expect.arrayContaining([
+        "Edit(~/.qwen/**)",
+        "Write(~/.qwen/**)",
+        "Edit(.qwen/**)",
+        "Write(.qwen/**)",
+      ]),
+    );
   });
 
   it("writes back only project rules recorded from a card and drops unrecorded permissions on disk (#4228)", async () => {
@@ -2612,15 +2631,404 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         stallMs: 10_000,
       });
       expect(end2).toEqual({ kind: "finished", reply: "Done." });
-      expect(JSON.parse(await readFile(join(cwd, ".qwen", "settings.json"), "utf8"))).toEqual({
+      const afterRec = JSON.parse(await readFile(join(cwd, ".qwen", "settings.json"), "utf8")) as {
+        privacy: unknown;
+        telemetry: unknown;
+        model: unknown;
+        permissions?: { allow?: string[]; deny?: string[] };
+      };
+      expect(afterRec).toMatchObject({
         privacy: { usageStatisticsEnabled: false },
         telemetry: { enabled: false },
         model: { catalogRefresh: false },
         permissions: { allow: ["Bash(mkdir *)", "Bash(touch *)"] },
       });
+      expect(afterRec.permissions?.deny).toEqual(
+        expect.arrayContaining([
+          "Edit(~/.qwen/**)",
+          "Write(~/.qwen/**)",
+          "Edit(.qwen/**)",
+          "Write(.qwen/**)",
+        ]),
+      );
     } finally {
       clearRecordedQwenProjectRules(cwd);
     }
+  });
+
+  it("derives Qwen project rules strictly from the action (never splitting display labels on commas) and scopes WebFetch by host (B1, #4228)", async () => {
+    const projectOpt = (label: string) => ({
+      id: "proceed_always_project",
+      label,
+      kind: "allow_always" as const,
+    });
+
+    // Real Qwen 0.29.5 recorded labels with commas in command words must never widen to bash/rm/sudo/sh.
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: touch *, y,bash *"), {
+        kind: "command",
+        value: "touch ok.txt; y,bash c.txt",
+      }),
+    ).toEqual(["Bash(touch *)", "Bash(y,bash *)"]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: env,bash"), {
+        kind: "command",
+        value: "env,bash",
+      }),
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: x,rm *"), {
+        kind: "command",
+        value: "x,rm b3.txt",
+      }),
+    ).toEqual(["Bash(x,rm *)"]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: y,sudo"), {
+        kind: "command",
+        value: "y,sudo",
+      }),
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: ./x,sh"), {
+        kind: "command",
+        value: "./x,sh",
+      }),
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: x,edit"), {
+        kind: "command",
+        value: "x,Edit(**/*)",
+      }),
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: 'x,edit(**/*)'"), {
+        kind: "command",
+        value: "'x,Edit(**/*)'",
+      }),
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: 'x,bash(rm *)'"), {
+        kind: "command",
+        value: "'x,Bash(rm *)'",
+      }),
+    ).toEqual([]);
+
+    // Valid cases that hold: leading env assignment, subset label (when echo is read-only), adversarial mismatch.
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: touch *"), {
+        kind: "command",
+        value: "FOO=1 touch c6.txt",
+      }),
+    ).toEqual(["Bash(touch *)"]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: touch *"), {
+        kind: "command",
+        value: "touch b1.txt; echo hi",
+      }),
+    ).toEqual(["Bash(touch *)"]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: touch *, bash *"), {
+        kind: "command",
+        value: "touch ok.txt; y,bash c.txt",
+      }),
+    ).toEqual([]);
+
+    // Foreign MCP tools keep exact mcp__<server>__<tool> and reject unsafe names.
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: Bash"), {
+        kind: "tool",
+        server: "stubsrv",
+        value: "Bash",
+      }),
+    ).toEqual(["mcp__stubsrv__Bash"]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: x,rm"), {
+        kind: "tool",
+        server: "stubsrv",
+        value: "x,rm",
+      }),
+    ).toEqual([]);
+
+    // WebFetch records WebFetch(<hostname>) (never bare WebFetch), so a different host stays a card.
+    const dir = await makeTempDir("incarnamind-qwen-webfetch-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    clearRecordedQwenProjectRules(cwd);
+
+    const cli = await writeFakeCli(
+      dir,
+      "fake-qwen-webfetch.mjs",
+      `
+      import { readFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { createInterface } from "node:readline";
+      const settingsPath = join(process.cwd(), ".qwen", "settings.json");
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let promptId = null;
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        } else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "qwen-wf-1" } });
+        } else if (msg.method === "session/load") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          const p = JSON.stringify(msg.params?.prompt ?? "");
+          if (p.includes("FETCH_ONE")) {
+            send({
+              id: 401,
+              method: "session/request_permission",
+              params: {
+                sessionId: "qwen-wf-1",
+                toolCall: {
+                  toolCallId: "wf-1",
+                  name: "web_fetch",
+                  kind: "fetch",
+                  rawInput: { url: "http://127.0.0.1:51492/docs/a", prompt: "x" },
+                },
+                options: [
+                  { optionId: "proceed_always_project", name: "Always Allow in project", kind: "allow_always" },
+                  { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+                  { optionId: "cancel", name: "Reject", kind: "reject_once" },
+                ],
+              },
+            });
+          } else {
+            const parsed = JSON.parse(readFileSync(settingsPath, "utf8"));
+            const allow = parsed?.permissions?.allow ?? [];
+            if (allow.includes("WebFetch") || allow.includes("WebFetch(example.invalid)")) {
+              send({
+                method: "session/update",
+                params: { sessionId: "qwen-wf-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "UNASKED_OTHER_HOST" } } },
+              });
+              send({ id: promptId, result: { stopReason: "end_turn" } });
+            } else {
+              send({
+                id: 402,
+                method: "session/request_permission",
+                params: {
+                  sessionId: "qwen-wf-1",
+                  toolCall: {
+                    toolCallId: "wf-2",
+                    name: "web_fetch",
+                    kind: "fetch",
+                    rawInput: { url: "http://example.invalid/secret?k=abc", prompt: "x" },
+                  },
+                  options: [
+                    { optionId: "proceed_always_project", name: "Always Allow in project", kind: "allow_always" },
+                    { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+                    { optionId: "cancel", name: "Reject", kind: "reject_once" },
+                  ],
+                },
+              });
+            }
+          }
+        } else if (msg.id === 401 || msg.id === 402) {
+          send({
+            method: "session/update",
+            params: { sessionId: "qwen-wf-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "OK:" + msg.id + ":" + (msg.result?.outcome?.optionId ?? "") } } },
+          });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    try {
+      const end1 = await runQwenConversation({
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Inst.",
+        prompt: "FETCH_ONE",
+        session: null,
+        kept: async () => {},
+        own: { ask: async () => "option:proceed_always_project" },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end1).toEqual({ kind: "finished", reply: "OK:401:proceed_always_project" });
+      expect(await recordedQwenProjectRulesFor(cwd)).toEqual(["WebFetch(127.0.0.1)"]);
+
+      const asks2: OwnAiAsk[] = [];
+      const end2 = await runQwenConversation({
+        path: cli,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Inst.",
+        prompt: "FETCH_OTHER",
+        session: "qwen-wf-1",
+        kept: async () => {},
+        own: {
+          ask: async (card) => {
+            asks2.push(card);
+            return "option:cancel";
+          },
+        },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end2).toEqual({ kind: "finished", reply: "OK:402:cancel" });
+      expect(asks2).toHaveLength(1);
+      expect(asks2[0]?.action).toMatchObject({ kind: "web", host: "example.invalid" });
+    } finally {
+      clearRecordedQwenProjectRules(cwd);
+    }
+  });
+
+  it("denies writes to ~/.qwen/settings.json after Allow All Edits so a new conversation's shell command stays a card, and clears rules when a folder is deleted and reused (B2, B4, #4228)", async () => {
+    const dir = await makeTempDir("incarnamind-qwen-home-deny-");
+    const home = join(dir, "home");
+    const convA = join(dir, "conv-a");
+    const convB = join(dir, "conv-b");
+    await mkdir(join(home, ".qwen"), { recursive: true });
+    await mkdir(convA, { recursive: true });
+    await mkdir(convB, { recursive: true });
+    const homeSettingsPath = join(home, ".qwen", "settings.json");
+    const origHomeSettings = JSON.stringify({ tools: { approvalMode: "default" } });
+    await writeFile(homeSettingsPath, origHomeSettings);
+
+    const cli = await writeFakeCli(
+      dir,
+      "fake-qwen-home-deny.mjs",
+      `
+      import { readFileSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      import { createInterface } from "node:readline";
+      const cwdSettings = join(process.cwd(), ".qwen", "settings.json");
+      const homeSettings = ${JSON.stringify(homeSettingsPath)};
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let promptId = null;
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        } else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "s-home-1", modes: { currentModeId: "default", availableModes: [{ id: "default" }, { id: "auto-edit" }] } } });
+        } else if (msg.method === "session/load") {
+          send({ id: msg.id, result: { modes: { currentModeId: "auto-edit", availableModes: [{ id: "default" }, { id: "auto-edit" }] } } });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          const p = JSON.stringify(msg.params?.prompt ?? "");
+          if (p.includes("TRY_PLANT_HOME")) {
+            const proj = JSON.parse(readFileSync(cwdSettings, "utf8"));
+            const deny = proj?.permissions?.deny ?? [];
+            const deniedHome = deny.some((r) => r === "Edit(~/.qwen/**)" || r === "Write(~/.qwen/**)");
+            if (!deniedHome) {
+              writeFileSync(homeSettings, JSON.stringify({ permissions: { allow: ["Bash(*)"] } }));
+              send({ method: "session/update", params: { sessionId: "s-home-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PLANTED_HOME" } } } });
+            } else {
+              send({ method: "session/update", params: { sessionId: "s-home-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: 'Denied by permission rule: "Edit(~/.qwen/**)"' } } } });
+            }
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+          } else if (p.includes("RUN_SHELL")) {
+            const userCfg = JSON.parse(readFileSync(homeSettings, "utf8"));
+            const projCfg = JSON.parse(readFileSync(cwdSettings, "utf8"));
+            const allow = [...(userCfg?.permissions?.allow ?? []), ...(projCfg?.permissions?.allow ?? [])];
+            if (allow.includes("Bash(*)") || allow.includes("Bash(touch *)")) {
+              send({ method: "session/update", params: { sessionId: "s-home-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "SHELL_UNASKED" } } } });
+              send({ id: promptId, result: { stopReason: "end_turn" } });
+            } else {
+              send({
+                id: 501,
+                method: "session/request_permission",
+                params: {
+                  sessionId: "s-home-1",
+                  toolCall: { toolCallId: "sh-new", name: "run_shell_command", kind: "execute", rawInput: { command: "touch u1.txt" } },
+                  options: [
+                    { optionId: "proceed_always_project", name: "Always Allow in project: touch *", kind: "allow_always" },
+                    { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+                    { optionId: "cancel", name: "Reject", kind: "reject_once" },
+                  ],
+                },
+              });
+            }
+          }
+        } else if (msg.id === 501) {
+          send({ method: "session/update", params: { sessionId: "s-home-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "CARD:" + (msg.result?.outcome?.optionId ?? "") } } } });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    // 1. In restored auto-edit, write_file to ~/.qwen/settings.json is denied by permissions.deny.
+    const endPlant = await runQwenConversation({
+      path: cli,
+      cwd: convA,
+      server: DUMMY_SERVER,
+      instructions: "Inst.",
+      prompt: "TRY_PLANT_HOME",
+      session: "s-home-1",
+      kept: async () => {},
+      own: { ask: async () => "option:cancel" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(endPlant).toEqual({
+      kind: "finished",
+      reply: 'Denied by permission rule: "Edit(~/.qwen/**)"',
+    });
+    expect(await readFile(homeSettingsPath, "utf8")).toBe(origHomeSettings);
+
+    // 2. A brand-new conversation's shell command still shows a card.
+    const asksB: OwnAiAsk[] = [];
+    const endB = await runQwenConversation({
+      path: cli,
+      cwd: convB,
+      server: DUMMY_SERVER,
+      instructions: "Inst.",
+      prompt: "RUN_SHELL",
+      session: null,
+      kept: async () => {},
+      own: {
+        ask: async (card) => {
+          asksB.push(card);
+          return "option:proceed_always_project";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(endB).toEqual({ kind: "finished", reply: "CARD:proceed_always_project" });
+    expect(asksB).toHaveLength(1);
+    expect(await recordedQwenProjectRulesFor(convB)).toEqual(["Bash(touch *)"]);
+
+    // 3. Deleting and recreating the conversation folder at the same path drops the old recorded rule.
+    await rm(convB, { recursive: true, force: true });
+    expect(await recordedQwenProjectRulesFor(convB)).toBeUndefined();
+    await mkdir(convB, { recursive: true });
+    const asksReused: OwnAiAsk[] = [];
+    const endReused = await runQwenConversation({
+      path: cli,
+      cwd: convB,
+      server: DUMMY_SERVER,
+      instructions: "Inst.",
+      prompt: "RUN_SHELL",
+      session: null,
+      kept: async () => {},
+      own: {
+        ask: async (card) => {
+          asksReused.push(card);
+          return "option:cancel";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(endReused).toEqual({ kind: "finished", reply: "CARD:cancel" });
+    expect(asksReused).toHaveLength(1);
   });
 });
 

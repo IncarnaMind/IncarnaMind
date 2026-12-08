@@ -32,7 +32,11 @@ import {
   qwenVersion,
   writeQwenScratchHome,
 } from "./qwen";
-import { recordedQwenProjectRulesFor, recordQwenProjectChoice } from "./qwenProjectRules";
+import {
+  qwenProtectedSettingsDenyRules,
+  recordedQwenProjectRulesFor,
+  recordQwenProjectChoice,
+} from "./qwenProjectRules";
 
 export { clearRecordedQwenProjectRules } from "./qwenProjectRules";
 
@@ -55,15 +59,25 @@ function classifyQwenError(error: unknown): OwnAiFailure {
   return defaultAcpFailure(error);
 }
 
-async function writeNoteWorkspaceSettings(cwd: string) {
-  // Never read `.qwen/settings.json` back: an AI in `auto-edit` can overwrite it with a planted
-  // shell allow (`Bash(*)`). Write back only project rules IncarnaMind recorded from a card (#4228).
-  const rules = await recordedQwenProjectRulesFor(cwd);
+async function writeNoteWorkspaceSettings(
+  cwd: string,
+  environment: Readonly<Record<string, string | undefined>>,
+) {
+  // Never read `.qwen/settings.json` back: an AI in `auto-edit` could plant a shell allow
+  // (`Bash(*)`) here or in `~/.qwen/settings.json`. Deny edits to both `.qwen` folders and write
+  // back only project allow rules IncarnaMind itself recorded from a card (#4228).
+  const [allow, deny] = await Promise.all([
+    recordedQwenProjectRulesFor(cwd),
+    qwenProtectedSettingsDenyRules(cwd, environment),
+  ]);
   const settings: Record<string, unknown> = {
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
     model: { catalogRefresh: false },
-    ...(rules !== undefined && { permissions: { allow: rules } }),
+    permissions: {
+      deny,
+      ...(allow !== undefined && { allow }),
+    },
   };
   return replaceWorkspaceSettingsFile(
     cwd,
@@ -73,8 +87,11 @@ async function writeNoteWorkspaceSettings(cwd: string) {
   );
 }
 
-async function prepareQwenRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
-  const written = await writeNoteWorkspaceSettings(run.cwd);
+async function prepareQwenRun(
+  run: AcpConversationRun,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<AcpPreparedRun> {
+  const written = await writeNoteWorkspaceSettings(run.cwd, environment);
   if (!written.ok) {
     console.warn(`Qwen Code turn did not start: ${written.reason}.`);
     return { kind: "failed", reason: "unsafe-settings" };
@@ -226,12 +243,7 @@ const QWEN_ACP_ASKS: AcpToolAsks = {
         if (given === "option:proceed_always_project") {
           const chosen = q.options?.find((each) => each.id === "proceed_always_project");
           if (chosen) {
-            recordQwenProjectChoice(
-              places.folders[1] ?? places.folders[0],
-              chosen,
-              q.action,
-              mergedToolCall,
-            );
+            recordQwenProjectChoice(places.folders[1] ?? places.folders[0], chosen, q.action);
           }
         }
         return q.answer(given);

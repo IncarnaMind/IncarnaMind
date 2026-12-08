@@ -841,10 +841,22 @@ describe("ACP offered permission answers (#4049)", () => {
     const qwenScope = qwenWriteAsk?.options?.find((o) => o.id === "proceed_always")?.scope;
     expect(qwenScope).toBe("qwen-session-file");
     expect(translate("en", `ownAsk.scope.${qwenScope}` as MessageKey)).toBe(
-      "Every file change, for this conversation.",
+      "Every file change, also outside this folder, for this conversation.",
     );
     expect(translate("zh-CN", `ownAsk.scope.${qwenScope}` as MessageKey)).toBe(
-      "所有文件修改，在这次对话中有效。",
+      "所有文件修改，也包括这个文件夹之外，在这次对话中有效。",
+    );
+    expect(translate("en", "ownAsk.scope.qwen-project")).toBe(
+      "Every action of this kind in this conversation, until IncarnaMind closes.",
+    );
+    expect(translate("en", "ownAsk.scope.qwen-project-command")).toBe(
+      "Commands starting the same way in this conversation, until IncarnaMind closes.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.qwen-project")).toBe(
+      "这次对话中的同类操作，直到 IncarnaMind 关闭。",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.qwen-project-command")).toBe(
+      "这次对话中同样开头的命令，直到 IncarnaMind 关闭。",
     );
 
     // 2. Real OpenCode write ask + follow-up write outside the conversation folder after "Always":
@@ -889,7 +901,8 @@ describe("ACP offered permission answers (#4049)", () => {
     expect(ocOutsideStep).toMatchObject({ kind: "write", inFolder: false });
 
     // 3. Real Gemini CLI 0.71.1 write_file ask with security.enablePermanentToolApproval=true:
-    //    proceed_always_and_save writes an exact-path argsPattern rule to ~/.gemini/policies/auto-saved.toml.
+    //    Gemini 0.71.1 saves a pattern with literal \0 escapes that matches nothing, so the same
+    //    file asks again; we show the neutral line without promising where it applies.
     const geminiWriteAsk = GEMINI_ACP_PROGRAM.asks.question(
       {
         options: [
@@ -919,10 +932,10 @@ describe("ACP offered permission answers (#4049)", () => {
     )?.scope;
     expect(geminiSavedScope).toBe("gemini-saved-file");
     expect(translate("en", `ownAsk.scope.${geminiSavedScope}` as MessageKey)).toBe(
-      "This file, in every Gemini CLI session.",
+      "Kept by Gemini CLI in its own settings.",
     );
     expect(translate("zh-CN", `ownAsk.scope.${geminiSavedScope}` as MessageKey)).toBe(
-      "仅这个文件，在每次 Gemini CLI 会话中生效。",
+      "由 Gemini CLI 保存在它自己的设置中。",
     );
 
     // 4. Real Goose 1.61.1 write vs edit are separate tools, so Always allow/deny names "this tool".

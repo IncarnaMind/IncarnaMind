@@ -143,7 +143,7 @@ export const messages = {
   "ownAsk.runs.unsandboxed": "在 {agent} 自己的沙盒之外",
   "ownAsk.scope.gemini-saved-command":
     "同类命令，在每次 Gemini CLI 会话中生效，包括 IncarnaMind 之外。",
-  "ownAsk.scope.gemini-saved-file": "仅这个文件，在每次 Gemini CLI 会话中生效。",
+  "ownAsk.scope.gemini-saved-file": "由 Gemini CLI 保存在它自己的设置中。",
   "ownAsk.scope.gemini-saved-tool":
     "每次使用这个工具，在每次 Gemini CLI 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.gemini-session-command": "同类命令，直到这次请求结束。",
@@ -169,9 +169,9 @@ export const messages = {
   "ownAsk.scope.opencode-command": "这个项目中的同类命令。",
   "ownAsk.scope.opencode-file": "这个项目中的所有文件修改，也包括这个文件夹之外。",
   "ownAsk.scope.program-settings": "由 {agent} 保存在它自己的设置中。",
-  "ownAsk.scope.qwen-project": "同类操作，在这次对话中有效。",
-  "ownAsk.scope.qwen-project-command": "同样开头的命令，在这次对话中有效。",
-  "ownAsk.scope.qwen-session-file": "所有文件修改，在这次对话中有效。",
+  "ownAsk.scope.qwen-project": "这次对话中的同类操作，直到 IncarnaMind 关闭。",
+  "ownAsk.scope.qwen-project-command": "这次对话中同样开头的命令，直到 IncarnaMind 关闭。",
+  "ownAsk.scope.qwen-session-file": "所有文件修改，也包括这个文件夹之外，在这次对话中有效。",
   "ownAsk.scope.qwen-user": "同类操作，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.qwen-user-command":
     "同样开头的命令，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",

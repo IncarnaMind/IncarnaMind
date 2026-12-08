@@ -154,7 +154,7 @@ export const messages = {
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
   "ownAsk.scope.gemini-saved-command":
     "Matching commands, in every Gemini CLI session, also outside IncarnaMind.",
-  "ownAsk.scope.gemini-saved-file": "This file, in every Gemini CLI session.",
+  "ownAsk.scope.gemini-saved-file": "Kept by Gemini CLI in its own settings.",
   "ownAsk.scope.gemini-saved-tool":
     "Every use of this tool, in every Gemini CLI session, also outside IncarnaMind.",
   "ownAsk.scope.gemini-session-command": "Matching commands, until this request ends.",
@@ -184,9 +184,12 @@ export const messages = {
   "ownAsk.scope.opencode-command": "Matching commands in this project.",
   "ownAsk.scope.opencode-file": "Every file change, also outside this folder, in this project.",
   "ownAsk.scope.program-settings": "Kept by {agent} in its own settings.",
-  "ownAsk.scope.qwen-project": "Every action of this kind, for this conversation.",
-  "ownAsk.scope.qwen-project-command": "Commands starting the same way, for this conversation.",
-  "ownAsk.scope.qwen-session-file": "Every file change, for this conversation.",
+  "ownAsk.scope.qwen-project":
+    "Every action of this kind in this conversation, until IncarnaMind closes.",
+  "ownAsk.scope.qwen-project-command":
+    "Commands starting the same way in this conversation, until IncarnaMind closes.",
+  "ownAsk.scope.qwen-session-file":
+    "Every file change, also outside this folder, for this conversation.",
   "ownAsk.scope.qwen-user":
     "Every action of this kind, in every Qwen Code session, also outside IncarnaMind.",
   "ownAsk.scope.qwen-user-command":
