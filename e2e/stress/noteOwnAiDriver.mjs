@@ -101,7 +101,7 @@ const takeMessage = (msg) => {
 };
 
 const askedWordsOf = (prompt) => {
-  const hit = prompt.match(/the User's request:\s*([\s\S]*?)(?:\n\n|$)/);
+  const hit = prompt.match(/the User's request:\s*([^\n]*)/);
   if (hit) return hit[1].trim();
   const lines = prompt.trim().split("\n");
   return lines[lines.length - 1] ?? "";
@@ -796,6 +796,14 @@ async function runTurn(message) {
       scenario.lang === "zh"
         ? `队列回合 ${turnCounter} 写入：${asked}`
         : `Queued turn ${turnCounter} wrote: ${asked}`;
+    const prevManifest =
+      turnCounter > 1 && scenarioDir
+        ? readJsonOr(join(scenarioDir, `expected.${key}.json`), { blocks: [], tableCells: [] })
+        : { blocks: [], tableCells: [] };
+    writeExpectedManifest({
+      blocks: [...prevManifest.blocks, ...extractExpectedBlocks(added, new Map()).blocks],
+      tableCells: [],
+    });
     await callTool("propose_changes", {
       mindId: targetMindId,
       version: read.version,
@@ -838,6 +846,7 @@ async function runTurn(message) {
         scenario.lang === "zh"
           ? `已按中途调整写入：${activeAsked}`
           : `Steered write applied: ${activeAsked}`;
+      writeExpectedManifest(extractExpectedBlocks(steeredLine, new Map()));
       await callTool("propose_changes", {
         mindId: targetMindId,
         version: read.version,
@@ -866,6 +875,8 @@ async function runTurn(message) {
       scenario.lang === "zh"
         ? `并发写入标记 ${marker}：该段落仅属于当前笔记，引用核验正常 ${handles[0]?.handle ?? ""}。`
         : `Concurrent write marker ${marker}: This paragraph belongs exclusively to this Note with verified citation ${handles[0]?.handle ?? ""}.`;
+    const handleMap = new Map(handles.map((h) => [h.handle, h]));
+    writeExpectedManifest(extractExpectedBlocks(text, handleMap));
     await streamAndPropose({
       mindId: targetMindId,
       version: read.version,

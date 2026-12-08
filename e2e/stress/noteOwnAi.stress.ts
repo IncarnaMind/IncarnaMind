@@ -768,22 +768,23 @@ test("N4, N5, N6: Change cards (apply, discard, Undo, apply all), unopened Note 
       }
       fpN6 = await readSavedNoteFingerprint(window, noteN6Id);
       const n6Expected = readExpectedManifest<ExpectedChangesManifest>(scenarioDir, `n6-${lang}`);
+      const n6Change3 = n6Expected.changes[0]?.blocks[0];
       const n6Change4 = n6Expected.changes[1]?.blocks[0];
       const n6Change5 = n6Expected.changes[2]?.blocks[0];
       expect(fpN6.blocks.length).toBe(5);
       expect(fpN6.blocks[0]).toBe(`${n6Paras[0]}${userMarker1}`);
       expect(fpN6.blocks[1]).toBe(n6Paras[1]);
-      expect(fpN6.blocks[2]).toContain(userMarker3.trim());
-      if (n6Change4 && n6Change5) {
+      expect(n6Change3 && n6Change4 && n6Change5).toBeTruthy();
+      if (n6Change3 && n6Change4 && n6Change5) {
         assertNoteMatchesExpected(
           {
             ...fpN6,
-            blocks: fpN6.blocks.slice(3),
+            blocks: fpN6.blocks.slice(2),
             citations: fpN6.citations
-              .filter((c) => c.blockIndex >= 3)
-              .map((c) => ({ ...c, blockIndex: c.blockIndex - 3 })),
+              .filter((c) => c.blockIndex >= 2)
+              .map((c) => ({ ...c, blockIndex: c.blockIndex - 2 })),
           },
-          [n6Change4, n6Change5],
+          [{ ...n6Change3, text: `${n6Change3.text}${userMarker3}` }, n6Change4, n6Change5],
         );
       }
       recordMetric(`N6_${lang}`, {
@@ -886,6 +887,12 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
   for (const lang of ["en", "zh"] as const) {
     const uiLang = lang === "zh" ? "zh-CN" : "en";
     const corpus = await writeFactCorpus(sources, lang);
+    const initText = lang === "zh" ? "初始段落。" : "Initial paragraph.";
+    const steerBase = lang === "zh" ? "基准段落。" : "Baseline paragraph.";
+    let mindId = "";
+    let steerMindId = "";
+    let fpQ: SavedNoteFingerprint | null = null;
+    let fpS: SavedNoteFingerprint | null = null;
     const { app, window } = await launchStress(claude);
     await acceptPlainTextKeys(window);
     try {
@@ -896,10 +903,10 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
       const { folderId } = await setupFolderWithDocs(window, `N78-${lang}`, [
         corpus[0]?.path ?? "",
       ]);
-      const mindId = await writeNote(
+      mindId = await writeNote(
         window,
         lang === "zh" ? "队列与中途引导测试" : "Queue and Steer Note",
-        [{ text: lang === "zh" ? "初始段落。" : "Initial paragraph." }],
+        [{ text: initText }],
         { folderId },
       );
       await openNote(window, mindId);
@@ -972,19 +979,32 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
       const settledN7 = (await turnsOf(window, mindId)).slice(beforeN7);
       expect(settledN7.map((t) => t.request)).toEqual([req1, req2]);
 
-      const fpQ = await readSavedNoteFingerprint(window, mindId);
-      assertNoteIntegrity(fpQ, {
-        exactFragments: [req1, req2],
-        forbiddenFragments: [req3],
-      });
-      expect(fpQ.fullText.indexOf(req1)).toBeGreaterThanOrEqual(0);
-      expect(fpQ.fullText.indexOf(req2)).toBeGreaterThan(fpQ.fullText.indexOf(req1));
+      fpQ = await readSavedNoteFingerprint(window, mindId);
+      const n7Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n7-${lang}`);
+      expect(fpQ.blocks[0]).toBe(initText);
+      expect(fpQ.fullText).not.toContain(req3);
+      assertNoteMatchesExpected(
+        {
+          ...fpQ,
+          blocks: fpQ.blocks.slice(1),
+          citations: fpQ.citations
+            .filter((c) => c.blockIndex >= 1)
+            .map((c) => ({ ...c, blockIndex: c.blockIndex - 1 })),
+        },
+        n7Expected.blocks,
+      );
+      expect(fpQ.blocks[1]).toBe(
+        lang === "zh" ? `队列回合 1 写入：${req1}` : `Queued turn 1 wrote: ${req1}`,
+      );
+      expect(fpQ.blocks[2]).toBe(
+        lang === "zh" ? `队列回合 2 写入：${req2}` : `Queued turn 2 wrote: ${req2}`,
+      );
 
       // N8: Steer mid-run on a fresh Note
-      const steerMindId = await writeNote(
+      steerMindId = await writeNote(
         window,
         lang === "zh" ? "中途引导笔记" : "Mid-Run Steer Note",
-        [{ text: lang === "zh" ? "基准段落。" : "Baseline paragraph." }],
+        [{ text: steerBase }],
         { folderId },
       );
       await openNote(window, steerMindId);
@@ -1013,18 +1033,37 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
         })
         .toContain(steerWords);
 
-      const fpS = await readSavedNoteFingerprint(window, steerMindId);
-      assertNoteIntegrity(fpS, {
-        exactFragments: [
-          lang === "zh"
-            ? `已按中途调整写入：${steerWords}`
-            : `Steered write applied: ${steerWords}`,
-        ],
-      });
+      fpS = await readSavedNoteFingerprint(window, steerMindId);
+      const n8Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n8-${lang}`);
+      expect(fpS.blocks[0]).toBe(steerBase);
+      assertNoteMatchesExpected(
+        {
+          ...fpS,
+          blocks: fpS.blocks.slice(1),
+          citations: fpS.citations
+            .filter((c) => c.blockIndex >= 1)
+            .map((c) => ({ ...c, blockIndex: c.blockIndex - 1 })),
+        },
+        n8Expected.blocks,
+      );
+      expect(fpS.blocks[1]).toBe(
+        lang === "zh" ? `已按中途调整写入：${steerWords}` : `Steered write applied: ${steerWords}`,
+      );
 
       recordMetric(`N7_N8_${lang}`, { queuedTurns: 3, steered: true });
     } finally {
       await app.close();
+    }
+
+    const relaunched = await launchStress(claude);
+    try {
+      await dismissChatSetup(relaunched.window);
+      await openNote(relaunched.window, mindId);
+      expect(await readSavedNoteFingerprint(relaunched.window, mindId)).toEqual(fpQ);
+      await openNote(relaunched.window, steerMindId);
+      expect(await readSavedNoteFingerprint(relaunched.window, steerMindId)).toEqual(fpS);
+    } finally {
+      await relaunched.app.close();
     }
   }
 });
@@ -1035,6 +1074,8 @@ test("N9: Stop at each stage (before first word, during Tool call, mid-write) le
   for (const lang of ["en", "zh"] as const) {
     const uiLang = lang === "zh" ? "zh-CN" : "en";
     const corpus = await writeFactCorpus(sources, lang);
+    let mindId = "";
+    let fpAfter: SavedNoteFingerprint | null = null;
     const { app, window } = await launchStress(claude);
     await acceptPlainTextKeys(window);
     try {
@@ -1049,7 +1090,7 @@ test("N9: Stop at each stage (before first word, during Tool call, mid-write) le
         lang === "zh"
           ? "原始保留段落：任何中途停止都不应污染或删除这段文字。"
           : "Original preserved paragraph: stopping at any stage must never corrupt or alter this text.";
-      const mindId = await writeNote(
+      mindId = await writeNote(
         window,
         lang === "zh" ? "三阶段停止测试" : "Three-Stage Stop Note",
         [{ text: baseText }],
@@ -1127,12 +1168,23 @@ test("N9: Stop at each stage (before first word, during Tool call, mid-write) le
         lang === "zh" ? "停止后再正常写入摘要。" : "Write summary cleanly after stops.",
       );
       await waitTurnSettled(window, mindId, beforeAfter);
-      const fpAfter = await readSavedNoteFingerprint(window, mindId);
-      assertNoteIntegrity(fpAfter, {
-        exactFragments: [baseText],
-        forbiddenFragments: [leakedToken],
-        minCitations: 1,
-      });
+      fpAfter = await readSavedNoteFingerprint(window, mindId);
+      const n9Expected = readExpectedManifest<ExpectedNoteManifest>(
+        scenarioDir,
+        `n9-after-${lang}`,
+      );
+      expect(fpAfter.blocks[0]).toBe(baseText);
+      expect(fpAfter.fullText).not.toContain(leakedToken);
+      assertNoteMatchesExpected(
+        {
+          ...fpAfter,
+          blocks: fpAfter.blocks.slice(1),
+          citations: fpAfter.citations
+            .filter((c) => c.blockIndex >= 1)
+            .map((c) => ({ ...c, blockIndex: c.blockIndex - 1 })),
+        },
+        n9Expected.blocks,
+      );
 
       recordMetric(`N9_${lang}`, {
         stagesStopped: 3,
@@ -1141,6 +1193,15 @@ test("N9: Stop at each stage (before first word, during Tool call, mid-write) le
       });
     } finally {
       await app.close();
+    }
+
+    const relaunched = await launchStress(claude);
+    try {
+      await dismissChatSetup(relaunched.window);
+      await openNote(relaunched.window, mindId);
+      expect(await readSavedNoteFingerprint(relaunched.window, mindId)).toEqual(fpAfter);
+    } finally {
+      await relaunched.app.close();
     }
   }
 });
@@ -1314,17 +1375,26 @@ test("N10: Three conversations in three Notes running concurrently with zero cro
     await waitTurnSettled(window, mindIds[2] ?? "", 0, 60_000);
     const elapsedMs = Date.now() - t0;
 
-    // Verify zero cross-talk: each Note has ONLY its own marker and never the other two
+    // Verify zero cross-talk: each Note matches its exact manifest and never contains the other two
+    const n10Keys = ["n10-1", "n10-2b", "n10-3"] as const;
     for (let i = 0; i < 3; i += 1) {
       const id = mindIds[i] ?? "";
       const fp = await readSavedNoteFingerprint(window, id);
       fingerprints[id] = fp;
       const others = [1, 2, 3].filter((n) => n !== i + 1).map((n) => `ALPHA-NOTE-${n}`);
-      assertNoteIntegrity(fp, {
-        exactFragments: [`Base text exclusive to Note ${i + 1}.`, `ALPHA-NOTE-${i + 1}`],
-        forbiddenFragments: others,
-        minCitations: 1,
-      });
+      expect(fp.blocks[0]).toBe(`Base text exclusive to Note ${i + 1}.`);
+      for (const other of others) expect(fp.fullText).not.toContain(other);
+      const n10Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, n10Keys[i] ?? "");
+      assertNoteMatchesExpected(
+        {
+          ...fp,
+          blocks: fp.blocks.slice(1),
+          citations: fp.citations
+            .filter((c) => c.blockIndex >= 1)
+            .map((c) => ({ ...c, blockIndex: c.blockIndex - 1 })),
+        },
+        n10Expected.blocks,
+      );
     }
 
     const mem = await measureMemory(app);
@@ -1560,6 +1630,7 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
   // Part 1: Graceful quit mid-write while streamed draft is visible
   let mindId = "";
   let docIds: string[] = [];
+  let fpRecovered: SavedNoteFingerprint | null = null;
   {
     const { app, window } = await launchStress(claude);
     await acceptPlainTextKeys(window);
@@ -1698,17 +1769,38 @@ test("N13 & N14: Quit & restart mid-run (graceful + hard exit) and SIGKILL on AI
       await sendInNote(window, "Recover and write three-point summary");
       await waitTurnSettled(window, mindId, beforeRecover, 30_000);
 
-      const fpRecovered = await readSavedNoteFingerprint(window, mindId);
-      assertNoteIntegrity(fpRecovered, {
-        exactFragments: [baseText, "Three-Point Operations Summary"],
-        forbiddenFragments: [leakedToken, "LEAKED-HARD-KILL-N13"],
-        minCitations: 1,
-      });
+      fpRecovered = await readSavedNoteFingerprint(window, mindId);
+      const n14Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, "n14-recover");
+      expect(fpRecovered.blocks[0]).toBe(baseText);
+      expect(fpRecovered.fullText).not.toContain(leakedToken);
+      expect(fpRecovered.fullText).not.toContain("LEAKED-HARD-KILL-N13");
+      assertNoteMatchesExpected(
+        {
+          ...fpRecovered,
+          blocks: fpRecovered.blocks.slice(1),
+          citations: fpRecovered.citations
+            .filter((c) => c.blockIndex >= 1)
+            .map((c) => ({ ...c, blockIndex: c.blockIndex - 1 })),
+        },
+        n14Expected.blocks,
+      );
 
       recordMetric("N13_N14", {
         stuckAfterHardQuit: stuckAfterHard.length,
         sigkillRecovered: true,
       });
+    } finally {
+      await app.close();
+    }
+  }
+
+  // Final restart after N14 recovery: verify the recovered Yjs Note persisted identically
+  {
+    const { app, window } = await launchStress(claude);
+    try {
+      await dismissChatSetup(window);
+      await openNote(window, mindId);
+      expect(await readSavedNoteFingerprint(window, mindId)).toEqual(fpRecovered);
     } finally {
       await app.close();
     }
