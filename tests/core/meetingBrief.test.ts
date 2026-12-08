@@ -380,3 +380,64 @@ test("an earlier Meeting whose Transcript can't be read leaves the others' histo
     core.close();
   }
 });
+
+test("with no built-in model and default meetingNotesAgentId (null), an upcoming brief uses the connected own AI (#4256)", async () => {
+  const source = invitation("Review harbour contract", 90);
+  const calendar = createFakeSystemCalendar({
+    access: "allowed",
+    calendars: [{ id: "work", title: "Local", source: "Local", kind: "local" }],
+    events: [source],
+  });
+  const calls: { purpose?: string; client: string; prompt: string }[] = [];
+  const core = startCore(await createTempDataFolder(), {
+    now: manualClock().now,
+    systemCalendar: calendar,
+    summarizeWithMeetingAgent: async (request) => {
+      calls.push({ purpose: request.purpose, client: request.client, prompt: request.prompt });
+      return JSON.stringify([
+        { question: "What is the annual rate?", source: 1, quote: "The annual rate is $540." },
+        { question: "When is payment due?", source: 1, quote: "Payment is due within 30 days." },
+        { question: "Any rebates?", source: null, quote: null },
+      ]);
+    },
+  });
+  try {
+    await core.connectCalendar("mac");
+    const [event] = await core.listCalendarEvents({ from: source.start, to: source.end });
+    if (!event) throw new Error("Missing invitation");
+    const { mindId } = await core.takeEventNotes(event.id);
+    const group = await core.createLibraryGroup({ name: "Shared", description: "" });
+    await core.moveToFolder({ mindIds: [mindId], folderId: group.id });
+    await core.setAgentsEnabled(true);
+    const { pairing } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [group.id],
+    });
+    // No built-in chat provider and meetingNotesAgentId stays null (the default on new profiles).
+    expect(await core.listChatProviders()).toEqual([]);
+    expect((await core.getSettings()).device.meetingNotesAgentId).toBeNull();
+    const dir = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(
+        dir,
+        "Harbour contract.txt",
+        "The annual rate is $540. Payment is due within 30 days.",
+      ),
+    ]);
+    if (!doc) throw new Error("Missing fixture Document");
+    await core.assignDocumentGroup(doc.id, group.id);
+    const before = await core.getMeetingBriefPreparation(mindId);
+    expect(before?.route).toMatchObject({ id: pairing.id, client: true, label: "Claude Code" });
+    const result = await core.prepareMeetingBrief(mindId, pairing.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ purpose: "meeting-brief", client: "claude-code" });
+    expect(result.questions.map((q) => q.citation?.quote ?? null)).toEqual([
+      "The annual rate is $540.",
+      "Payment is due within 30 days.",
+      null,
+    ]);
+  } finally {
+    core.close();
+  }
+});

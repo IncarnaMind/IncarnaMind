@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../../../src/core/api";
@@ -6,6 +6,7 @@ import { listParts, meetingFolder } from "../../../src/core/meetings/audioFiles"
 import {
   acceptPlainTextKeys,
   dismissChatSetup,
+  noteCheck,
   openMeetingSheet,
   pointAndClick,
   recordMeeting,
@@ -24,8 +25,10 @@ import {
   AUDIO_CACHE_DIR,
   closeMeetingApp,
   configureLocalMeetings,
+  connectOwnAiClaude,
   createStressFolder,
   findCloudTranscriptionLogLines,
+  installOwnAiClaudeShim,
   installScriptedCapture,
   launchMeetingApp,
   type ProcessMemorySample,
@@ -278,24 +281,19 @@ test("M2: real-time 5-minute meeting (both sides, en), memory/disk over time, li
   }
 });
 
-test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk curve + sheet scroll/search/jump + large-scale ~100-Citation AI Note fill", async () => {
+test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk curve + sheet scroll/search/jump + large-scale ~100-Citation own-AI Write notes & Check", async () => {
   test.setTimeout(45 * 60_000);
   const dataDir = await createStressFolder("m3-60min-en");
-  const binDir = await realpath(await createStressFolder("m6-acp-bin"));
-  const homeDir = await realpath(await createStressFolder("m6-acp-home"));
-  const fakeGoose = join(binDir, "goose");
-  await writeFile(
-    fakeGoose,
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "largeScaleFakeAcp.mjs")}" "$@"\n`,
-  );
-  await chmod(fakeGoose, 0o755);
+  const binDir = await realpath(await createStressFolder("m6-own-ai-bin"));
+  const homeDir = await realpath(await createStressFolder("m6-own-ai-home"));
+  const claudeShim = await installOwnAiClaudeShim(binDir);
 
   const turns = await buildLongCallTurns(AUDIO_CACHE_DIR, "en", 60 * 60_000, 1500);
   await seedSpeechModels(dataDir);
   const { app, window } = await launchMeetingApp(dataDir, {
     home: homeDir,
+    ownAi: claudeShim,
     extraEnv: {
-      INCARNAMIND_TEST_OWN_GOOSE: fakeGoose,
       STRESS_TARGET_CITATIONS: "100",
     },
   });
@@ -306,14 +304,13 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
     await configureLocalMeetings(window);
     await installScriptedCapture(app);
 
-    // Enable scripted Goose program for M6
+    // Connect ONLY the scripted Claude Code CLI stand-in (zero built-in chat providers).
     const folderId = await window.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await core.createLibraryGroup({ name: "Long Meetings", description: "" });
-      await core.setAgentsEnabled(true);
-      await core.setOwnAiProgram("goose", true);
       return folder.id;
     });
+    await connectOwnAiClaude(window, [folderId]);
 
     const t0 = Date.now();
     await recordMeeting(window);
@@ -361,21 +358,21 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
       .getAttribute("data-hours")
       .catch(() => null);
 
-    // M6: Fill the 60-minute Note with ~100 Citations and thousands of characters via Note's own AI input
+    // M6: Fill the 60-minute Note with ~100 Citations via Write notes on User's own AI, then verify auto-Check!
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
-    const input = window.getByTestId("note-ask-input");
-    await expect(input).toBeVisible({ timeout: 20_000 });
+    await expect(window.getByTestId("meeting-fill-line")).toHaveCount(0);
+    const writeBtn = window.getByTestId("meeting-write-notes");
+    await expect(writeBtn).toBeVisible({ timeout: 30_000 });
     const tFill0 = Date.now();
-    await pointAndClick(window, input);
-    await window.keyboard.insertText(
-      `Fill this Note (mindId: ${mindId}) from the full 60-minute Transcript (documentId: ${saved.transcript?.documentId}) with comprehensive cited points.`,
-    );
-    await window.keyboard.press("Enter");
+    await pointAndClick(window, writeBtn);
+    await expect(writeBtn).toHaveCount(0);
 
-    // Wait for reply to land and editor citations to appear
+    // Wait for Write notes reply to land and automatic Check of the Note to settle clean.
     await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 180_000,
     });
+    const checkBtn = noteCheck(window);
+    await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 180_000 });
     const fillTotalMs = Date.now() - tFill0;
 
     const editor = window.getByTestId("mind-editor");
@@ -404,6 +401,7 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
         fillTotalMs,
         editorChars,
         citationCount,
+        checkState: await checkBtn.getAttribute("data-state"),
       },
     });
 
@@ -427,26 +425,21 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
   }
 });
 
-test("M6-short: short Transcript fill with scripted AI at large-model scale (en & zh-CN)", async () => {
+test("M6-short: short Transcript Write notes & Check on User's own AI (en & zh-CN)", async () => {
   test.setTimeout(6 * 60_000);
   const results: Record<string, unknown> = {};
   for (const lang of ["en", "zh-CN"] as const) {
     const dataDir = await createStressFolder(`m6-short-${lang}`);
     const binDir = await realpath(await createStressFolder(`m6-short-bin-${lang}`));
     const homeDir = await realpath(await createStressFolder(`m6-short-home-${lang}`));
-    const fakeGoose = join(binDir, "goose");
-    await writeFile(
-      fakeGoose,
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "largeScaleFakeAcp.mjs")}" "$@"\n`,
-    );
-    await chmod(fakeGoose, 0o755);
+    const claudeShim = await installOwnAiClaudeShim(binDir);
 
     const rendered = await renderTurns(AUDIO_CACHE_DIR, SHORT_EN_TURNS);
     await seedSpeechModels(dataDir);
     const { app, window } = await launchMeetingApp(dataDir, {
       home: homeDir,
+      ownAi: claudeShim,
       extraEnv: {
-        INCARNAMIND_TEST_OWN_GOOSE: fakeGoose,
         STRESS_TARGET_CITATIONS: "40",
       },
     });
@@ -461,10 +454,9 @@ test("M6-short: short Transcript fill with scripted AI at large-model scale (en 
       const folderId = await window.evaluate(async () => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         const folder = await core.createLibraryGroup({ name: "Short Meetings", description: "" });
-        await core.setAgentsEnabled(true);
-        await core.setOwnAiProgram("goose", true);
         return folder.id;
       });
+      await connectOwnAiClaude(window, [folderId]);
 
       await recordMeeting(window);
       const { id: meetingId, mindId } = await window.evaluate(async () => {
@@ -483,26 +475,29 @@ test("M6-short: short Transcript fill with scripted AI at large-model scale (en 
       for (const turn of rendered) await playTurnRealtime(app, turn);
       await new Promise((r) => setTimeout(r, 3500));
       await stopMeeting(window);
-      const saved = await waitForMeetingSaved(window, meetingId);
+      await waitForMeetingSaved(window, meetingId);
 
-      const input = window.getByTestId("note-ask-input");
-      await expect(input).toBeVisible({ timeout: 20_000 });
+      await expect(window.getByTestId("meeting-fill-line")).toHaveCount(0);
+      const writeBtn = window.getByTestId("meeting-write-notes");
+      await expect(writeBtn).toBeVisible({ timeout: 30_000 });
       const t0 = Date.now();
-      await pointAndClick(window, input);
-      await window.keyboard.insertText(
-        lang === "zh-CN"
-          ? `请根据转写稿（documentId: ${saved.transcript?.documentId}）把会议要点整理进这篇笔记（mindId: ${mindId}）。`
-          : `Summarize this meeting Transcript (documentId: ${saved.transcript?.documentId}) into this Note (mindId: ${mindId}) with citations.`,
-      );
-      await window.keyboard.press("Enter");
+      await pointAndClick(window, writeBtn);
+      await expect(writeBtn).toHaveCount(0);
       await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
         timeout: 120_000,
       });
+      const checkBtn = noteCheck(window);
+      await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 120_000 });
       const fillMs = Date.now() - t0;
       const editor = window.getByTestId("mind-editor");
       const citationCount = await editor.getByTestId("citation").count();
       const editorChars = ((await editor.textContent()) ?? "").length;
-      results[lang] = { fillMs, citationCount, editorChars };
+      results[lang] = {
+        fillMs,
+        citationCount,
+        editorChars,
+        checkState: await checkBtn.getAttribute("data-state"),
+      };
       expect(citationCount).toBeGreaterThanOrEqual(30);
     } finally {
       await closeMeetingApp(app, dataDir);

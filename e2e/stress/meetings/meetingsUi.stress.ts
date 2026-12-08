@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { SystemCalendarEvent } from "../../../src/core/adapters";
@@ -10,6 +10,7 @@ import {
   dismissChatSetup,
   firstTranscriptLine,
   launchApp,
+  noteCheck,
   openMeetingSheet,
   pointAndClick,
   recordMeeting,
@@ -19,7 +20,13 @@ import {
   showSettingsPage,
   stopMeeting,
 } from "../../app";
-import { createStressFolder, REPO_ROOT, removeStressFolder } from "./harness";
+import {
+  connectOwnAiClaude,
+  createStressFolder,
+  installOwnAiClaudeShim,
+  REPO_ROOT,
+  removeStressFolder,
+} from "./harness";
 
 const REVIEW_ROOT = join(REPO_ROOT, "eval/results/meetings-ui-review");
 const STILLS_DIR = join(REVIEW_ROOT, "stills");
@@ -136,18 +143,13 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
           const dir = await createStressFolder(`ui-main-${suffix}`);
           const home = await realpath(await createStressFolder(`ui-home-${suffix}`));
           const bin = await realpath(await createStressFolder(`ui-bin-${suffix}`));
-          const fakeGoose = join(bin, "goose");
-          await writeFile(
-            fakeGoose,
-            `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "largeScaleFakeAcp.mjs")}" "$@"\n`,
-          );
-          await chmod(fakeGoose, 0o755);
+          const claudeShim = await installOwnAiClaudeShim(bin);
 
           const { app, window } = await launchApp(dir, {
             home,
+            ownAi: claudeShim,
             transcriber: { live: true, lines: LONG_TRANSCRIPT_LINES[language] },
             extraEnv: {
-              INCARNAMIND_TEST_OWN_GOOSE: fakeGoose,
               STRESS_TARGET_CITATIONS: "12",
             },
           });
@@ -171,22 +173,16 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
                 name: "Q4 Logistics & Operations Reviews",
                 description: "",
               });
-              await core.setAgentsEnabled(true);
-              await core.setOwnAiProgram("goose", true);
-              const pairings = await core.listAgentsToAsk(folder.id);
-              const goose = pairings.find((p) => p.client === "goose") ?? pairings[0];
-              if (goose) {
-                await core.updateSettings({ device: { meetingNotesAgentId: goose.id } });
-              }
               return folder.id;
             });
+            await connectOwnAiClaude(window, [folderId]);
 
             // Start recording -> blank Note with pill & ask input
             await recordMeeting(window);
-            const { id: meetingId, mindId } = await window.evaluate(async () => {
+            const mindId = await window.evaluate(async () => {
               const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
               const m = (await core.listMeetings()).find((each) => each.status === "recording");
-              return { id: m?.id ?? "", mindId: m?.mindId ?? "" };
+              return m?.mindId ?? "";
             });
             await window.evaluate(
               async ({ mId, fId, title }) => {
@@ -260,26 +256,16 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
               note: "Stopped meeting with Write notes action, stopped pill, and Note input.",
             });
 
-            // Trigger own-AI fill via Note input -> capture filled state with citations
-            const docId = await window.evaluate(async (id) => {
-              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-              return (
-                (await core.listMeetings()).find((m) => m.id === id)?.transcript?.documentId ?? ""
-              );
-            }, meetingId);
-            const input = window.getByTestId("note-ask-input");
-            await pointAndClick(window, input);
-            await window.keyboard.insertText(
-              language === "zh-CN"
-                ? `根据转写稿（documentId: ${docId}）补全这篇会议笔记（mindId: ${mindId}）。`
-                : `Fill this meeting Note (mindId: ${mindId}) from Transcript (documentId: ${docId}).`,
-            );
-            await window.keyboard.press("Enter");
+            // Trigger own-AI Write notes -> capture filled + checked state with citations
+            await pointAndClick(window, window.getByTestId("meeting-write-notes"));
             await expect(window.getByTestId("note-ask-pill")).toHaveAttribute(
               "data-state",
               "landed",
               { timeout: 60_000 },
             );
+            await expect(noteCheck(window)).toHaveAttribute("data-state", "checked", {
+              timeout: 60_000,
+            });
             await new Promise((r) => setTimeout(r, 300));
             await capture(stills, window, {
               id: `06-filled-notes-${suffix}`,
@@ -363,9 +349,12 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
           }
         }
 
-        // Pass 4: Upcoming Meeting Brief (light & dark at 1100 & 1600)
+        // Pass 4: Upcoming Meeting Brief on User's own AI (light & dark at 1100 & 1600)
         if (theme === "light" || width === 1600) {
           const dir = await createStressFolder(`ui-brief-${suffix}`);
+          const home = await realpath(await createStressFolder(`ui-brief-home-${suffix}`));
+          const bin = await realpath(await createStressFolder(`ui-brief-bin-${suffix}`));
+          const claudeShim = await installOwnAiClaudeShim(bin);
           const zh = language === "zh-CN";
           const title = zh ? "北桥季度评审" : "Northbridge quarterly review";
           const tomorrow = Date.now() + 180_000;
@@ -398,7 +387,8 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
               : "The annual rate is $540.\nPayment is due within 30 days.",
           );
           const { app, window } = await launchApp(dir, {
-            fakeChat: true,
+            home,
+            ownAi: claudeShim,
             computerSound: "silent",
             transcriber: { live: true, lines: [speech] },
             systemCalendar: {
@@ -409,16 +399,17 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
           });
           try {
             await setWindowSize(app, window, width, height);
+            await acceptPlainTextKeys(window);
             await dismissChatSetup(window);
             await setLanguage(window, language);
             await setTheme(window, theme);
+            await connectOwnAiClaude(window);
             const bridge = await coreOf(window);
             const callId = await bridge.evaluate(
               async (c, { file, start, end, priorTitle }) => {
                 await c.updateSettings({
                   device: { meetingNoticeAccepted: true, meetingPanel: false },
                 });
-                await c.saveChatProvider({ kind: "ollama", modelId: "local-model" });
                 await c.addDocuments([file]);
                 await c.connectCalendar("mac");
                 const evs = await c.listCalendarEvents({ from: start, to: end });
@@ -477,7 +468,9 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
                 exact: true,
               })
               .click();
-            await eventBar.getByRole("button", { name: zh ? /准备简报/ : /Prepare with/ }).click();
+            await eventBar
+              .getByRole("button", { name: zh ? /准备简报/ : /Prepare with Claude Code/ })
+              .click();
             await expect(
               window.getByTestId("meeting-brief-questions").getByRole("listitem"),
             ).toHaveCount(3, {
@@ -495,7 +488,12 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             });
           } finally {
             await app.close().catch(() => undefined);
-            await removeDataFolder(dir);
+            try {
+              await removeDataFolder(dir);
+            } finally {
+              await removeStressFolder(home);
+              await removeStressFolder(bin);
+            }
           }
         }
       }

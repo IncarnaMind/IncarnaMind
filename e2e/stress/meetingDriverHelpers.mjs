@@ -1,0 +1,363 @@
+// Meeting-specific handlers for e2e/stress/noteOwnAiDriver.mjs (#4256):
+// 1. Tool-free sealed turns (--safe-mode) for summarizeWithMeetingAgent:
+//    meeting-brief, call-help, meeting-summary, candidate-review.
+// 2. Sealed Check turns (--restricted) via check_mind_yourself + report_check.
+// 3. Meeting Note filling (mode === "meeting-fill" or Write notes requests).
+
+const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
+
+function extractTrailingJson(prompt) {
+  const trimmed = String(prompt ?? "").trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      // fall through to line scan
+    }
+  }
+  for (
+    let idx = trimmed.lastIndexOf("\n{");
+    idx !== -1;
+    idx = trimmed.lastIndexOf("\n{", idx - 1)
+  ) {
+    try {
+      return JSON.parse(trimmed.slice(idx + 1));
+    } catch {
+      // keep scanning backwards
+    }
+  }
+  return null;
+}
+
+function splitCleanSentences(text) {
+  const out = [];
+  for (const rawLine of String(text ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    for (const seg of sentenceSegmenter.segment(line)) {
+      const s = seg.segment.trim();
+      if (s.length < 4) continue;
+      // Skip speaker-only prefixes or bare timestamps without a real word.
+      if (!/\p{L}/u.test(s)) continue;
+      if (/^(?:Me|Them|Speaker \d+|我|对方):?$/iu.test(s)) continue;
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+function answerMeetingBrief(payload) {
+  const zh = String(payload.language ?? "").startsWith("zh");
+  const sources = Array.isArray(payload.sources) ? payload.sources : [];
+  const perSource = sources.map((src) => ({
+    source: Number(src.source),
+    sentences: splitCleanSentences(src.text),
+  }));
+  const picked = [];
+  const seen = new Set();
+  for (let round = 0; picked.length < 3 && round < 10; round++) {
+    let added = false;
+    for (const entry of perSource) {
+      if (picked.length >= 3) break;
+      const quote = entry.sentences[round];
+      if (!quote || seen.has(quote)) continue;
+      seen.add(quote);
+      picked.push({ source: entry.source, quote });
+      added = true;
+    }
+    if (!added) break;
+  }
+  while (picked.length < 3) {
+    picked.push({ source: null, quote: null });
+  }
+  return JSON.stringify(
+    picked.map((item, index) => ({
+      question: zh
+        ? item.quote
+          ? `关于第 ${index + 1} 项事实（${item.quote.slice(0, 12)}）需要确认什么？`
+          : `会议中还有第 ${index + 1} 项未决事项需要确认吗？`
+        : item.quote
+          ? `What should be confirmed regarding point ${index + 1} (${item.quote.slice(0, 24)})?`
+          : `Is there any open item ${index + 1} not covered in the documents?`,
+      source: item.source,
+      quote: item.quote,
+    })),
+  );
+}
+
+function answerCallHelp(payload) {
+  const speech = Array.isArray(payload.speech) ? payload.speech : [];
+  const question = String(payload.question ?? "").toLowerCase();
+  const terms = [...new Set(question.match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
+  const scored = speech
+    .filter((row) => typeof row?.text === "string" && row.text.trim().length > 0)
+    .map((row, idx) => {
+      const lower = row.text.toLowerCase();
+      const score = terms.reduce((sum, term) => sum + (lower.includes(term) ? 1 : 0), 0);
+      return { row, idx, score };
+    });
+  if (scored.length === 0) return JSON.stringify({ lines: [] });
+  const matched = scored
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score || b.idx - a.idx);
+  const chosen = (matched.length > 0 ? matched : scored.slice(-2).reverse()).slice(0, 2);
+  return JSON.stringify({
+    lines: chosen.map(({ row }) => ({
+      text: row.text.trim().slice(0, 240),
+      source: Number(row.source),
+    })),
+  });
+}
+
+function answerMeetingSummary(payload) {
+  const utterances = Array.isArray(payload.utterances)
+    ? payload.utterances.filter((u) => typeof u?.text === "string" && u.text.trim().length > 0)
+    : [];
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  const activeIds = items.filter((i) => i.status === "active").map((i) => Number(i.id));
+  const zh =
+    String(payload.language ?? "").startsWith("zh") ||
+    utterances.some((u) => /[\u4e00-\u9fff]/.test(u.text));
+
+  if (utterances.length === 0) {
+    const emptySummary = zh
+      ? "会议刚开始，尚无确认发言。"
+      : "The meeting just started with no confirmed speech yet.";
+    return JSON.stringify(
+      activeIds.length > 0
+        ? { summary: emptySummary, changes: [], unchanged: activeIds }
+        : { summary: emptySummary, changes: [] },
+    );
+  }
+
+  const first = utterances[0];
+  const second = utterances.length > 1 ? utterances[utterances.length - 1] : null;
+  const summary = second
+    ? `${first.text.trim()} ${second.text.trim()}`.slice(0, 280)
+    : first.text.trim().slice(0, 280);
+
+  if (activeIds.length > 0) {
+    return JSON.stringify({ summary, changes: [], unchanged: activeIds });
+  }
+
+  const changes = [
+    {
+      id: null,
+      kind: "decision",
+      status: "active",
+      text: first.text.trim().slice(0, 180),
+      quotes: [{ quote: first.text.trim(), source: Number(first.line) }],
+    },
+  ];
+  if (second && second.line !== first.line) {
+    changes.push({
+      id: null,
+      kind: "action",
+      status: "active",
+      text: second.text.trim().slice(0, 180),
+      quotes: [{ quote: second.text.trim(), source: Number(second.line) }],
+    });
+  }
+  return JSON.stringify({ summary, changes });
+}
+
+/** Handles tool-free --safe-mode turns from summarizeWithMeetingAgent. */
+export function answerToolFreeMeetingPrompt(prompt) {
+  const payload = extractTrailingJson(prompt);
+  if (!payload || typeof payload !== "object") {
+    return JSON.stringify({ lines: [] });
+  }
+  if (Array.isArray(payload.sources) && typeof payload.invitation === "string") {
+    return answerMeetingBrief(payload);
+  }
+  if (Array.isArray(payload.speech) && typeof payload.question === "string") {
+    return answerCallHelp(payload);
+  }
+  if (Array.isArray(payload.finalItems) && Array.isArray(payload.utterances)) {
+    return "[]";
+  }
+  if (Array.isArray(payload.utterances) && "previous" in payload) {
+    return answerMeetingSummary(payload);
+  }
+  return JSON.stringify({ lines: [] });
+}
+
+/** Handles sealed --restricted Note Check turns via check_mind_yourself + report_check. */
+export async function runSealedNoteCheck({ prompt, callTool, finish }) {
+  let mindId =
+    prompt.match(/mindId["':\s]+([0-9a-f-]{36})/i)?.[1] ??
+    prompt.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)?.[1] ??
+    "";
+  if (!mindId) {
+    const listed = await callTool("list_minds", {});
+    mindId = listed?.minds?.[0]?.id ?? "";
+  }
+  if (!mindId) {
+    finish("No Note found to check.");
+    return;
+  }
+
+  let batch = await callTool("check_mind_yourself", { mindId });
+  let totalMarked = 0;
+  for (let round = 0; round < 40; round++) {
+    const sentences = Array.isArray(batch?.sentences) ? batch.sentences : [];
+    const task = typeof batch?.task === "string" ? batch.task : "";
+    if (sentences.length === 0 || !task) break;
+
+    const passageTextByRef = new Map();
+    for (const p of Array.isArray(batch?.passages) ? batch.passages : []) {
+      if (p?.ref && typeof p.text === "string") passageTextByRef.set(p.ref, p.text);
+    }
+
+    const results = sentences.map((s) => {
+      if (Array.isArray(s.cited) && s.cited.length > 0) {
+        return { n: s.n, verdict: "supported", cites: [s.cited[0]] };
+      }
+      for (const ref of Array.isArray(s.passages) ? s.passages : []) {
+        const text = passageTextByRef.get(ref);
+        const hit = text?.match(HANDLE_RE)?.[0];
+        if (hit) return { n: s.n, verdict: "supported", cites: [hit] };
+      }
+      return { n: s.n, verdict: "nothing to check" };
+    });
+
+    const reported = await callTool("report_check", { mindId, task, results });
+    totalMarked += Number(reported?.marked ?? results.length);
+    if (!reported?.sentences?.length || !reported?.task) break;
+    batch = reported;
+  }
+  finish(`Checked ${totalMarked} sentence(s) in the Note.`);
+}
+
+async function collectTranscriptHandles(callTool, documentId, targetCount) {
+  const handles = [];
+  const seen = new Set();
+  let from;
+  for (let page = 0; page < 40 && handles.length < targetCount; page++) {
+    const read = await callTool("read_passages", {
+      documentId,
+      cited: true,
+      ...(from !== undefined ? { from } : {}),
+    });
+    const passages = Array.isArray(read?.passages) ? read.passages : [];
+    for (const p of passages) {
+      const text = String(p.text ?? "");
+      for (const rawLine of text.split("\n")) {
+        const matches = [...rawLine.matchAll(HANDLE_RE)];
+        for (let i = 0; i < matches.length; i++) {
+          const m = matches[i];
+          const handle = m[0];
+          if (seen.has(handle)) continue;
+          const start = (m.index ?? 0) + handle.length;
+          const end =
+            i + 1 < matches.length ? (matches[i + 1].index ?? rawLine.length) : rawLine.length;
+          const quote = rawLine
+            .slice(start, end)
+            .replace(
+              /^\s*(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*:?\s*/iu,
+              "",
+            )
+            .replace(/\s+/g, " ")
+            .trim();
+          if (quote.length < 4) continue;
+          seen.add(handle);
+          handles.push({ handle, quote });
+          if (handles.length >= targetCount) break;
+        }
+        if (handles.length >= targetCount) break;
+      }
+      if (handles.length >= targetCount) break;
+    }
+    if (!read?.next) break;
+    from = read.next;
+  }
+  return handles;
+}
+
+/** Fills a meeting Note from its saved Transcript Document using real [:P.Sxx] handles. */
+export async function runMeetingFill({
+  prompt,
+  scenario,
+  targetMindId,
+  callTool,
+  streamAndPropose,
+  finish,
+}) {
+  let mindId = targetMindId || prompt.match(/mindId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
+  let documentId = scenario.docId || prompt.match(/documentId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
+
+  if (!mindId || !documentId) {
+    const listed = await callTool("list_workspace", {});
+    if (!mindId) mindId = listed?.minds?.[0]?.id ?? "";
+    if (!documentId) {
+      const docs = Array.isArray(listed?.documents) ? listed.documents : [];
+      const transcript = docs.find((d) => d.kind === "transcript");
+      documentId = transcript?.id ?? docs[0]?.id ?? "";
+    }
+  }
+
+  const targetCitations = Number(
+    scenario.targetCitations ?? process.env.STRESS_TARGET_CITATIONS ?? 12,
+  );
+  const handles = documentId
+    ? await collectTranscriptHandles(callTool, documentId, targetCitations)
+    : [];
+
+  const userRequest =
+    prompt.match(/the User's request:\s*([^\n]*)/)?.[1] ?? prompt.trim().split("\n").at(-1) ?? "";
+  const zh =
+    scenario.lang === "zh" ||
+    scenario.lang === "zh-CN" ||
+    /[\u4e00-\u9fff]/.test(userRequest) ||
+    handles.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
+
+  const lines = [
+    zh ? "## 会议摘要" : "## Meeting Summary",
+    "",
+    zh
+      ? `本次会议记录整理自完整转写稿，共核验 ${Math.max(handles.length, 1)} 处原文引用，涵盖讨论要点、关键数据与后续待办事项。`
+      : `Structured notes prepared from the saved meeting Transcript with ${Math.max(handles.length, 1)} verified inline citations covering key figures, decisions, and action items.`,
+    "",
+    zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
+    "",
+  ];
+
+  const totalItems = handles.length > 0 ? Math.max(targetCitations, handles.length) : 0;
+  for (let i = 0; i < totalItems; i++) {
+    const item = handles[i % handles.length];
+    const point = zh
+      ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
+      : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`;
+    lines.push(point);
+  }
+
+  if (handles.length > 0) {
+    const last = handles[handles.length - 1];
+    lines.push(
+      "",
+      zh ? "## 决定与待办事项" : "## Decisions & Action Items",
+      "",
+      zh
+        ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
+        : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
+    );
+  }
+
+  const read = await callTool("read_mind", { mindId, named: true });
+  const hasExisting = /¶1\b/.test(String(read?.markdown ?? ""));
+  const body = lines.join("\n");
+  await streamAndPropose({
+    mindId,
+    ...(read?.version ? { version: read.version } : {}),
+    changes: [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }],
+    chunkSize: 450,
+    sleepMs: 2,
+  });
+
+  finish(
+    zh
+      ? `已根据转写稿整理会议笔记（含 ${totalItems} 处引用）。`
+      : `Wrote meeting notes from the Transcript with ${totalItems} citations.`,
+  );
+}

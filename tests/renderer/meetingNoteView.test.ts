@@ -1497,4 +1497,30 @@ describe("the meeting's control and sheet after #3762's review", () => {
       expect(sheet.textContent).toContain(translate(language, "meetings.transcript.retry"));
     },
   );
+
+  test.each(["en", "zh-CN"] as const)(
+    "MeetingFillLine names the connected own AI when it wasn't given this note (%s)",
+    async (language) => {
+      const { MeetingFillLine } = await import("../../src/renderer/src/components/MeetingFillLine");
+      actions.language = language;
+      const meeting = meetingOf({
+        id: `unreached-${language}`,
+        status: "stopped",
+        fill: {
+          state: "off",
+          problem: {
+            kind: "no-model",
+            agent: "Claude Code",
+            message: "Claude Code wasn't given this note.",
+          },
+        },
+      } as Partial<Meeting>);
+      await act(async () => root?.render(createElement(MeetingFillLine, { meeting })));
+      const line = find("meeting-fill-line");
+      expect(line.textContent).toContain(
+        translate(language, "meetings.fill.problem.agentUnreached", { agent: "Claude Code" }),
+      );
+      expect(line.textContent).not.toContain(translate(language, "meetings.fill.problem.noModel"));
+    },
+  );
 });

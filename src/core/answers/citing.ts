@@ -15,6 +15,7 @@
  */
 import { locationOf, quoteInUnits } from "../../shared/locations";
 import { sentenceSpans } from "../../shared/sentences";
+import { sameRun } from "../../shared/units";
 import type { Citation, CitationLocation, FoundPassage } from "../api";
 import type { CitationSource } from "../documents";
 import { keywordTerms, keywordText } from "../documents/keywords";
@@ -72,9 +73,11 @@ export interface Citing {
   quoteFor(passageId: string, text: string): string | null;
   /**
    * A Citation of `quote` in the Passage, checked now (`check` is never
-   * "checking"); null for a Passage that doesn't exist.
+   * "checking"); null for a Passage that doesn't exist. When `at` gives the
+   * quote's UTF-16 span in the Passage's text, narrows a repeated quote across
+   * a multi-Unit Passage to that exact Unit (or consecutive pair).
    */
-  citeQuote(passageId: string, quote: string): Citation | null;
+  citeQuote(passageId: string, quote: string, at?: { start: number; end: number }): Citation | null;
   /**
    * A Citation of `quote` in the Passage's Unit `page` at `at`, its character range in that Unit,
    * checked: a Transcript cue's own time. Null for a Passage or Unit that doesn't exist, or whose
@@ -133,6 +136,44 @@ export function bestQuote(text: string, wanted: string): string {
     .sort((a, b) => b.held - a.held || a.to - a.from - (b.to - b.from));
   const best = scored[0];
   return best ? text.slice(best.from, best.to) : text;
+}
+
+function spanInUnits(
+  units: readonly PageText[],
+  passageText: string,
+  at: { start: number; end: number },
+): { page: number; at: { start: number; end: number } } | PageRange | null {
+  if (at.start < 0 || at.end <= at.start || at.end > passageText.length) return null;
+  const parts: { unit: PageText; offset: number; end: number; lead: number }[] = [];
+  let laid = "";
+  for (const unit of units) {
+    const trimmed = unit.text.trim();
+    if (!trimmed) continue;
+    if (laid.length > 0) laid += "\n\n";
+    const offset = laid.length;
+    laid += trimmed;
+    parts.push({
+      unit,
+      offset,
+      end: laid.length,
+      lead: unit.text.length - unit.text.trimStart().length,
+    });
+  }
+  const base = laid.indexOf(passageText);
+  if (base < 0) return null;
+  const from = base + at.start;
+  const to = base + at.end;
+  const covered = parts.filter((part) => part.offset < to && part.end > from);
+  const [first, second] = covered;
+  if (!first || first.unit.page === null || covered.length > 2) return null;
+  if (!second) {
+    return {
+      page: first.unit.page,
+      at: { start: first.lead + (from - first.offset), end: first.lead + (to - first.offset) },
+    };
+  }
+  if (second.unit.page !== first.unit.page + 1 || !sameRun(first.unit, second.unit)) return null;
+  return { pageFrom: first.unit.page, pageTo: second.unit.page };
 }
 
 export function createCiting(documents: CitingDocuments): Citing {
@@ -242,7 +283,7 @@ export function createCiting(documents: CitingDocuments): Citing {
         }));
     },
 
-    citeQuote(passageId, given) {
+    citeQuote(passageId, given, at) {
       const source = documents.citationSource(passageId);
       if (!source) return null;
       const own: PageRange = { pageFrom: source.pageFrom, pageTo: source.pageTo };
@@ -250,8 +291,19 @@ export function createCiting(documents: CitingDocuments): Citing {
       const matching = matchingFor(source);
       const units = unitsOf(source, own);
       const quote = quoteAsIn(units, cleanQuote(given), matching);
-      const range = (hasUnits && quote !== "" && locateQuote(units, quote, matching)) || own;
-      return citationOf(source, own, range, quote, matching);
+      let range: PageRange | null =
+        hasUnits && quote !== "" ? locateQuote(units, quote, matching) : null;
+      if (!range && hasUnits && quote !== "" && at) {
+        const placed = spanInUnits(units, source.text, at);
+        if (placed && "page" in placed) {
+          const single = this.citeUnit(passageId, given, placed.page, placed.at);
+          if (single?.check === "found") return single;
+          range = { pageFrom: placed.page, pageTo: placed.page };
+        } else if (placed) {
+          range = placed;
+        }
+      }
+      return citationOf(source, own, range ?? own, quote, matching);
     },
 
     quoteFor(passageId, text) {

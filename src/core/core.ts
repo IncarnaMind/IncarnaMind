@@ -423,7 +423,7 @@ import {
   transcriptsApart,
   undoMeetingJoin,
 } from "./meetings/oneItem";
-import { createBriefPreparation } from "./meetings/prepareBrief";
+import { briefAgentPairing, createBriefPreparation } from "./meetings/prepareBrief";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -7983,16 +7983,14 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!event) return null;
       const side = walledFolder(mindId);
       const chosen = settings.get().device.meetingNotesAgentId;
-      const pairing =
-        chosen && !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
-          ? agents
-              .askable(mindId)
-              .find((p) => p.id === chosen && (p.client === "codex" || p.client === "claude-code"))
-          : null;
       const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       const model =
         !chosen && choice && chat.canPrepareMeetingSummary(choice, side !== null)
           ? chat.describeModel(choice)
+          : null;
+      const pairing =
+        !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
+          ? briefAgentPairing(agents.askable(mindId), chosen, choice !== null)
           : null;
       const route = pairing
         ? { id: pairing.id, label: pairing.name, external: true, client: true as const }
@@ -8060,12 +8058,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     async generate(mindId, route, packet, check, signal) {
       const chosen = settings.get().device.meetingNotesAgentId;
-      if (chosen) {
-        const agent = agents.askable(mindId).find((p) => p.id === chosen && chosen === route.id);
-        if (
-          !adapters.summarizeWithMeetingAgent ||
-          (agent?.client !== "codex" && agent?.client !== "claude-code")
-        )
+      const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
+      if (chosen || (!choice && route.client)) {
+        const agent = briefAgentPairing(agents.askable(mindId), chosen, choice !== null, route.id);
+        if (!adapters.summarizeWithMeetingAgent || !agent)
           throw new InvalidInputError({ key: "error.meeting.briefChanged" });
         check();
         return adapters.summarizeWithMeetingAgent({
@@ -8075,7 +8071,6 @@ export function createCore(adapters: CoreAdapters): Core {
           signal,
         });
       }
-      const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       if (!choice) throw new InvalidInputError({ key: "error.meeting.briefChanged" });
       const prepared = await chat.prepareModel(choice, "chat", "off", { background: true });
       check();

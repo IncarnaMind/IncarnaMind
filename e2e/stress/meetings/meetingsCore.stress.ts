@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "@playwright/test";
@@ -9,12 +9,19 @@ import { listParts, meetingFolder } from "../../../src/core/meetings/audioFiles"
 import { translate } from "../../../src/shared/i18n";
 import { openFromAllByKey } from "../../all";
 import {
+  acceptPlainTextKeys,
+  closeSettings,
   coreOf,
   dismissChatSetup,
+  firstTranscriptLine,
   launchApp,
+  noteCheck,
   openMeetingSheet,
+  openSettings,
   openTranscriptBeside,
+  panelOf,
   pointAndClick,
+  pressHelpPrompt,
   recordMeeting,
   setLanguage,
   setWindowSize,
@@ -32,9 +39,11 @@ import {
   AUDIO_CACHE_DIR,
   closeMeetingApp,
   configureLocalMeetings,
+  connectOwnAiClaude,
   createStressFolder,
   findCloudTranscriptionLogLines,
   findTranscriberProcess,
+  installOwnAiClaudeShim,
   installScriptedCapture,
   launchMeetingApp,
   playTurnRealtime,
@@ -48,6 +57,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const METRICS_DIR = join(REPO_ROOT, "eval/results/stress-meetings-metrics");
+const OWN_AI_STILLS_DIR = join(REPO_ROOT, "eval/results/meetings-own-ai-stills");
 
 function at<T>(items: readonly T[], index: number): T {
   const value = items[index];
@@ -535,11 +545,219 @@ test("M5: Transcript sheet while recording — scroll up, follow/jump to live, M
   }
 });
 
-test("M8: prepare next meeting from an earlier meeting and Folder Documents (en & zh-CN)", async () => {
+test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summary, Write notes, Check, and post-stop states)", async () => {
+  test.setTimeout(8 * 60_000);
+  await mkdir(OWN_AI_STILLS_DIR, { recursive: true });
+  const dataDir = await createStressFolder("m7-own-ai-full");
+  const binDir = await realpath(await createStressFolder("m7-own-ai-bin"));
+  const homeDir = await realpath(await createStressFolder("m7-own-ai-home"));
+  const claudeShim = await installOwnAiClaudeShim(binDir);
+  const rendered = await renderTurns(AUDIO_CACHE_DIR, SHORT_EN_TURNS);
+  await seedSpeechModels(dataDir);
+
+  const { app, window } = await launchMeetingApp(dataDir, {
+    home: homeDir,
+    ownAi: claudeShim,
+    extraEnv: { STRESS_TARGET_CITATIONS: "8" },
+  });
+  try {
+    await setWindowSize(app, window, 1100, 760);
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await installScriptedCapture(app);
+
+    // Connect ONLY the User's own AI stand-in; assert zero built-in chat providers.
+    const pairingId = await connectOwnAiClaude(window);
+    // Enable floating Call Help panel and grant consent for AI Quick Summary through Settings › Meetings.
+    await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await core.updateSettings({ device: { meetingPanel: true } });
+    });
+    const settings = await openSettings(window, "meetings");
+    await settings.getByTestId("meeting-summary-route").selectOption(pairingId);
+    await settings.getByTestId("meeting-summary-allow").click();
+    await closeSettings(window);
+
+    const t0 = Date.now();
+    await recordMeeting(window);
+    const { id: meetingId, mindId } = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const m = (await core.listMeetings()).find((each) => each.status === "recording");
+      return { id: m?.id ?? "", mindId: m?.mindId ?? "" };
+    });
+    expect(meetingId).toBeTruthy();
+
+    // Play the real meeting turns so confirmed cues arrive on both sides.
+    for (const turn of rendered) {
+      await playTurnRealtime(app, turn);
+    }
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async (id) => {
+            const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await core.listMeetings()).find((m) => m.id === id)?.transcript?.lines ?? 0;
+          }, meetingId),
+        { timeout: 60_000 },
+      )
+      .toBeGreaterThanOrEqual(4);
+
+    // 1. Live Call Help on User's own AI: "Say no politely" + typed question return verified time-cited lines.
+    const panel = await panelOf(app);
+    await pressHelpPrompt(panel, translate("en", "meetings.help.no"));
+    await expect(panel.getByTestId("help-suggestion").first()).toBeVisible({ timeout: 30_000 });
+    await expect(panel.getByTestId("help-option").first()).toBeVisible({ timeout: 30_000 });
+    const firstHelpText = await panel.getByTestId("help-suggestion").first().innerText();
+    expect(firstHelpText.trim().length).toBeGreaterThan(10);
+
+    // Document-searching button ("Check what was said") is intentionally tool-free on own-AI path -> insufficient.
+    await pressHelpPrompt(panel, translate("en", "meetings.help.check"));
+    await expect(panel.getByTestId("help-suggestion").first()).toContainText(
+      translate("en", "meetings.help.agent.insufficient"),
+      { timeout: 30_000 },
+    );
+
+    // Typed question in Call Help field about spoken figures -> verified time-cited answer.
+    await pointAndClick(panel, panel.getByTestId("quick-note-field"));
+    await panel.keyboard.type("What did we agree about Rotterdam solar?");
+    await panel.keyboard.press("Enter");
+    await expect(
+      panel.getByTestId("help-suggestion").first().getByTestId("help-heading"),
+    ).toHaveText("What did we agree about Rotterdam solar?", { timeout: 30_000 });
+    await expect(panel.getByTestId("help-suggestion").first()).toHaveAttribute(
+      "data-status",
+      "done",
+      { timeout: 30_000 },
+    );
+    await expect(panel.getByTestId("help-option").first()).toBeVisible({ timeout: 30_000 });
+
+    await new Promise((r) => setTimeout(r, 3000));
+    await stopMeeting(window);
+    const saved = await waitForMeetingSaved(window, meetingId);
+    expect(saved.transcript?.state).toBe("saved");
+
+    // 2. AI Quick Summary on User's own AI: summary text + decisions/actions with original speech source.
+    const summaryText = window.getByTestId("meeting-summary-text");
+    await expect(summaryText).toBeVisible({ timeout: 45_000 });
+    const summaryItems = window.getByTestId("meeting-summary-items");
+    await expect(summaryItems).toBeVisible({ timeout: 45_000 });
+    await summaryItems.locator("summary").click();
+    await expect(summaryItems.getByTestId("meeting-summary-item").first()).toBeVisible({
+      timeout: 15_000,
+    });
+
+    // 3. Post-stop: NO "Filling in the note on this computer…" auto-fill line; "Write notes" shows instead.
+    await expect(window.getByTestId("meeting-fill-line")).toHaveCount(0);
+    const writeNotesBtn = window.getByTestId("meeting-write-notes");
+    await expect(writeNotesBtn).toBeVisible({ timeout: 30_000 });
+    await window.screenshot({
+      path: join(OWN_AI_STILLS_DIR, "stopped-own-ai-en-1100.png"),
+      animations: "disabled",
+    });
+
+    // 4. Press "Write notes" -> Note fills with Citations AND automatic Check runs on User's own AI!
+    const tWrite0 = Date.now();
+    await pointAndClick(window, writeNotesBtn);
+    await expect(writeNotesBtn).toHaveCount(0);
+    await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+      timeout: 90_000,
+    });
+    const editor = window.getByTestId("mind-editor");
+    await expect
+      .poll(() => editor.getByTestId("citation").count(), { timeout: 30_000 })
+      .toBeGreaterThanOrEqual(6);
+    const checkBtn = noteCheck(window);
+    await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 90_000 });
+    const writeAndCheckMs = Date.now() - tWrite0;
+    const citationCount = await editor.getByTestId("citation").count();
+    await window.screenshot({
+      path: join(OWN_AI_STILLS_DIR, "filled-and-checked-own-ai-en-1100.png"),
+      animations: "disabled",
+    });
+
+    await recordMetrics("m7-own-ai-full", {
+      totalMs: Date.now() - t0,
+      writeAndCheckMs,
+      mindId,
+      meetingId,
+      citationCount,
+      checkState: await checkBtn.getAttribute("data-state"),
+      summaryChars: ((await summaryText.textContent()) ?? "").length,
+      summaryItemCount: await summaryItems.getByTestId("meeting-summary-item").count(),
+    });
+  } finally {
+    await closeMeetingApp(app, dataDir);
+    await removeStressFolder(binDir);
+    await removeStressFolder(homeDir);
+  }
+
+  // 5. Capture & assert what a person sees after Stop with (a) no AI connected and (b) own AI not shared with the Note.
+  for (const mode of ["no-ai", "unshared-own-ai"] as const) {
+    const dir = await createStressFolder(`m7-${mode}`);
+    const bin = await realpath(await createStressFolder(`m7-${mode}-bin`));
+    const home = await realpath(await createStressFolder(`m7-${mode}-home`));
+    const shim = mode === "unshared-own-ai" ? await installOwnAiClaudeShim(bin) : undefined;
+    const { app: a2, window: w2 } = await launchApp(dir, {
+      home,
+      ...(shim ? { ownAi: shim } : {}),
+      transcriber: {
+        live: true,
+        lines: ["Rotterdam solar roof cut warehouse electricity use by twenty-two percent."],
+      },
+    });
+    try {
+      await setWindowSize(a2, w2, 1100, 760);
+      await acceptPlainTextKeys(w2);
+      await dismissChatSetup(w2);
+      await configureLocalMeetings(w2);
+      if (mode === "unshared-own-ai") {
+        const otherFolder = await w2.evaluate(async () => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const folder = await core.createLibraryGroup({ name: "Other folder", description: "" });
+          return folder.id;
+        });
+        await connectOwnAiClaude(w2, [otherFolder]);
+      }
+      await recordMeeting(w2);
+      await firstTranscriptLine(w2);
+      await stopMeeting(w2);
+      const fillLine = w2.getByTestId("meeting-fill-line");
+      await expect(fillLine).toBeVisible({ timeout: 30_000 });
+      await expect(w2.getByTestId("meeting-write-notes")).toHaveCount(0);
+      if (mode === "no-ai") {
+        await expect(fillLine).toContainText(translate("en", "meetings.fill.problem.noModel"));
+        await expect(fillLine.getByTestId("meeting-fill-connect")).toHaveText(
+          translate("en", "agents.install.connectYourAi"),
+        );
+      } else {
+        await expect(fillLine).toContainText(
+          translate("en", "meetings.fill.problem.agentUnreached", { agent: "Claude Code" }),
+        );
+        await expect(fillLine.getByTestId("meeting-fill-connect")).toHaveText(
+          translate("en", "meetings.notesAgent.settings"),
+        );
+      }
+      await w2.screenshot({
+        path: join(OWN_AI_STILLS_DIR, `stopped-${mode}-en-1100.png`),
+        animations: "disabled",
+      });
+    } finally {
+      await closeMeetingApp(a2, dir);
+      await removeStressFolder(bin);
+      await removeStressFolder(home);
+    }
+  }
+});
+
+test("M8: prepare next meeting from an earlier meeting and Folder Documents on User's own AI (en & zh-CN)", async () => {
   test.setTimeout(5 * 60_000);
   const results: Record<string, unknown> = {};
   for (const lang of ["en", "zh-CN"] as const) {
     const dataDir = await createStressFolder(`m8-brief-${lang}`);
+    const binDir = await realpath(await createStressFolder(`m8-brief-bin-${lang}`));
+    const homeDir = await realpath(await createStressFolder(`m8-brief-home-${lang}`));
+    const claudeShim = await installOwnAiClaudeShim(binDir);
     const zh = lang === "zh-CN";
     const title = zh ? "北桥季度评审" : "Northbridge quarterly review";
     const tomorrow = Date.now() + 180_000;
@@ -570,7 +788,8 @@ test("M8: prepare next meeting from an earlier meeting and Folder Documents (en 
 
     const { app, window } = await launchMeetingApp(dataDir, {
       real: [],
-      fakeChat: true,
+      home: homeDir,
+      ownAi: claudeShim,
       computerSound: "silent",
       transcriber: { live: true, lines: [speech] },
       systemCalendar: {
@@ -582,13 +801,14 @@ test("M8: prepare next meeting from an earlier meeting and Folder Documents (en 
     try {
       const t0 = Date.now();
       await setWindowSize(app, window, 1440, 900);
+      await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
       if (zh) await setLanguage(window, lang);
+      await connectOwnAiClaude(window);
       const bridge = await coreOf(window);
       const meetingId = await bridge.evaluate(
         async (c, { file, start, end, priorTitle }) => {
           await c.updateSettings({ device: { meetingNoticeAccepted: true, meetingPanel: false } });
-          await c.saveChatProvider({ kind: "ollama", modelId: "local-model" });
           await c.addDocuments([file]);
           await c.connectCalendar("mac");
           const events = await c.listCalendarEvents({ from: start, to: end });
@@ -640,7 +860,9 @@ test("M8: prepare next meeting from an earlier meeting and Folder Documents (en 
       await eventBar
         .getByRole("button", { name: translate(lang, "meetings.brief.title"), exact: true })
         .click();
-      await eventBar.getByRole("button", { name: zh ? /准备简报/ : /Prepare with/ }).click();
+      await eventBar
+        .getByRole("button", { name: zh ? /准备简报/ : /Prepare with Claude Code/ })
+        .click();
       const questions = window.getByTestId("meeting-brief-questions");
       await expect(questions.getByRole("listitem")).toHaveCount(3, { timeout: 30_000 });
       const briefReadyMs = Date.now() - tBriefStart;
@@ -656,6 +878,8 @@ test("M8: prepare next meeting from an earlier meeting and Folder Documents (en 
       results[lang] = { briefReadyMs, totalMs: Date.now() - t0, passed: true };
     } finally {
       await closeMeetingApp(app, dataDir);
+      await removeStressFolder(binDir);
+      await removeStressFolder(homeDir);
     }
   }
   await recordMetrics("m8-prepare-next", results);

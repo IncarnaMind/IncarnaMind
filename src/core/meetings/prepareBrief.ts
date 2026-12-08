@@ -47,6 +47,27 @@ interface Options {
 
 const changed = () => new TranslatableError({ key: "error.meeting.briefChanged" });
 
+/**
+ * Picks the connected Claude Code or Codex pairing for an upcoming meeting brief: the chosen
+ * `meetingNotesAgentId` when set (never falling back if gone), else the first askable pairing when
+ * no built-in model is configured.
+ */
+export function briefAgentPairing<T extends { id: string; client: string | null }>(
+  askable: readonly T[],
+  chosen: string | null,
+  hasBuiltInModel: boolean,
+  expectedRouteId?: string,
+): (T & { client: "codex" | "claude-code" }) | null {
+  if (!chosen && hasBuiltInModel) return null;
+  const match = askable.find(
+    (p): p is T & { client: "codex" | "claude-code" } =>
+      (p.client === "codex" || p.client === "claude-code") &&
+      (!chosen || p.id === chosen) &&
+      (!expectedRouteId || p.id === expectedRouteId),
+  );
+  return match ?? null;
+}
+
 export function createBriefPreparation(options: Options) {
   const recent = new Map<string, { stamp: string; result: MeetingBriefPreparation }>();
   const running = new Map<

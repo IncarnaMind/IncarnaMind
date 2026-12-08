@@ -166,7 +166,9 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
   const connectAi: ProblemAction | undefined =
     fill.problem?.kind === "no-model" && noAi
       ? {
-          label: t("agents.install.connectYourAi"),
+          label: t(
+            fill.problem.agent ? "meetings.notesAgent.settings" : "agents.install.connectYourAi",
+          ),
           testId: "meeting-fill-connect",
           onClick: () => useAppStore.getState().openSettings("ai"),
         }
@@ -176,8 +178,10 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
     t(
       meeting.kind === "memo" && problem?.kind === "not-allowed"
         ? "memos.fill.problem.notAllowed"
-        : REASONS[problem?.kind ?? "model"],
-      { service: problem?.service ?? "" },
+        : problem?.kind === "no-model" && problem.agent
+          ? "meetings.fill.problem.agentUnreached"
+          : REASONS[problem?.kind ?? "model"],
+      { service: problem?.service ?? "", agent: problem?.agent ?? "" },
     );
 
   // A provider's sentence is one of its own, so it gets a frame of its own (#3099).
