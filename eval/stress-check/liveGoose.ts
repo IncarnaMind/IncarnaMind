@@ -374,6 +374,7 @@ async function runStandaloneCheck(
           prompt: [{ type: "text", text: prompt }],
         });
         if (promptRes.__error) return finish(String(promptRes.__error));
+        if (promptRes.stopReason === "cancelled") return finish("Standalone prompt cancelled");
         finish(null);
       } catch (err) {
         finish(err instanceof Error ? err.message : String(err));
@@ -397,7 +398,7 @@ interface LiveCheckRow {
   standaloneTotalSec: number;
   standaloneToolCalls: number;
   standaloneError: string | null;
-  slowerThanStandalone: boolean;
+  slowerThanStandalone: boolean | null;
 }
 
 async function main() {
@@ -425,11 +426,11 @@ async function main() {
     const mdLines = [
       `# Real-AI Check Benchmark (${spec.title})`,
       "",
-      "| Size | Lang | Run | In-App TTFM (s) | In-App Total (s) | Steps | Asks | Marks | Exact | Wrong-as-Right | RSS (MB) | Standalone Total (s) | Slower? | Error |",
+      "| Size | Lang | Run | In-App TTFM (s) | In-App Total (s) | Steps | Asks | Marks | Exact | Wrong-as-Right | RSS (MB) | Standalone Total (s) | In-App vs Standalone (two workflows) | Error |",
       "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
       ...rows.map(
         (r) =>
-          `| ${r.size} | ${r.lang} | ${r.run} | ${r.inAppFirstMarkSec?.toFixed(1) ?? "—"} | ${r.inAppTotalSec.toFixed(1)} | ${r.inAppSteps} | ${r.inAppAsks} | ${r.accuracy.markedTotal}/${r.accuracy.totalTruth} | ${r.accuracy.exactMatches} | ${r.accuracy.wrongAsRight} | ${r.inAppMemoryMb} | ${r.standaloneTotalSec.toFixed(1)} | ${r.slowerThanStandalone ? "YES" : "no"} | ${r.inAppError ?? r.standaloneError ?? "—"} |`,
+          `| ${r.size} | ${r.lang} | ${r.run} | ${r.inAppFirstMarkSec?.toFixed(1) ?? "—"} | ${r.inAppTotalSec.toFixed(1)} | ${r.inAppSteps} | ${r.inAppAsks} | ${r.accuracy.markedTotal}/${r.accuracy.totalTruth} | ${r.accuracy.exactMatches} | ${r.accuracy.wrongAsRight} | ${r.inAppMemoryMb} | ${r.standaloneTotalSec.toFixed(1)} | ${r.slowerThanStandalone === null ? "not comparable" : r.slowerThanStandalone ? "slower" : "faster/equal"} | ${r.inAppError ?? r.standaloneError ?? "—"} |`,
       ),
       "",
     ];
@@ -547,11 +548,21 @@ async function main() {
             const docId = added.documents[0]!.id;
             // Wait for indexing
             const indexDeadline = Date.now() + 60_000;
+            let docReady = false;
             while (Date.now() < indexDeadline) {
               const list = await callBridge<Document[]>("listDocuments");
               const found = list.find((d) => d.id === docId);
-              if (found?.status === "ready") break;
+              if (found?.status === "ready") {
+                docReady = true;
+                break;
+              }
+              if (found?.status === "failed") {
+                throw new Error("Reference document indexing failed");
+              }
               await delay(100);
+            }
+            if (!docReady) {
+              throw new Error("Reference document indexing timed out before Check started");
             }
             await callBridge("assignDocumentGroup", [docId, folder.id]);
             await callBridge("setAgentsEnabled", [true]);
@@ -723,7 +734,10 @@ async function main() {
             standaloneTotalSec: standalone.totalSec,
             standaloneToolCalls: standalone.toolCalls,
             standaloneError: standalone.error,
-            slowerThanStandalone: inAppTotalSec > standalone.totalSec,
+            slowerThanStandalone:
+              inAppError === null && standalone.error === null
+                ? inAppTotalSec > standalone.totalSec
+                : null,
           };
           rows.push(row);
           await persistReport();
@@ -755,7 +769,7 @@ async function main() {
             standaloneTotalSec: 0,
             standaloneToolCalls: 0,
             standaloneError: null,
-            slowerThanStandalone: false,
+            slowerThanStandalone: null,
           });
           await persistReport();
         } finally {
@@ -767,7 +781,8 @@ async function main() {
 
   const mdLines = await persistReport();
   process.stdout.write(`\n${mdLines.join("\n")}\n`);
-  process.exit(0);
+  const anyCompleted = rows.some((r) => r.inAppError === null);
+  process.exit(anyCompleted ? 0 : 1);
 }
 
 await main();
