@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { endLeftRuns, type ProcessRow, stillOurs, wholeTree } from "../../src/main/agentCommand";
-import { createProcessRecordWriter } from "../../src/main/agentProcessRecords";
+import { createProcessRecordWriter, writeProcessRecord } from "../../src/main/agentProcessRecords";
 
 const row = (pid: number, ppid: number, pgid: number, started: string): ProcessRow => ({
   pid,
@@ -154,6 +154,51 @@ describe("what a run left running when IncarnaMind crashed", () => {
         }[];
         expect(saved.map((entry) => entry.pid)).toEqual([9001, 9002]);
       }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  // protects=startup cleanup running concurrently with a live process-record writer deletes abandoned .tmp files from prior runs but never deletes an in-flight writer's .tmp file before its rename (#4230); fails_when=endLeftRuns removes the live .tmp file and rename throws ENOENT
+  it("keeps a live writer's .tmp file when startup cleanup interleaves before rename", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "own-ai-running-interleave-"));
+    try {
+      const staleTmp = join(folder, "8888.json.1.tmp");
+      await writeFile(staleTmp, "[");
+      const target = join(folder, "9010.json");
+      const snapshot = [{ pid: 9010, pgid: 9010, started: "Tue Nov 24 10:00:01 2026" }];
+
+      let reachedWrite: () => void = () => {};
+      const atBeforeRename = new Promise<void>((resolve) => {
+        reachedWrite = resolve;
+      });
+      let allowRename: () => void = () => {};
+      const resumeRename = new Promise<void>((resolve) => {
+        allowRename = resolve;
+      });
+
+      const writing = writeProcessRecord(
+        folder,
+        target,
+        1,
+        JSON.stringify(snapshot),
+        () => true,
+        async () => {
+          reachedWrite();
+          await resumeRename;
+        },
+      );
+
+      await atBeforeRename;
+      // Live temp file exists on disk right before rename; run startup cleanup concurrently.
+      await endLeftRuns(folder);
+      expect(existsSync(staleTmp)).toBe(false);
+      expect(existsSync(`${target}.1.tmp`)).toBe(true);
+
+      allowRename();
+      await writing;
+      expect(existsSync(target)).toBe(true);
+      expect(JSON.parse(readFileSync(target, "utf8"))).toEqual(snapshot);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

@@ -2,6 +2,9 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+/** Live `.tmp` paths currently being written by this process; startup cleanup never deletes them. */
+const activeTempFiles = new Set<string>();
+
 /** Writes `data` to `target` atomically via a sibling temp file so abrupt exits never truncate it. */
 export async function writeProcessRecord(
   folder: string,
@@ -9,9 +12,11 @@ export async function writeProcessRecord(
   seq: number,
   data: string,
   isCurrent: () => boolean = () => true,
+  beforeRename?: () => Promise<void>,
 ): Promise<void> {
   if (!isCurrent()) return;
   const tmp = `${target}.${seq}.tmp`;
+  activeTempFiles.add(tmp);
   try {
     await mkdir(folder, { recursive: true });
     if (!isCurrent()) return;
@@ -20,10 +25,13 @@ export async function writeProcessRecord(
       await rm(tmp, { force: true }).catch(() => {});
       return;
     }
+    if (beforeRename) await beforeRename();
     await rename(tmp, target);
   } catch (error: unknown) {
     await rm(tmp, { force: true }).catch(() => {});
     throw error;
+  } finally {
+    activeTempFiles.delete(tmp);
   }
 }
 
@@ -35,12 +43,17 @@ export function writeProcessRecordSync(
   data: string,
 ): void {
   const tmp = `${target}.${seq}.tmp`;
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(tmp, data);
-  renameSync(tmp, target);
+  activeTempFiles.add(tmp);
+  try {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(tmp, data);
+    renameSync(tmp, target);
+  } finally {
+    activeTempFiles.delete(tmp);
+  }
 }
 
-/** Removes leftover `.tmp` files and returns remaining `.json` record names, or empty if absent. */
+/** Removes abandoned `.tmp` files from prior runs and returns remaining `.json` record names. */
 export async function listProcessRecordNames(folder: string): Promise<string[]> {
   let all: string[];
   try {
@@ -49,7 +62,10 @@ export async function listProcessRecordNames(folder: string): Promise<string[]> 
     return [];
   }
   for (const name of all) {
-    if (name.endsWith(".tmp")) await rm(join(folder, name), { force: true }).catch(() => {});
+    if (!name.endsWith(".tmp")) continue;
+    const full = join(folder, name);
+    if (activeTempFiles.has(full)) continue;
+    await rm(full, { force: true }).catch(() => {});
   }
   return all.filter((name) => name.endsWith(".json"));
 }

@@ -70,7 +70,14 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
     if (value !== undefined) env[key] = value;
   }
   env.HOME = appHome;
-  if (process.platform === "win32") env.USERPROFILE = appHome;
+  env.XDG_CONFIG_HOME = join(appHome, ".config");
+  env.XDG_DATA_HOME = join(appHome, ".local", "share");
+  env.XDG_CACHE_HOME = join(appHome, ".cache");
+  if (process.platform === "win32") {
+    env.USERPROFILE = appHome;
+    env.APPDATA = join(appHome, "AppData", "Roaming");
+    env.LOCALAPPDATA = join(appHome, "AppData", "Local");
+  }
   // Bypass login-shell PATH rewrites (e.g. macOS path_helper) so packaged builds resolve tapBinDir first.
   if (process.platform !== "win32") env.SHELL = "/usr/bin/false";
   env.PATH = `${tapBinDir}${delimiter}${env.PATH ?? ""}`;
@@ -157,7 +164,15 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
       await callBridge<unknown>("setOwnAiProgram", [client, enabled]);
     },
     async setCustomAcpCommand(command: string) {
-      await callBridge<unknown>("setCustomAcpCommand", [command]);
+      const res = await callBridge<{ result?: { kind?: string; reason?: string } }>(
+        "setCustomAcpCommand",
+        [command],
+      );
+      if (res?.result?.kind && res.result.kind !== "ready" && res.result.kind !== "cleared") {
+        throw new Error(
+          `setCustomAcpCommand failed: kind=${res.result.kind}${res.result.reason ? ` (${res.result.reason})` : ""}`,
+        );
+      }
     },
     listNoteAgents: (mindId) => callBridge<AgentPairing[]>("listNoteAgents", [mindId]),
     async createMind(title, folderId) {

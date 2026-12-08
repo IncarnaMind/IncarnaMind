@@ -75,11 +75,13 @@ interface TurnMeasurement {
   mode: "note" | "standalone";
   firstVisibleSec: number | null;
   firstWordsSec: number | null;
-  maxSilenceSec: number;
-  totalSec: number;
+  maxSilenceSec: number | null;
+  totalSec: number | null;
   setupSec?: number;
   inspectSec?: number;
   teardownSec?: number;
+  dropSec?: number | null;
+  recoverySec?: number | null;
   steps: number;
   asks: number;
   noteChars: number;
@@ -87,6 +89,16 @@ interface TurnMeasurement {
   pass: boolean;
   errors: string[];
   timeline: { atSec: number; kind: string; detail: string }[];
+}
+
+function quoteCommandToken(token: string): string {
+  if (!/[\s"'|&;<>`\n\r$]/.test(token)) return token;
+  if (!token.includes('"')) return `"${token}"`;
+  if (!token.includes("'")) return `'${token}'`;
+  return token
+    .split("'")
+    .map((part) => `'${part}'`)
+    .join(`"'"`);
 }
 
 function parseArgs(argv: readonly string[]): StressLiveArgs {
@@ -315,13 +327,14 @@ async function runStandaloneOne(opts: {
   lang: "en" | "zh";
 }): Promise<TurnMeasurement> {
   const setupStartedAt = Date.now();
-  let promptStartedAt = setupStartedAt;
+  let promptStartedAt: number | null = null;
   let lastProgressAt = setupStartedAt;
   let maxSilenceMs = 0;
   let firstVisibleSec: number | null = null;
   let firstWordsSec: number | null = null;
   let setupSec = 0;
-  let totalSec = 0;
+  let totalSec: number | null = null;
+  let maxSilenceSec: number | null = null;
   let teardownSec = 0;
   let steps = 0;
   let asks = 0;
@@ -334,7 +347,8 @@ async function runStandaloneOne(opts: {
     const gap = now - lastProgressAt;
     if (gap > maxSilenceMs) maxSilenceMs = gap;
     lastProgressAt = now;
-    const atSec = Math.round(((now - promptStartedAt) / 1000) * 100) / 100;
+    const base = promptStartedAt ?? setupStartedAt;
+    const atSec = Math.round(((now - base) / 1000) * 100) / 100;
     if (firstVisibleSec === null) firstVisibleSec = atSec;
     if (timeline.length < 120) timeline.push({ atSec, kind, detail });
   };
@@ -454,7 +468,10 @@ async function runStandaloneOne(opts: {
                 reply += piece;
                 if (piece.trim().length > 0) {
                   if (firstWordsSec === null) {
-                    firstWordsSec = Math.round(((Date.now() - promptStartedAt) / 1000) * 100) / 100;
+                    firstWordsSec =
+                      Math.round(
+                        ((Date.now() - (promptStartedAt ?? setupStartedAt)) / 1000) * 100,
+                      ) / 100;
                   }
                   noteActivity("chunk", `${piece.length} chars`);
                 }
@@ -514,9 +531,14 @@ async function runStandaloneOne(opts: {
     errors.push(error instanceof Error ? error.message : String(error));
   } finally {
     const promptFinishedAt = Date.now();
-    const endGap = promptFinishedAt - lastProgressAt;
-    if (endGap > maxSilenceMs) maxSilenceMs = endGap;
-    totalSec = Math.round(((promptFinishedAt - promptStartedAt) / 1000) * 100) / 100;
+    if (promptStartedAt !== null) {
+      const endGap = promptFinishedAt - lastProgressAt;
+      if (endGap > maxSilenceMs) maxSilenceMs = endGap;
+      totalSec = Math.round(((promptFinishedAt - promptStartedAt) / 1000) * 100) / 100;
+      maxSilenceSec = Math.round((maxSilenceMs / 1000) * 100) / 100;
+    } else {
+      setupSec = Math.round(((promptFinishedAt - setupStartedAt) / 1000) * 100) / 100;
+    }
     try {
       child.stdin.end();
     } catch {
@@ -537,7 +559,7 @@ async function runStandaloneOne(opts: {
     mode: "standalone",
     firstVisibleSec,
     firstWordsSec,
-    maxSilenceSec: Math.round((maxSilenceMs / 1000) * 100) / 100,
+    maxSilenceSec,
     totalSec,
     setupSec,
     teardownSec,
@@ -667,7 +689,7 @@ async function main() {
   const configureProgramOnHost = async (host: Awaited<ReturnType<typeof openAppHost>>) => {
     await host.setAgentsEnabled(true);
     if (spec.id === "custom-acp") {
-      await host.setCustomAcpCommand(tapShim);
+      await host.setCustomAcpCommand(quoteCommandToken(tapShim));
     } else {
       await host.setOwnAiProgram(spec.id as unknown as AgentClientId, true);
     }
@@ -940,7 +962,14 @@ async function main() {
           res.end("No upstream OPENAI_HOST to forward to");
           return;
         }
-        const upstream = new URL(req.url ?? "/", prevHost);
+        const baseUrl = new URL(prevHost);
+        const basePath = baseUrl.pathname.replace(/\/+$/, "");
+        const reqPath = req.url ?? "/";
+        const mergedPath =
+          basePath && !reqPath.startsWith(`${basePath}/`) && reqPath !== basePath
+            ? `${basePath}${reqPath.startsWith("/") ? "" : "/"}${reqPath}`
+            : reqPath;
+        const upstream = new URL(mergedPath, baseUrl.origin);
         const requester = upstream.protocol === "https:" ? httpsRequest : httpRequest;
         const upstreamReq = requester(
           upstream,
@@ -1008,11 +1037,12 @@ async function main() {
       };
 
       try {
-        const t0 = Date.now();
         const errors: string[] = [];
         let mindId = "";
         let dropEv: NoteTurnEvent | null = null;
         let recoveryEv: NoteTurnEvent | null = null;
+        let dropSec: number | null = null;
+        let recoverySec: number | null = null;
 
         let host = await openAppHost({
           appPath: args.appPath,
@@ -1033,6 +1063,7 @@ async function main() {
           if (!pairing) {
             errors.push(`Program ${spec.id} unavailable in listNoteAgents`);
           } else {
+            const dropStart = Date.now();
             dropEv = await runDropTurn(
               host,
               mindId,
@@ -1040,6 +1071,7 @@ async function main() {
               promptsFor("n16", "en").notePrompt,
               45_000,
             );
+            dropSec = Math.round(((Date.now() - dropStart) / 1000) * 100) / 100;
             if (resetHits === 0) {
               errors.push("Proxy observed 0 socket resets during N16 drop trial");
             }
@@ -1052,6 +1084,7 @@ async function main() {
             }
             if (prevHost) {
               shouldReset = false;
+              const recStart = Date.now();
               recoveryEv = await runDropTurn(
                 host,
                 mindId,
@@ -1059,6 +1092,7 @@ async function main() {
                 promptsFor("n16", "en").notePrompt,
                 timeoutMs,
               );
+              recoverySec = Math.round(((Date.now() - recStart) / 1000) * 100) / 100;
             }
           }
         } finally {
@@ -1082,6 +1116,7 @@ async function main() {
             if (!pairing) {
               errors.push(`Program ${spec.id} unavailable during N16 recovery`);
             } else {
+              const recStart = Date.now();
               recoveryEv = await runDropTurn(
                 host,
                 mindId,
@@ -1089,6 +1124,7 @@ async function main() {
                 promptsFor("n16", "en").notePrompt,
                 timeoutMs,
               );
+              recoverySec = Math.round(((Date.now() - recStart) / 1000) * 100) / 100;
             }
           } finally {
             await host.close().catch(() => {});
@@ -1110,8 +1146,10 @@ async function main() {
           mode: "note",
           firstVisibleSec: null,
           firstWordsSec: null,
-          maxSilenceSec: Math.round(((Date.now() - t0) / 1000) * 100) / 100,
-          totalSec: Math.round(((Date.now() - t0) / 1000) * 100) / 100,
+          maxSilenceSec: null,
+          totalSec: recoverySec,
+          dropSec,
+          recoverySec,
           steps: (dropEv?.steps.length ?? 0) + (recoveryEv?.steps.length ?? 0),
           asks: 0,
           noteChars: 0,
@@ -1143,8 +1181,10 @@ async function main() {
           (r) => r.caseId === caseId && r.lang === lang && r.mode === "standalone",
         );
         if (noteRows.length === 0) continue;
-        const nMed = median(noteRows.map((r) => r.totalSec));
-        const aMed = median(aloneRows.map((r) => r.totalSec));
+        const nMed = median(noteRows.map((r) => r.totalSec).filter((v): v is number => v !== null));
+        const aMed = median(
+          aloneRows.map((r) => r.totalSec).filter((v): v is number => v !== null),
+        );
         const delta =
           nMed !== null && aMed !== null && aMed > 0
             ? `${(((nMed - aMed) / aMed) * 100).toFixed(0)}%`
@@ -1155,7 +1195,9 @@ async function main() {
         const aFw = median(
           aloneRows.map((r) => r.firstWordsSec).filter((v): v is number => v !== null),
         );
-        const nSil = median(noteRows.map((r) => r.maxSilenceSec));
+        const nSil = median(
+          noteRows.map((r) => r.maxSilenceSec).filter((v): v is number => v !== null),
+        );
         const nSteps = median(noteRows.map((r) => r.steps));
         const aSteps = median(aloneRows.map((r) => r.steps));
         const ok = [...noteRows, ...aloneRows].every((r) => r.pass);

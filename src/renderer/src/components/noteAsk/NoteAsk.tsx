@@ -531,7 +531,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       mindId={mindId}
       conversationId={conversationId}
       noteTitle={noteTitle}
-      workingMindId={thisNoteRunningAsk ? mindId : going ? (ask?.mindId ?? null) : null}
+      workingMindId={going ? (ask?.mindId ?? null) : null}
       workingNoteTitle={workingNoteTitle}
       onOpenWorkingNote={() => {
         if (ask?.mindId) useAppStore.getState().openMind(ask.mindId);
