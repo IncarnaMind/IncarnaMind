@@ -31,6 +31,12 @@ const NOTE_B: Mind = {
   title: "Harbour brief",
 };
 
+const NOTE_C: Mind = {
+  ...NOTE_A,
+  id: "mind-c",
+  title: "Quay schedule",
+};
+
 const stopped: string[] = [];
 
 const page = new DOMParser().parseFromString(
@@ -101,6 +107,7 @@ for (const [key, value] of Object.entries({
   CustomEvent: view.CustomEvent,
   Node: view.Node,
   ResizeObserver: view.ResizeObserver,
+  getComputedStyle: () => ({ paddingTop: "0px", paddingBottom: "0px", maxHeight: "none" }),
   navigator: { languages: ["en-US"], language: "en-US", userAgent: "mac" },
   localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
   requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
@@ -113,6 +120,8 @@ for (const [key, value] of Object.entries({
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNoteAsks, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+const { WindowColumnContext } = await import("../../src/renderer/src/components/tabs/windowColumn");
+const { TabPlaceContext } = await import("../../src/renderer/src/components/tabs/tabItems");
 const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk.tsx";
 const { NoteAsk } = (await import(/* @vite-ignore */ noteAskPath)) as {
   NoteAsk: ComponentType<{ mindId: string; editor: Editor }>;
@@ -224,5 +233,156 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       stopBtn?.click();
     });
     expect(stopped).toEqual(["conv-a"]);
+  });
+
+  // protects=with three concurrent runs going, Stop in the open conversation column stops only the conversation shown (showing its Working in chip when working in another Note), never stops a run that is not shown, and Stop in a Note's foot (including narrow fallback with slot=null) stops only that Note's run (#4243); fails_when=column Stop targets the wrong run or stops an unshown run, or narrow fallback with place=column stops another Note's run from the foot
+  it("targets the shown conversation in the open column and only this Note in the foot across three concurrent runs (#4243)", async () => {
+    useAppStore.setState({
+      minds: [NOTE_A, NOTE_B, NOTE_C],
+      settings: {
+        ...(useAppStore.getState().settings ?? {}),
+        language: "en",
+      } as ReturnType<typeof useAppStore.getState>["settings"],
+      chatReadiness: { ready: false, reason: "no-provider" },
+    });
+    await preloadAgentsToAsk(NOTE_A.id);
+
+    const mount = page.createElement("div", {});
+    const slot = page.createElement("div", {});
+    host = mount;
+    page.body.append(mount, slot);
+    root = createRoot(mount);
+
+    const renderWithColumn = async (columnSlot: HTMLElement | null) => {
+      await act(async () => {
+        root?.render(
+          createElement(
+            WindowColumnContext.Provider,
+            { value: { slot: columnSlot, tabId: "tab-a", drawn: columnSlot !== null } },
+            createElement(
+              TabPlaceContext.Provider,
+              { value: { tabId: "tab-a", groupId: "group-1" } },
+              createElement(NoteAsk, { mindId: NOTE_A.id, editor: stubEditor() }),
+            ),
+          ),
+        );
+      });
+      await act(async () => undefined);
+    };
+
+    const threeRunning = () => ({
+      "conv-a": workingAsk("conv-a", NOTE_A.id),
+      "conv-b": workingAsk("conv-b", NOTE_B.id),
+      "conv-c": workingAsk("conv-c", NOTE_C.id),
+    });
+
+    // 1. Column open showing conv-b (working in Note B) while Note A is in front and 3 runs go:
+    //    chip names Note B and column Stop targets conv-b only.
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-b" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    useNoteAsks.setState({
+      byConversation: threeRunning(),
+      pendingByPairing: {},
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(slot);
+
+    expect(slot.querySelector('[data-testid="note-column"]')).not.toBeNull();
+    expect(slot.querySelector('[data-testid="note-ask-working-note"]')?.textContent).toContain(
+      "Harbour brief",
+    );
+    const colStop = slot.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
+    expect(colStop).not.toBeNull();
+    await act(async () => {
+      colStop?.click();
+    });
+    expect(stopped).toEqual(["conv-b"]);
+    stopped.length = 0;
+
+    // 2. Column open showing an idle conversation while conv-a, conv-b, conv-c are still running:
+    //    no Stop button is shown (never stops a run that is not shown).
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-idle" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    await renderWithColumn(slot);
+    expect(slot.querySelector('[data-testid="note-ask-stop"]')).toBeNull();
+    expect(slot.querySelector('[data-testid="note-ask-send"]')).not.toBeNull();
+
+    // 3. Column open showing a pending turn in Note B (conversationId still null) while Note A is in front:
+    //    Stop targets mind-b, never mind-a.
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: {},
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    useNoteAsks.setState({
+      byConversation: { "conv-a": workingAsk("conv-a", NOTE_A.id) },
+      pendingByPairing: {
+        [CLAUDE.id]: { ...workingAsk("pending", NOTE_B.id), conversationId: null },
+      },
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(slot);
+    const pendingStop = slot.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
+    expect(pendingStop).not.toBeNull();
+    await act(async () => {
+      pendingStop?.click();
+    });
+    expect(stopped).toEqual([NOTE_B.id]);
+    stopped.length = 0;
+
+    // 4. Narrow fallback (place="column", open=true, slot=null -> renders in Note A's foot):
+    //    even with conv-b selected, Stop in Note A's foot targets conv-a ONLY.
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-b" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    useNoteAsks.setState({
+      byConversation: threeRunning(),
+      pendingByPairing: {},
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(null);
+    const footStop = mount.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
+    expect(footStop).not.toBeNull();
+    await act(async () => {
+      footStop?.click();
+    });
+    expect(stopped).toEqual(["conv-a"]);
+    stopped.length = 0;
+
+    // 5. Same narrow fallback when Note A is NOT running (only conv-b and conv-c running):
+    //    Note A's foot shows NO Stop button (never stops conv-b or conv-c).
+    useNoteAsks.setState({
+      byConversation: {
+        "conv-b": workingAsk("conv-b", NOTE_B.id),
+        "conv-c": workingAsk("conv-c", NOTE_C.id),
+      },
+      pendingByPairing: {},
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(null);
+    expect(mount.querySelector('[data-testid="note-ask-stop"]')).toBeNull();
+    expect(mount.querySelector('[data-testid="note-ask-send"]')).not.toBeNull();
+
+    slot.remove();
   });
 });

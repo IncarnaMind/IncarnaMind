@@ -2629,7 +2629,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (stopped.signal.aborted) return stopPreflight();
       }
       if (status.kind === "missing") {
-        if (everWarm.has(client) || wasWarm || options.isTickedOnly?.(pairing)) {
+        if (
+          everInstalled.has(client) ||
+          everWarm.has(client) ||
+          wasWarm ||
+          options.isTickedOnly?.(pairing)
+        ) {
           const hadQueued = failPreflight("missing");
           return {
             kind: "problem",
