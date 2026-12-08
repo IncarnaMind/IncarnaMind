@@ -37,8 +37,8 @@ import { useRename } from "../useRename";
 import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
-import { FileCheckButton } from "./FileCheckButton";
-import { hasNarrowHeaderTools, NarrowHeaderTools } from "./narrowToolsMenu";
+import { checksFile, FileCheckButton } from "./FileCheckButton";
+import { narrowMenuTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
@@ -230,9 +230,17 @@ function Toolbar({
     ) : null;
   }
 
-  // Every non-historical Document renders a Check pill (disabled when uncheckable), so all of
-  // them count as Check for narrow-header fold widths.
-  const hasCheck = Boolean(document && !viewingOldVersion);
+  // Every non-historical Document renders a Check pill (disabled when uncheckable), so narrow
+  // fold widths count it without triggering the wider 800px tag-hiding rule on transcripts/images.
+  const hasCheckPill = Boolean(document && !viewingOldVersion);
+  const hasCheck =
+    hasCheckPill &&
+    Boolean(
+      document &&
+        checksFile(document) &&
+        document.status !== "failed" &&
+        document.status !== "no-text",
+    );
 
   return (
     <>
@@ -243,7 +251,9 @@ function Toolbar({
         ref={header}
         className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
           hasCheck ? " viewer-header--check" : ""
-        }${listInPlace ? " viewer-header--list-only" : ""}`}
+        }${hasCheckPill ? " viewer-header--check-pill" : ""}${
+          listInPlace ? " viewer-header--list-only" : ""
+        }`}
       >
         {leading}
         {document && (
@@ -376,32 +386,16 @@ ${sourceOf(document)}`
             first={(close) => {
               const width =
                 header.current?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY;
-              const sharedFolded = hasNarrowHeaderTools(
+              return narrowMenuTools({
                 width,
-                hasCheck,
+                hasCheck: hasCheckPill,
                 preview,
-                Boolean(areaMode),
-              );
-              const extra = !listInPlace ? (moreTools?.(close, width, hasCheck) ?? null) : null;
-              if (!sharedFolded && extra === null) return null;
-              return (
-                <>
-                  {sharedFolded && (
-                    <NarrowHeaderTools
-                      width={width}
-                      hasCheck={hasCheck}
-                      preview={preview}
-                      keep={keep}
-                      areaActive={areaMode?.active}
-                      onToggleArea={
-                        areaMode ? () => areaMode.setActive(!areaMode.active) : undefined
-                      }
-                      close={close}
-                    />
-                  )}
-                  {extra}
-                </>
-              );
+                keep,
+                areaActive: areaMode?.active,
+                onToggleArea: areaMode ? () => areaMode.setActive(!areaMode.active) : undefined,
+                extra: !listInPlace ? (moreTools?.(close, width, hasCheckPill) ?? null) : null,
+                close,
+              });
             }}
             more={
               tabId

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   AreaIcon,
   FitWidthIcon,
@@ -29,6 +30,45 @@ export function hasNarrowHeaderTools(
 
 export function hasPdfNarrowTools(width: number, hasCheck: boolean): boolean {
   return width < (hasCheck ? TOOLS_FOLD_WIDTH.check : TOOLS_FOLD_WIDTH.plain);
+}
+
+export function narrowMenuTools({
+  width,
+  hasCheck,
+  preview,
+  keep,
+  areaActive,
+  onToggleArea,
+  extra,
+  close,
+}: {
+  width: number;
+  hasCheck: boolean;
+  preview: boolean;
+  keep(): void;
+  areaActive?: boolean;
+  onToggleArea?: () => void;
+  extra: ReactNode;
+  close(): void;
+}): ReactNode {
+  const shared = hasNarrowHeaderTools(width, hasCheck, preview, onToggleArea !== undefined);
+  if (!shared && extra === null) return null;
+  return (
+    <>
+      {shared && (
+        <NarrowHeaderTools
+          width={width}
+          hasCheck={hasCheck}
+          preview={preview}
+          keep={keep}
+          areaActive={areaActive}
+          onToggleArea={onToggleArea}
+          close={close}
+        />
+      )}
+      {extra}
+    </>
+  );
 }
 
 /** Shared viewer header tools (`Keep open`, `Select area`) offered in `⋯` when narrow hides them. */

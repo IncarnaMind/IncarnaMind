@@ -266,10 +266,10 @@
    * tightens, while Previous/Next page arrows stay visible down to the pane minimum.
    */
   @container viewer (width < 560px) {
-    .viewer-header--check .viewer-kind {
+    .viewer-header--check-pill .viewer-kind {
       @apply hidden;
     }
-    .viewer-header--check .viewer-title {
+    .viewer-header--check-pill .viewer-title {
       @apply min-w-10;
     }
   }
@@ -280,9 +280,9 @@
     }
   }
   @container viewer (width < 500px) {
-    .viewer-header--check .viewer-area-select,
-    .viewer-header--check .viewer-secondary-tool,
-    .viewer-header--check .viewer-title-slot:not(:has(input)) {
+    .viewer-header--check-pill .viewer-area-select,
+    .viewer-header--check-pill .viewer-secondary-tool,
+    .viewer-header--check-pill .viewer-title-slot:not(:has(input)) {
       @apply hidden;
     }
   }
@@ -298,7 +298,7 @@
     }
   }
   @container viewer (width < 410px) {
-    .viewer-header--check .viewer-zoom-tool {
+    .viewer-header--check-pill .viewer-zoom-tool {
       @apply hidden;
     }
   }
@@ -309,8 +309,8 @@
     }
   }
   @container viewer (width < 355px) {
-    .viewer-header--check .viewer-open-externally,
-    .viewer-header--check .viewer-keep {
+    .viewer-header--check-pill .viewer-open-externally,
+    .viewer-header--check-pill .viewer-keep {
       @apply hidden;
     }
   }
