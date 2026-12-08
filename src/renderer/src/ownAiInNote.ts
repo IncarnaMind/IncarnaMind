@@ -41,6 +41,7 @@ import {
 } from "./askYourAi";
 import type { ChangedMind } from "./changedMinds";
 import { clientId } from "./clientId";
+import { failedAutorunPathOf } from "./components/noteAsk/autorunNotice";
 import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk/turnAgent";
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
@@ -118,6 +119,8 @@ export interface NoteAsk {
   /** When it was sent, ISO 8601 UTC: the line counts the seconds from it while it runs. */
   startedAt: string | null;
   problem: NoteTurnProblem | null;
+  /** Relative path that could not be removed during pre-start autorun cleanup (#4049). */
+  failedPath?: string;
   limit?: NoteTurnLimit;
   versions: { found: string; lowest: string } | null;
   reply: string;
@@ -736,6 +739,7 @@ function heard(event: NoteTurnEvent): void {
     was?.turnId === event.turnId
       ? was.asked
       : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null });
+  const failedPath = failedAutorunPathOf(event.steps);
   const nextAsk: NoteAsk = {
     conversationId: event.conversationId,
     mindId: event.mindId,
@@ -746,6 +750,7 @@ function heard(event: NoteTurnEvent): void {
     doing: event.state === "working" ? event.doing : null,
     startedAt: event.startedAt,
     problem: event.problem,
+    ...(failedPath && { failedPath }),
     ...(event.limit && { limit: event.limit }),
     versions: event.versions ?? null,
     reply: event.state === "stopped" ? "" : event.reply,
@@ -1329,6 +1334,7 @@ export function askFromStoredTurn(
   fallbackAgent: string,
   fallbackPairingId: string,
 ): NoteAsk {
+  const failedPath = failedAutorunPathOf(turn.steps);
   return {
     conversationId,
     mindId: turn.mindId,
@@ -1340,6 +1346,7 @@ export function askFromStoredTurn(
     doing: null,
     startedAt: turn.at,
     problem: turn.problem,
+    ...(failedPath && { failedPath }),
     ...(turn.limit && { limit: turn.limit }),
     versions: turn.versions ?? null,
     reply: turn.reply,

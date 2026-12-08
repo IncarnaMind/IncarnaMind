@@ -51,6 +51,7 @@ import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
+  copilotHomeOf,
   kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
@@ -195,6 +196,7 @@ export async function runCodexConversation(
     opencodeConfigFile: opencodeConfigFileOf(environment),
     opencodeDb: opencodeDbOf(environment),
     kimiHome: kimiHomeOf(environment),
+    copilotHome: copilotHomeOf(environment),
   };
   const progress =
     run.progress &&

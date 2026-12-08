@@ -1311,6 +1311,7 @@ export async function createElectronAdapters(
                 antigravityCommand: testOwnAiCommands.antigravityCommand ?? null,
                 geminiCommand: testOwnAiCommands.geminiCommand ?? null,
                 gooseCommand: testOwnAiCommands.gooseCommand ?? null,
+                copilotCliCommand: testOwnAiCommands.copilotCliCommand ?? null,
                 extraSearchFolders: cliFolders,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,

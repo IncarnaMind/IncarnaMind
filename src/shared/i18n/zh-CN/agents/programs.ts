@@ -25,6 +25,8 @@ export const messages = {
     "核对和笔记请求在后台运行 Claude Code，用你的 Claude 订阅或 API 密钥。它可以读取你的文档和笔记、写入或编辑笔记，读取的内容会发给它的 AI 模型。",
   "agents.programs.consent.codex":
     "核对和笔记请求在后台运行 Codex，用你的 ChatGPT 订阅或 API 密钥。它可以读取你的文档和笔记、写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+  "agents.programs.consent.copilotCli":
+    "笔记请求在笔记的对话里运行 GitHub Copilot CLI；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。Copilot CLI 会在不询问的情况下运行工作文件夹内的读取、其 sql 工具、只读命令和内置 GitHub 只读工具，并在它自己的文件夹（~/.copilot，或 COPILOT_HOME 指向的文件夹）里保留会话文件，在这里删除对话不会清除它们。",
   "agents.programs.consent.gemini":
     "笔记请求在笔记的对话里运行 Gemini CLI；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。Gemini CLI 会在它自己的文件夹（~/.gemini，或 GEMINI_CLI_HOME 指向的文件夹）里保留会话文件，在这里删除对话不会清除它们。",
   "agents.programs.consent.goose":

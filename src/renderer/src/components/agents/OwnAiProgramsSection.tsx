@@ -65,6 +65,8 @@ function consentLineFor(client: AgentClient, label: string, t: ReturnType<typeof
       return t("agents.programs.consent.gemini");
     case "goose":
       return t("agents.programs.consent.goose");
+    case "copilot-cli":
+      return t("agents.programs.consent.copilotCli");
     case "custom-acp":
       return t("agents.programs.consent.customAcp");
     default:

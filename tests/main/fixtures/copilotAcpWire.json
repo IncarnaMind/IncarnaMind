@@ -1,0 +1,362 @@
+{
+  "recordedFrom": {
+    "binary": "GitHub Copilot CLI 1.0.121",
+    "command": "copilot --acp --disable-mcp-server incarnamind --allow-tool=incarnamind_note",
+    "acpOnlyVerified": true,
+    "env": {
+      "HOME": "<temp-home>",
+      "COPILOT_HOME": "<temp-copilot-home>",
+      "COPILOT_ALLOW_ALL": "false",
+      "COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:<stub-port>"
+    },
+    "notes": "Real JSON-RPC frames captured from GitHub Copilot CLI 1.0.121 with a local OpenAI-compatible stub and stub stdio MCP servers (incarnamind_note, github, incarnamind_notes); verified --acp alone speaks stdio and --allow-tool=incarnamind_note allows only incarnamind_note while incarnamind_notes still asks."
+  },
+  "initializeResult": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "auth": { "logout": {} },
+      "loadSession": true,
+      "mcpCapabilities": { "http": true, "sse": true },
+      "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true },
+      "sessionCapabilities": { "close": {}, "list": {} }
+    },
+    "agentInfo": {
+      "name": "Copilot",
+      "title": "Copilot",
+      "version": "1.0.121"
+    },
+    "authMethods": [
+      {
+        "id": "copilot-login",
+        "name": "Log in with Copilot CLI",
+        "description": "Run `copilot login` in the terminal"
+      }
+    ]
+  },
+  "sessionNewResult": {
+    "sessionId": "26e70939-df2f-4296-baa1-5a0493dbe75b",
+    "models": {
+      "availableModels": [
+        {
+          "modelId": "auto",
+          "name": "Auto",
+          "description": "Let Copilot pick the best model"
+        },
+        {
+          "modelId": "stub-model",
+          "name": "stub-model",
+          "description": "stub-model"
+        }
+      ],
+      "currentModelId": "stub-model"
+    },
+    "modes": {
+      "availableModes": [
+        {
+          "id": "https://agentclientprotocol.com/protocol/session-modes#agent",
+          "name": "Agent"
+        },
+        {
+          "id": "https://agentclientprotocol.com/protocol/session-modes#plan",
+          "name": "Plan"
+        },
+        {
+          "id": "https://agentclientprotocol.com/protocol/session-modes#autopilot",
+          "name": "Autopilot"
+        }
+      ],
+      "currentModeId": "https://agentclientprotocol.com/protocol/session-modes#agent"
+    },
+    "configOptions": [
+      {
+        "type": "select",
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "currentValue": "https://agentclientprotocol.com/protocol/session-modes#agent",
+        "options": [
+          {
+            "value": "https://agentclientprotocol.com/protocol/session-modes#agent",
+            "name": "Agent"
+          },
+          {
+            "value": "https://agentclientprotocol.com/protocol/session-modes#plan",
+            "name": "Plan"
+          },
+          {
+            "value": "https://agentclientprotocol.com/protocol/session-modes#autopilot",
+            "name": "Autopilot"
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "currentValue": "stub-model",
+        "options": [
+          { "value": "auto", "name": "Auto" },
+          { "value": "stub-model", "name": "stub-model" }
+        ]
+      },
+      {
+        "type": "select",
+        "id": "allow_all",
+        "name": "Permissions",
+        "category": "permissions",
+        "currentValue": "off",
+        "options": [
+          { "value": "off", "name": "Off" },
+          { "value": "auto", "name": "Assisted" },
+          { "value": "on", "name": "On" }
+        ]
+      }
+    ]
+  },
+  "ownToolCall": {
+    "start": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_own_1",
+      "title": "incarnamind_note-read_mind",
+      "kind": "read",
+      "status": "pending",
+      "rawInput": { "mindId": "m-1" }
+    },
+    "complete": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_own_1",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": { "type": "text", "text": "stub-ok:read_mind" }
+        }
+      ]
+    }
+  },
+  "multiAskShell": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_sh_1",
+      "title": "curl https://example.com > /tmp/out.txt",
+      "kind": "execute",
+      "status": "pending",
+      "rawInput": { "command": "curl https://example.com > /tmp/out.txt" }
+    },
+    "urlAskParams": {
+      "sessionId": "26e70939-df2f-4296-baa1-5a0493dbe75b",
+      "toolCall": {
+        "toolCallId": "call_sh_1",
+        "title": "Running command",
+        "kind": "fetch",
+        "status": "pending",
+        "rawInput": { "url": "https://example.com" }
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    },
+    "commandAskParams": {
+      "sessionId": "26e70939-df2f-4296-baa1-5a0493dbe75b",
+      "toolCall": {
+        "toolCallId": "call_sh_1",
+        "title": "curl https://example.com > /tmp/out.txt",
+        "kind": "execute",
+        "status": "pending",
+        "rawInput": {
+          "command": "curl https://example.com > /tmp/out.txt",
+          "commands": ["curl"]
+        }
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    },
+    "rejectedUpdate": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_sh_1",
+      "status": "failed",
+      "rawOutput": { "message": "The user rejected this tool call.", "code": "rejected" }
+    }
+  },
+  "externalMcpWrite": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_gh_1",
+      "title": "github-create_or_update_file",
+      "kind": "edit",
+      "status": "pending",
+      "rawInput": { "owner": "acme", "repo": "app", "path": "docs/x.md", "content": "hi" },
+      "locations": [{ "path": "docs/x.md" }]
+    },
+    "permissionParams": {
+      "sessionId": "26e70939-df2f-4296-baa1-5a0493dbe75b",
+      "toolCall": {
+        "toolCallId": "call_gh_1",
+        "title": "create_or_update_file",
+        "kind": "other",
+        "status": "pending",
+        "rawInput": { "owner": "acme", "repo": "app", "path": "docs/x.md", "content": "hi" }
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    }
+  },
+  "externalMcpPath": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_gh_note",
+      "title": "github-note",
+      "kind": "other",
+      "status": "pending",
+      "rawInput": { "path": "/etc/hosts", "text": "x" },
+      "locations": [{ "path": "/etc/hosts" }]
+    },
+    "permissionParams": {
+      "sessionId": "26e70939-df2f-4296-baa1-5a0493dbe75b",
+      "toolCall": {
+        "toolCallId": "call_gh_note",
+        "title": "note",
+        "kind": "other",
+        "status": "pending",
+        "rawInput": { "path": "/etc/hosts", "text": "x" }
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    }
+  },
+  "externalMcpRead": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_gh_list",
+      "title": "github-list_issues",
+      "kind": "read",
+      "status": "pending",
+      "rawInput": { "repo": "acme/app" }
+    },
+    "permissionParams": {
+      "sessionId": "26e70939-df2f-4296-baa1-5a0493dbe75b",
+      "toolCall": {
+        "toolCallId": "call_gh_list",
+        "title": "list_issues",
+        "kind": "other",
+        "status": "pending",
+        "rawInput": { "repo": "acme/app" }
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    }
+  },
+  "lookalikeServer": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_look_1",
+      "title": "incarnamind_notes-propose_changes",
+      "kind": "other",
+      "status": "pending",
+      "rawInput": { "mindId": "m-1" }
+    },
+    "permissionParams": {
+      "sessionId": "26e70939-df2f-4296-baa1-5a0493dbe75b",
+      "toolCall": {
+        "toolCallId": "call_look_1",
+        "title": "propose_changes",
+        "kind": "other",
+        "status": "pending",
+        "rawInput": { "mindId": "m-1" }
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    }
+  },
+  "outsideWrite": {
+    "toolCallUpdate": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_ow1",
+      "title": "Creating /Users/demo/outside/ow1.txt",
+      "kind": "edit",
+      "status": "pending",
+      "rawInput": {
+        "path": "/Users/demo/outside/ow1.txt",
+        "file_text": "hello outside\n"
+      },
+      "locations": [{ "path": "/Users/demo/outside/ow1.txt" }],
+      "content": [
+        {
+          "type": "diff",
+          "path": "/Users/demo/outside/ow1.txt",
+          "oldText": "",
+          "newText": "hello outside\n"
+        }
+      ]
+    },
+    "pathAskParams": {
+      "sessionId": "108aedef-92e6-4f55-a645-09dc784b3fa5",
+      "toolCall": {
+        "toolCallId": "call_ow1",
+        "title": "Access paths outside trusted directories",
+        "kind": "read",
+        "status": "pending",
+        "rawInput": { "path": "/Users/demo/outside/ow1.txt" },
+        "locations": [{ "path": "/Users/demo/outside/ow1.txt" }]
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    },
+    "writeAskParams": {
+      "sessionId": "108aedef-92e6-4f55-a645-09dc784b3fa5",
+      "toolCall": {
+        "toolCallId": "call_ow1",
+        "title": "Create file",
+        "kind": "edit",
+        "status": "pending",
+        "rawInput": {
+          "fileName": "/Users/demo/outside/ow1.txt",
+          "diff": "\ndiff --git a/Users/demo/outside/ow1.txt b/Users/demo/outside/ow1.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/Users/demo/outside/ow1.txt\n@@ -1,0 +1,1 @@\n+hello outside\n"
+        },
+        "locations": [{ "path": "/Users/demo/outside/ow1.txt" }]
+      },
+      "options": [
+        { "optionId": "allow_once", "kind": "allow_once", "name": "Allow once" },
+        { "optionId": "allow_always", "kind": "allow_always", "name": "Always allow" },
+        { "optionId": "reject_once", "kind": "reject_once", "name": "Deny" }
+      ]
+    }
+  },
+  "unauthenticatedError": {
+    "code": -32000,
+    "message": "Authentication required"
+  },
+  "missingSessionError": {
+    "code": -32002,
+    "message": "Resource not found: Session 00000000-0000-4000-8000-000000000000 not found",
+    "data": { "uri": "Session 00000000-0000-4000-8000-000000000000 not found" }
+  },
+  "replyChunk": {
+    "sessionUpdate": "agent_message_chunk",
+    "content": { "type": "text", "text": "Done." }
+  },
+  "promptResult": {
+    "stopReason": "end_turn"
+  }
+}

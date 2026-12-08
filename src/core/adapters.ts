@@ -1836,6 +1836,8 @@ export type OwnAiFailure =
   | "standing-server"
   /** Restricted mode (`GEMINI_RESTRICTED_MODE=true`) in the login shell stops our server from starting (#4049). */
   | "restricted-mode"
+  /** A file the AI left in the conversation folder could not be removed before starting (#4049). */
+  | "autorun-cleanup"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */

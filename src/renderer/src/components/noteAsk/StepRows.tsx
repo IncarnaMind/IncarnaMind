@@ -155,6 +155,7 @@ export function commandStepLabel(
 export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.kind === "reasoning") return t("noteAsk.pill.thinking");
   if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
+  if (step.kind === "removedAutorun") return "";
   if (step.kind === "own") {
     if (step.action.kind === "command") return commandStepLabel(step, going, t);
     if (step.action.kind !== "other" || step.by !== undefined) return step.action.value;

@@ -22,6 +22,9 @@ export function consentPurposeKey(flow: ConsentRequest["flow"]): MessageKey {
     if (flow.service.agentClient === "goose") {
       return "consent.flow.hosted-agents.purpose.goose";
     }
+    if (flow.service.agentClient === "copilot-cli") {
+      return "consent.flow.hosted-agents.purpose.copilotCli";
+    }
     if (flow.service.agentClient === "custom-acp") {
       return "consent.flow.hosted-agents.purpose.customAcp";
     }

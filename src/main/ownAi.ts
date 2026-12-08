@@ -48,7 +48,7 @@ import {
   short,
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
-import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityConversation } from "./antigravityAcp";
+import { runAntigravityConversation } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -75,7 +75,7 @@ import {
   ANTIGRAVITY_SESSIONS,
   CODEX_THREADS,
   CONVERSATION_KEY,
-  CUSTOM_ACP_SESSIONS,
+  COPILOT_CLI_SESSIONS,
   createMover,
   GEMINI_SESSIONS,
   GOOSE_SESSIONS,
@@ -90,13 +90,15 @@ import {
   removeEmpty,
   SESSION_RECORD_DIRS,
 } from "./conversationsFolder";
+import { runCopilotCliConversation } from "./copilotAcp";
+import { copilotCliStatus, copilotCliVersion, findCopilotCli } from "./copilotCli";
 import { findGemini, geminiStatus, geminiVersion } from "./gemini";
-import { GEMINI_ACP_PROGRAM, runGeminiConversation } from "./geminiAcp";
+import { runGeminiConversation } from "./geminiAcp";
 import { findGoose, gooseStatus, gooseVersion } from "./goose";
-import { GOOSE_ACP_PROGRAM, runGooseConversation } from "./gooseAcp";
+import { runGooseConversation } from "./gooseAcp";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
-import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
+import { runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   mergeOpenCodeConfig,
@@ -112,6 +114,7 @@ import {
   runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "./opencodeAcp";
+import { LOCAL_ACP_RECORD_STORES, OWN_AI_ACP_MODES, OWN_AI_CLIENT_ENV_KEYS } from "./ownAiClients";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
 import {
@@ -122,6 +125,7 @@ import {
 import { waitOf, workingTime } from "./ownAiWorkingTime";
 import {
   codexHomeOf,
+  copilotHomeOf,
   expandHome,
   kimiHomeOf,
   opencodeConfigFileOf,
@@ -132,7 +136,6 @@ import {
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import {
   clearRecordedQwenProjectRules,
-  QWEN_ACP_PROGRAM,
   QWEN_SERVER,
   runQwenConversation,
   runQwenSealedCheck,
@@ -409,6 +412,7 @@ export function createOwnAi({
   antigravityCommand = "agy",
   geminiCommand = "gemini",
   gooseCommand = "goose",
+  copilotCliCommand = "copilot",
   customAcpCommand = null,
   conversations,
   formerConversations,
@@ -436,6 +440,7 @@ export function createOwnAi({
   antigravityCommand?: string | null;
   geminiCommand?: string | null;
   gooseCommand?: string | null;
+  copilotCliCommand?: string | null;
   customAcpCommand?: string | null;
   conversations?: string;
   formerConversations?: string;
@@ -1308,17 +1313,7 @@ export function createOwnAi({
       return null;
     }
   };
-  const CLIENT_ENV_KEYS: Record<OwnAiClient, readonly string[]> = {
-    "claude-code": ["CLAUDE_CONFIG_DIR"],
-    codex: ["CODEX_HOME", "OPENAI_BASE_URL"],
-    opencode: ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"],
-    "qwen-code": ["QWEN_HOME", "QWEN_CONFIG_DIR"],
-    "kimi-code": ["KIMI_CODE_HOME"],
-    antigravity: [],
-    "gemini-cli": ["GEMINI_CLI_HOME", "GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_RESTRICTED_MODE"],
-    goose: ["GOOSE_PROVIDER", "GOOSE_MODEL", "GOOSE_MODE"],
-    "custom-acp": [],
-  };
+  const CLIENT_ENV_KEYS = OWN_AI_CLIENT_ENV_KEYS;
   /** Custom-provider env key names Codex readiness depended on; tracked by presence only (never values). */
   const codexWatchedEnvKeys = new Set<string>();
   let codexCustomProvider = false;
@@ -1404,6 +1399,11 @@ export function createOwnAi({
         return gooseCommand === null
           ? null
           : ((await findGoose(gooseCommand)) ?? (await fallbackResolve(gooseCommand)));
+      case "copilot-cli":
+        return copilotCliCommand === null
+          ? null
+          : ((await findCopilotCli(copilotCliCommand)) ??
+              (await fallbackResolve(copilotCliCommand)));
       case "custom-acp":
         return customAcp.findPath();
     }
@@ -1518,17 +1518,11 @@ export function createOwnAi({
   const antigravity = () => resolveClientPath("antigravity");
   const gemini = () => resolveClientPath("gemini-cli");
   const goose = () => resolveClientPath("goose");
+  const copilotCli = () => resolveClientPath("copilot-cli");
   if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
   if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
 
-  const acpModes: Partial<Record<OwnAiClient, typeof OPENCODE_ACP_PROGRAM.permissionModes>> = {
-    opencode: OPENCODE_ACP_PROGRAM.permissionModes,
-    "qwen-code": QWEN_ACP_PROGRAM.permissionModes,
-    "kimi-code": KIMI_ACP_PROGRAM.permissionModes,
-    antigravity: ANTIGRAVITY_ACP_PROGRAM.permissionModes,
-    "gemini-cli": GEMINI_ACP_PROGRAM.permissionModes,
-    goose: GOOSE_ACP_PROGRAM.permissionModes,
-  };
+  const acpModes = OWN_AI_ACP_MODES;
 
   const runner: OwnAiRunner = {
     choosesModes: (client) =>
@@ -1611,12 +1605,7 @@ export function createOwnAi({
           }
         }
       };
-      await purgeLocalRecords(QWEN_SESSIONS, "Qwen Code");
-      await purgeLocalRecords(KIMI_SESSIONS, "Kimi Code");
-      await purgeLocalRecords(ANTIGRAVITY_SESSIONS, "Antigravity");
-      await purgeLocalRecords(GEMINI_SESSIONS, "Gemini CLI");
-      await purgeLocalRecords(GOOSE_SESSIONS, "Goose");
-      await purgeLocalRecords(CUSTOM_ACP_SESSIONS, "Custom ACP");
+      for (const [store, label] of LOCAL_ACP_RECORD_STORES) await purgeLocalRecords(store, label);
       const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
         return null;
@@ -1789,6 +1778,7 @@ export function createOwnAi({
         if (client === "antigravity") return simpleStatus(antigravity, antigravityStatus);
         if (client === "gemini-cli") return simpleStatus(gemini, geminiStatus);
         if (client === "goose") return simpleStatus(goose, gooseStatus);
+        if (client === "copilot-cli") return simpleStatus(copilotCli, copilotCliStatus);
         if (client === "custom-acp") return customAcp.status();
         if (client !== "claude-code") {
           const unhandled: never = client;
@@ -1851,12 +1841,20 @@ export function createOwnAi({
         ],
         "gemini-cli": ["Gemini CLI", GEMINI_SESSIONS, gemini, geminiVersion, runGeminiConversation],
         goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],
+        "copilot-cli": [
+          "GitHub Copilot CLI",
+          COPILOT_CLI_SESSIONS,
+          copilotCli,
+          copilotCliVersion,
+          runCopilotCliConversation,
+        ],
       } as const;
       if (
         request.client === "kimi-code" ||
         request.client === "antigravity" ||
         request.client === "gemini-cli" ||
-        request.client === "goose"
+        request.client === "goose" ||
+        request.client === "copilot-cli"
       ) {
         const [agent, records, find, ver, runFn] = noteOnly[request.client];
         return runNoteOnlyAcp(request.client, agent, records, find, ver, runFn, request);
@@ -2256,6 +2254,7 @@ export function createOwnAi({
             opencodeConfigFile: opencodeConfigFileOf(environment),
             opencodeDb: opencodeDbOf(environment),
             kimiHome: kimiHomeOf(environment),
+            copilotHome: copilotHomeOf(environment),
           };
           shorten = shortenPlaces(places);
         }

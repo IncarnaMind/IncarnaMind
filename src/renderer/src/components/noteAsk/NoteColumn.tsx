@@ -45,6 +45,7 @@ import {
   TrashLineIcon,
 } from "../icons";
 import { SidebarToggle } from "../SidebarToggle";
+import { formatRemovedAutorunNotice } from "./autorunNotice";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./groupNoteSteps";
@@ -522,8 +523,11 @@ function Turn({
       ? Math.max(1, Math.floor(turn.workedMs / 1000))
       : null;
   const hasPersistedSteps = steps.length > 0;
-  // In-between AI messages are not steps in the finished step list (#3918).
-  const finishedSteps = steps.filter((step) => step.kind !== "said");
+  // In-between AI messages and autorun notices are not steps in the finished step list (#3918).
+  const finishedSteps = steps.filter(
+    (step) => step.kind !== "said" && step.kind !== "removedAutorun",
+  );
+  const removedAutorunNotice = formatRemovedAutorunNotice(steps, t);
   const groupedFinished = useMemo(() => (finished ? groupNoteSteps(steps) : []), [finished, steps]);
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
@@ -637,6 +641,11 @@ function Turn({
       {modeLine && (
         <p data-testid="own-mode" className="note-column-notice">
           {t(`ownAsk.mode.${trail?.mode ?? turn.mode}` as MessageKey, { agent })}
+        </p>
+      )}
+      {removedAutorunNotice !== null && (
+        <p data-testid="own-removed-autorun" className="note-column-notice">
+          {removedAutorunNotice}
         </p>
       )}
       {state === "working" && !trail && (

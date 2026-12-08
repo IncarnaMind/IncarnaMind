@@ -46,7 +46,7 @@ describe("the agents a list shows", () => {
     ["kimi", ["kimi-code"]],
     ["WINDSURF", ["devin"]],
     ["vscode", ["vscode"]],
-    ["copilot", ["vscode"]],
+    ["copilot", ["vscode", "copilot-cli"]],
     ["gemini", ["antigravity", "gemini-cli"]],
     ["open", ["codex", "opencode", "openclaw"]],
     ["通义", ["qwen-code"]],

@@ -6,6 +6,7 @@ export const KIMI_SESSIONS = ".kimi-sessions";
 export const ANTIGRAVITY_SESSIONS = ".antigravity-sessions";
 export const GEMINI_SESSIONS = ".gemini-sessions";
 export const GOOSE_SESSIONS = ".goose-sessions";
+export const COPILOT_CLI_SESSIONS = ".copilot-cli-sessions";
 export const CUSTOM_ACP_SESSIONS = ".custom-acp-sessions";
 
 export const SESSION_RECORD_DIRS = [
@@ -16,5 +17,6 @@ export const SESSION_RECORD_DIRS = [
   ANTIGRAVITY_SESSIONS,
   GEMINI_SESSIONS,
   GOOSE_SESSIONS,
+  COPILOT_CLI_SESSIONS,
   CUSTOM_ACP_SESSIONS,
 ] as const;

@@ -15,6 +15,7 @@ import {
   serverEntry,
   typedSnippet,
 } from "./clientCommands";
+import { COPILOT_CLI_DEFINITION } from "./copilotCliDefinition";
 
 export {
   type ClientPlatform,
@@ -281,6 +282,7 @@ const CLIENT_DEFINITIONS = [
     // https://code.visualstudio.com/docs/copilot/customization/agent-skills (Copilot, personal).
     skills: [[".copilot", "skills"]],
   },
+  COPILOT_CLI_DEFINITION,
   {
     // https://opencode.ai/docs/mcp-servers/: its file may hold comments (JSONC), so its command.
     id: "opencode",

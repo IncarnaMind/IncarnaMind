@@ -41,6 +41,8 @@ export interface Places {
   kimiHome?: string;
   /** Gemini CLI's home folder (`GEMINI_CLI_HOME`, else `~/.gemini`). */
   geminiHome?: string;
+  /** GitHub Copilot CLI's home folder (`COPILOT_HOME`, else `~/.copilot`). */
+  copilotHome?: string;
 }
 
 // On Windows the system's own resolver also gives a short 8.3 name (CLAUDE~1) its long one.
@@ -250,6 +252,8 @@ function there(path: string): boolean {
 export interface SteeringNames {
   files: ReadonlySet<string>;
   folders: ReadonlySet<string>;
+  /** Extra path matcher for nested steering locations (e.g. `.github/instructions/*.instructions.md`). */
+  matches?: (parts: readonly string[]) => boolean;
   /** What it reads in the folder it works in and in each folder above it, by name. */
   near: readonly string[];
   /** Its own files and folders, wherever its own home is. */
@@ -451,15 +455,51 @@ export function steeringOf(names: SteeringNames) {
 
   const asNamed = (path: string) => {
     const parts = path.split(/[\\/]/).map(asFound);
-    return names.files.has(parts.at(-1) ?? "") || parts.some((part) => names.folders.has(part));
+    return (
+      names.files.has(parts.at(-1) ?? "") ||
+      parts.some((part) => names.folders.has(part)) ||
+      (names.matches?.(parts) ?? false)
+    );
   };
 
   /**
    * Where the steering files the AI reads for `cwd` really are: its names in `cwd` and in each
    * folder above it, and its own, each walked where it is a link, as CLAUDE.md to an AGENTS.md, or
-   * to one not written yet, or ~/.claude to a folder of dotfiles is.
+   * to one not written yet, or ~/.claude to a folder of dotfiles is. Parent link walks are cached
+   * per ancestor directory in `walked` so nested `near` entries never touch a Windows network share
+   * and each ancestor is walked once per check (#4049).
    */
-  const places = (cwd: string): string[] => {
+  const places = (cwd: string, walked: Map<string, (string | null)[]>): string[] => {
+    const parentsOf = (dir: string): (string | null)[] => {
+      const cached = walked.get(dir);
+      if (cached !== undefined) return cached;
+      if (elsewhereOnWindows(dir)) {
+        walked.set(dir, [null]);
+        return [null];
+      }
+      const parent = dirname(dir);
+      if (parent !== dir && walked.has(parent)) {
+        const up = walked.get(parent) ?? [];
+        if (up.some((real) => real === null || elsewhereOnWindows(real))) {
+          walked.set(dir, [null]);
+          return [null];
+        }
+        const name = basename(dir);
+        if (!up.some((real) => real !== null && there(join(real, name)))) {
+          walked.set(dir, []);
+          return [];
+        }
+      }
+      const next = readingsOf(dir);
+      walked.set(dir, next);
+      return next;
+    };
+    const safeNear = (place: string): boolean => {
+      if (elsewhereOnWindows(place)) return false;
+      const parents = parentsOf(dirname(place));
+      if (parents.some((parent) => parent === null || elsewhereOnWindows(parent))) return false;
+      return parents.some((parent) => parent !== null && there(join(parent, basename(place))));
+    };
     const near: string[] = [];
     for (let at = resolve(cwd); ; at = dirname(at)) {
       for (const name of names.near) near.push(join(at, name));
@@ -469,7 +509,7 @@ export function steeringOf(names: SteeringNames) {
     // looking would reach that computer before the User answers. Own folders are resolved even
     // before they exist on disk, so a first write into them still flags as steering.
     const found = [
-      ...near.filter((place) => !elsewhereOnWindows(place) && there(place)),
+      ...near.filter(safeNear),
       ...names.own().filter((place) => !elsewhereOnWindows(place)),
     ];
     return found.flatMap(readingsOf).flatMap((real) => (real === null ? [] : [real]));
@@ -486,7 +526,11 @@ export function steeringOf(names: SteeringNames) {
    * walk gave up, a hard link to no steering file, a path from the AI's own home, one too long to
    * walk, or one on another computer.
    */
-  const steering = (path: string, cwd: string): "known" | "unknown" | null => {
+  const steering = (
+    path: string,
+    cwd: string,
+    walked = new Map<string, (string | null)[]>(),
+  ): "known" | "unknown" | null => {
     if (asNamed(path)) return "known";
     if (FROM_HOME.test(path) || path.length > LONGEST_PATH) return "unknown";
     const given = isAbsolute(path) ? path : `${resolve(cwd)}${sep}${path}`;
@@ -494,7 +538,7 @@ export function steeringOf(names: SteeringNames) {
     if (elsewhereOnWindows(given) || elsewhereOnWindows(folded)) return "unknown";
     const readings = [...new Set([given, folded])].flatMap(readingsOf);
     if (readings.some((real) => real === null)) return "unknown";
-    const found = places(cwd);
+    const found = places(cwd, walked);
     const compared = found.map(pathKey);
     const reached = readings.some((real) => {
       if (real === null || asNamed(real)) return true;
@@ -571,6 +615,10 @@ export const kimiHomeOf = (environment: Readonly<Record<string, string | undefin
 export const geminiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
   environment.GEMINI_CLI_HOME || join(environment.HOME || homedir(), ".gemini");
 
+/** GitHub Copilot CLI's home folder: `COPILOT_HOME`, else `~/.copilot`. */
+export const copilotHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
+  environment.COPILOT_HOME || join(environment.HOME || homedir(), ".copilot");
+
 export const expandHome = (value: string, home: string): string =>
   value === "~"
     ? home
@@ -591,6 +639,7 @@ function allSteering(
   opencodeDb: string | undefined,
   kimiHome: string,
   geminiHome: string,
+  copilotHome: string,
 ) {
   const lists = steeringLists(
     home,
@@ -601,9 +650,11 @@ function allSteering(
     opencodeDb,
     kimiHome,
     geminiHome,
+    copilotHome,
   ).map(([agent, names]) => [agent, steeringOf(names)] as const);
   const steering = (path: string, cwd: string) => {
-    const found = lists.map(([agent, each]) => [agent, each.steering(path, cwd)] as const);
+    const walked = new Map<string, (string | null)[]>();
+    const found = lists.map(([agent, each]) => [agent, each.steering(path, cwd, walked)] as const);
     return (
       found.find(([, said]) => said === "known") ?? found.find(([, said]) => said === "unknown")
     );
@@ -639,6 +690,7 @@ export function agentSteering(places: Places) {
   const opencodeDb = places.opencodeDb?.trim() || undefined;
   const kimiHome = places.kimiHome || join(home, ".kimi-code");
   const geminiHome = places.geminiHome || join(home, ".gemini");
+  const copilotHome = places.copilotHome || join(home, ".copilot");
   const at = [
     home,
     codexHome,
@@ -648,6 +700,7 @@ export function agentSteering(places: Places) {
     opencodeDb ?? "",
     kimiHome,
     geminiHome,
+    copilotHome,
   ].join("\u0000");
   const found = kept.get(at);
   if (found) return found;
@@ -660,6 +713,7 @@ export function agentSteering(places: Places) {
     opencodeDb,
     kimiHome,
     geminiHome,
+    copilotHome,
   );
   kept.set(at, steering);
   return steering;

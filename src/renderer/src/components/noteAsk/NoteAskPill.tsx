@@ -26,6 +26,7 @@ import {
   firstWordsOf,
   type NoteAsk,
   openOtherNoteNotice,
+  startNewConversation,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { CloseLineIcon, MindLineIcon } from "../icons";
@@ -441,9 +442,15 @@ export function FailureLine({
           testId: "note-ask-sign-in",
           onClick: () => void openClaudeCodeSignIn(),
         }
-      : planLimit
-        ? switchAiAction
-        : tryAgainAction;
+      : ask.problem === "autorun-cleanup" && ask.pairingId !== ""
+        ? {
+            label: t("noteColumn.new"),
+            testId: "note-ask-new-conversation",
+            onClick: () => startNewConversation(ask.pairingId),
+          }
+        : planLimit
+          ? switchAiAction
+          : tryAgainAction;
   const also: ProblemAction | undefined = planLimit ? tryAgainAction : undefined;
   return (
     <ProblemLine

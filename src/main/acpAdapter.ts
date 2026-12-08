@@ -56,6 +56,7 @@ import { extractOwnAiLimit } from "./ownAiLimit";
 import {
   agentSteering,
   codexHomeOf,
+  copilotHomeOf,
   kimiHomeOf,
   opencodeConfigFileOf,
   opencodeConfigOf,
@@ -417,6 +418,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       opencodeConfigFile: opencodeConfigFileOf(environment),
       opencodeDb: opencodeDbOf(environment),
       kimiHome: kimiHomeOf(environment),
+      copilotHome: copilotHomeOf(environment),
     };
     const steering = agentSteering(places);
     shorten = shortenPlaces(places);

@@ -39,6 +39,7 @@ export function DeleteNoteConversationDialog({
     current?.client === "antigravity" ||
     current?.client === "gemini-cli" ||
     current?.client === "goose" ||
+    current?.client === "copilot-cli" ||
     current?.client === "custom-acp";
 
   const confirm = () => {

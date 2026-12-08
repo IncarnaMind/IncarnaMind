@@ -13436,6 +13436,7 @@ export const AGENT_CLIENT_IDS = [
   "codex",
   "cursor",
   "vscode",
+  "copilot-cli",
   "opencode",
   "openclaw",
   "antigravity",

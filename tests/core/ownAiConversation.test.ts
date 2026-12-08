@@ -2040,6 +2040,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await here.core.ownAiRunsHere()).toEqual([
       "claude-code",
       "codex",
+      "copilot-cli",
       "opencode",
       "antigravity",
       "gemini-cli",
@@ -7447,6 +7448,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(await core.ownAiRunsHere()).toEqual([
       "claude-code",
       "codex",
+      "copilot-cli",
       "opencode",
       "antigravity",
       "gemini-cli",

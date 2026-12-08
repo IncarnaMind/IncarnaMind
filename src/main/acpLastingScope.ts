@@ -18,10 +18,18 @@ export type AcpScopeProgram =
   | "qwen"
   | "gemini"
   | "antigravity"
+  | "copilot"
   | "custom";
 
 const isFileWrite = (action: NoteAction): boolean =>
   action.kind === "write" || action.kind === "change";
+
+const copilotAskKindOf = (mergedToolCall?: Record<string, unknown>): string => {
+  const meta = mergedToolCall?._meta;
+  if (typeof meta !== "object" || meta === null) return "";
+  const askKind = (meta as Record<string, unknown>).copilotAskKind;
+  return typeof askKind === "string" ? askKind : "";
+};
 
 export function lastingScopeOf(
   program: AcpScopeProgram,
@@ -82,6 +90,19 @@ export function lastingScopeOf(
       return "gemini-session-tool";
     }
     return "program-settings";
+  }
+  if (program === "copilot") {
+    if (option.kind !== "allow_always") return "program-settings";
+    const askKind = copilotAskKindOf(mergedToolCall);
+    if (askKind === "read") return "copilot-path";
+    if (askKind === "fetch") return "copilot-web";
+    if (askKind === "extension") return "copilot-extension";
+    if (isFileWrite(action)) return "copilot-file";
+    if (action.kind === "command") return "copilot-command";
+    if (action.kind === "read") return "copilot-path";
+    if (action.kind === "web") return "copilot-web";
+    if (action.kind === "tool") return "copilot-tool";
+    return "copilot-action";
   }
   return "program-settings";
 }

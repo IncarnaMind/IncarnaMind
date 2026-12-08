@@ -6,6 +6,8 @@ export const messages = {
   "agents.done.link": "Opened {agent}: click Install there to finish.",
   "agents.done.paste.codebuddy":
     "In CodeBuddy, open CodeBuddy Settings › MCP, click Add MCP, paste it and save.",
+  "agents.done.paste.copilot-cli":
+    "Paste as ~/.copilot/mcp-config.json (or $COPILOT_HOME), or add its incarnamind entry to mcpServers.",
   "agents.done.paste.devin":
     "In Devin Desktop: Customize › MCPs › This computer; add it under mcpServers.",
   "agents.done.paste.goose":

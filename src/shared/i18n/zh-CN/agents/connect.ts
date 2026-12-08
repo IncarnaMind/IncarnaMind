@@ -10,6 +10,8 @@ export const messages = {
   "agents.connect.background.codex": "核对在后台运行你的 Codex，用你的 ChatGPT 订阅或 API 密钥。",
   "agents.connect.background.codex.details":
     "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。它只能使用 IncarnaMind，做其他事会被 IncarnaMind 停下。",
+  "agents.connect.background.copilotCli":
+    "笔记请求在笔记的对话里运行 GitHub Copilot CLI；可以直接在对话里让它核对。",
   "agents.connect.background.details":
     "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。核对只通过 IncarnaMind 工作；在笔记的对话里，它还会按自己的设置使用自己的工具。",
   "agents.connect.background.gemini":

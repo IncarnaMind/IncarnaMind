@@ -107,6 +107,27 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
   const out: NoteStep[] = [];
   for (const step of steps) {
     if (step.kind === "said" || step.kind === "reasoning") continue;
+    if (step.kind === "removedAutorun") {
+      const valid = step.paths.filter((each) => typeof each === "string" && each.trim() !== "");
+      const paths = valid.slice(0, 20).map((each) => each.slice(0, 200));
+      const extra =
+        (typeof step.omitted === "number" && Number.isInteger(step.omitted) && step.omitted > 0
+          ? step.omitted
+          : 0) + Math.max(0, valid.length - paths.length);
+      const failedPath =
+        typeof step.failedPath === "string" && step.failedPath.trim() !== ""
+          ? step.failedPath.slice(0, 200)
+          : undefined;
+      if (paths.length > 0 || failedPath !== undefined) {
+        out.push({
+          kind: "removedAutorun",
+          paths,
+          ...(extra > 0 && { omitted: extra }),
+          ...(failedPath !== undefined && { failedPath }),
+        });
+      }
+      continue;
+    }
     // A turn Stop ended keeps the calls it cut off, so it reads the same reopened; in any other
     // turn such a call never ran. A program's own step may have done its work, so it always stays.
     if (step.kind === "call" && step.stopped && !stoppedTurn) continue;
@@ -157,7 +178,28 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
     const out: NoteStep[] = [];
     for (const each of parsed) {
       if (!isRecord(each) || typeof each.kind !== "string") continue;
-      if (
+      if (each.kind === "removedAutorun" && Array.isArray(each.paths)) {
+        const valid = each.paths.filter(
+          (item): item is string => typeof item === "string" && item.trim() !== "",
+        );
+        const paths = valid.slice(0, 20).map((item) => item.slice(0, 200));
+        const extra =
+          (typeof each.omitted === "number" && Number.isInteger(each.omitted) && each.omitted > 0
+            ? each.omitted
+            : 0) + Math.max(0, valid.length - paths.length);
+        const failedPath =
+          typeof each.failedPath === "string" && each.failedPath.trim() !== ""
+            ? each.failedPath.slice(0, 200)
+            : undefined;
+        if (paths.length > 0 || failedPath !== undefined) {
+          out.push({
+            kind: "removedAutorun",
+            paths,
+            ...(extra > 0 && { omitted: extra }),
+            ...(failedPath !== undefined && { failedPath }),
+          });
+        }
+      } else if (
         each.kind === "own" &&
         isRecord(each.action) &&
         typeof each.action.kind === "string" &&

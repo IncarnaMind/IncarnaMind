@@ -20,6 +20,7 @@ export const AI_PROGRAMS = [
   "qwen-code",
   "kimi-code",
   "goose",
+  "copilot-cli",
   "workbuddy",
   "minimax-code",
   "custom-acp",

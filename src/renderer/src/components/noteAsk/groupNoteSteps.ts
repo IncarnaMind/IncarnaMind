@@ -23,7 +23,9 @@ export const isFailedStep = (step: NoteStep): boolean =>
   (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by)));
 
 export const showInStepList = (step: NoteStep): boolean =>
-  step.kind !== "said" && (step.kind !== "reasoning" || !!step.going || step.text.trim() !== "");
+  step.kind !== "said" &&
+  step.kind !== "removedAutorun" &&
+  (step.kind !== "reasoning" || !!step.going || step.text.trim() !== "");
 
 const isSuccessfulRead = (step: NoteStep): step is CallStep =>
   step.kind === "call" &&

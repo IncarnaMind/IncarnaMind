@@ -37,6 +37,8 @@ export const messages = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Antigravity keeps each conversation’s session files on this computer in its own folder (~/.gemini) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.note-requests.codex":
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+  "consent.data.note-requests.copilot-cli":
+    "The note’s title, what you type in the box at the bottom of a note, the words you selected or the opening words (up to 80 characters) of the paragraph your cursor is in when nothing is selected, each time you send it, and, while the note’s call records or is paused, its Transcript’s name and the words still being transcribed. GitHub Copilot CLI keeps each conversation’s session files on this computer in its own folder (~/.copilot, or COPILOT_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.note-requests.gemini-cli":
     "The note’s title, what you type in the box at the bottom of a note, the words you selected or the opening words (up to 80 characters) of the paragraph your cursor is in when nothing is selected, each time you send it, and, while the note’s call records or is paused, its Transcript’s name and the words still being transcribed. Gemini CLI keeps each conversation’s session files on this computer in its own folder (~/.gemini by default, or under GEMINI_CLI_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
   "consent.data.note-requests.goose":
@@ -56,6 +58,8 @@ export const messages = {
     "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. In “On its own”, Antigravity starts with --dangerously-skip-permissions when chosen before a request, and both at start and after switching during a request IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
+  "consent.data.own-ai-context.copilot-cli":
+    "In a note’s conversation, what GitHub Copilot CLI adds by its own settings: your instructions, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Copilot CLI runs reads inside the working folder, its sql tool, shell commands it judges read-only, and its built-in GitHub read tools with no ask",
   "consent.data.own-ai-context.gemini-cli":
     "In a note’s conversation, what Gemini CLI adds by its own settings: your GEMINI.md files, skills, extension context, hooks, and what commands, files and web pages give it, as its settings allow. Only IncarnaMind’s server starts here, not your other tool servers or extension servers",
   "consent.data.own-ai-context.goose":
@@ -142,6 +146,8 @@ export const messages = {
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
   "consent.flow.hosted-agents.purpose.antigravity":
     "start Antigravity on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.copilotCli":
+    "start GitHub Copilot CLI on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.gemini":
     "start Gemini CLI on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.goose": "start Goose on this computer when you ask in a note",

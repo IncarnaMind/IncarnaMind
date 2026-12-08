@@ -139,6 +139,8 @@ export const messages = {
   "ownAsk.mode.guardian_subagent":
     "{agent} is set to let its reviewer decide, so here it acts without asking you.",
   "ownAsk.mode.never": "{agent} is set never to ask, so here it acts without asking you.",
+  "ownAsk.mode.on":
+    "{agent} is set to allow actions without asking, so here it acts without asking you.",
   "ownAsk.mode.smart_approve":
     "{agent} is set to approve actions automatically, so here it acts without asking you.",
   "ownAsk.mode.yolo": "{agent} is set to skip every question, so here it acts without asking you.",
@@ -150,8 +152,18 @@ export const messages = {
   "ownAsk.option.allow_once": "Allow",
   "ownAsk.option.reject_always": "Always deny",
   "ownAsk.option.reject_once": "Deny",
+  "ownAsk.removedAutorun": "Removed {names} from this conversation’s folder.",
+  "ownAsk.removedAutorun.more": "Removed {names} and {count} more from this conversation’s folder.",
   "ownAsk.runs.background": "in the background",
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
+  "ownAsk.scope.copilot-action": "Every action of this kind, for this conversation.",
+  "ownAsk.scope.copilot-command": "Commands starting the same way, for this conversation.",
+  "ownAsk.scope.copilot-extension": "This extension, for this conversation.",
+  "ownAsk.scope.copilot-file":
+    "Every file change in this folder and temporary folders, also by commands, for this conversation.",
+  "ownAsk.scope.copilot-path": "This path, for this conversation.",
+  "ownAsk.scope.copilot-tool": "This tool on this server, for this conversation.",
+  "ownAsk.scope.copilot-web": "This site (same http/https and port), for this conversation.",
   "ownAsk.scope.gemini-saved-command":
     "Matching commands, in every Gemini CLI session, also outside IncarnaMind.",
   "ownAsk.scope.gemini-saved-file": "Kept by Gemini CLI in its own settings.",
