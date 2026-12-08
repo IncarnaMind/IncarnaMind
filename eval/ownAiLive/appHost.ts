@@ -70,14 +70,22 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
     if (value !== undefined) env[key] = value;
   }
   env.HOME = appHome;
-  env.XDG_CONFIG_HOME = join(appHome, ".config");
-  env.XDG_DATA_HOME = join(appHome, ".local", "share");
-  env.XDG_CACHE_HOME = join(appHome, ".cache");
+  const appDirOverrides: Record<string, string> = {
+    XDG_CONFIG_HOME: join(appHome, ".config"),
+    XDG_DATA_HOME: join(appHome, ".local", "share"),
+    XDG_CACHE_HOME: join(appHome, ".cache"),
+  };
   if (process.platform === "win32") {
     env.USERPROFILE = appHome;
-    env.APPDATA = join(appHome, "AppData", "Roaming");
-    env.LOCALAPPDATA = join(appHome, "AppData", "Local");
+    appDirOverrides.APPDATA = join(appHome, "AppData", "Roaming");
+    appDirOverrides.LOCALAPPDATA = join(appHome, "AppData", "Local");
   }
+  const restoreDirEnv: Record<string, { from: string; to: string | null }> = {};
+  for (const [key, isolated] of Object.entries(appDirOverrides)) {
+    restoreDirEnv[key] = { from: isolated, to: process.env[key] ?? null };
+    env[key] = isolated;
+  }
+  env.INCARNAMIND_LIVE_TAP_RESTORE_DIR_ENV = JSON.stringify(restoreDirEnv);
   // Bypass login-shell PATH rewrites (e.g. macOS path_helper) so packaged builds resolve tapBinDir first.
   if (process.platform !== "win32") env.SHELL = "/usr/bin/false";
   env.PATH = `${tapBinDir}${delimiter}${env.PATH ?? ""}`;
