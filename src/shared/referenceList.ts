@@ -174,11 +174,16 @@ function partsOf(blocks: readonly ListBlock[]): Part[] {
 /** A heading: a list starts at one that names it, and ends at any other. */
 const isHeading = (part: Part) => part.heading || HEADING.test(part.text);
 
-/** A piece of an entry a PDF broke off: an ASCII DOI/address token alone, or words going on in lower case. */
+/** A piece of an entry a PDF broke off: an ASCII DOI/address token, a single-word venue, or lower-case continuation. */
 const ASCII_TOKEN = /^[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+$/u;
+const SINGLE_VENUE_WORD = /^[A-Z][A-Za-z-]{1,30}$/;
 const continues = (text: string) =>
-  (ASCII_TOKEN.test(text) && /[./:-]/.test(text)) ||
+  (ASCII_TOKEN.test(text) && (/[./:-]/.test(text) || SINGLE_VENUE_WORD.test(text))) ||
   (/^\p{Ll}/u.test(text) && !REFERENCE_SIGN.test(text));
+
+interface ParsedEntry extends ListedReference {
+  blockIds: string[];
+}
 
 /**
  * The entries of a reference list, in order; none without a heading that
@@ -187,7 +192,7 @@ const continues = (text: string) =>
  * until the next number, and one whose authors stand alone goes on into the
  * paragraph with its year. The list ends at a paragraph that is neither.
  */
-function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
+function referenceEntries(blocks: readonly ListBlock[]): ParsedEntry[] {
   const parts = partsOf(blocks);
   const numberedLater = (from: number) => {
     for (const part of parts.slice(from + 1)) {
@@ -196,14 +201,14 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     }
     return false;
   };
-  const entries: ListedReference[] = [];
+  const entries: ParsedEntry[] = [];
   const state: {
     listing: boolean;
-    current: ListedReference | null;
-    opening: ListedReference | null;
+    current: ParsedEntry | null;
+    opening: ParsedEntry | null;
   } = { listing: false, current: null, opening: null };
   const start = (part: Part) => {
-    state.current = { blockId: part.blockId, text: part.text };
+    state.current = { blockId: part.blockId, text: part.text, blockIds: [part.blockId] };
     entries.push(state.current);
   };
   const closeOpening = () => {
@@ -216,8 +221,9 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     state.listing = false;
     state.current = null;
   };
-  const append = (entry: ListedReference, text: string) => {
-    entry.text = `${entry.text} ${text}`;
+  const append = (entry: ParsedEntry, part: Part) => {
+    entry.text = `${entry.text} ${part.text}`;
+    if (!entry.blockIds.includes(part.blockId)) entry.blockIds.push(part.blockId);
   };
   for (const [at, part] of parts.entries()) {
     const { text } = part;
@@ -237,7 +243,7 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     if (state.opening && REFERENCE_SIGN.test(text) && !endsReference(text)) {
       end();
     } else if (state.opening) {
-      append(state.opening, text);
+      append(state.opening, part);
       if (REFERENCE_SIGN.test(text)) closeOpening();
       else if (state.opening.text.length > LONGEST_OPENING) {
         state.opening = null;
@@ -251,13 +257,13 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
         REFERENCE_SIGN.test(text) &&
         endsReference(text) &&
         text.length <= SHORT_PART;
-      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, text);
+      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, part);
       else end();
     } else if (startsEntry) {
       if (REFERENCE_SIGN.test(text)) start(part);
-      else state.opening = { blockId: part.blockId, text };
+      else state.opening = { blockId: part.blockId, text, blockIds: [part.blockId] };
     } else if (state.current && continues(text)) {
-      append(state.current, text);
+      append(state.current, part);
     } else if (entries.length === 0 && REFERENCE_SIGN.test(text)) {
       start(part);
     } else {
@@ -269,6 +275,14 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
 }
 
 export const checkableReferences = (blocks: readonly ListBlock[]): ListedReference[] =>
+  referenceEntries(blocks)
+    .filter((entry) => isCheckable(entry.text))
+    .map(({ blockId, text }) => ({ blockId, text }));
+
+/** Checkable entries with all Block ids merged into each entry (opening + broken continuations). */
+export const checkableReferenceGroups = (
+  blocks: readonly ListBlock[],
+): (ListedReference & { blockIds: readonly string[] })[] =>
   referenceEntries(blocks).filter((entry) => isCheckable(entry.text));
 
 /** Whether a Block's text is a reference-list heading such as "References" or "参考文献". */

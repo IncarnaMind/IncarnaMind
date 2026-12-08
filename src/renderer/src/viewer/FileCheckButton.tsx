@@ -81,6 +81,7 @@ function CheckableFileButton({
     <span data-testid="file-check" data-document-id={document.id} className="file-check">
       <ItemCheckButton
         place={{ item, folderId }}
+        version={contentHash ?? document.contentHash}
         file={file}
         listKind={listKindOf(document)}
         more={

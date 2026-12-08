@@ -5,6 +5,7 @@ import { promptOf } from "../../src/core/agents/noteRequestPrompt";
 import { createElement as createYElement } from "../../src/core/answers/blocks";
 import { everySentence } from "../../src/core/answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { checkableReferences } from "../../src/shared/referenceList";
 import { referenceBlockIds } from "../../src/shared/referenceSkip";
 import { writeVerification } from "../../src/shared/verification";
 
@@ -271,6 +272,37 @@ describe("reference list entries are excluded from file claim checking (#4226)",
     ]);
     expect(skippedZh.has("r1")).toBe(true);
     expect(skippedZh.has("p1")).toBe(false);
+  });
+
+  test("preserves single-word venue continuations (Nature) and wrapped DOI tails without dropping following entries", () => {
+    const blocks = [
+      { id: "b-body", heading: false, text: "In 2025 Alderwick Berth 1 handled 511 vessels." },
+      { id: "b-h", heading: true, text: "References" },
+      { id: "b-r1", heading: false, text: "Cole, M. (2019). Widgets and the tide." },
+      { id: "b-venue", heading: false, text: "Nature" },
+      {
+        id: "b-r2",
+        heading: false,
+        text: "Smith, J. (2014). Harbour sediment transport. Marine Geology. https://doi.org/10.1016/j.margeo.",
+      },
+      { id: "b-doi-tail", heading: false, text: "2014.09.003" },
+      {
+        id: "b-r3",
+        heading: false,
+        text: "Jones, K. (2021). Coastal currents in winter. Ocean Science. doi:10.5555/winter.2021",
+      },
+    ];
+    const refs = checkableReferences(blocks);
+    expect(refs).toHaveLength(3);
+    expect(refs[0]?.text).toContain("Nature");
+
+    const skipped = referenceBlockIds(blocks);
+    expect(skipped.has("b-r1")).toBe(true);
+    expect(skipped.has("b-venue")).toBe(true);
+    expect(skipped.has("b-r2")).toBe(true);
+    expect(skipped.has("b-doi-tail")).toBe(true);
+    expect(skipped.has("b-r3")).toBe(true);
+    expect(skipped.has("b-body")).toBe(false);
   });
 });
 

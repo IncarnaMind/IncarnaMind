@@ -1,7 +1,7 @@
 import {
   AFTER_LIST,
   ARXIV_IN_TEXT,
-  checkableReferences,
+  checkableReferenceGroups,
   DOI_IN_TEXT,
   ENTRY_START,
   endsReference,
@@ -33,6 +33,8 @@ const PROSE_AFTER_AUTHOR = new RegExp(
   "u",
 );
 const NUMBERED_ENTRY = /^(?:\[(\d{1,3})\]|(\d{1,3})([.)])(?!\d))\s*(.*)$/;
+const FRAGMENT_CONTINUATION =
+  /^(?:[A-Z][A-Za-z-]{1,30}|(?=[^\s]*[./:-])[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)$/u;
 
 type EntryListStyle =
   | { kind: "bracket" | "dot" | "paren"; last: number }
@@ -83,9 +85,16 @@ function stepStrictEntry(part: string, style: EntryListStyle): EntryListStyle | 
  */
 export function referenceBlockIds(blocks: readonly ListBlock[]): Set<string> {
   const topLevel = blocks.filter((block) => !block.inTable);
-  const parsedIds = new Set(checkableReferences(topLevel).map((entry) => entry.blockId));
-  if (parsedIds.size === 0) return new Set();
+  const parsed = checkableReferenceGroups(topLevel);
+  if (parsed.length === 0) return new Set();
+  const parsedByStart = new Map<string, (typeof parsed)[number][]>();
+  for (const entry of parsed) {
+    const group = parsedByStart.get(entry.blockId);
+    if (group) group.push(entry);
+    else parsedByStart.set(entry.blockId, [entry]);
+  }
   const skipped = new Set<string>();
+  const acceptedContinuations = new Set<string>();
   let listing = false;
   let headingId: string | null = null;
   let style: EntryListStyle = null;
@@ -96,13 +105,20 @@ export function referenceBlockIds(blocks: readonly ListBlock[]): Set<string> {
       listing = isReferenceHeading(text);
       headingId = listing ? block.id : null;
       style = null;
+      acceptedContinuations.clear();
       continue;
     }
     if (!listing) continue;
-    if (AFTER_LIST.test(text) || !parsedIds.has(block.id)) {
+    if (acceptedContinuations.has(block.id) && FRAGMENT_CONTINUATION.test(text)) {
+      skipped.add(block.id);
+      continue;
+    }
+    const starting = parsedByStart.get(block.id);
+    if (AFTER_LIST.test(text) || !starting) {
       listing = false;
       headingId = null;
       style = null;
+      acceptedContinuations.clear();
       continue;
     }
     const parts = text
@@ -123,6 +139,7 @@ export function referenceBlockIds(blocks: readonly ListBlock[]): Set<string> {
       listing = false;
       headingId = null;
       style = null;
+      acceptedContinuations.clear();
       continue;
     }
     style = nextStyle;
@@ -131,6 +148,11 @@ export function referenceBlockIds(blocks: readonly ListBlock[]): Set<string> {
       headingId = null;
     }
     skipped.add(block.id);
+    for (const entry of starting) {
+      for (const id of entry.blockIds) {
+        if (id !== block.id) acceptedContinuations.add(id);
+      }
+    }
   }
   return skipped;
 }

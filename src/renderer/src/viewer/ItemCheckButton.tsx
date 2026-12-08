@@ -32,6 +32,7 @@ import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
 
 export function ItemCheckButton({
   place,
+  version,
   file,
   listKind,
   goTo,
@@ -40,6 +41,8 @@ export function ItemCheckButton({
   more,
 }: {
   place: CheckPlace;
+  /** The file's current content hash; ignores any cached outcome recorded for an older version. */
+  version?: string;
   file: FileCheckView | null;
   /** What the card lists, for an item without text to draw marks beside; null for none. */
   listKind: ListKind | null;
@@ -57,7 +60,9 @@ export function ItemCheckButton({
   const { item } = place;
   const key = itemKey(item);
   const appRunning = useItemChecks((state) => state.running[key] === true);
-  const outcome = useItemChecks((state) => state.outcomes[key]);
+  const rawOutcome = useItemChecks((state) => state.outcomes[key]);
+  const outcomeHash = useItemChecks((state) => state.outcomeHashes[key]);
+  const outcome = version && outcomeHash && outcomeHash !== version ? undefined : rawOutcome;
   const asked = useAskedAgent(file ? { kind: "check", mindId: file.checkDoc.targetId } : null);
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
