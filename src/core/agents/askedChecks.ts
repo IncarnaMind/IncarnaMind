@@ -184,6 +184,14 @@ export interface ConversationHears {
    * finalizes its own unkept evidence and no other check's (#4057).
    */
   checkRunPrefix?: string;
+  /**
+   * Read-only check-share access for preloading an offered check task before turn 1 (#4213): emits
+   * no step or working-line progress and acquires no share lease until the AI calls `report_check`.
+   */
+  preloadChecks?(): Pick<
+    CallHears,
+    "stopped" | "signal" | "unshared" | "peekShare" | "checkNumbering"
+  >;
 }
 
 /** What a conversation's run hears of one call it started. */
@@ -221,6 +229,8 @@ export interface CallHears {
    * up without creating on `report_check` / `sheetsFrom`.
    */
   checkShare?(mindId: string, create: boolean): CheckShare | undefined;
+  /** Read-only peek of any active CheckShare on `mindId`, without acquiring a lease (#4213). */
+  peekShare?(mindId: string): CheckShare | undefined;
   /** Conversation-scoped per-Note sentence numbering carried across turns (#4057). */
   checkNumbering?(mindId: string): CheckNumbering | undefined;
   /** Records a task drawn on `mindId`'s share so only this turn's tasks are released on end (#4057). */

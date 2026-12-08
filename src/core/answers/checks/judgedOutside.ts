@@ -223,6 +223,8 @@ export interface CheckDraw {
   party?: string;
   /** Conversation's per-Note numbering carried across turns and into this share (#4057). */
   numbering?: CheckNumbering;
+  /** Explicit task-id suffix so an unheld offer draw never collides with a live share's task ids (#4213). */
+  taskSuffix?: string;
 }
 
 export interface CheckShare {
@@ -1419,7 +1421,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               nextNumber += 1;
               return assigned;
             });
-            if (sentences.length > 0) task = `${task}.${share.tasks.size + 1}`;
+            if (sentences.length > 0) task = `${task}.${draw.taskSuffix ?? share.tasks.size + 1}`;
           } else {
             for (const each of open) share.all.add(lineId(each));
             if (numbering && share.next < numbering.next) share.next = numbering.next;
@@ -1437,7 +1439,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             });
             if (sentences.length > 0) {
               // The same sentences drawn again, after a run gave them back, are another run's task (#3946).
-              task = `${task}.${share.tasks.size + 1}`;
+              task = `${task}.${draw.taskSuffix ?? share.tasks.size + 1}`;
               share.tasks.set(task, { numbers, lines: sentences.map(lineId), givenBack: false });
               for (const each of sentences) share.held.set(lineId(each), task);
             }
@@ -2470,10 +2472,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         }
         const unreported = sentences.flatMap((sentence, index) => {
           const n = numberOf(index);
-          if (reported.has(n)) return [];
-          if (kept?.mindId === mindId && kept.every) {
-            return kept.landedNs.has(n) ? [] : [n];
-          }
+          if (reported.has(n) || (share && share.held.get(lineId(sentence)) !== task)) return [];
+          if (kept?.mindId === mindId && kept.every) return kept.landedNs.has(n) ? [] : [n];
           return openIds.has(lineId(sentence)) ? [n] : [];
         });
         const unknown = [...unknownSet].sort((a, b) => a - b);

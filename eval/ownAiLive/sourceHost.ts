@@ -15,6 +15,7 @@ import { scriptedLocalServers } from "../../src/core/providers/localServers";
 import { createFakeCrossEncoder } from "../../src/core/reranking/fake";
 import { createAgentSkillFiles } from "../../src/main/agentSkillFiles";
 import { createOwnAi } from "../../src/main/ownAi";
+import { createRequestTraceStore } from "../../src/main/requestTraceStore";
 import type { ProgramSpec } from "./fixtures";
 import type { LiveCoreHost } from "./hostTypes";
 
@@ -98,8 +99,16 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
   }
 
   const ownAi = createOwnAi(ownAiOptions as Parameters<typeof createOwnAi>[0]);
+  const traceLog = {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+  };
   const core: Core = createCore({
     build: "tests",
+    requestTraces: createRequestTraceStore(dataDir, traceLog),
+    traceAllOwnAiPrograms: true,
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",
     keychain: createMemoryKeychain(),
@@ -196,11 +205,15 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       await fn(command);
     },
     listNoteAgents: (mindId) => core.listNoteAgents(mindId),
+    noteModels: (mindId, conversationId) => core.noteModels(mindId, conversationId),
     async createMind(title, folderId) {
       const mind = await core.createMind({ title, folderId });
       return mind.id;
     },
+    chooseNoteMode: (mindId, conversationId, mode) =>
+      core.chooseNoteMode(mindId, conversationId, mode),
     askInNote: (input) => core.askInNote(input),
+    stopInNote: (conversationIdOrMindId) => core.stopInNote(conversationIdOrMindId),
     answerInNote: (conversationId, questionId, answer) =>
       core.answerInNote(conversationId, questionId, answer),
     noteTurnNow: (conversationId) => core.noteTurnNow(conversationId),
