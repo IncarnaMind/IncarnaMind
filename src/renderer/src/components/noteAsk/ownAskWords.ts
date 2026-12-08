@@ -197,6 +197,9 @@ export const ownDoingWords = (t: Translate, action: NoteAction): string => t(DOI
  * Why a request that has answered still works: a command it left running in the background, which
  * Stop ends (#3903); otherwise a plain working line.
  */
+export const landedDoingWords = (t: Translate, what: "written" | "checked"): string =>
+  t(what === "checked" ? "noteAsk.doing.landed.checked" : "noteAsk.doing.landed.written");
+
 export const backgroundWords = (
   t: Translate,
   doing: Extract<NoteDoing, { kind: "background" }>,
@@ -222,6 +225,7 @@ export function doingOf(
   if (doing.kind === "checking") {
     return t("badge.checking", { done: doing.done, total: doing.total });
   }
+  if (doing.kind === "landed") return landedDoingWords(t, doing.what);
   if (doing.kind === "said") return t("noteAsk.doing.reply");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];

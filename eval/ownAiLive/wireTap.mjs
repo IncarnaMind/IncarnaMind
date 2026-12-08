@@ -101,7 +101,9 @@ const pendingAskIds = new Set();
 const pendingClientRequests = new Map();
 
 const extractToolIdentity = (obj) => {
-  if (!obj || typeof obj !== "object") return { name: null, title: null, kind: null, metaToolName: null, extensionName: null };
+  if (!obj || typeof obj !== "object") {
+    return { name: null, title: null, toolKind: null, metaToolName: null, extensionName: null };
+  }
   const meta = obj._meta && typeof obj._meta === "object" ? obj._meta : {};
   const gooseTool =
     meta.goose && typeof meta.goose === "object" && meta.goose.toolCall && typeof meta.goose.toolCall === "object"
@@ -110,7 +112,7 @@ const extractToolIdentity = (obj) => {
   return {
     name: typeof obj.name === "string" ? obj.name : null,
     title: typeof obj.title === "string" ? obj.title : null,
-    kind: typeof obj.kind === "string" ? obj.kind : null,
+    toolKind: typeof obj.kind === "string" ? obj.kind : null,
     metaToolName:
       typeof meta.toolName === "string"
         ? meta.toolName

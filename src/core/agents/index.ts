@@ -85,7 +85,6 @@ import {
 import {
   CHECK_RUN_TOOLS,
   type CheckRun,
-  CONVERSATION_TOOLS,
   type ConversationHears,
   type ConversationRun,
   createAskedChecks,
@@ -100,6 +99,11 @@ import { createHandOverTurns } from "./handedFiles";
 import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
+import {
+  conversationToolsFor,
+  createConversationLease,
+  prepareCheckTaskOn,
+} from "./preloadCheckTask";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import { partBoundFor, resultBoundFor } from "./resultBound";
 import {
@@ -109,7 +113,7 @@ import {
   isWindowsPipe,
   listenForAgents,
 } from "./socket";
-import { createTurnGatedAccess, openGuardedStanding } from "./turnGatedAccess";
+import { openGuardedStanding } from "./turnGatedAccess";
 import { createAgentWorkings } from "./workings";
 
 export { type AgentAccess, AgentRefusedError } from "./access";
@@ -904,8 +908,14 @@ export function createAgents(options: AgentsOptions) {
     }
   >();
 
+  const hasSheets = (pairingId: string, mindId: string) => {
+    const reach = new Set(hostedAccessDeps.documentsIn(reachOf(pairingId).folderIds));
+    const sheets = hostedAccessDeps.checkSheets?.(mindId, reach);
+    return Boolean(sheets?.ok && sheets.value.sheets.length > 0);
+  };
+
   /** A grant admitted as the pairing, held in memory only until `end`, which closes its connections. */
-  const grantFor = (pairingId: string, grant: RunGrant) => {
+  const grantFor = (pairingId: string, grant: RunGrant, sharedAccess?: AgentAccess) => {
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
@@ -914,7 +924,9 @@ export function createAgents(options: AgentsOptions) {
     );
     grants.set(key, {
       pairingId,
-      access: () => createAgentAccess(hostedAccessDeps, pairingId, grant),
+      access: sharedAccess
+        ? () => sharedAccess
+        : () => createAgentAccess(hostedAccessDeps, pairingId, grant),
       token,
       connections,
       markToolsListed: readiness.observe,
@@ -932,109 +944,23 @@ export function createAgents(options: AgentsOptions) {
     };
   };
 
-  /**
-   * A turn-gated MCP lease for a warm Note conversation process or pooled server: its connection
-   * stays authenticated and `tools/list` is latched once, while every tool call is refused whenever
-   * no turn is bound via `beginTurn`. Never used for sealed background Checks.
-   */
-  const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) => {
-    const id = randomUUID();
-    const token = `im_${randomBytes(32).toString("base64url")}`;
-    const key = digest(token).toString("hex");
-    const connections = new Set<ServedConnection>();
-    const listedWaiters = new Set<{ resolve: () => void; reject: (error: unknown) => void }>();
-    let listed = false;
-    let activeAccess: AgentAccess | null = null;
-    let closedLease = false;
-    const markToolsListed = (outcome: AgentToolsListOutcome) => {
-      if (outcome !== "listed") return;
-      listed = true;
-      for (const waiter of listedWaiters) waiter.resolve();
-      listedWaiters.clear();
-    };
-    const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
-      if (closedLease) {
-        return Promise.reject(new AgentRefusedError("off", "This session has already closed."));
-      }
-      if (listed) return Promise.resolve();
-      if (signal.aborted) return Promise.reject(signal.reason);
-      return new Promise<void>((resolve, reject) => {
-        const onAbort = () => {
-          listedWaiters.delete(waiter);
-          reject(signal.reason);
-        };
-        const waiter = {
-          resolve: () => {
-            signal.removeEventListener("abort", onAbort);
-            resolve();
-          },
-          reject: (error: unknown) => {
-            signal.removeEventListener("abort", onAbort);
-            reject(error);
-          },
-        };
-        listedWaiters.add(waiter);
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
-    };
-    const gated = createTurnGatedAccess(
-      () => (closedLease ? null : activeAccess),
-      resultBoundFor(findPairing(pairingId)?.client),
-      partBoundOf(pairingId, true),
-    );
-    grants.set(key, {
+  const prepareCheckFor = (access: AgentAccess, pairingId: string, mindId: string) =>
+    prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log);
+
+  const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) =>
+    createConversationLease(
+      {
+        digest,
+        grants,
+        launchFor,
+        createAccess: (id, grant) => createAgentAccess(hostedAccessDeps, id, grant),
+        resultBound: (id) => resultBoundFor(findPairing(id)?.client),
+        partBound: (id) => partBoundOf(id, true),
+        prepareCheckTask: prepareCheckFor,
+      },
       pairingId,
-      access: () => gated,
-      token,
-      connections,
-      markToolsListed,
-    });
-    return {
-      id,
-      launch: launchFor(token, true),
-      waitForToolsListed,
-      beginTurn(front: ConversationRun["front"], hears: ConversationHears = {}) {
-        if (closedLease) {
-          throw new AgentRefusedError("off", "This session has already closed.");
-        }
-        if (front.mindId !== scope.mindId) {
-          throw new AgentRefusedError("off", "This session belongs to another Note.");
-        }
-        if (activeAccess !== null) {
-          throw new AgentRefusedError("off", "This session already has an active request.");
-        }
-        let version: string | null = null;
-        const turnAccess = createAgentAccess(hostedAccessDeps, pairingId, {
-          kind: "conversation",
-          tools: CONVERSATION_TOOLS,
-          programVersion: () => version,
-          front,
-          ...hears,
-        });
-        activeAccess = turnAccess;
-        return {
-          waitForToolsListed,
-          setProgramVersion: (reported: string | null) => {
-            version = reported;
-          },
-          programVersion: () => version,
-          end: async () => {
-            if (activeAccess === turnAccess) activeAccess = null;
-          },
-        };
-      },
-      close: async () => {
-        if (closedLease) return;
-        closedLease = true;
-        activeAccess = null;
-        grants.delete(key);
-        const closedError = new AgentRefusedError("off", "This session has already closed.");
-        for (const waiter of listedWaiters) waiter.reject(closedError);
-        listedWaiters.clear();
-        await Promise.all([...connections].map((connection) => connection.close()));
-      },
-    };
-  };
+      scope,
+    );
 
   /** Whether `token` is still the current stored token for `pairingId` (false after rotateKey or disconnect). */
   const isCurrentToken = (pairingId: string, token: string): boolean => {
@@ -1850,6 +1776,7 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       front: ConversationRun["front"],
       hears: ConversationHears = {},
+      grantOptions: { sealedCheck?: boolean } = {},
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
@@ -1858,18 +1785,21 @@ export function createAgents(options: AgentsOptions) {
       setProgramVersion(version: string | null): void;
       programVersion(): string | null;
       setPartDelivery(verified: boolean): void;
+      prepareCheckTask(): Promise<string | null>;
       end(): Promise<void>;
     } {
       let version: string | null = null;
       let partDelivery = false;
-      const issued = grantFor(pairingId, {
+      const runGrant: ConversationRun = {
         kind: "conversation",
-        tools: CONVERSATION_TOOLS,
+        tools: conversationToolsFor(grantOptions.sealedCheck),
         programVersion: () => version,
         partDeliveryVerified: () => partDelivery,
         front,
         ...hears,
-      });
+      };
+      const turnAccess = createAgentAccess(hostedAccessDeps, pairingId, runGrant);
+      const issued = grantFor(pairingId, runGrant, turnAccess);
       return {
         ...issued,
         setProgramVersion: (reported) => {
@@ -1879,6 +1809,7 @@ export function createAgents(options: AgentsOptions) {
         setPartDelivery: (verified) => {
           partDelivery = verified;
         },
+        prepareCheckTask: () => prepareCheckFor(turnAccess, pairingId, front.mindId),
       };
     },
 

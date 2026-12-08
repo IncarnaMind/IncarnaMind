@@ -828,6 +828,8 @@ export interface AgentProposed extends AgentToldCitations {
   why?: string;
   /** Shown when Documents in the asked set were not yet read in full (#3977). */
   unreadDocuments?: string;
+  /** In a conversation, when no follow-up work remains, tells the AI the write is done (#4213). */
+  done?: string;
 }
 
 export interface AgentCreateInput {
@@ -14098,6 +14100,7 @@ export function createAgentAccess(
           ...inline.disclosed,
         ];
         const unreadDocuments = unreadNoteWarning(hears);
+        const nextToCheck = leftToCheck(unchecked, false);
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },
@@ -14136,8 +14139,14 @@ export function createAgentAccess(
               // As the change's bar counts them, from what was written, each named by its paragraph.
               uncited,
               refused,
-              next: leftToCheck(unchecked, false),
+              next: nextToCheck,
               ...(unreadDocuments !== undefined && { unreadDocuments }),
+              ...(grant?.kind === "conversation" &&
+                nextToCheck === null &&
+                refused.length === 0 &&
+                unreadDocuments === undefined && {
+                  done: t(applied ? "agents.propose.doneApplied" : "agents.propose.doneWaiting"),
+                }),
             }),
             uncitedLeft,
           ),

@@ -62,6 +62,8 @@ describe("per-stretch ACP request profiler (#4213)", () => {
         toolCallId: "tc-2",
         name: "mcp_incarnamind_note_propose_changes",
         status: "in_progress",
+        hasInput: true,
+        inputBytes: 720,
       },
       {
         tsMs: t0 + 5960,
@@ -126,6 +128,7 @@ describe("per-stretch ACP request profiler (#4213)", () => {
 
     expect(profile.sumMs).toBe(profile.totalMs);
     expect(profile.accountedPct).toBe(100);
+    expect(profile.resultOnScreenMs).toBe(5960);
     expect(profile.totals.startupMs).toBe(700);
     expect(profile.totals.modelTurns).toBe(3);
     expect(profile.totals.modelMs).toBe(2000 + 3000 + 1500);
@@ -137,6 +140,8 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(profile.totals.textChunks).toBe(2);
     expect(profile.totals.textStyle).toBe("streamed");
     expect(profile.totals.endMs).toBe(80);
+    const writeStretch = profile.stretches.find((s) => s.kind === "write");
+    expect(writeStretch?.meta?.inputBytesSeries).toEqual([720]);
 
     const md = renderProfileMarkdown({
       program: "goose",
@@ -149,8 +154,10 @@ describe("per-stretch ACP request profiler (#4213)", () => {
       finishedAt: new Date(t0 + 7740).toISOString(),
       profiles: [profile],
     });
+    expect(md).toContain("On screen (s)");
     expect(md).toContain("program start -> prompt");
     expect(md).toContain("write into Note (propose_changes)");
+    expect(md).toContain("wireIn=720B");
     expect(md).toContain("ours=40ms (1800B)");
     expect(md).toContain("100.0%");
   });

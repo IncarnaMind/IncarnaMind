@@ -98,7 +98,7 @@ import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
-import { isNoteConversationClient } from "./clients";
+import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -106,7 +106,12 @@ import {
   trimIncompleteCitationTail,
 } from "./inlineCitations";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
-import { instructionsOf, type OwnAiLiveMeeting, promptOf } from "./noteRequestPrompt";
+import {
+  instructionsOf,
+  looksLikeWholeNoteCheck,
+  type OwnAiLiveMeeting,
+  promptOf,
+} from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
@@ -318,6 +323,7 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     front: ConversationRun["front"],
     hears: ConversationHears,
+    grantOptions?: { sealedCheck?: boolean },
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -326,6 +332,7 @@ export interface OwnAiConversationsOptions {
     setProgramVersion?(version: string | null): void;
     programVersion?(): string | null;
     setPartDelivery?(verified: boolean): void;
+    prepareCheckTask?(): Promise<string | null>;
     end(): Promise<void>;
   };
   /**
@@ -343,10 +350,12 @@ export interface OwnAiConversationsOptions {
     beginTurn(
       front: ConversationRun["front"],
       hears?: ConversationHears,
+      turnOptions?: { sealedCheck?: boolean },
     ): {
       waitForToolsListed(signal: AbortSignal): Promise<void>;
       setProgramVersion?(version: string | null): void;
       programVersion?(): string | null;
+      prepareCheckTask?(): Promise<string | null>;
       end(): Promise<void>;
     };
     close(): Promise<void>;
@@ -3004,6 +3013,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         null,
         options.noteEmpty?.(mindId) ?? false,
+        { sealedCheck: isSealedCheckClient(client) },
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
@@ -3366,11 +3376,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (check.startedBy === "conversation" || signal.reason === USER_STOP) check.stop();
       };
       signal.addEventListener("abort", onAbort, { once: true });
-      void check.result.then(() => {
+      void check.result.then((outcome) => {
         watched.pending = false;
         unwatch();
         signal.removeEventListener("abort", onAbort);
-        if (current === of && of.wholeCheck === watched) tellWorking();
+        if (current === of && of.wholeCheck === watched) {
+          if (outcome.kind === "complete" && of.activeCalls.length === 0) {
+            of.landedOnNote = "checked";
+            of.doing = { kind: "landed", what: "checked" };
+            tellWorking(0);
+          } else {
+            tellWorking();
+          }
+        }
       });
       return check;
     };
@@ -3419,6 +3437,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         count = seen.size;
       }
       of.calledSince = true;
+      of.landedOnNote = null;
       of.doing = (CHECKING_TOOLS.has(tool) ? checkingDoing(of) : null) ?? {
         kind: "call",
         tool,
@@ -4036,7 +4055,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (drafts.hasActiveFor(conversation.id, front.mindId)) {
         return { kind: "writing", tool: "propose_changes", text: "" };
       }
-      return checkingDoing(of) ?? (otherGoing ? null : { kind: "thinking" });
+      return (
+        checkingDoing(of) ??
+        (of.landedOnNote
+          ? { kind: "landed", what: of.landedOnNote }
+          : otherGoing
+            ? null
+            : { kind: "thinking" })
+      );
     };
     /** The step of the agent's own call `id`, begun now in `of` if it wasn't heard yet. */
     const ownStep = (of: Taken, id: string | null, action: NoteAction) => {
@@ -4570,6 +4596,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           });
         }
       }
+      let landedChanged = false;
+      if (
+        call.outcome === "done" &&
+        call.tool === "propose_changes" &&
+        mind?.kind === "mind" &&
+        mind.mindId === mindId &&
+        (call.changeRequest !== undefined || Boolean(call.count) || Boolean(call.changeCounts))
+      ) {
+        of.landedOnNote = "written";
+        if (of.activeCalls.length <= 1) {
+          of.doing = { kind: "landed", what: "written" };
+          landedChanged = true;
+        }
+      }
       let checkAdvanced = false;
       if (
         call.outcome === "done" &&
@@ -4578,9 +4618,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ) {
         checkAdvanced = of.turnChecks.advance(mind.mindId);
         const now = checkingDoing(of);
-        if (now) of.doing = now;
+        if (now) {
+          of.doing = now;
+        } else if (call.tool === "report_check" && mind.mindId === mindId) {
+          of.landedOnNote = "checked";
+          if (of.activeCalls.length <= 1) {
+            of.doing = { kind: "landed", what: "checked" };
+            landedChanged = true;
+          }
+        }
       }
-      if (checkAdvanced && current === of) {
+      if ((checkAdvanced || landedChanged) && current === of) {
         if (pending !== null) {
           clearTimeout(pending);
           pending = null;
@@ -4685,14 +4733,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       markReadsUnknown: () => sessions.markUnknown(conversation.id),
       sessionReads: () => sessions.reads(conversation.id),
     };
+    const sealedCheck = isSealedCheckClient(client);
     const warmEntry = acquireWarmLease(pairing.id, client, conversation.id, mindId);
     const leaseKey = warmEntry?.lease.id;
     const grant = warmEntry
       ? {
           launch: warmEntry.lease.launch,
-          ...warmEntry.lease.beginTurn(front, hears),
+          ...warmEntry.lease.beginTurn(front, hears, { sealedCheck }),
         }
-      : options.conversationGrant(pairing.id, front, hears);
+      : options.conversationGrant(pairing.id, front, hears, { sealedCheck });
     // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
     const onStopUnbind = () => {
       void grant.end().catch(() => undefined);
@@ -4745,6 +4794,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
+    let preloadedCheckTask: string | undefined;
+    let checkPreloadAttempted = false;
     const promptForTurn = (resume: boolean) => {
       const wordsNow = turn.fix ? fixWordsFor(pairing.id, mindId, turn.fix) : turn.request;
       if (turn.fix && wordsNow !== turn.request) {
@@ -4779,11 +4830,32 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         folderParts,
         options.noteEmpty?.(mindId) ?? false,
+        {
+          sealedCheck,
+          ...(preloadedCheckTask !== undefined && { preloadedCheckTask }),
+        },
       );
     };
-    const runOnce = (resume: boolean, sid: string) => {
+    const runOnce = async (resume: boolean, sid: string) => {
       if (signal.aborted) {
-        return Promise.resolve({ kind: "failed" as const, reason: "other" as const });
+        return { kind: "failed" as const, reason: "other" as const };
+      }
+      if (
+        !checkPreloadAttempted &&
+        !sealedCheck &&
+        turn.quote === "" &&
+        !turn.reviseProposal &&
+        !(options.noteEmpty?.(mindId) ?? false) &&
+        looksLikeWholeNoteCheck(turn.request)
+      ) {
+        checkPreloadAttempted = true;
+        const prepared = await grant.prepareCheckTask?.();
+        if (signal.aborted) {
+          return { kind: "failed" as const, reason: "other" as const };
+        }
+        if (prepared) {
+          preloadedCheckTask = prepared;
+        }
       }
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
@@ -6449,6 +6521,8 @@ interface Taken extends NoteChangesState {
   wroteNote: boolean;
   /** Whether `propose_changes` or `create_mind` carried verified Citations (#4048). */
   wroteCitations: boolean;
+  /** Whether `propose_changes` or `report_check` already landed its result on this Note (#4213). */
+  landedOnNote: "written" | "checked" | null;
   /** Checks run via `check_mind_yourself` + `report_check` in this turn, keyed by Note id (#4048). */
   checks: Map<string, { startedAt: number; verdicts: CheckVerdictTracker; hadReport: boolean }>;
 }
@@ -6496,6 +6570,7 @@ const taking = (
   usageTracked,
   wroteNote: false,
   wroteCitations: false,
+  landedOnNote: null,
   checks: new Map(),
 });
 

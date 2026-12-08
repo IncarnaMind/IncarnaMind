@@ -58,6 +58,8 @@ export interface StretchRow {
     ourHandlingMs?: number;
     resultBackMs?: number;
     resultBytes?: number;
+    wireUpdates?: number;
+    inputBytesSeries?: number[];
     textChunks?: number;
     textChars?: number;
     streamingStyle?: "streamed" | "single-burst";
@@ -73,6 +75,8 @@ export interface RequestProfile {
   startedAtMs: number;
   finishedAtMs: number;
   totalMs: number;
+  /** Time until the requested result is visible on screen (write/check landed, or first words). */
+  resultOnScreenMs: number | null;
   firstWordsMs: number | null;
   stretches: StretchRow[];
   sumMs: number;
@@ -305,6 +309,7 @@ export function buildRequestProfile(input: {
     endMs: number;
     status: string;
     inputBytes: number;
+    inputBytesSeries: number[];
     updates: number;
   }
   const wireToolsById = new Map<string, WireToolGroup>();
@@ -321,6 +326,7 @@ export function buildRequestProfile(input: {
         endMs: clamp(ev.tsMs, promptSentMs, promptDoneMs),
         status: ev.status ?? "in_progress",
         inputBytes: ev.inputBytes ?? 0,
+        inputBytesSeries: ev.hasInput && ev.inputBytes ? [ev.inputBytes] : [],
         updates: 1,
       };
       wireToolsById.set(id, group);
@@ -331,7 +337,10 @@ export function buildRequestProfile(input: {
         const nextName = toolLabelOf(ev);
         if (nextName !== "tool") group.toolName = nextName;
       }
-      if (ev.inputBytes && ev.inputBytes > group.inputBytes) group.inputBytes = ev.inputBytes;
+      if (ev.hasInput && ev.inputBytes) {
+        group.inputBytesSeries.push(ev.inputBytes);
+        if (ev.inputBytes > group.inputBytes) group.inputBytes = ev.inputBytes;
+      }
       group.endMs = clamp(ev.tsMs, group.startMs, promptDoneMs);
       if (ev.status) group.status = ev.status;
     }
@@ -368,18 +377,22 @@ export function buildRequestProfile(input: {
       const callToServerMs = Math.max(0, matchedTrace.startMs - effectiveStart);
       const ourHandlingMs = Math.max(0, matchedTrace.durationMs);
       const resultBackMs = Math.max(0, effectiveEnd - matchedTrace.endMs);
+      const wireIn =
+        wt.inputBytesSeries.length > 0 ? `, wireIn=${wt.inputBytesSeries.join("->")}B` : "";
       rawSpans.push({
         kind: isWrite ? "write" : "tool",
         startMs: effectiveStart,
         endMs: effectiveEnd,
         label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
-        detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms`,
+        detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms${wireIn}`,
         meta: {
           toolName: displayTool,
           callToServerMs,
           ourHandlingMs,
           resultBackMs,
           resultBytes: matchedTrace.resultBytes,
+          wireUpdates: wt.updates,
+          inputBytesSeries: wt.inputBytesSeries,
         },
       });
     } else {
@@ -623,6 +636,21 @@ export function buildRequestProfile(input: {
     }
   }
 
+  let resultOnScreenMs: number | null = input.firstWordsMs;
+  if (input.mode === "note" && input.shape === "summary") {
+    const lastWrite = [...stretches].reverse().find((s) => s.kind === "write");
+    if (lastWrite) resultOnScreenMs = lastWrite.endOffsetMs;
+  } else if (input.mode === "note" && input.shape === "check") {
+    const lastReport = [...stretches]
+      .reverse()
+      .find(
+        (s) =>
+          s.kind === "tool" &&
+          (s.meta?.toolName === "report_check" || s.meta?.toolName === "check_this_note"),
+      );
+    if (lastReport) resultOnScreenMs = lastReport.endOffsetMs;
+  }
+
   return {
     repeat: input.repeat,
     mode: input.mode,
@@ -632,6 +660,7 @@ export function buildRequestProfile(input: {
     startedAtMs,
     finishedAtMs,
     totalMs,
+    resultOnScreenMs,
     firstWordsMs: input.firstWordsMs,
     stretches,
     sumMs,
@@ -690,8 +719,8 @@ export function renderProfileMarkdown(meta: {
     "",
     "## Summary (medians across repeats)",
     "",
-    "| Mode | Lang | Shape | Total (s) | 1st words (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Note / Check | Errors |",
-    "|---|---|---|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|",
+    "| Mode | Lang | Shape | On screen (s) | Total (s) | 1st words (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Note / Check | Errors |",
+    "|---|---|---|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|",
   ];
 
   const shapes: readonly ("question" | "summary" | "check")[] = ["question", "summary", "check"];
@@ -707,6 +736,9 @@ export function renderProfileMarkdown(meta: {
         const first = group[0];
         if (!first) continue;
         const totMed = median(group.map((p) => p.totalMs));
+        const screenMed = median(
+          group.map((p) => p.resultOnScreenMs).filter((v): v is number => v !== null),
+        );
         const fwMed = median(
           group.map((p) => p.firstWordsMs).filter((v): v is number => v !== null),
         );
@@ -737,7 +769,7 @@ export function renderProfileMarkdown(meta: {
               : "—";
         const errCount = group.reduce((acc, p) => acc + p.errors.length, 0);
         lines.push(
-          `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errCount === 0 ? "none" : `${errCount} err`} |`,
+          `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(screenMed)} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errCount === 0 ? "none" : `${errCount} err`} |`,
         );
       }
     }
@@ -746,7 +778,7 @@ export function renderProfileMarkdown(meta: {
   lines.push("", "## Per-request stretch tables", "");
   for (const p of meta.profiles) {
     lines.push(
-      `### [R${p.repeat}] ${p.mode === "note" ? "Note" : "Alone"} — ${p.lang.toUpperCase()} ${p.label} (total ${fmtSec(p.totalMs)}s, first words ${fmtSec(p.firstWordsMs)}s, accounted ${p.accountedPct}%)`,
+      `### [R${p.repeat}] ${p.mode === "note" ? "Note" : "Alone"} — ${p.lang.toUpperCase()} ${p.label} (on screen ${fmtSec(p.resultOnScreenMs)}s, total ${fmtSec(p.totalMs)}s, first words ${fmtSec(p.firstWordsMs)}s, accounted ${p.accountedPct}%)`,
       "",
       "| # | Stretch | Start (s) | End (s) | Duration (s) | % | Detail |",
       "|---:|---|---:|---:|---:|---:|---|",

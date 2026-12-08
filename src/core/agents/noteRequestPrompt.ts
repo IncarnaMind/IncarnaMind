@@ -149,6 +149,25 @@ function folderLines(folder: AgentNoteFolderParts | null): string[] {
 }
 
 /**
+ * Conservative check for a request that only asks to check the current Note (no edit/write verbs),
+ * used when the AI has no sealed background Check so IncarnaMind can preload `check_mind_yourself`
+ * into the first prompt and save a full model turn (#4213).
+ */
+export function looksLikeWholeNoteCheck(request: string): boolean {
+  const trimmed = request.trim();
+  if (trimmed === "" || trimmed.length > 260) return false;
+  const enEdit =
+    /\b(fix|rewrite|edit|update|change|add|write|summarize|summarise|draft|append|delete|remove|correct|revise)\b/i;
+  const enCheck =
+    /^(?:please\s+)?(?:check|verify|fact[\s-]?check)\b.*\b(note|summary|claims?|citations?|draft|report|sentences?)\b/i;
+  if (enCheck.test(trimmed) && !enEdit.test(trimmed)) return true;
+  const zhEdit = /(?:修改|重写|改写|编辑|添加|写入|撰写|总结|删除|更新|修正|补充)/;
+  const zhCheck = /(?:核对|检查|校验|查验).*(?:笔记|摘要|说法|引用|内容|全文)/;
+  if (zhCheck.test(trimmed) && !zhEdit.test(trimmed)) return true;
+  return false;
+}
+
+/**
  * The message the agent reads: the Note by its title and id, what the User typed, the words
  * selected, its meeting while it records, its Folder's parts, and the language of the lines the
  * User reads.
@@ -164,15 +183,22 @@ export function promptOf(
   checkAsItLands: boolean,
   folder: AgentNoteFolderParts | null = null,
   empty = false,
+  checkPrompt: { sealedCheck?: boolean; preloadedCheckTask?: string } = {},
 ): string {
   const where =
     title === ""
       ? `In their untitled note (mindId: ${mindId})`
       : `In their note “${title}” (mindId: ${mindId})`;
   const english = language === LANGUAGE_NAMES.en;
+  const checkLine =
+    checkPrompt.preloadedCheckTask !== undefined
+      ? `IncarnaMind already prepared the check task below (as check_mind_yourself would return). Judge every sentence by its \`how\` rules and pass your results directly to report_check with mindId and task (do not call check_mind_yourself or check_this_note first).\n${checkPrompt.preloadedCheckTask}`
+      : checkPrompt.sealedCheck === false
+        ? "For a request to check the Note, call check_mind_yourself with its mindId and hand back your results with report_check."
+        : "For a request to check the whole Note they are in, call check_this_note before reading the Note or Documents for the check. Follow the order the User asks for if the request also includes edits. If it returns running, call it again before replying. If it returns unavailable, check in the conversation with check_mind_yourself and report_check. Otherwise, report the problem or the final counts from its result. After a background Check, read more only for a follow-up the User also requested.";
   return [
     `${where}, the User's request: ${request}`,
-    "For a request to check the whole Note they are in, call check_this_note before reading the Note or Documents for the check. Follow the order the User asks for if the request also includes edits. If it returns running, call it again before replying. If it returns unavailable, check in the conversation with check_mind_yourself and report_check. Otherwise, report the problem or the final counts from its result. After a background Check, read more only for a follow-up the User also requested.",
+    checkLine,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
     ...(quote === "" && empty
       ? [

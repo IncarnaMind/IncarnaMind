@@ -56,6 +56,8 @@ export const messages = {
   "noteAsk.doing.create_mind.any": "Writing a new note",
   "noteAsk.doing.hand_over_file": "Adding “{summary}” to your Library",
   "noteAsk.doing.hand_over_file.any": "Adding a file to your Library",
+  "noteAsk.doing.landed.checked": "Note checked",
+  "noteAsk.doing.landed.written": "Changes in the note",
   "noteAsk.doing.list_minds": "Looking through your notes",
   "noteAsk.doing.list_sorting": "Looking through your Library",
   "noteAsk.doing.own.change": "Changing a file",
