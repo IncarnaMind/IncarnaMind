@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1230,7 +1230,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(shown[1]?.action).toMatchObject({ kind: "other", question: true });
   });
 
-  it("translates Copilot's unasking 'on' mode in both languages and flags custom COPILOT_HOME steering", () => {
+  it("translates Copilot's unasking 'on' mode in both languages and flags custom COPILOT_HOME steering", async () => {
     expect(isUnaskingMode("on", "copilot-cli")).toBe(true);
     expect(isUnaskingMode("on", "claude-code")).toBe(false);
     expect(translate("en", "ownAsk.mode.on", { agent: "GitHub Copilot CLI" })).toContain(
@@ -1262,6 +1262,17 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(steering.names(`cat "$COPILOT_HOME/config.json"`)).toBe("copilot-cli");
     expect(steering.names(`cat "\${COPILOT_HOME}/config.json"`)).toBe("copilot-cli");
     expect(steering.names(`touch "$COPILOT_HOME_BACKUP/out"`)).toBeNull();
+
+    const dir = await makeTempDir("incarnamind-copilot-steer-link-");
+    const work = join(dir, "work");
+    const target = join(dir, "external-gh");
+    await mkdir(work, { recursive: true });
+    await mkdir(join(target, "instructions"), { recursive: true });
+    await symlink(target, join(work, ".github"), process.platform === "win32" ? "junction" : "dir");
+    const linkedSteering = agentSteering({ home: dir, folders: [work] });
+    expect(linkedSteering.mark(join(target, "instructions", "rule.instructions.md"), work)).toEqual(
+      { steers: "copilot-cli" },
+    );
   });
 });
 

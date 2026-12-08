@@ -463,6 +463,18 @@ export function steeringOf(names: SteeringNames) {
   };
 
   /**
+   * Walks every parent link before calling `lstatSync`, so a nested `near` entry (such as
+   * `.github/copilot-instructions.md`) whose intermediate folder links to another computer on
+   * Windows never touches that share before the User answers (#4049).
+   */
+  const safeNear = (place: string): boolean => {
+    if (elsewhereOnWindows(place)) return false;
+    const parents = readingsOf(dirname(place));
+    if (parents.some((parent) => parent === null || elsewhereOnWindows(parent))) return false;
+    return parents.some((parent) => parent !== null && there(join(parent, basename(place))));
+  };
+
+  /**
    * Where the steering files the AI reads for `cwd` really are: its names in `cwd` and in each
    * folder above it, and its own, each walked where it is a link, as CLAUDE.md to an AGENTS.md, or
    * to one not written yet, or ~/.claude to a folder of dotfiles is.
@@ -477,7 +489,7 @@ export function steeringOf(names: SteeringNames) {
     // looking would reach that computer before the User answers. Own folders are resolved even
     // before they exist on disk, so a first write into them still flags as steering.
     const found = [
-      ...near.filter((place) => !elsewhereOnWindows(place) && there(place)),
+      ...near.filter(safeNear),
       ...names.own().filter((place) => !elsewhereOnWindows(place)),
     ];
     return found.flatMap(readingsOf).flatMap((real) => (real === null ? [] : [real]));
