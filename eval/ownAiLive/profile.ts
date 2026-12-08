@@ -396,7 +396,7 @@ async function runNoteRepeat(options: {
   } = options;
   const noteMode = mode ? toNoteMode(mode) : undefined;
   const profiles: RequestProfile[] = [];
-  let noteModelApplied = !options.model || programId === "goose";
+  let noteModelApplied = true;
   let noteModelUsed: string | null = programId === "goose" ? (options.model ?? null) : null;
 
   const folderId = await host.createFolder(`Northwind Profile R${options.repeat}`);
@@ -438,7 +438,6 @@ async function runNoteRepeat(options: {
       );
       if (matched) {
         requestModel = matched.value;
-        noteModelApplied = true;
         noteModelUsed = matched.value;
       } else {
         noteModelApplied = false;
@@ -496,22 +495,9 @@ async function runNoteRepeat(options: {
       const donePromise = new Promise<NoteTurnEvent>((r) => {
         resolveDone = r;
       });
+      const bufferedEvents: { ev: NoteTurnEvent; atMs: number }[] = [];
 
-      const handleEvent = (ev: NoteTurnEvent) => {
-        if (activeTurnId && ev.turnId !== activeTurnId) return;
-        if (!activeTurnId && activeConversationId && ev.conversationId !== activeConversationId) {
-          return;
-        }
-        if (firstWordsMs === null && ev.reply.trim().length > 0) {
-          firstWordsMs = Date.now() - startedAtMs;
-        }
-        if (landedResultMs === null && ev.doing?.kind === "landed") {
-          if (testCase.shape === "summary" && ev.doing.what === "written") {
-            landedResultMs = Date.now() - startedAtMs;
-          } else if (testCase.shape === "check" && ev.doing.what === "checked") {
-            landedResultMs = Date.now() - startedAtMs;
-          }
-        }
+      const answerQuestions = (ev: NoteTurnEvent) => {
         for (const q of ev.questions) {
           if (answeredIds.has(q.id)) continue;
           answeredIds.add(q.id);
@@ -519,7 +505,34 @@ async function runNoteRepeat(options: {
             errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
           });
         }
+      };
+
+      const processTurnEvent = (ev: NoteTurnEvent, atMs: number) => {
+        if (ev.turnId !== activeTurnId) return;
+        if (firstWordsMs === null && ev.reply.trim().length > 0) {
+          firstWordsMs = Math.max(0, atMs - startedAtMs);
+        }
+        if (landedResultMs === null && ev.doing?.kind === "landed") {
+          if (testCase.shape === "summary" && ev.doing.what === "written") {
+            landedResultMs = Math.max(0, atMs - startedAtMs);
+          } else if (testCase.shape === "check" && ev.doing.what === "checked") {
+            landedResultMs = Math.max(0, atMs - startedAtMs);
+          }
+        }
+        answerQuestions(ev);
         if (ev.state !== "working") resolveDone(ev);
+      };
+
+      const handleEvent = (ev: NoteTurnEvent) => {
+        const now = Date.now();
+        if (!activeTurnId) {
+          if (!activeConversationId || ev.conversationId === activeConversationId) {
+            answerQuestions(ev);
+          }
+          bufferedEvents.push({ ev, atMs: now });
+          return;
+        }
+        processTurnEvent(ev, now);
       };
 
       const unsub = await host.onNoteTurn(handleEvent);
@@ -537,8 +550,10 @@ async function runNoteRepeat(options: {
         } else {
           activeConversationId = start.conversationId;
           activeTurnId = start.turnId;
+          for (const item of bufferedEvents) processTurnEvent(item.ev, item.atMs);
+          bufferedEvents.length = 0;
           const nowEv = await host.noteTurnNow(start.conversationId);
-          if (nowEv) handleEvent(nowEv);
+          if (nowEv) processTurnEvent(nowEv, Date.now());
           const waited = await waitWithTimeout(donePromise, timeoutMs);
           if (waited.status === "timeout") {
             errors.push(`Timed out after ${(timeoutMs / 1000).toFixed(0)}s`);
@@ -701,9 +716,12 @@ async function runStandaloneRepeat(options: {
   modelApplied: boolean;
 }> {
   const profiles: RequestProfile[] = [];
-  let standaloneModel: string | null =
-    options.programId === "goose" ? (options.model ?? null) : null;
-  let modelApplied = !options.model || options.programId === "goose";
+  const standaloneSessionModels = new Map<string, string>();
+  let anyStandaloneModelFailed = false;
+  let anyStandaloneModelAttempted = false;
+  if (options.programId === "goose" && options.model) {
+    standaloneSessionModels.set("all", options.model);
+  }
 
   for (const lang of options.langs) {
     const cases: LiveShapeCase[] = LIVE_CASES.filter(
@@ -856,20 +874,23 @@ async function runStandaloneRepeat(options: {
       );
       const sessionId = String(created.sessionId ?? "");
       const createdModels = created.models as { currentModelId?: unknown } | undefined;
-      if (typeof createdModels?.currentModelId === "string" && createdModels.currentModelId) {
-        standaloneModel ??= createdModels.currentModelId;
-      }
+      const initialModel =
+        typeof createdModels?.currentModelId === "string" && createdModels.currentModelId
+          ? createdModels.currentModelId
+          : null;
+      if (initialModel) standaloneSessionModels.set(lang, initialModel);
       if (options.model && options.programId !== "goose") {
+        anyStandaloneModelAttempted = true;
         try {
           await request(
             "session/set_model",
             { sessionId, modelId: options.model },
             Math.min(options.timeoutMs, 15_000),
           );
-          standaloneModel = options.model;
-          modelApplied = true;
+          standaloneSessionModels.set(lang, options.model);
         } catch {
-          modelApplied = false;
+          anyStandaloneModelFailed = true;
+          standaloneSessionModels.set(lang, initialModel ?? "default");
         }
       }
 
@@ -996,6 +1017,19 @@ async function runStandaloneRepeat(options: {
     }
   }
 
+  const uniqueModels = [...new Set(standaloneSessionModels.values())];
+  const standaloneModel =
+    uniqueModels.length === 0
+      ? null
+      : uniqueModels.length === 1
+        ? (uniqueModels[0] ?? null)
+        : [...standaloneSessionModels.entries()]
+            .map(([sessionLang, sessionModel]) => `${sessionLang.toUpperCase()}=${sessionModel}`)
+            .join(", ");
+  const modelApplied =
+    !options.model || options.programId === "goose"
+      ? true
+      : anyStandaloneModelAttempted && !anyStandaloneModelFailed;
   return { profiles, standaloneModel, modelApplied };
 }
 

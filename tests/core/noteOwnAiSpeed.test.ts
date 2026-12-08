@@ -546,6 +546,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
 
     const nonPreloadInputs = [
       "Check the report I uploaded.",
+      "Check the report I uploaded, not this note.",
       "Check this note again.",
       "重新核对这篇笔记。",
       "Check this note for typos",

@@ -160,7 +160,7 @@ export function looksLikeWholeNoteCheck(request: string): boolean {
     /\b(fix|rewrite|edit|update|change|add|write|summarize|summarise|draft|append|delete|remove|correct|revise|translate)\b/i;
   const enRecheck = /\b(re[\s-]?check|re[\s-]?verify|again|once\s+more|anew)\b/i;
   const enNonFact =
-    /\b(don'?t|do\s+not|never|skip|avoid|why|typos?|spelling|grammar|punctuation|tone|style|wording|phrasing|only\s+(?:the\s+)?(?:first|second|third|last|\d+\w*)\s+(?:paragraph|sentence|line|section)|(?:first|second|third|last|\d+\w*)\s+(?:paragraph|sentence|line|section))\b/i;
+    /\b(don'?t|do\s+not|not|never|skip|avoid|why|typos?|spelling|grammar|punctuation|tone|style|wording|phrasing|only\s+(?:the\s+)?(?:first|second|third|last|\d+\w*)\s+(?:paragraph|sentence|line|section)|(?:first|second|third|last|\d+\w*)\s+(?:paragraph|sentence|line|section))\b/i;
   const enCheck =
     /^(?:please\s+)?(?:check|verify|fact[\s-]?check)\b.*\b(?:(?:this|the|my|our)\s+(?:note|draft)|(?:summary|claims?|citations?|sentences?)\s+(?:in\s+)?this\s+note|this\s+(?:summary|draft))\b/i;
   if (
