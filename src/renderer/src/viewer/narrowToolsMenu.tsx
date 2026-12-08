@@ -11,9 +11,9 @@ import { menuItemClass } from "../components/ui";
 import { useT } from "../i18n";
 
 /** Viewer widths (matching `viewer.css` `@container viewer`) where tools fold into the `⋯` menu. */
-export const KEEP_FOLD_WIDTH = { check: 540, plain: 440 } as const;
-export const TOOLS_FOLD_WIDTH = { check: 470, plain: 380 } as const;
+export const TOOLS_FOLD_WIDTH = { check: 450, plain: 360 } as const;
 export const ZOOM_FOLD_WIDTH = { check: 400, plain: 320 } as const;
+export const KEEP_FOLD_WIDTH = { check: 360, plain: 300 } as const;
 
 /** Shared viewer header tools (`Keep open`, `Select area`) offered in `⋯` when narrow hides them. */
 export function NarrowHeaderTools({

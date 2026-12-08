@@ -256,37 +256,25 @@
    * clip or scroll out of sight. The item's name (already in the tab above) gives way first,
    * then secondary tools fold into the ⋯ menu (`narrowToolsMenu.tsx`).
    */
-  @container viewer (width < 500px) {
+  @container viewer (width < 380px) {
     .viewer-header .viewer-kind,
     .viewer-header .viewer-title-slot:not(:has(input)) {
       @apply hidden;
     }
   }
-  @container viewer (width < 620px) {
+  @container viewer (width < 470px) {
     .viewer-header--check .viewer-kind,
     .viewer-header--check .viewer-title-slot:not(:has(input)) {
       @apply hidden;
     }
   }
-  @container viewer (width < 440px) {
-    .viewer-header .viewer-open-externally,
-    .viewer-header .viewer-keep {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 540px) {
-    .viewer-header--check .viewer-open-externally,
-    .viewer-header--check .viewer-keep {
-      @apply hidden;
-    }
-  }
-  @container viewer (width < 380px) {
+  @container viewer (width < 360px) {
     .viewer-header .viewer-area-select,
     .viewer-header .viewer-secondary-tool {
       @apply hidden;
     }
   }
-  @container viewer (width < 470px) {
+  @container viewer (width < 450px) {
     .viewer-header--check .viewer-area-select,
     .viewer-header--check .viewer-secondary-tool {
       @apply hidden;
@@ -299,6 +287,18 @@
   }
   @container viewer (width < 400px) {
     .viewer-header--check .viewer-zoom-tool {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 300px) {
+    .viewer-header .viewer-open-externally,
+    .viewer-header .viewer-keep {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 360px) {
+    .viewer-header--check .viewer-open-externally,
+    .viewer-header--check .viewer-keep {
       @apply hidden;
     }
   }
