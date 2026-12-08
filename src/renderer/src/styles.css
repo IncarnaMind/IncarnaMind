@@ -1359,11 +1359,12 @@
   }
   /*
    * The same over the pill or the line at the Note's own foot, where its input can't show (#3764).
-   * The foot is asked from the sheet beside it, never from the page: a :has() over the page
-   * searches the whole Note, and every element added to it would restyle all of it (#3943).
+   * Driven by `data-foot-fade` on `.ask-pill-fade` rather than `:has()` on `.mind-tab-sheet`,
+   * because Blink invalidates the entire `.mind-tab-sheet` subtree (including a 600-turn live
+   * Transcript) whenever a descendant is inserted under a `:has()` subject (#3943, #4240).
    */
   .ask-pill-fade[data-pill],
-  .mind-tab-sheet:has(~ .note-ask-foot .note-foot-ask) .ask-pill-fade {
+  .ask-pill-fade[data-foot-fade="foot"] {
     display: block;
     height: 116px;
     margin-top: -116px;
@@ -1374,7 +1375,7 @@
    * fade into it, so no line is cut off at the edge and none hides behind a blank band (#3759).
    * With the input in the window's column, the foot holds nothing and nothing fades.
    */
-  .mind-tab-sheet:has(~ .note-ask-foot .note-ask) .ask-pill-fade {
+  .ask-pill-fade[data-foot-fade="input"] {
     display: block;
     height: 24px;
     margin-top: -24px;
@@ -1649,7 +1650,7 @@
    * as the outline opens under it, on the outline's frame then, else on the sheet, and above the
    * handle (z-index 10) of a Block scrolled under it.
    */
-  .mind-tab-row:has(> .note-outline-button-slot > .note-outline-button:not([data-open])) {
+  .note-outline-button-slot:has(> .note-outline-button:not([data-open])) ~ .mind-tab-page {
     --mind-left-min: 40px;
   }
   .note-outline-button-slot {
@@ -11855,7 +11856,7 @@
     }
   }
   @container mind (width < 240px) {
-    .mind-measure:has(.own-ask-card) {
+    .note-ask-foot > .mind-measure:has(.own-ask-card) {
       margin-inline: 8px;
       & .note-ask-panel-body {
         padding-inline: 4px;

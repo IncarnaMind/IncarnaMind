@@ -65,6 +65,8 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [ask, setAsk] = useState<HTMLElement | null>(null);
   const [sheetSlot, setSheetSlot] = useState<HTMLElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const [foot, setFoot] = useState<HTMLDivElement | null>(null);
+  const [fade, setFade] = useState<HTMLDivElement | null>(null);
   const scrollbar = useScrollbarRoom(scroller);
   const { showGoToWriting, goToWriting } = useDraftScrollFollow(scroller, mindId);
   const t = useT();
@@ -110,6 +112,26 @@ export function MindTab({ mindId }: { mindId: string }) {
     const editor = mindEditor(mindId);
     if (editor && !editor.isDestroyed) stopEditing(editor, mindId);
   }, [viewingThis, mindId]);
+  // Keep `.ask-pill-fade`'s state synced from `.note-ask-foot` without a `:has()` on `.mind-tab-sheet` (#4240).
+  useLayoutEffect(() => {
+    if (!foot || !fade) return;
+    const sync = () => {
+      const next = foot.querySelector(".note-ask")
+        ? "input"
+        : foot.querySelector(".note-foot-ask")
+          ? "foot"
+          : "";
+      if (next) {
+        if (fade.dataset.footFade !== next) fade.dataset.footFade = next;
+      } else if ("footFade" in fade.dataset) {
+        delete fade.dataset.footFade;
+      }
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(foot, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [foot, fade]);
   if (!mind) return null;
 
   return (
@@ -208,6 +230,7 @@ export function MindTab({ mindId }: { mindId: string }) {
                 </div>
               </article>
               <div
+                ref={setFade}
                 aria-hidden="true"
                 data-testid="ask-pill-fade"
                 data-pill={floatingPill || undefined}
@@ -235,6 +258,7 @@ export function MindTab({ mindId }: { mindId: string }) {
           </div>
           {/* The input where the User asks their own AI to change the Note stays at the page's foot (#3627). */}
           <div
+            ref={setFoot}
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
             style={{ paddingRight: scrollbar }}
           >
