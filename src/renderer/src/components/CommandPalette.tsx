@@ -55,6 +55,8 @@ import { useBackdropClose } from "./useModal";
 
 /** How long typing pauses before the words inside are searched for. */
 const WORDS_DELAY_MS = 120;
+/** How long a search must stay pending after the last keystroke before showing loading cues. */
+const PENDING_CUES_DELAY_MS = 400;
 
 const OWN_TITLES: Record<string, MessageKey> = {
   recent: "palette.group.recent",
@@ -208,6 +210,16 @@ function Palette() {
 
   const asyncHits = [notes, passages, annotations, said] as const;
   const waiting = searching && asyncHits.some((each) => each === null || each.query !== text);
+  const [pendingForText, setPendingForText] = useState<string | null>(null);
+  useEffect(() => {
+    if (!waiting) {
+      setPendingForText(null);
+      return;
+    }
+    const timer = setTimeout(() => setPendingForText(text), PENDING_CUES_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, text]);
+  const showPending = waiting && pendingForText === text;
   const asking =
     text !== "" && !actionsOnly && assistantHandle.current !== null
       ? askGroup(text, conversationLabel(openConversation), t)
@@ -277,7 +289,7 @@ function Palette() {
       id={optionId(item)}
       item={item}
       active={item.key === active?.key}
-      stale={isStale(item)}
+      stale={showPending && isStale(item)}
       onPoint={() => item.key !== active?.key && setActiveKey(item.key)}
       onChoose={(inTab) => choose(item, inTab)}
     />
@@ -312,7 +324,7 @@ function Palette() {
           className="h-full min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-placeholder"
         />
         <Key>esc</Key>
-        {waiting && (
+        {showPending && (
           <div
             aria-hidden="true"
             data-testid="palette-loading-bar"
@@ -346,7 +358,8 @@ function Palette() {
           </p>
         ) : (
           groups.length === 0 &&
-          query.trim() !== "" && (
+          query.trim() !== "" &&
+          (!waiting || showPending) && (
             <p
               id={`${id}-status`}
               role="status"
@@ -368,7 +381,7 @@ function Palette() {
         data-testid="palette-hints"
         className="flex h-9 shrink-0 items-center gap-3 border-t border-rule px-4 text-small whitespace-nowrap text-ink-meta"
       >
-        {hasStale && !active ? (
+        {showPending && hasStale && !active ? (
           <span
             id={`${id}-status`}
             role="status"

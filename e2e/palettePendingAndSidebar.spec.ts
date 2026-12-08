@@ -14,9 +14,11 @@ import { seedDatabase } from "./stress/windowHarness";
 
 /*
  * #4237 follow-ups:
- * - Search palette while a slow search replaces earlier hits: dims stale rows, shows a quiet
- *   transform-only shimmer bar and the searching status line with zero row shift, stops shimmer
- *   in reduced motion, and keeps Enter from opening stale hits until fresh results land.
+ * - Fast palette search (< 150 ms): shows none of the three loading cues (dimmed stale rows,
+ *   shimmer bar, footer searching line) across every rendered frame.
+ * - Slow palette search (900 ms): before 400 ms, none of the three cues shows yet, while Enter
+ *   at ~100 ms still refuses to open an earlier query's row; from ~400 ms on, all three cues
+ *   appear with zero row shift (shimmer stops in reduced motion) and clear once fresh hits land.
  * - Unspaced Chinese front-trim ("长三角绿色能源" -> "绿色能源") keeps the Passage group on
  *   screen while the new search runs.
  * - SidebarConversations with 60 conversations: keeps a keyboard-focused row mounted and focused
@@ -111,12 +113,59 @@ async function releasePendingSearches(app: ElectronApplication): Promise<void> {
   });
 }
 
-test("slow palette search dims stale rows, shows shimmer and searching status with Enter blocked, and holds on Chinese unspaced front-trim", async () => {
+/** Delays the main-process IPC search handlers for `targetQuery` by `delayMs`. */
+async function delayNextSearches(
+  app: ElectronApplication,
+  targetQuery: string,
+  delayMs: number,
+): Promise<void> {
+  await app.evaluate(
+    ({ ipcMain }, { target, ms }) => {
+      const handlers = (
+        ipcMain as unknown as {
+          _invokeHandlers: Map<string, (event: unknown, ...args: unknown[]) => unknown>;
+        }
+      )._invokeHandlers;
+      const channels = [
+        "core:searchMinds",
+        "core:searchDocumentText",
+        "core:searchAnnotations",
+        "core:searchConversations",
+      ];
+      const state = globalThis as unknown as {
+        __origSearchHandlers?: Record<string, (event: unknown, ...args: unknown[]) => unknown>;
+      };
+      if (!state.__origSearchHandlers) {
+        state.__origSearchHandlers = {};
+        for (const ch of channels) {
+          const orig = handlers.get(ch);
+          if (!orig) throw new Error(`Missing handler ${ch}`);
+          state.__origSearchHandlers[ch] = orig;
+        }
+      }
+      for (const ch of channels) {
+        const orig = state.__origSearchHandlers[ch];
+        if (!orig) continue;
+        ipcMain.removeHandler(ch);
+        ipcMain.handle(ch, async (event, ...args) => {
+          if (String(args[0] ?? "") === target) {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+          }
+          return orig(event, ...args);
+        });
+      }
+    },
+    { target: targetQuery, ms: delayMs },
+  );
+}
+
+test("fast search shows no pending cues; 900 ms slow search shows all three from ~400 ms with Enter blocked from 100 ms, and Chinese unspaced front-trim holds", async () => {
   const launched = await launchApp(dataDir);
   app = launched.app;
   const { window } = launched;
   await setWindowSize(app, window, 1100, 760);
   await dismissChatSetup(window);
+  await setLanguage(window, "en");
 
   const enDoc = join(dataDir, "HarborAudit.txt");
   const zhDoc = join(dataDir, "YangtzeEnergy.txt");
@@ -128,7 +177,6 @@ test("slow palette search dims stale rows, shows shimmer and searching status wi
   await writeFile(zhDoc, "长三角绿色能源基础设施建设规划与区域协同发展报告。\n", "utf8");
   await addDocuments(window, [enDoc, zhDoc]);
 
-  // 1. English slow-index refinement: "Harborview coastal" -> "Harborview coastal audit"
   await window.keyboard.press("ControlOrMeta+k");
   const palette = window.getByTestId("palette");
   const search = palette.getByTestId("palette-search");
@@ -139,58 +187,165 @@ test("slow palette search dims stale rows, shows shimmer and searching status wi
   await expect(passageGroup).toBeVisible({ timeout: 15_000 });
   const firstRow = passageGroup.getByTestId("palette-item").first();
   await expect(firstRow).toHaveAttribute("aria-selected", "true");
-  await expect(palette.getByTestId("palette-loading-bar")).toHaveCount(0);
-  await expect(palette.getByTestId("palette-searching")).toHaveCount(0);
+
+  // 1. Fast search (< 150 ms): sample every rAF and confirm none of the three cues ever flashes.
+  await window.evaluate(() => {
+    const tracker = {
+      active: true,
+      frames: 0,
+      sawBusy: false,
+      seenBar: false,
+      seenSearching: false,
+      seenStaleAttr: false,
+      seenDimmedRow: false,
+    };
+    const tick = () => {
+      if (!tracker.active) return;
+      tracker.frames++;
+      if (
+        document.querySelector('[data-testid="palette-results"]')?.getAttribute("aria-busy") ===
+        "true"
+      ) {
+        tracker.sawBusy = true;
+      }
+      if (document.querySelector('[data-testid="palette-loading-bar"]')) tracker.seenBar = true;
+      if (document.querySelector('[data-testid="palette-searching"]')) tracker.seenSearching = true;
+      if (document.querySelector('[data-testid="palette-item"][data-stale="true"]')) {
+        tracker.seenStaleAttr = true;
+      }
+      for (const item of document.querySelectorAll('[data-testid="palette-item"]')) {
+        if (Number(getComputedStyle(item).opacity) < 1) tracker.seenDimmedRow = true;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    (globalThis as unknown as { __fastSearchWatch?: typeof tracker }).__fastSearchWatch = tracker;
+  });
+
+  await search.fill("Harborview coastal logistics");
+  await expect(firstRow.locator("b").filter({ hasText: /^logistics$/i })).toHaveCount(1);
+  await expect(palette.getByTestId("palette-results")).not.toHaveAttribute("aria-busy", "true");
+  await expect(firstRow).toHaveAttribute("aria-selected", "true");
+
+  const fastSample = await window.evaluate(() => {
+    const tracker = (
+      globalThis as unknown as {
+        __fastSearchWatch?: {
+          active: boolean;
+          frames: number;
+          sawBusy: boolean;
+          seenBar: boolean;
+          seenSearching: boolean;
+          seenStaleAttr: boolean;
+          seenDimmedRow: boolean;
+        };
+      }
+    ).__fastSearchWatch;
+    if (tracker) tracker.active = false;
+    return tracker ?? null;
+  });
+  expect(fastSample).not.toBeNull();
+  expect(fastSample?.sawBusy).toBe(true);
+  expect(fastSample?.frames ?? 0).toBeGreaterThan(2);
+  expect(fastSample?.seenBar).toBe(false);
+  expect(fastSample?.seenSearching).toBe(false);
+  expect(fastSample?.seenStaleAttr).toBe(false);
+  expect(fastSample?.seenDimmedRow).toBe(false);
+
+  // 2. Slow search (900 ms): Enter at ~100 ms opens nothing stale while cues stay hidden; all
+  //    three cues appear from ~400 ms with zero row shift, then clear once fresh results land.
   const topBefore = (await firstRow.boundingBox())?.y ?? 0;
+  await delayNextSearches(app, "Harborview coastal logistics schedule", 900);
+  await window.evaluate(() => {
+    const start = performance.now();
+    const record = { barAtMs: null as number | null };
+    const observer = new MutationObserver(() => {
+      if (
+        record.barAtMs === null &&
+        document.querySelector('[data-testid="palette-loading-bar"]')
+      ) {
+        record.barAtMs = Math.round(performance.now() - start);
+        observer.disconnect();
+      }
+    });
+    const dlg = document.querySelector('[data-testid="palette"]');
+    if (dlg) observer.observe(dlg, { childList: true, subtree: true });
+    (globalThis as unknown as { __slowBarRecord?: typeof record }).__slowBarRecord = record;
+  });
 
-  await holdNextSearches(app, "Harborview coastal audit");
-  await search.fill("Harborview coastal audit");
-  await waitForHeldSearch(app);
-
-  // Pending state: stale rows stay in place (zero shift), dimmed, non-selected; shimmer + status visible.
-  await expect(passageGroup).toBeVisible();
-  await expect(firstRow).toHaveAttribute("data-stale", "true");
-  await expect(firstRow).toHaveAttribute("aria-selected", "false");
-  const staleStyle = await firstRow.evaluate((el) => Number(getComputedStyle(el).opacity));
-  expect(staleStyle).toBeLessThan(1);
-  const topDuring = (await firstRow.boundingBox())?.y ?? 0;
-  expect(Math.abs(topDuring - topBefore)).toBeLessThanOrEqual(1);
-
-  const bar = palette.getByTestId("palette-loading-bar");
-  await expect(bar).toBeVisible();
-  const animOn = await bar.evaluate((el) => getComputedStyle(el, "::after").animationName);
-  expect(animOn).toBe("palette-shimmer");
-
-  await expect(palette.getByTestId("palette-results")).toHaveAttribute("aria-busy", "true");
-  await expect(palette.getByTestId("palette-searching")).toHaveText(
-    "Searching your text and Documents…",
-  );
-
-  // Reduced motion turns off the looping shimmer while keeping the indicator visible.
-  await window.emulateMedia({ reducedMotion: "reduce" });
-  await expect(window.locator("html")).toHaveAttribute("data-motion", "reduced");
-  const animReduced = await bar.evaluate((el) => getComputedStyle(el, "::after").animationName);
-  expect(animReduced).toBe("none");
-  await window.emulateMedia({ reducedMotion: "no-preference" });
-  await expect(window.locator("html")).toHaveAttribute("data-motion", "on");
-
-  // Enter while pending must never open a row belonging to the earlier query.
   const tabsBefore = await window.getByRole("tab").count();
+  await search.fill("Harborview coastal logistics schedule");
+
+  // ~100 ms after keystroke (before 400 ms): no cues yet, and Enter still refuses stale rows.
+  await window.waitForTimeout(100);
+  const earlyState = await window.evaluate(() => {
+    const row = document.querySelector(
+      '[data-testid="palette-group"][data-group="documentText"] [data-testid="palette-item"]',
+    );
+    return {
+      bar: document.querySelectorAll('[data-testid="palette-loading-bar"]').length,
+      searching: document.querySelectorAll('[data-testid="palette-searching"]').length,
+      stale: row?.getAttribute("data-stale") ?? null,
+      opacity: row ? Number(getComputedStyle(row).opacity) : null,
+      selected: row?.getAttribute("aria-selected") ?? null,
+      busy:
+        document.querySelector('[data-testid="palette-results"]')?.getAttribute("aria-busy") ??
+        null,
+    };
+  });
+  expect(earlyState).toEqual({
+    bar: 0,
+    searching: 0,
+    stale: null,
+    opacity: 1,
+    selected: "false",
+    busy: "true",
+  });
   await window.keyboard.press("Enter");
   await expect(palette).toBeVisible();
   expect(await window.getByRole("tab").count()).toBe(tabsBefore);
 
-  // Release the search: pending indicators clear, fresh row activates, Enter opens it.
-  await releasePendingSearches(app);
-  await expect(palette.getByTestId("palette-loading-bar")).toHaveCount(0);
+  // From ~400 ms on (while the 900 ms search is still running): all three cues appear with zero shift.
+  const bar = palette.getByTestId("palette-loading-bar");
+  await expect(bar).toBeVisible({ timeout: 2_000 });
+  const barAtMs = await window.evaluate(
+    () =>
+      (globalThis as unknown as { __slowBarRecord?: { barAtMs: number | null } }).__slowBarRecord
+        ?.barAtMs ?? null,
+  );
+  expect(barAtMs).not.toBeNull();
+  expect(barAtMs ?? 0).toBeGreaterThanOrEqual(350);
+
+  await expect(firstRow).toHaveAttribute("data-stale", "true");
+  await expect(firstRow).toHaveAttribute("aria-selected", "false");
+  const staleOpacity = await firstRow.evaluate((el) => Number(getComputedStyle(el).opacity));
+  expect(staleOpacity).toBeLessThan(1);
+  const topDuring = (await firstRow.boundingBox())?.y ?? 0;
+  expect(Math.abs(topDuring - topBefore)).toBeLessThanOrEqual(1);
+  await expect(palette.getByTestId("palette-searching")).toHaveText(
+    "Searching your text and Documents…",
+  );
+  await expect(palette.getByTestId("palette-results")).toHaveAttribute("aria-busy", "true");
+  const animOn = await bar.evaluate((el) => getComputedStyle(el, "::after").animationName);
+  expect(animOn).toBe("palette-shimmer");
+
+  // Enter while cues show still opens nothing stale.
+  await window.keyboard.press("Enter");
+  await expect(palette).toBeVisible();
+  expect(await window.getByRole("tab").count()).toBe(tabsBefore);
+
+  // Once the 900 ms search lands: all three cues clear and Enter opens the fresh match.
+  await expect(palette.getByTestId("palette-loading-bar")).toHaveCount(0, { timeout: 5_000 });
   await expect(palette.getByTestId("palette-searching")).toHaveCount(0);
   await expect(firstRow).not.toHaveAttribute("data-stale", "true");
+  expect(await firstRow.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
   await expect(firstRow).toHaveAttribute("aria-selected", "true");
+  await releasePendingSearches(app);
   await window.keyboard.press("Enter");
   await expect(palette).toHaveCount(0);
   await expect(window.getByTestId("viewer-header")).toContainText("HarborAudit");
 
-  // 2. Chinese unspaced front-trim: "长三角绿色能源" -> "绿色能源" keeps Passage group while searching.
+  // 3. Chinese unspaced front-trim ("长三角绿色能源" -> "绿色能源") + reduced-motion shimmer check.
   await setLanguage(window, "zh-CN");
   await window.keyboard.press("ControlOrMeta+k");
   await expect(search).toBeFocused();
@@ -203,12 +358,22 @@ test("slow palette search dims stale rows, shows shimmer and searching status wi
   await search.fill("绿色能源");
   await waitForHeldSearch(app);
 
-  // Passage group must NOT drop while front-trimming an unspaced Chinese query.
+  // Passage group must NOT drop while front-trimming; cues appear after 400 ms.
   await expect(passageGroup).toBeVisible();
+  await expect(palette.getByTestId("palette-loading-bar")).toBeVisible({ timeout: 2_000 });
   await expect(zhRow).toHaveAttribute("data-stale", "true");
   await expect(zhRow).toHaveAttribute("aria-selected", "false");
-  await expect(palette.getByTestId("palette-loading-bar")).toBeVisible();
   await expect(palette.getByTestId("palette-searching")).toHaveText("正在搜索你写的内容和文档…");
+
+  // Reduced motion stops the looping shimmer while keeping the indicator visible.
+  await window.emulateMedia({ reducedMotion: "reduce" });
+  await expect(window.locator("html")).toHaveAttribute("data-motion", "reduced");
+  const animReduced = await palette
+    .getByTestId("palette-loading-bar")
+    .evaluate((el) => getComputedStyle(el, "::after").animationName);
+  expect(animReduced).toBe("none");
+  await window.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(window.locator("html")).toHaveAttribute("data-motion", "on");
 
   const tabsBeforeZh = await window.getByRole("tab").count();
   await window.keyboard.press("Enter");

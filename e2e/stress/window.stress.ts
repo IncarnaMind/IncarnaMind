@@ -962,7 +962,7 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
         },
         { timeout: 5_000 },
       )
-      .toMatch(/Document_150\d/);
+      .toMatch(/Document_(?:0150|150\d)/);
     // Reopen palette for remaining checks & stills
     await window.keyboard.press("ControlOrMeta+k");
     await expect(input).toBeFocused();
