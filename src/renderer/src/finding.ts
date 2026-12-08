@@ -79,11 +79,32 @@ export const findable = {
 
 /**
  * Whether async search results from `previousQuery` may stay shown while `nextQuery` loads:
- * yes while extending or trimming the same query, no after switching to an unrelated one.
+ * yes while extending or trimming the same query (from either end or by keeping a subset of
+ * its words), no after switching to an unrelated one.
  */
 export function keepsPreviousFound(previousQuery: string, nextQuery: string): boolean {
   const prev = previousQuery.trim().toLowerCase();
   const next = nextQuery.trim().toLowerCase();
   if (prev === "" || next === "") return false;
-  return next.startsWith(prev) || prev.startsWith(next);
+  if (next.startsWith(prev) || prev.startsWith(next)) return true;
+  const prevWords = prev.split(/\s+/);
+  const nextWords = next.split(/\s+/);
+  return (
+    nextWords.every((word) => prevWords.some((each) => each.startsWith(word))) ||
+    prevWords.every((word) => nextWords.some((each) => each.startsWith(word)))
+  );
+}
+
+const ASYNC_KINDS = ["note", "passage", "annotation", "said"] as const;
+
+/** Predicate for async palette item kinds whose results still belong to an earlier query. */
+export function staleFound(
+  text: string,
+  results: readonly ({ query: string } | null)[],
+): (item: { kind: string }) => boolean {
+  return (item) => {
+    const index = (ASYNC_KINDS as readonly string[]).indexOf(item.kind);
+    const entry = index === -1 ? null : results[index];
+    return entry !== undefined && entry !== null && entry.query !== text;
+  };
 }

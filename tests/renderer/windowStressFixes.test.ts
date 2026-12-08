@@ -27,15 +27,21 @@ describe("SidebarConversations virtualized keyboard reach", () => {
 });
 
 describe("CommandPalette keepsPreviousFound", () => {
-  it("keeps previous hits while refining or trimming the same query", () => {
+  it("keeps previous hits while extending, back-trimming, or front-trimming words", () => {
     expect(keepsPreviousFound("ALPHA", "ALPHA-1500")).toBe(true);
     expect(keepsPreviousFound("ALPHA-1500", "alpha")).toBe(true);
     expect(keepsPreviousFound("长三角", "长三角绿色能源")).toBe(true);
+    expect(keepsPreviousFound("coastal hydrology", "hydrology")).toBe(true);
+    expect(keepsPreviousFound("coastal hydrology", "HYDROLOGY")).toBe(true);
+    expect(keepsPreviousFound("coastal river hydrology", "coastal hydrology")).toBe(true);
+    expect(keepsPreviousFound("hydrology", "coastal hydrology")).toBe(true);
   });
 
   it("drops stale hits immediately when switching to an unrelated query or empty text", () => {
     expect(keepsPreviousFound("ALPHA-1500", "长三角绿色能源")).toBe(false);
     expect(keepsPreviousFound("coastal", "harbour")).toBe(false);
+    expect(keepsPreviousFound("coastal hydrology", "coastal harbour")).toBe(false);
+    expect(keepsPreviousFound("ALPHA-1500", "ALPHA-1600")).toBe(false);
     expect(keepsPreviousFound("ALPHA-1500", "")).toBe(false);
     expect(keepsPreviousFound("", "ALPHA-1500")).toBe(false);
   });

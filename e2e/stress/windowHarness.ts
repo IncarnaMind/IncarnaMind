@@ -214,6 +214,39 @@ export async function measureMotionMoment(
 }
 
 /**
+ * Runs a motion probe three times and returns the median dropped-frame count and
+ * max frame delta (so transient OS scheduling jitter does not flake under load),
+ * while taking the union of any layout-property animations across all runs.
+ */
+export async function measureMotionMedian(
+  window: Page,
+  moment: string,
+  scale: "small" | "stress",
+  action: () => Promise<void>,
+  settleMs = 450,
+  runs = 3,
+): Promise<MotionRecord> {
+  const samples: MotionRecord[] = [];
+  for (let i = 0; i < runs; i++) {
+    samples.push(await measureMotionMoment(window, moment, scale, action, settleMs));
+  }
+  const mid = Math.floor(samples.length / 2);
+  const droppedSorted = samples.map((s) => s.droppedFrames).sort((a, b) => a - b);
+  const maxDeltaSorted = samples.map((s) => s.maxDeltaMs).sort((a, b) => a - b);
+  const durationSorted = samples.map((s) => s.durationMs).sort((a, b) => a - b);
+  const layoutProps = [...new Set(samples.flatMap((s) => s.layoutProps))];
+  const last = samples.at(-1) ?? samples[0];
+  if (!last) throw new Error(`No motion samples recorded for ${moment}`);
+  return {
+    ...last,
+    layoutProps,
+    droppedFrames: droppedSorted[mid] ?? last.droppedFrames,
+    maxDeltaMs: maxDeltaSorted[mid] ?? last.maxDeltaMs,
+    durationMs: durationSorted[mid] ?? last.durationMs,
+  };
+}
+
+/**
  * Checks whether any major container overflows horizontally beyond the viewport.
  */
 export async function checkNoHorizontalOverflow(page: Page): Promise<string[]> {
