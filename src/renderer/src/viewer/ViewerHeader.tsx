@@ -379,7 +379,7 @@ ${sourceOf(document)}`
                     onToggleArea={areaMode ? () => areaMode.setActive(!areaMode.active) : undefined}
                     close={close}
                   />
-                  {moreTools?.(close, width, hasCheck)}
+                  {!listInPlace && moreTools?.(close, width, hasCheck)}
                   {tabId && (
                     <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
                   )}

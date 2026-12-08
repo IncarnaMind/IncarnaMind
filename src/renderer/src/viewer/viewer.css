@@ -258,13 +258,13 @@
    */
   @container viewer (width < 500px) {
     .viewer-header .viewer-kind,
-    .viewer-header .viewer-title-slot {
+    .viewer-header .viewer-title-slot:not(:has(input)) {
       @apply hidden;
     }
   }
   @container viewer (width < 620px) {
     .viewer-header--check .viewer-kind,
-    .viewer-header--check .viewer-title-slot {
+    .viewer-header--check .viewer-title-slot:not(:has(input)) {
       @apply hidden;
     }
   }

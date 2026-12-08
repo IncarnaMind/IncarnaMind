@@ -897,7 +897,16 @@ async function runFullJourney(
       await expect(window.getByTestId("first-run-setup")).toHaveCount(0);
       await expect(window.getByTestId("plus-menu")).toBeVisible({ timeout: 30_000 });
       await waitForDocumentsReady(window, [corpus.pdfName, corpus.docxName, corpus.xlsxName]);
-      // A restart shows what was on screen before quit: no Applied change card pops up over the collapsed Ask bar.
+      // Wait for the restored Meeting Note to finish loading before asserting that restart
+      // shows what was on screen before quit (no Applied card popping over the collapsed Ask bar).
+      const restoredEditor = frontMind(window).getByTestId("mind-editor");
+      await expect(restoredEditor).toContainText(copy.expectedMeetingText, { timeout: 30_000 });
+      await window.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
       await expect(window.getByTestId("applied-change-narrow")).toHaveCount(0);
       await expect(window.getByTestId("applied-change-card")).toHaveCount(0);
       await captureStill(app, window, runTag, "10a-restarted", width, height, captureBothWidths);
