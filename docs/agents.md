@@ -75,7 +75,7 @@ With GitHub Copilot. Click **Connect**: IncarnaMind adds itself to Copilot's own
 <a id="copilot-cli"></a>
 ### GitHub Copilot CLI
 
-Click **Connect**. Note conversations attach IncarnaMind automatically over ACP without changing `~/.copilot/mcp-config.json`. If you also use GitHub Copilot CLI outside a Note, paste the copied settings under `mcpServers` in `~/.copilot/mcp-config.json` ([docs](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)).
+Click **Connect**. Note conversations attach IncarnaMind automatically over ACP without changing `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json` when `COPILOT_HOME` is set). If you also use GitHub Copilot CLI outside a Note, save the copied object as that file when creating it, or paste only its `incarnamind` entry under an existing `mcpServers` ([docs](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)).
 
 <a id="opencode"></a>
 ### OpenCode

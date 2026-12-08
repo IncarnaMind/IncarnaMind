@@ -77,7 +77,7 @@ Claude 安装用的文件会一直保留到 Claude 连接成功，不必着急�
 <a id="copilot-cli"></a>
 ### GitHub Copilot CLI
 
-点击“连接”。笔记对话会通过 ACP 自动连接 IncarnaMind，不会改动 `~/.copilot/mcp-config.json`。如果也在笔记外使用 GitHub Copilot CLI，可将复制的设置粘贴到 `~/.copilot/mcp-config.json` 的 `mcpServers` 下（[文档](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)）。
+点击“连接”。笔记对话会通过 ACP 自动连接 IncarnaMind，不会改动 `~/.copilot/mcp-config.json`（设置了 `COPILOT_HOME` 时为 `$COPILOT_HOME/mcp-config.json`）。如果也在笔记外使用 GitHub Copilot CLI，新建该文件时可直接保存复制的完整内容；已有文件时只把其中的 `incarnamind` 项粘贴到 `mcpServers` 下（[文档](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)）。
 
 <a id="opencode"></a>
 ### OpenCode
