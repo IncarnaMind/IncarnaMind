@@ -9,6 +9,7 @@
  * (`session/request_permission`) plus JSON-RPC request/tool counters to JSONL files.
  */
 import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import crossSpawn from "cross-spawn";
 
 function parseConfigAndArgs(argv) {
@@ -60,12 +61,46 @@ const { config, forwardArgs } = parseConfigAndArgs(process.argv.slice(2));
 const mode = process.env.INCARNAMIND_LIVE_TAP_MODE ?? config.mode ?? "note";
 const targetArgs = [...(config.prefixArgs ?? []), ...forwardArgs];
 const childEnv = { ...process.env };
+if (childEnv.INCARNAMIND_LIVE_TAP_RESTORE_DIR_ENV) {
+  try {
+    const restore = JSON.parse(childEnv.INCARNAMIND_LIVE_TAP_RESTORE_DIR_ENV);
+    for (const [key, entry] of Object.entries(restore)) {
+      if (!entry || typeof entry !== "object") continue;
+      if (childEnv[key] !== entry.from) continue;
+      if (entry.to === null) delete childEnv[key];
+      else childEnv[key] = entry.to;
+    }
+  } catch {
+    // Ignore malformed restore env.
+  }
+}
+if (config.appHome) {
+  const appDirOverrides = {
+    XDG_CONFIG_HOME: join(config.appHome, ".config"),
+    XDG_DATA_HOME: join(config.appHome, ".local", "share"),
+    XDG_CACHE_HOME: join(config.appHome, ".cache"),
+    ...(process.platform === "win32"
+      ? {
+          APPDATA: join(config.appHome, "AppData", "Roaming"),
+          LOCALAPPDATA: join(config.appHome, "AppData", "Local"),
+        }
+      : {}),
+  };
+  const agentDirEnv = config.agentDirEnv ?? {};
+  for (const [key, isolated] of Object.entries(appDirOverrides)) {
+    if (childEnv[key] !== isolated) continue;
+    const restored = agentDirEnv[key] ?? null;
+    if (restored === null) delete childEnv[key];
+    else childEnv[key] = restored;
+  }
+}
 if (config.programHome) {
   childEnv.HOME = config.programHome;
   if (process.platform === "win32") childEnv.USERPROFILE = config.programHome;
 }
 delete childEnv.INCARNAMIND_LIVE_TAP_CONFIG;
 delete childEnv.INCARNAMIND_LIVE_TAP_MODE;
+delete childEnv.INCARNAMIND_LIVE_TAP_RESTORE_DIR_ENV;
 
 const child = crossSpawn(config.command, targetArgs, {
   env: childEnv,

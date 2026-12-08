@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { NoteAction, NoteAnswer, NoteAnswered, NoteQuestion } from "../../../../core/api";
+import type { NoteAction, NoteAnswer, NoteQuestion } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { logCaught } from "../../errorLog";
 import { useLanguage, useT } from "../../i18n";
@@ -22,19 +22,29 @@ import { useTip } from "../useTip";
 import { answersPlace, answersWait } from "./answersWait";
 import { noteLineAt, noteScrollerOf } from "./noteAskBox";
 import {
+  defaultOfferedAnswer,
+  isRejectNoteAnswer,
+  nextRovingAnswer,
+  OfferedAskButtons,
+  offeredOptionLabel,
+  offeredToolbarTabIndex,
+  PlainAskButtons,
+} from "./OfferedAskButtons";
+import {
   ASKS_NOTHING,
   factsWords,
   type LastingWords,
   lastingWords,
-  SLOT,
   steersWords,
 } from "./ownAskWords";
 
+export { OwnStepText, WaitingLine } from "./OwnStepText";
 export { ASKS_NOTHING };
 
 type Translate = ReturnType<typeof useT>;
 
 function titleText(t: Translate, action: NoteAction): string {
+  if (action.question) return t("ownAsk.title.question");
   if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
   if (action.kind === "tool") {
     return t("ownAsk.title.tool", { tool: action.value, server: action.server ?? "" });
@@ -45,6 +55,7 @@ function titleText(t: Translate, action: NoteAction): string {
 
 /** The card's first line (#3942): who asks, and the kind of thing it wants to do. */
 function firstLine(t: Translate, action: NoteAction, agent: string): string {
+  if (action.question) return t("ownAsk.wants.question", { agent });
   if (action.kind === "skill")
     return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
   return t(`ownAsk.wants.${action.kind === "other" ? "tool" : action.kind}` as MessageKey, {
@@ -1889,7 +1900,6 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
       <div ref={body} className="own-ask-body">
         <div className="approval-head">
           <p id={titleId} className="approval-title">
-            <span aria-hidden="true" className="approval-dot" />
             <span className="approval-title-text own-ask-headline">
               {firstLine(t, action, agent)}
             </span>
@@ -1944,41 +1954,31 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             const pressed = event.target;
-            if (pressed instanceof HTMLElement && pressed.parentElement === event.currentTarget) {
+            if (pressed instanceof HTMLElement && event.currentTarget.contains(pressed)) {
               early.current.key = keyHeldBack(event, pressed, waiting);
             }
           }}
           className="own-ask-answers"
         >
-          {(["once", "deny"] as const)
-            .filter((kind) => question.answers.includes(kind))
-            .map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                data-testid={`own-ask-${kind}`}
-                tabIndex={kind === "deny" || read ? 0 : -1}
-                aria-hidden={(kind !== "deny" && !read) || undefined}
-                aria-disabled={waiting || undefined}
-                onClick={(event) => {
-                  if (waiting || early.current[clickedBy(event)]) return;
-                  if (
-                    kind !== "deny" &&
-                    !read &&
-                    (card.current?.getBoundingClientRect().height ?? 0) > 0
-                  ) {
-                    return;
-                  }
-                  focusNoteAsk(mindId, card.current);
-                  if (conversationId) void answerInNote(conversationId, question.id, kind);
-                }}
-                className={`approval-button ${
-                  kind === "once" ? "approval-button--primary" : "approval-button--ghost"
-                }`}
-              >
-                {t(`ownAsk.answer.${kind}`)}
-              </button>
-            ))}
+          <PlainAskButtons
+            options={question.options}
+            agent={agent}
+            answers={question.answers}
+            read={read}
+            waiting={waiting}
+            onAnswer={(chosen, event) => {
+              if (waiting || early.current[clickedBy(event)]) return;
+              if (
+                !isRejectNoteAnswer(chosen, question.options) &&
+                !read &&
+                (card.current?.getBoundingClientRect().height ?? 0) > 0
+              ) {
+                return;
+              }
+              focusNoteAsk(mindId, card.current);
+              if (conversationId) void answerInNote(conversationId, question.id, chosen);
+            }}
+          />
         </div>
       </div>
     </fieldset>
@@ -2027,9 +2027,15 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   const valueText = useRef<HTMLPreElement>(null);
   const wide = useWide(valueText, shown ?? "");
   const toolbar = useRef<HTMLDivElement>(null);
+  const offered = question.options && question.options.length > 0 ? question.options : null;
+  const offeredHasWarning = Boolean(offered?.some((each) => each.warning));
   const stackedAt = useStacked(
     toolbar,
-    `${question.id}\u0000${language}\u0000${lasting.label}\u0000${untilEnd.label}`,
+    `${question.id}\u0000${language}\u0000${
+      offered
+        ? offered.map((each) => `${each.id}:${each.label || each.kind}`).join("\u0000")
+        : `${lasting.label}\u0000${untilEnd.label}`
+    }`,
   );
   const read = useDrawnOnce(question.id, card, () =>
     lookAt(
@@ -2057,13 +2063,17 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     settledCut,
   );
   const waiting = useAnswersWait(question.id, card, toolbar, fit.shown);
-  const lastingGone = fit.tight >= 2;
+  const lastingGone = offered === null && fit.tight >= 2;
   const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
   // Too wide for one row: Deny and Allow once share a row where they fit, each lasting answer under
   // it, as wide as the card (#3988); else every answer stands one under another. Never for Details
   // opened: Details stays where it was pressed.
-  const stacked = lastingGone ? stackedAt.short : stackedAt.whole && stackedAt.short;
-  const split = !lastingGone && !stackedAt.short && stackedAt.whole;
+  const stacked = offered
+    ? stackedAt.whole || offeredHasWarning
+    : lastingGone
+      ? stackedAt.short
+      : stackedAt.whole && stackedAt.short;
+  const split = offered === null && !lastingGone && !stackedAt.short && stackedAt.whole;
   // Where a lasting answer's Details open, as `opensAbove` says for the first one opened; closed,
   // only read aloud, they follow what they detail.
   const [opensUp, setOpensUp] = useState(true);
@@ -2100,19 +2110,24 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   // On one row Deny comes first and Allow once last, as the app's approval cards put them; one under
   // another, as the AI lists them: Allow once, its "for this request", its "don't ask again", Deny;
   // split, the row's two, then the lasting ones as the AI lists them.
-  const answers = stacked
-    ? [...question.answers].reverse()
-    : split
-      ? [
-          ...question.answers.filter((kind) => !isLasting(kind)),
-          ...question.answers.filter(isLasting).reverse(),
-        ]
-      : question.answers;
+  const answers = offered
+    ? question.answers
+    : stacked
+      ? [...question.answers].reverse()
+      : split
+        ? [
+            ...question.answers.filter((kind) => !isLasting(kind)),
+            ...question.answers.filter(isLasting).reverse(),
+          ]
+        : question.answers;
+  const defaultAt: NoteAnswer | null = offered ? defaultOfferedAnswer(offered) : "deny";
   const drawn = answers.filter(
-    (kind) => !(lastingGone && isLasting(kind)) && (kind === "deny" || fit.shown),
+    (kind) =>
+      !(lastingGone && isLasting(kind)) &&
+      (isRejectNoteAnswer(kind, offered ?? undefined) || fit.shown),
   );
-  const [chosenAt, setAt] = useState<NoteAnswer>("deny");
-  const at = drawn.includes(chosenAt) ? chosenAt : "deny";
+  const [chosenAt, setAt] = useState<NoteAnswer | null>(defaultAt);
+  const at = chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : defaultAt;
   const buttons = useRef(new Map<NoteAnswer, HTMLButtonElement>());
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
@@ -2128,8 +2143,9 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           ? -1
           : 0;
     if (step === 0) return;
+    const next = nextRovingAnswer(drawn, at, step);
+    if (!next) return;
     event.preventDefault();
-    const next = drawn[(drawn.indexOf(at) + step + drawn.length) % drawn.length] ?? at;
     setAt(next);
     focusInPlace(buttons.current.get(next));
   };
@@ -2149,7 +2165,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   const answer = (chosen: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => {
     if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
     if (
-      chosen !== "deny" &&
+      !isRejectNoteAnswer(chosen, offered ?? undefined) &&
       !fit.shown &&
       (card.current?.getBoundingClientRect().height ?? 0) > 0
     ) {
@@ -2358,7 +2374,6 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         >
           <div className="approval-head">
             <p id={titleId} className="approval-title">
-              <span aria-hidden="true" className="approval-dot" />
               <span className="approval-title-text own-ask-headline">{line}</span>
             </p>
             {command && (
@@ -2549,6 +2564,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         <div
           ref={toolbar}
           role="toolbar"
+          tabIndex={offeredToolbarTabIndex(offered, drawn.length, at, fit.shown, fit.reachable)}
           aria-label={t("ownAsk.answers", { agent })}
           aria-orientation={stacked ? "vertical" : "horizontal"}
           data-split={split || undefined}
@@ -2568,66 +2584,88 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           onKeyDown={move}
           // Coming back to the answers always lands on Deny, never on the last one pointed at.
           onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAt("deny");
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAt(defaultAt);
           }}
           data-count={drawn.length}
           className="own-ask-answers"
         >
-          {answers.map((kind) => {
-            const allowHidden = kind !== "deny" && !fit.shown;
-            return (
-              <button
-                key={kind}
-                ref={(element) => {
-                  if (element) buttons.current.set(kind, element);
-                  else buttons.current.delete(kind);
-                }}
-                type="button"
-                hidden={lastingGone && isLasting(kind)}
-                data-lasting={isLasting(kind) || undefined}
-                tabIndex={
-                  kind === "deny"
-                    ? kind === at
-                      ? 0
-                      : -1
-                    : fit.reachable && fit.shown && kind === at
-                      ? 0
-                      : -1
-                }
-                aria-hidden={allowHidden || undefined}
-                data-testid={`own-ask-${kind}`}
-                aria-describedby={
-                  grantsOf(kind).words && !lastingGone ? grantsOf(kind).id : undefined
-                }
-                onFocus={(event) => {
-                  setAt(kind);
-                  if (isLasting(kind)) refocus.current = { kind, role: "button" };
-                  if (!refocusing.current) keyedInPlace(event);
-                }}
-                onBlur={(event) => {
-                  if (isLasting(kind) && event.relatedTarget !== null) refocus.current = null;
-                }}
-                aria-disabled={waiting || undefined}
-                onMouseDown={(event) => {
-                  if (waiting) event.preventDefault();
-                }}
-                onClick={(event) => answer(kind, event)}
-                className={`approval-button ${
-                  kind === "once"
-                    ? "approval-button--primary"
-                    : kind === "deny"
-                      ? "approval-button--ghost"
-                      : ""
-                }`}
-              >
-                {kind === "suggested"
-                  ? lasting.label
-                  : kind === "request"
-                    ? untilEnd.label
-                    : t(`ownAsk.answer.${kind}`)}
-              </button>
-            );
-          })}
+          {offered ? (
+            <OfferedAskButtons
+              options={offered}
+              agent={agent}
+              at={at}
+              shown={fit.shown}
+              reachable={fit.reachable}
+              waiting={waiting}
+              register={(answerId, element) => {
+                if (element) buttons.current.set(answerId, element);
+                else buttons.current.delete(answerId);
+              }}
+              onFocusOption={(answerId, event) => {
+                setAt(answerId);
+                if (!refocusing.current) keyedInPlace(event);
+              }}
+              onAnswer={answer}
+            />
+          ) : (
+            answers.map((kind) => {
+              const allowHidden = kind !== "deny" && !fit.shown;
+              return (
+                <button
+                  key={kind}
+                  ref={(element) => {
+                    if (element) buttons.current.set(kind, element);
+                    else buttons.current.delete(kind);
+                  }}
+                  type="button"
+                  hidden={lastingGone && isLasting(kind)}
+                  data-lasting={isLasting(kind) || undefined}
+                  tabIndex={
+                    kind === "deny"
+                      ? kind === at
+                        ? 0
+                        : -1
+                      : fit.reachable && fit.shown && kind === at
+                        ? 0
+                        : -1
+                  }
+                  aria-hidden={allowHidden || undefined}
+                  data-testid={`own-ask-${kind}`}
+                  aria-describedby={
+                    grantsOf(kind).words && !lastingGone ? grantsOf(kind).id : undefined
+                  }
+                  onFocus={(event) => {
+                    setAt(kind);
+                    if (isLasting(kind)) refocus.current = { kind, role: "button" };
+                    if (!refocusing.current) keyedInPlace(event);
+                  }}
+                  onBlur={(event) => {
+                    if (isLasting(kind) && event.relatedTarget !== null) refocus.current = null;
+                  }}
+                  aria-disabled={waiting || undefined}
+                  onMouseDown={(event) => {
+                    if (waiting) event.preventDefault();
+                  }}
+                  onClick={(event) => answer(kind, event)}
+                  className={`approval-button ${
+                    kind === "once"
+                      ? "approval-button--primary"
+                      : kind === "deny"
+                        ? "approval-button--ghost"
+                        : ""
+                  }`}
+                >
+                  {kind === "suggested"
+                    ? lasting.label
+                    : kind === "request"
+                      ? untilEnd.label
+                      : kind === "once"
+                        ? t("ownAsk.answer.once")
+                        : t("ownAsk.answer.deny")}
+                </button>
+              );
+            })
+          )}
         </div>
         {!opensUp && grantsBlocks}
       </div>
@@ -2745,64 +2783,17 @@ export function useAnnounce(question: NoteQuestion | undefined, agent: string): 
     agent,
     title: titleText(t, action),
     value: action.kind === "tool" ? visible(action.server ?? "") : visibleExactly(action.value),
-    answers: question.answers
-      .map((kind) =>
-        kind === "suggested"
-          ? lastingSaid(lastingWords(t, language, question.suggested))
-          : kind === "request"
-            ? lastingSaid(lastingWords(t, language, question.forRequest))
-            : t(`ownAsk.answer.${kind}`),
-      )
-      .join(language === "zh-CN" ? "、" : ", "),
+    answers: (question.options && question.options.length > 0
+      ? question.options.map((each) => offeredOptionLabel(t, each))
+      : question.answers.map((kind) =>
+          kind === "suggested"
+            ? lastingSaid(lastingWords(t, language, question.suggested))
+            : kind === "request"
+              ? lastingSaid(lastingWords(t, language, question.forRequest))
+              : kind === "once"
+                ? t("ownAsk.answer.once")
+                : t("ownAsk.answer.deny"),
+        )
+    ).join(language === "zh-CN" ? "、" : ", "),
   });
-}
-
-const NOT_RUN: ReadonlySet<NoteAnswered> = new Set(["deny", "refused", "stopped", "closed"]);
-
-/** A step of the AI's own, as one line: what it did, or didn't, and how its question was answered. */
-export function OwnStepText({
-  action,
-  by,
-  going,
-  className,
-}: {
-  action: NoteAction;
-  by?: NoteAnswered | undefined;
-  going?: boolean | undefined;
-  className: string;
-}) {
-  const t = useT();
-  const tense = by && NOT_RUN.has(by) ? "didnt" : going ? "doing" : "did";
-  const value = visible(action.value).trim() === "" ? "" : visible(action.value);
-  const [before = "", after = ""] = t(
-    `ownAsk.${tense}.${action.kind}${value ? "" : ".any"}` as MessageKey,
-    { value: SLOT, server: visible(action.server ?? "") },
-  ).split(SLOT);
-  const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
-  return (
-    <span
-      data-testid="own-step"
-      data-by={by}
-      className={`${className} own-step-parts`}
-      title={`${before}${value}${after}${answered ? ` · ${answered}` : ""}`}
-    >
-      {before && <span className="own-step-fixed">{before}</span>}
-      {value && <code className="own-step-code own-ask-text">{value}</code>}
-      {after && <span className="own-step-fixed">{after}</span>}
-      {answered && <span className="own-step-fixed own-step-by">{` · ${answered}`}</span>}
-    </span>
-  );
-}
-
-/** The live line while a question waits: the attention dot in the running dots' place. */
-export function WaitingLine({ seconds, announce }: { seconds: string | null; announce: string }) {
-  const t = useT();
-  return (
-    <>
-      <span aria-hidden="true" className="own-ask-dot" />
-      <span className="min-w-0 flex-1 truncate">{t("approvals.answer.waiting")}</span>
-      {seconds && <span className="note-ask-pill-time">{seconds}</span>}
-      <span className="sr-only">{announce}</span>
-    </>
-  );
 }

@@ -10,7 +10,7 @@ export const clientAcceptsDiscoverAsReady = (client: string | null | undefined):
 
 export interface GrantReadiness {
   observe(outcome: AgentToolsListOutcome): void;
-  waitForToolsListed(signal: AbortSignal): Promise<void>;
+  waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
   onToolsUnavailable(listener: () => void): () => void;
   discoverOnlyUnlisted(): boolean;
   clear(): void;
@@ -49,8 +49,13 @@ export function createGrantReadiness(acceptsDiscover: boolean): GrantReadiness {
         failureWaiters.clear();
       }
     },
-    waitForToolsListed(signal) {
+    waitForToolsListed(signal, fresh) {
       if (signal.aborted) return Promise.reject(signal.reason);
+      if (fresh) {
+        toolsListed = false;
+        discovered = false;
+        failed = false;
+      }
       if (toolsListed || (acceptsDiscover && discovered)) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         const onAbort = () => {

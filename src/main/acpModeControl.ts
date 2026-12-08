@@ -48,13 +48,14 @@ function writeModeOnce(
     Boolean(options.restore) ||
     (mode !== "default" && mode !== "auto" && ownMode !== "" && mode === ownMode);
   const normalized = restoringOwn ? "ask" : normalizeAcpConversationMode(mode);
-  const reported = options.nextRequest
-    ? "asks-next-request"
-    : restoringOwn
-      ? (options.reportOwnMode?.(ownMode) ?? (ownMode || "default"))
-      : normalized === "acts"
-        ? "auto"
-        : "default";
+  const reported =
+    options.nextRequest && (!restoringOwn || ownMode === "" || ownMode === config?.values?.ask)
+      ? "asks-next-request"
+      : restoringOwn
+        ? (options.reportOwnMode?.(ownMode) ?? (ownMode || "default"))
+        : normalized === "acts"
+          ? "auto"
+          : "default";
   const target = restoringOwn ? ownMode || config?.values?.ask : config?.values?.[normalized];
 
   const finishConfirm = () => {
@@ -73,23 +74,19 @@ function writeModeOnce(
     options.onModeRefused?.("auto", "other");
     return Promise.resolve();
   }
-
   if (target === undefined) {
     if (normalized === "acts" && !acpAnswersRequests(config)) {
-      if (config?.inspectsActsMode) {
-        return Promise.resolve(options.waitInspection?.(signal)).then(() => {
-          if (signal.aborted) return;
-          if (state.isLiveActsConfirmed()) {
-            finishConfirm();
-          } else {
-            state.rejectPick(pickVersion);
-            options.onModeRefused?.("auto", "auto_mode_settings");
-          }
-        });
+      if (!config?.inspectsActsMode) {
+        state.rejectPick(pickVersion);
+        options.onModeRefused?.("auto", "other");
+        return Promise.resolve();
       }
-      state.rejectPick(pickVersion);
-      options.onModeRefused?.("auto", "other");
-      return Promise.resolve();
+      return Promise.resolve(options.waitInspection?.(signal)).then(() => {
+        if (signal.aborted) return;
+        if (state.isLiveActsConfirmed()) return finishConfirm();
+        state.rejectPick(pickVersion);
+        options.onModeRefused?.("auto", "auto_mode_settings");
+      });
     }
     finishConfirm();
     return Promise.resolve();
@@ -166,7 +163,6 @@ export function createAcpModeController(
     stopHearing?.();
     stopHearing = null;
   };
-
   const apply = (
     mode: string,
     pickVersion: number,
@@ -184,8 +180,8 @@ export function createAcpModeController(
         sessionId,
         selector: options.getSelector(),
         mode,
-        ...(restore !== undefined && { restore }),
-        ...(nextRequest && { nextRequest }),
+        restore,
+        nextRequest,
         ownMode: options.getOwnMode?.() ?? "",
         pickVersion,
         signal,
@@ -199,7 +195,7 @@ export function createAcpModeController(
         onModeChanged: (nextMode) => options.onModeChanged?.(sessionId, nextMode, signal),
       });
     });
-    writeChain = task.catch(() => undefined);
+    writeChain = task.catch(noop);
     return task;
   };
 

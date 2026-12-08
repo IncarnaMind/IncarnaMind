@@ -23,6 +23,7 @@ export const WEB_SEARCH_TOOL_NAMES = new Set([
   "websearch",
 ]);
 export const SKILL_TOOL_NAMES = new Set(["skill", "activate_skill"]);
+export const QUESTION_TOOL_NAMES = new Set(["ask_user", "ask_user_question"]);
 export const BUILTIN_TOOL_NAMES = new Set([
   ...SHELL_TOOL_NAMES,
   ...WRITE_TOOL_NAMES,
@@ -39,11 +40,20 @@ export const BUILTIN_TOOL_NAMES = new Set([
   "save_memory",
   "manage_memory",
   "search_memory",
-  "ask_user",
-  "ask_user_question",
+  ...QUESTION_TOOL_NAMES,
 ]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** Whether an ACP tool call or permission request is a question for the User (never refused or auto-answered). */
+export function isQuestionAcpCall(toolCall: Record<string, unknown>, paramsKind?: string): boolean {
+  if (text(toolCall.toolCallId).startsWith("interaction_")) return true;
+  if (text(toolCall.kind).toLowerCase() === "question") return true;
+  if (paramsKind !== undefined && paramsKind.toLowerCase() === "question") return true;
+  const meta = object(toolCall._meta);
+  const name = (text(toolCall.name) || text(meta.toolName) || text(meta.tool)).toLowerCase();
+  return QUESTION_TOOL_NAMES.has(name);
+}
 
 /** Reads Gemini CLI's structured `_meta["gemini-cli"].mcp` identity when present (#4049). */
 export function geminiCliMcpMetaOf(

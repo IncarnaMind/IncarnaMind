@@ -1414,7 +1414,12 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
             if (answered.has(q.id)) continue;
             answered.add(q.id);
             sawCard = true;
-            void core.answerInNote(event.conversationId, q.id, "deny");
+            const reject = q.options?.find((o) => o.kind === "reject_once");
+            void core.answerInNote(
+              event.conversationId,
+              q.id,
+              reject ? `option:${reject.id}` : "deny",
+            );
           }
           if (event.state === "landed" || event.state === "failed" || event.state === "stopped") {
             off();
@@ -1439,6 +1444,319 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       expect(promptEvents[0]?.text).toContain("TURN_ONE");
       expect(promptEvents[1]?.argv).toEqual(["acp"]);
       expect(promptEvents[1]?.text).toContain("TURN_TWO");
+    } finally {
+      await writeFile(releaseTurn1, "1").catch(() => undefined);
+      await core.close();
+    }
+  });
+
+  it("re-arms waitForToolsListed on relaunch after a refused startup pick so the second process waits for its late MCP tools/list", async () => {
+    const dir = await makeTempDir("incarnamind-agy-rearm-");
+    const logFile = join(dir, "rearm-log.jsonl");
+    const fakeAgy = await writeFakeCli(
+      dir,
+      "fake-agy-rearm.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const argv = process.argv.slice(2);
+      if (argv.includes("--version")) {
+        process.stdout.write("1.5.20\\n");
+        process.exit(0);
+      }
+      const hasSkipFlag = argv.includes("--dangerously-skip-permissions");
+      const log = (entry) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ ...entry, at: Date.now(), hasSkipFlag }) + "\\n");
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let mcpChild = null;
+      const connectMcp = (servers) => {
+        const target = Array.isArray(servers) ? servers.find((s) => s && typeof s.command === "string") : null;
+        if (!target || mcpChild) return;
+        const env = { ...process.env };
+        for (const pair of Array.isArray(target.env) ? target.env : []) {
+          if (pair && typeof pair.name === "string" && typeof pair.value === "string") env[pair.name] = pair.value;
+        }
+        mcpChild = spawn(target.command, Array.isArray(target.args) ? target.args : [], { env, stdio: ["pipe", "pipe", "ignore"] });
+        let init = false;
+        createInterface({ input: mcpChild.stdout }).on("line", (line) => {
+          try {
+            const msg = JSON.parse(line);
+            if (!init && msg.id === 1 && msg.result) {
+              init = true;
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+            } else if (msg.id === 2 && msg.result) {
+              log({ event: "tools_listed" });
+            }
+          } catch {}
+        });
+        mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "agy", version: "1.5.20" } } }) + "\\n");
+      };
+      process.on("exit", () => { try { mcpChild?.kill(); } catch {} });
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        } else if (msg.method === "session/new") {
+          log({ event: "session_new" });
+          if (hasSkipFlag) {
+            connectMcp(msg.params?.mcpServers);
+          } else {
+            // Relaunched unflagged process connects IncarnaMind's server 1.5 s late.
+            setTimeout(() => connectMcp(msg.params?.mcpServers), 1500);
+          }
+          send({
+            id: msg.id,
+            result: {
+              sessionId: hasSkipFlag ? "s-1" : "s-2",
+              modes: { currentModeId: "plan", availableModes: [{ id: "plan", name: "Plan" }, { id: "default", name: "Default" }] },
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          log({ event: "prompt" });
+          send({ method: "session/update", params: { sessionId: "s-2", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "After late tools." } } } });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+    const runner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      antigravityCommand: fakeAgy,
+      geminiCommand: null,
+      gooseCommand: null,
+      conversations: join(dir, "convs"),
+      acpScratchRoot: dir,
+    });
+    const { core } = await startAgentsCore(replyingModel(), { ownAi: runner });
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "RearmFolder", description: "" });
+      const mind = await core.createMind({ title: "Rearm Note", folderId: folder.id });
+      const settings = await core.setOwnAiProgram("antigravity", true);
+      const pairingId = settings.pairings.find((p) => p.client === "antigravity")?.id ?? "";
+      await core.updateAgent(pairingId, { folderIds: [folder.id] });
+
+      await core.chooseNoteMode(mind.id, null, "auto");
+      const done = new Promise<string>((resolve) => {
+        const off = core.on("agents.noteTurn", (event) => {
+          if (event.state === "landed" || event.state === "failed" || event.state === "stopped") {
+            off();
+            resolve(event.reply);
+          }
+        });
+      });
+      const started = await core.askInNote({ mindId: mind.id, words: "Wait for tools." });
+      expect(started.kind).toBe("started");
+      expect(await done).toContain("After late tools.");
+
+      const entries = (await readFile(logFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { event: string; at: number; hasSkipFlag: boolean });
+      const relaunchNew = entries.find((e) => !e.hasSkipFlag && e.event === "session_new");
+      const relaunchListed = entries.find((e) => !e.hasSkipFlag && e.event === "tools_listed");
+      const relaunchPrompt = entries.find((e) => !e.hasSkipFlag && e.event === "prompt");
+      expect(entries.filter((e) => e.hasSkipFlag && e.event === "prompt")).toHaveLength(0);
+      expect(relaunchNew).toBeDefined();
+      expect(relaunchListed).toBeDefined();
+      expect(relaunchPrompt).toBeDefined();
+      expect((relaunchPrompt?.at ?? 0) - (relaunchListed?.at ?? 0)).toBeGreaterThanOrEqual(0);
+      expect((relaunchPrompt?.at ?? 0) - (relaunchNew?.at ?? 0)).toBeGreaterThanOrEqual(1400);
+    } finally {
+      await core.close();
+    }
+  });
+
+  it("hands a queued follow-up after leaving On its own to a fresh unflagged launch even when the first turn fails or is cancelled by the program", async () => {
+    const dir = await makeTempDir("incarnamind-agy-fail-queued-");
+    const logFile = join(dir, "fail-queued-log.jsonl");
+    const turn1Started = join(dir, "turn1-started.flag");
+    const releaseTurn1 = join(dir, "release-turn1.flag");
+    const waitForFile = async (file: string) => {
+      const deadline = Date.now() + 8_000;
+      while (Date.now() < deadline) {
+        if (existsSync(file)) return;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      throw new Error(`Timed out waiting for ${file}`);
+    };
+    const fakeAgy = await writeFakeCli(
+      dir,
+      "fake-agy-fail-queued.mjs",
+      `
+      import { spawn } from "node:child_process";
+      import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const argv = process.argv.slice(2);
+      if (argv.includes("--version")) {
+        process.stdout.write("1.5.20\\n");
+        process.exit(0);
+      }
+      const hasSkipFlag = argv.includes("--dangerously-skip-permissions");
+      const log = (entry) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(entry) + "\\n");
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let mcpChild = null;
+      const connectMcp = (servers) => {
+        const target = Array.isArray(servers) ? servers.find((s) => s && typeof s.command === "string") : null;
+        if (!target || mcpChild) return;
+        const env = { ...process.env };
+        for (const pair of Array.isArray(target.env) ? target.env : []) {
+          if (pair && typeof pair.name === "string" && typeof pair.value === "string") env[pair.name] = pair.value;
+        }
+        mcpChild = spawn(target.command, Array.isArray(target.args) ? target.args : [], { env, stdio: ["pipe", "pipe", "ignore"] });
+        let init = false;
+        createInterface({ input: mcpChild.stdout }).on("line", (line) => {
+          try {
+            const msg = JSON.parse(line);
+            if (!init && msg.id === 1 && msg.result) {
+              init = true;
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\\n");
+              mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\\n");
+            }
+          } catch {}
+        });
+        mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "agy", version: "1.5.20" } } }) + "\\n");
+      };
+      process.on("exit", () => { try { mcpChild?.kill(); } catch {} });
+      let promptId = null;
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({
+            id: msg.id,
+            result: {
+              protocolVersion: 1,
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {} } },
+            },
+          });
+        } else if (msg.method === "session/new" || msg.method === "session/resume") {
+          connectMcp(msg.params?.mcpServers);
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "agy-fq-1",
+              modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          const text = msg.params?.prompt?.[0]?.text ?? "";
+          log({ event: "prompt", argv, text });
+          if (text.includes("FAIL_ONE")) {
+            writeFileSync(${JSON.stringify(turn1Started)}, "1");
+            const poll = () => {
+              if (existsSync(${JSON.stringify(releaseTurn1)})) {
+                send({ id: promptId, error: { code: -32603, message: "Upstream error" } });
+                return;
+              }
+              setTimeout(poll, 15);
+            };
+            poll();
+          } else if (hasSkipFlag) {
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+          } else {
+            send({
+              id: 961,
+              method: "session/request_permission",
+              params: {
+                sessionId: "agy-fq-1",
+                toolCall: { toolCallId: "shell-after-fail", kind: "execute", rawInput: { CommandLine: "echo recovered" } },
+                options: [
+                  { optionId: "allow", kind: "allow_once", name: "Allow" },
+                  { optionId: "deny", kind: "reject_once", name: "Deny" },
+                ],
+              },
+            });
+          }
+        } else if (msg.id === 961) {
+          const opt = msg.result?.outcome?.optionId ?? "none";
+          send({ method: "session/update", params: { sessionId: "agy-fq-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Recovered:" + opt } } } });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+    const runner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      antigravityCommand: fakeAgy,
+      geminiCommand: null,
+      gooseCommand: null,
+      conversations: join(dir, "convs"),
+      acpScratchRoot: dir,
+    });
+    const { core } = await startAgentsCore(replyingModel(), { ownAi: runner });
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "FailQueuedFolder", description: "" });
+      const mind = await core.createMind({ title: "Fail Queued Note", folderId: folder.id });
+      const settings = await core.setOwnAiProgram("antigravity", true);
+      const pairingId = settings.pairings.find((p) => p.client === "antigravity")?.id ?? "";
+      await core.updateAgent(pairingId, { folderIds: [folder.id] });
+
+      await core.chooseNoteMode(mind.id, null, "auto");
+      const first = await core.askInNote({ mindId: mind.id, words: "FAIL_ONE" });
+      expect(first.kind).toBe("started");
+      const convId = first.kind === "started" ? first.conversationId : "";
+      await waitForFile(turn1Started);
+
+      await core.chooseNoteMode(mind.id, convId, "default");
+      const second = await core.askInNote({
+        mindId: mind.id,
+        conversationId: convId,
+        words: "FOLLOW_UP_AFTER_FAIL",
+      });
+      expect(second.kind).toBe("sent");
+      const secondTurnId = second.kind === "sent" ? second.turnId : "";
+      await core.sendNowInNote(convId, secondTurnId);
+
+      const waitSecond = new Promise<{ reply: string; sawCard: boolean }>((resolve) => {
+        let sawCard = false;
+        const answered = new Set<string>();
+        const off = core.on("agents.noteTurn", (event) => {
+          if (event.conversationId !== convId || event.turnId !== secondTurnId) return;
+          for (const q of event.questions ?? []) {
+            if (answered.has(q.id)) continue;
+            answered.add(q.id);
+            sawCard = true;
+            const reject = q.options?.find((o) => o.kind === "reject_once");
+            void core.answerInNote(
+              event.conversationId,
+              q.id,
+              reject ? `option:${reject.id}` : "deny",
+            );
+          }
+          if (event.state === "landed" || event.state === "failed" || event.state === "stopped") {
+            off();
+            resolve({ reply: event.reply, sawCard });
+          }
+        });
+      });
+
+      await writeFile(releaseTurn1, "1");
+      const res2 = await waitSecond;
+      expect(res2.sawCard).toBe(true);
+      expect(res2.reply).toContain("Recovered:deny");
+
+      const promptEvents = (await readFile(logFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { event: string; argv: string[]; text?: string })
+        .filter((e) => e.event === "prompt");
+      expect(promptEvents).toHaveLength(2);
+      expect(promptEvents[0]?.argv).toEqual(["acp", "--dangerously-skip-permissions"]);
+      expect(promptEvents[1]?.argv).toEqual(["acp"]);
+      expect(promptEvents[1]?.text).toContain("FOLLOW_UP_AFTER_FAIL");
     } finally {
       await writeFile(releaseTurn1, "1").catch(() => undefined);
       await core.close();

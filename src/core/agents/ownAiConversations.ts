@@ -105,6 +105,7 @@ import {
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { instructionsOf, type OwnAiLiveMeeting, promptOf } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
@@ -767,6 +768,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const preflightReady = new Set<OwnAiClient>();
   /** Programs that were warmed at least once in this session, even if removed before the next ask. */
   const everWarm = new Set<OwnAiClient>();
+  /** Programs seen installed in this session (e.g. when a Note opened), so removal reports missing. */
+  const everInstalled = new Set<OwnAiClient>();
   const modelsChecked = new Set<OwnAiClient>();
   // The model each conversation's last run named: the User's own setting may name another than the
   // list's first, which is the agent's general default.
@@ -1210,12 +1213,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const fresh = await runner.preflightFresh(client);
         if (fresh) return { installed: true, fresh: true };
         const stillInstalled = await runner.installed(client);
+        if (stillInstalled) everInstalled.add(client);
         dropClientState(client, { replaced: stillInstalled });
         return { installed: stillInstalled, fresh: false };
       }
+      everInstalled.add(client);
       return { installed: true, fresh: true };
     }
     const present = await runner.installed(client);
+    if (present) everInstalled.add(client);
     if (!present && preflightReady.has(client)) {
       dropClientState(client, { replaced: false });
     }
@@ -2531,7 +2537,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           (verifiedInstalled === null && !(await runner.installed(client)))
         ) {
           if (stopped.signal.aborted) return stopPreflight();
-          if (everWarm.has(client) || options.isTickedOnly?.(pairing)) {
+          if (
+            everInstalled.has(client) ||
+            everWarm.has(client) ||
+            options.isTickedOnly?.(pairing)
+          ) {
             const hadQueued = failPreflight("missing");
             return {
               kind: "problem",
@@ -2545,6 +2555,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           failPreflight(null);
           return { kind: "link" };
         }
+        everInstalled.add(client);
         if (stopped.signal.aborted) return stopPreflight();
         explicitModel = resolveExplicitModel(client, model);
         if (!(await options.consented(pairing))) {
@@ -3041,6 +3052,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Its answers are the AI's own.
     const questionOf = ({ id, asked }: { id: string; asked: OwnAiAsk }): NoteQuestion => {
       const forRequest = asked.forRequest ?? [];
+      if (asked.options && asked.options.length > 0) {
+        return {
+          id,
+          action: asked.action,
+          answers: asked.options.map((each) => optionAnswerOf(each.id)),
+          options: asked.options,
+          suggested: [],
+          forRequest: [],
+        };
+      }
       return {
         id,
         action: asked.action,
@@ -4126,12 +4147,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               of.waitedMs += Math.max(0, Date.parse(options.now()) - of.askingSince);
               of.askingSince = null;
             }
-            step.by = answer;
-            if (answer === "deny") {
+            const recorded = recordedNoteAnswer(answer, asked.options);
+            step.by = recorded;
+            if (recorded === "deny") {
               delete step.going;
               if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
             }
-            settle(id, answer);
+            settle(id, recorded);
             heard();
             tellWorking();
             resolve(answer);
@@ -4995,7 +5017,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const finalEnd = end ?? { kind: "failed" as const, reason: "other" as const };
     // A message sent into the run that its AI never took isn't refused once the reply ends or the
     // User stops it: the next run begins with it (#3765). Failed or held back, it stays never sent.
-    const next = carried(!lost && (finalEnd.kind === "finished" || stop.signal.aborted));
+    const next = carried(
+      !lost &&
+        (finalEnd.kind === "finished" ||
+          stop.signal.aborted ||
+          (finalEnd.kind === "failed" && finalEnd.handOnQueued === true && !signal.aborted)),
+    );
     // What its AI never took is kept as such before the last end is told: every window reads the
     // conversation again on that.
     const neverTaken = unsent();

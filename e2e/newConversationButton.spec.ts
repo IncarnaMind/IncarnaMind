@@ -281,11 +281,16 @@ for (const language of ["en", "zh-CN"] as const) {
       const stop = group.getByTestId("note-ask-stop");
       await expect(stop).toBeVisible();
       await expect(panel.getByTestId("conversation-name")).toHaveText(copy.second);
+      // On the Note whose own conversation is running, "+" stays disabled (clicking does nothing),
+      // and the running conversation shows a live dot in the sidebar Conversations list (#4226).
       await expectDimmed(plus, busy);
       await pointAndClick(window, plus);
       await expect(panel.getByTestId("conversation-name")).toHaveText(copy.second);
       await expect(panel.locator(".note-column-bubble")).toHaveText([copy.second]);
       await expect(stop).toBeVisible();
+      await expect(
+        window.getByTestId("sidebar-conversations").getByTestId("conversation-live-dot"),
+      ).toHaveCount(1);
 
       await pointAndClick(window, stop);
       await expect(panel.getByTestId("note-column-interrupted")).toBeVisible();
@@ -323,6 +328,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await expectDimmed(columnPlus, busy);
       await pointAndClick(window, columnPlus);
       await expect(column.getByTestId("own-ask-card")).toBeVisible();
+      await expect(
+        window
+          .getByTestId("sidebar-conversations")
+          .locator('[data-testid="conversation-live-dot"][data-state="waiting"]'),
+      ).toHaveCount(1);
       await pointAndClick(window, column.getByTestId("own-ask-deny"));
       await ended(window, mindId, before);
       await expectIdle(columnPlus, copy.newName);

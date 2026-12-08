@@ -2420,8 +2420,78 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
       decideAcpPermission({
         canAnswer: true,
         state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: { toolCallId: "q-8", name: "ask_user", kind: "other", title: "Which env?" },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: {
+            toolCallId: "q-9",
+            _meta: { toolName: "ask_user_question" },
+            kind: "other",
+          },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
         params: { ...shellParams, mode: "form" },
       }).kind,
     ).toBe("respond");
+
+    // Antigravity started in "On its own" with own setting "accept-edits": restoring "Your setting"
+    // must report the restored own setting rather than "asks-next-request", while switching to
+    // "Asks first" still reports "asks-next-request".
+    const agyConfig = {
+      values: { ask: "default" },
+      actsModes: new Set<string>(),
+      answersRequestsInActs: true,
+      actsUsesLaunchFlag: true,
+    };
+    const agyState = createAcpPermissionState(agyConfig, "auto");
+    agyState.observeLiveMode("accept-edits");
+    const agyConfirmed: string[] = [];
+    const agyListeners: ((mode: string, restore?: boolean) => void)[] = [];
+    const agyCtrl = createAcpModeController({
+      getRpc: () => ({
+        request: (_m, _p, cb) => {
+          cb({ result: {} });
+          return 1;
+        },
+      }),
+      getSessionId: () => "s-agy",
+      getSelector: () => ({ modeConfigId: null, hasModesState: true }),
+      getOwnMode: () => "accept-edits",
+      config: agyConfig,
+      state: agyState,
+      extractMode: () => "",
+      onModeConfirmed: (mode) => agyConfirmed.push(mode),
+    });
+    await agyCtrl.apply("auto", 1, new AbortController().signal);
+    agyCtrl.startHearing(
+      {
+        start: "auto",
+        hear: (fn) => {
+          agyListeners.push(fn);
+          return () => {};
+        },
+      },
+      new AbortController().signal,
+    );
+    agyListeners[0]?.("", true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(agyConfirmed).toEqual(["auto", "accept-edits"]);
+    agyListeners[0]?.("default", false);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(agyConfirmed).toEqual(["auto", "accept-edits", "asks-next-request"]);
   });
 });

@@ -90,7 +90,7 @@ export interface OwnAiChecksOptions {
     requestTrace?: CheckRun["requestTrace"],
   ): {
     launch: AgentLaunch;
-    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
     end(): Promise<void>;
   };
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
@@ -107,7 +107,7 @@ export interface OwnAiChecksOptions {
     requestTrace?: CheckRun["requestTrace"],
   ): {
     launch: AgentLaunch;
-    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
     end(): Promise<void>;
   };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
