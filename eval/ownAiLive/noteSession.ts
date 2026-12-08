@@ -6,7 +6,12 @@ import type {
   NoteTurnEvent,
 } from "../../src/core/api";
 import { LIVE_CASES, type LiveShapeCase, type ProgramSpec, type PromptLang } from "./fixtures";
-import { type LiveConversationMode, type LiveCoreHost, toNoteMode } from "./hostTypes";
+import {
+  applyVerifiedNoteMode,
+  type LiveConversationMode,
+  type LiveCoreHost,
+  toNoteMode,
+} from "./hostTypes";
 import { buildAcceptProposalsUpdate, inspectNoteSnapshot } from "./noteInspect";
 import type { AskRecord, CheckCounts, RunRow } from "./table";
 
@@ -223,14 +228,8 @@ export async function runNoteSequence(options: NoteSequenceOptions): Promise<Run
     }
 
     let conversationId: string | null = null;
-    if (noteMode !== undefined) {
-      const modelInfo = await host.noteModels(mindId, null);
-      if (!modelInfo.offeredModes || modelInfo.offeredModes.length === 0) {
-        throw new Error(
-          `--mode ${mode} is not supported by ${spec.id} (program does not offer conversation modes).`,
-        );
-      }
-      await host.chooseNoteMode(mindId, null, noteMode);
+    if (noteMode !== undefined && mode !== undefined) {
+      await applyVerifiedNoteMode(host, mindId, spec.id, mode, noteMode);
     }
     const cases = LIVE_CASES.filter((c) => c.lang === lang);
     for (const testCase of cases) {

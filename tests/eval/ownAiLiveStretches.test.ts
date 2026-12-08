@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyVerifiedNoteMode } from "../../eval/ownAiLive/hostTypes";
 import {
   buildRequestProfile,
   renderProfileMarkdown,
@@ -401,5 +402,63 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(md).toContain("4.00");
     expect(md).toContain("(n=1/2)");
     expect(md).toContain("sup:3 con:1 unsup:0 needLook:1 notChecked:2 unreported:1");
+  });
+
+  // protects=applyVerifiedNoteMode accepts programs whose noteModels omits offeredModes when all NOTE_MODES are offered (such as Antigravity) while rejecting programs that ignore chooseNoteMode or restrict offeredModes (#4213); fails_when=omitted offeredModes is misread as unsupported or unsupported program is silently accepted
+  it("verifies --mode acts against omitted offeredModes and rejects unsupported programs", async () => {
+    // 1. All NOTE_MODES offered (offeredModes omitted per ownAiConversations.ts:6062), chooseNoteMode accepted
+    let chosen: string | null = null;
+    const supportedHost = {
+      noteModels: async () => ({
+        models: [],
+        ran: null,
+        mode: chosen,
+        chosen: chosen !== null,
+        refused: null,
+      }),
+      chooseNoteMode: async (_mindId: string, _conv: string | null, mode: string | null) => {
+        chosen = mode;
+      },
+    };
+    const applied = await applyVerifiedNoteMode(
+      supportedHost,
+      "mind-1",
+      "antigravity",
+      "acts",
+      "auto",
+    );
+    expect(applied.chosen).toBe(true);
+    expect(applied.mode).toBe("auto");
+
+    // 2. Program with choosesModes === false (offeredModes omitted and chooseNoteMode ignored)
+    const unsupportedHost = {
+      noteModels: async () => ({
+        models: [],
+        ran: null,
+        mode: null,
+        chosen: false,
+        refused: null,
+      }),
+      chooseNoteMode: async () => undefined,
+    };
+    await expect(
+      applyVerifiedNoteMode(unsupportedHost, "mind-1", "copilot-cli", "acts", "auto"),
+    ).rejects.toThrow("--mode acts is not supported by copilot-cli");
+
+    // 3. Program that restricts offeredModes to a subset excluding "auto"
+    const restrictedHost = {
+      noteModels: async () => ({
+        models: [],
+        ran: null,
+        mode: "default",
+        chosen: false,
+        refused: null,
+        offeredModes: ["default"] as const,
+      }),
+      chooseNoteMode: async () => undefined,
+    };
+    await expect(
+      applyVerifiedNoteMode(restrictedHost, "mind-1", "custom-acp", "acts", "auto"),
+    ).rejects.toThrow("--mode acts is not supported by custom-acp");
   });
 });

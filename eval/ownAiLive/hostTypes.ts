@@ -16,6 +16,36 @@ export type LiveConversationMode = "asks" | "acts";
 export const toNoteMode = (mode: LiveConversationMode): NoteMode =>
   mode === "acts" ? "auto" : "default";
 
+/**
+ * Applies a Note conversation mode and verifies the core accepted it.
+ * `noteModels()` omits `offeredModes` when all `NOTE_MODES` are offered (only populating it for a
+ * strict subset), so checking `chosen && mode === noteMode` after `chooseNoteMode` distinguishes
+ * programs that offer all modes from programs with `choosesModes === false`.
+ */
+export async function applyVerifiedNoteMode(
+  host: Pick<LiveCoreHost, "noteModels" | "chooseNoteMode">,
+  mindId: string,
+  programId: string,
+  mode: LiveConversationMode,
+  noteMode: NoteMode,
+  initialModelInfo?: NoteModels,
+): Promise<NoteModels> {
+  const before = initialModelInfo ?? (await host.noteModels(mindId, null));
+  if (before.offeredModes !== undefined && !before.offeredModes.includes(noteMode)) {
+    throw new Error(
+      `--mode ${mode} is not supported by ${programId} (offered modes: ${before.offeredModes.join(", ") || "none"}).`,
+    );
+  }
+  await host.chooseNoteMode(mindId, null, noteMode);
+  const after = await host.noteModels(mindId, null);
+  if (!after.chosen || after.mode !== noteMode) {
+    throw new Error(
+      `--mode ${mode} is not supported by ${programId} (program does not accept conversation mode "${noteMode}").`,
+    );
+  }
+  return after;
+}
+
 export interface LiveCoreHost {
   addDocuments(paths: string[]): Promise<string[]>;
   listDocuments(): Promise<Document[]>;

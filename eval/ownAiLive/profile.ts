@@ -23,7 +23,12 @@ import {
   type PromptShape,
   TEST_DOCUMENTS,
 } from "./fixtures";
-import { type LiveConversationMode, type LiveCoreHost, toNoteMode } from "./hostTypes";
+import {
+  applyVerifiedNoteMode,
+  type LiveConversationMode,
+  type LiveCoreHost,
+  toNoteMode,
+} from "./hostTypes";
 import {
   buildAcceptProposalsUpdate,
   buildSeedNoteUpdate,
@@ -422,13 +427,8 @@ async function runNoteRepeat(options: {
     if (!pairing) throw new Error(`Program "${programId}" unavailable in listNoteAgents.`);
 
     const modelInfo = await host.noteModels(mindId, null);
-    if (noteMode !== undefined) {
-      if (!modelInfo.offeredModes || modelInfo.offeredModes.length === 0) {
-        throw new Error(
-          `--mode ${mode} is not supported by ${programId} (program does not offer conversation modes).`,
-        );
-      }
-      await host.chooseNoteMode(mindId, null, noteMode);
+    if (noteMode !== undefined && mode !== undefined) {
+      await applyVerifiedNoteMode(host, mindId, programId, mode, noteMode, modelInfo);
     }
 
     let requestModel: string | undefined;
