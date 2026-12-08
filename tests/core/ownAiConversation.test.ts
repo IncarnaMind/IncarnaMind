@@ -3061,7 +3061,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       { kind: "thinking" },
       { kind: "call", tool: "propose_changes", summary: "", count: 0 },
       { kind: "call", tool: "propose_changes", summary: "Ferry notes", count: 1 },
-      { kind: "thinking" },
+      { kind: "landed", what: "written" },
       { kind: "said", text: "" },
     ].map((step) => JSON.stringify(step));
     let from = 0;

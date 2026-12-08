@@ -94,6 +94,11 @@ if (config.appHome) {
     else childEnv[key] = restored;
   }
 }
+if (config.envOverrides && typeof config.envOverrides === "object") {
+  for (const [k, v] of Object.entries(config.envOverrides)) {
+    if (typeof v === "string") childEnv[k] = v;
+  }
+}
 if (config.programHome) {
   childEnv.HOME = config.programHome;
   if (process.platform === "win32") childEnv.USERPROFILE = config.programHome;
@@ -102,18 +107,71 @@ delete childEnv.INCARNAMIND_LIVE_TAP_CONFIG;
 delete childEnv.INCARNAMIND_LIVE_TAP_MODE;
 delete childEnv.INCARNAMIND_LIVE_TAP_RESTORE_DIR_ENV;
 
+const spawnTsMs = Date.now();
+const wireOut = typeof config.wireOut === "string" ? config.wireOut : "";
+const logWire = (entry) => {
+  if (!wireOut) return;
+  appendJsonl(wireOut, {
+    tsMs: Date.now(),
+    program: config.program,
+    mode,
+    pid: child?.pid ?? null,
+    ...entry,
+  });
+};
+
 const child = crossSpawn(config.command, targetArgs, {
   env: childEnv,
   stdio: ["pipe", "pipe", "pipe"],
 });
 child.stdin?.on("error", () => {});
 
+logWire({
+  tsMs: spawnTsMs,
+  kind: "proc.spawn",
+  args: forwardArgs,
+});
+
 const pendingAskIds = new Set();
+const pendingClientRequests = new Map();
+
+const extractToolIdentity = (obj) => {
+  if (!obj || typeof obj !== "object") {
+    return { name: null, title: null, toolKind: null, metaToolName: null, extensionName: null };
+  }
+  const meta = obj._meta && typeof obj._meta === "object" ? obj._meta : {};
+  const gooseTool =
+    meta.goose && typeof meta.goose === "object" && meta.goose.toolCall && typeof meta.goose.toolCall === "object"
+      ? meta.goose.toolCall
+      : null;
+  return {
+    name: typeof obj.name === "string" ? obj.name : null,
+    title: typeof obj.title === "string" ? obj.title : null,
+    toolKind: typeof obj.kind === "string" ? obj.kind : null,
+    metaToolName:
+      typeof meta.toolName === "string"
+        ? meta.toolName
+        : typeof gooseTool?.toolName === "string"
+          ? gooseTool.toolName
+          : null,
+    extensionName: typeof gooseTool?.extensionName === "string" ? gooseTool.extensionName : null,
+  };
+};
 
 const sniffFromAgent = createLineSniffer((frame) => {
   const method = typeof frame.method === "string" ? frame.method : "";
   if (method === "session/request_permission") {
     if (frame.id !== undefined && frame.id !== null) pendingAskIds.add(String(frame.id));
+    const tc = frame.params?.toolCall;
+    const ident = extractToolIdentity(tc);
+    logWire({
+      direction: "agent->client",
+      kind: "request_permission",
+      id: frame.id ?? null,
+      sessionId: frame.params?.sessionId ?? null,
+      toolCallId: tc?.toolCallId ?? null,
+      ...ident,
+    });
     appendJsonl(config.asksOut, {
       at: new Date().toISOString(),
       program: config.program,
@@ -127,7 +185,37 @@ const sniffFromAgent = createLineSniffer((frame) => {
   if (method === "session/update") {
     const update = frame.params?.update;
     const kind = typeof update?.sessionUpdate === "string" ? update.sessionUpdate : "";
+    const sessionId = frame.params?.sessionId ?? null;
+    if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
+      const textVal = typeof update?.content?.text === "string" ? update.content.text : "";
+      logWire({
+        direction: "agent->client",
+        kind,
+        sessionId,
+        chars: textVal.length,
+        bytes: Buffer.byteLength(textVal, "utf8"),
+        nonEmpty: textVal.trim().length > 0,
+      });
+      return;
+    }
     if (kind === "tool_call" || kind === "tool_call_update") {
+      const ident = extractToolIdentity(update);
+      const rawInput = update?.rawInput;
+      const hasInput =
+        rawInput !== undefined &&
+        rawInput !== null &&
+        (typeof rawInput !== "object" || Object.keys(rawInput).length > 0);
+      const inputBytes = hasInput ? Buffer.byteLength(JSON.stringify(rawInput), "utf8") : 0;
+      logWire({
+        direction: "agent->client",
+        kind,
+        sessionId,
+        toolCallId: update?.toolCallId ?? null,
+        status: update?.status ?? null,
+        hasInput,
+        inputBytes,
+        ...ident,
+      });
       appendJsonl(config.metricsOut, {
         at: new Date().toISOString(),
         program: config.program,
@@ -137,13 +225,41 @@ const sniffFromAgent = createLineSniffer((frame) => {
         title: update?.title ?? null,
         status: update?.status ?? null,
       });
+      return;
     }
+    if (kind) {
+      logWire({ direction: "agent->client", kind, sessionId });
+    }
+    return;
+  }
+  if (method === "" && frame.id !== undefined && frame.id !== null) {
+    const reqMethod = pendingClientRequests.get(String(frame.id)) ?? "unknown";
+    pendingClientRequests.delete(String(frame.id));
+    logWire({
+      direction: "agent->client",
+      kind: `response:${reqMethod}`,
+      id: frame.id,
+      sessionId: frame.result?.sessionId ?? null,
+      stopReason: frame.result?.stopReason ?? null,
+      isError: frame.error !== undefined,
+    });
   }
 });
 
 const sniffFromClient = createLineSniffer((frame) => {
   const method = typeof frame.method === "string" ? frame.method : "";
+  if (method && frame.id !== undefined && frame.id !== null) {
+    pendingClientRequests.set(String(frame.id), method);
+  }
   if (method === "session/prompt") {
+    const promptBytes = Buffer.byteLength(JSON.stringify(frame.params?.prompt ?? ""), "utf8");
+    logWire({
+      direction: "client->agent",
+      kind: "request:session/prompt",
+      id: frame.id ?? null,
+      sessionId: frame.params?.sessionId ?? null,
+      promptBytes,
+    });
     appendJsonl(config.metricsOut, {
       at: new Date().toISOString(),
       program: config.program,
@@ -153,8 +269,24 @@ const sniffFromClient = createLineSniffer((frame) => {
     });
     return;
   }
+  if (method) {
+    logWire({
+      direction: "client->agent",
+      kind: `request:${method}`,
+      id: frame.id ?? null,
+      sessionId: frame.params?.sessionId ?? null,
+    });
+    return;
+  }
   if (frame.id !== undefined && frame.id !== null && pendingAskIds.has(String(frame.id))) {
     pendingAskIds.delete(String(frame.id));
+    logWire({
+      direction: "client->agent",
+      kind: "request_permission:response",
+      id: frame.id,
+      outcome: frame.result?.outcome?.outcome ?? null,
+      optionId: frame.result?.outcome?.optionId ?? null,
+    });
     appendJsonl(config.asksOut, {
       at: new Date().toISOString(),
       program: config.program,
@@ -187,6 +319,7 @@ child.on("error", (error) => {
   process.exit(127);
 });
 child.on("close", (code, signal) => {
+  logWire({ kind: "proc.close", code: code ?? null, signal: signal ?? null });
   if (signal) {
     process.kill(process.pid, signal);
     return;

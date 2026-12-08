@@ -190,6 +190,9 @@ async function handleNotePrompt(session, sessionId, promptText) {
     await requestPermission(sessionId, `call-perm-${nextReqId}`, "Run quick check command", "execute", {
       command: "echo dry-run-check",
     });
+    if (mindId) {
+      await session.mcp.callTool("read_mind", { mindId });
+    }
   }
 
   const found = await session.mcp.callTool("search", {
