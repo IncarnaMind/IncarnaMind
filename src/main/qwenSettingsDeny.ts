@@ -1,9 +1,9 @@
 /**
  * Deny rules written into `<conversation>/.qwen/settings.json` on every turn so `Allow All Edits`
- * (`auto-edit`) cannot overwrite `~/.qwen`, `~/.env`, the resolved `QWEN_HOME`, or
- * `<conversation>/.qwen` (#4228).
+ * (`auto-edit`) cannot overwrite `~/.qwen`, `~/.env`, any resolved `QWEN_HOME`, their symlink
+ * targets, or `<conversation>/.qwen` (#4228).
  */
-import { readFile, realpath } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseEnv } from "node:util";
@@ -17,8 +17,23 @@ const realOrParent = async (resolved: string): Promise<string> =>
     .then((parent) => join(parent, basename(resolved)))
     .catch(() => resolved));
 
-/** Matches Qwen Code's `preResolveQwenHome`: reads `QWEN_HOME` from `~/.qwen/.env`, then `~/.env`. */
-const readQwenHomeFromEnvFiles = async (home: string): Promise<string | undefined> => {
+/** Covers Qwen Code's bundled dotenv reader (tabs after `export`, NBSP, `QWEN_HOME:\n<dir>`). */
+const lenientHomeValues = (raw: string): string[] => {
+  const out: string[] = [];
+  for (const m of raw.matchAll(
+    /^[\s\u00a0\ufeff]*(?:export[\s\u00a0]+)?QWEN_HOME[\s\u00a0]*[:=][\s\u00a0]*(.*)$/gm,
+  )) {
+    let value = (m[1] ?? "").trim();
+    const quoted = /^(["'`])(.*?)\1/.exec(value);
+    value = quoted ? (quoted[2] ?? "") : value.replace(/\s+#.*$/, "");
+    if (value) out.push(value);
+  }
+  return out;
+};
+
+/** Union of every `QWEN_HOME` value either of Qwen Code's home `.env` readers could accept. */
+const readQwenHomesFromEnvFiles = async (home: string): Promise<string[]> => {
+  const found: string[] = [];
   for (const candidate of [join(home, ".qwen", ".env"), join(home, ".env")]) {
     const raw = await readFile(candidate, "utf8").catch(() => null);
     if (raw === null) continue;
@@ -27,12 +42,13 @@ const readQwenHomeFromEnvFiles = async (home: string): Promise<string | undefine
         .replace(/^\uFEFF/, "")
         .replace(/^(\s*(?:export\s+)?QWEN_HOME):[^\S\r\n]+/gm, "$1=");
       const configured = parseEnv(source).QWEN_HOME;
-      if (configured) return configured.trim() || undefined;
+      if (configured) found.push(configured.trim());
     } catch {
       // Match Qwen Code's quiet handling of invalid home env files.
     }
+    found.push(...lenientHomeValues(raw));
   }
-  return undefined;
+  return found.filter(Boolean);
 };
 
 export async function qwenProtectedSettingsDenyRules(
@@ -48,25 +64,42 @@ export async function qwenProtectedSettingsDenyRules(
     const real = await realOrParent(resolved);
     if (real !== resolved) patterns.add(qwenAbsPathPattern(real, globSuffix));
   };
+  const addLinkTargets = async (dir: string) => {
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      const full = join(dir, name);
+      if (!(await lstat(full).catch(() => null))?.isSymbolicLink()) continue;
+      const real = await realpath(full).catch(() => null);
+      if (!real) continue;
+      patterns.add(qwenAbsPathPattern(real, ""));
+      patterns.add(qwenAbsPathPattern(real, "/**"));
+    }
+  };
   const home = environment.HOME?.trim() || environment.USERPROFILE?.trim() || homedir();
   const realCwd = await realpath(cwd).catch(() => resolve(cwd));
-  await addPath(join(home, ".qwen"), "/**");
+  const defaultQwenDir = join(home, ".qwen");
+  await addPath(defaultQwenDir, "/**");
+  await addLinkTargets(defaultQwenDir);
   await addPath(join(home, ".env"), "");
-  const qwenHome = (
+  const qwenHomes = (
     environment.QWEN_HOME !== undefined
-      ? environment.QWEN_HOME
-      : ((await readQwenHomeFromEnvFiles(home)) ?? "")
-  ).trim();
-  if (qwenHome) {
+      ? [environment.QWEN_HOME]
+      : await readQwenHomesFromEnvFiles(home)
+  )
+    .map((value) => value.trim())
+    .filter(Boolean);
+  for (const qwenHome of qwenHomes) {
     if (/^~(?:[/\\]|$)/.test(qwenHome)) {
       const segs = qwenHome
         .slice(2)
         .split(/[/\\]+/)
         .filter(Boolean);
       patterns.add(segs.length > 0 ? `~/${segs.join("/")}/**` : "~/**");
-      await addPath(join(home, ...segs), "/**");
+      const expanded = join(home, ...segs);
+      await addPath(expanded, "/**");
+      await addLinkTargets(expanded);
     } else {
       await addPath(qwenHome, "/**", realCwd);
+      await addLinkTargets(resolve(realCwd, qwenHome));
     }
   }
   await addPath(join(realCwd, ".qwen"), "/**");

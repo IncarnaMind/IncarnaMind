@@ -9,6 +9,7 @@ import {
   type NoteAskOptionScope,
 } from "../core/agents/noteAskOptions";
 import type { NoteAction } from "../core/api";
+import { isQwenWebFetchTool, qwenProjectRulesFromChoice } from "./qwenProjectRules";
 
 export type AcpScopeProgram =
   | "goose"
@@ -26,6 +27,7 @@ export function lastingScopeOf(
   program: AcpScopeProgram,
   option: NoteAskOption,
   action: NoteAction,
+  mergedToolCall?: Record<string, unknown>,
 ): NoteAskOptionScope | undefined {
   if (!isLastingOptionKind(option.kind)) return undefined;
   if (program === "goose") {
@@ -49,13 +51,17 @@ export function lastingScopeOf(
   }
   if (program === "qwen") {
     if (option.id === "proceed_always_project") {
-      if (action.kind === "command") return "qwen-project-command";
-      if (action.kind === "web") return "qwen-project-web";
+      if (action.kind === "command") {
+        return qwenProjectRulesFromChoice(option, action, mergedToolCall).length > 0
+          ? "qwen-project-command"
+          : "qwen-project-command-once";
+      }
+      if (action.kind === "web" && isQwenWebFetchTool(mergedToolCall)) return "qwen-project-web";
       return "qwen-project";
     }
     if (option.id === "proceed_always_user") {
       if (action.kind === "command") return "qwen-user-command";
-      if (action.kind === "web") return "qwen-user-web";
+      if (action.kind === "web" && isQwenWebFetchTool(mergedToolCall)) return "qwen-user-web";
       return "qwen-user";
     }
     if (option.id === "proceed_always") {
@@ -84,9 +90,10 @@ export function withLastingScopes(
   options: readonly NoteAskOption[],
   program: AcpScopeProgram,
   action: NoteAction,
+  mergedToolCall?: Record<string, unknown>,
 ): NoteAskOption[] {
   return options.map((option) => {
-    const scope = lastingScopeOf(program, option, action);
+    const scope = lastingScopeOf(program, option, action, mergedToolCall);
     return scope === undefined ? option : { ...option, scope };
   });
 }

@@ -28,6 +28,9 @@ const LONG_FLAG = /^--[a-z][a-z0-9-]*$/;
 const WEB_FETCH_TOOLS = new Set(["web_fetch", "webfetch"]);
 const FORBIDDEN_WORD_CHAR = /[\s()*$`|;&<>\r\n]/;
 
+export const isQwenWebFetchTool = (toolCall: Record<string, unknown> | undefined): boolean =>
+  WEB_FETCH_TOOLS.has(toolNameOf(toolCall).trim().toLowerCase());
+
 function toolNameOf(toolCall: Record<string, unknown> | undefined): string {
   if (!toolCall) return "";
   if (typeof toolCall.name === "string" && toolCall.name !== "") return toolCall.name;
@@ -156,7 +159,8 @@ function extractCommandCandidates(command: string): string[] | null {
     const wordTok = tokens[idx];
     const word = wordTok?.text ?? "";
     if (!wordTok || wordTok.quoted || word === "" || FORBIDDEN_WORD_CHAR.test(word)) return null;
-    seen.add(word);
+    // Only emit rules with a space or `*`; bare single words can be Qwen's fallback label when
+    // Qwen keeps no lasting rule (#4228).
     seen.add(`${word} *`);
     let subIdx = idx + 1;
     while (
@@ -229,7 +233,7 @@ export function qwenProjectRulesFromChoice(
     return aligned ? aligned.map((pattern) => `Bash(${pattern})`) : [];
   }
   if (action.kind === "web") {
-    if (!WEB_FETCH_TOOLS.has(toolNameOf(mergedToolCall).trim().toLowerCase())) return [];
+    if (!isQwenWebFetchTool(mergedToolCall)) return [];
     const host = webFetchHostOf(action);
     return host ? [`WebFetch(${host})`] : [];
   }

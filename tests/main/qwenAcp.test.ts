@@ -19,6 +19,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
@@ -2689,7 +2690,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         kind: "command",
         value: "env,bash",
       }),
-    ).toEqual(["Bash(env,bash)"]);
+    ).toEqual([]);
     expect(
       qwenProjectRulesFromChoice(projectOpt("Always Allow in project: x,rm *"), {
         kind: "command",
@@ -2701,13 +2702,13 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         kind: "command",
         value: "y,sudo",
       }),
-    ).toEqual(["Bash(y,sudo)"]);
+    ).toEqual([]);
     expect(
       qwenProjectRulesFromChoice(projectOpt("Always Allow in project: ./x,sh"), {
         kind: "command",
         value: "./x,sh",
       }),
-    ).toEqual(["Bash(./x,sh)"]);
+    ).toEqual([]);
     expect(
       qwenProjectRulesFromChoice(projectOpt("Always Allow in project: x,edit"), {
         kind: "command",
@@ -2752,12 +2753,37 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         value: "git push",
       }),
     ).toEqual(["Bash(git push)"]);
+    // Bare one-word labels can be Qwen's fallback when Qwen keeps no rule, so keep nothing (#4228).
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: export"), {
+        kind: "command",
+        value: "export FOO=1",
+      }),
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: [[, touch"), {
+        kind: "command",
+        value: "[[ a == b ]] && touch x",
+      }),
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: [[, bash"), {
+        kind: "command",
+        value: "[[ a == b ]] && bash -c 'true'",
+      }),
+    ).toEqual([]);
     expect(
       qwenProjectRulesFromChoice(projectOpt("Always Allow in project: make"), {
         kind: "command",
         value: "make",
       }),
-    ).toEqual(["Bash(make)"]);
+    ).toEqual([]);
+    expect(
+      qwenProjectRulesFromChoice(projectOpt("Always Allow in project: rm *, make"), {
+        kind: "command",
+        value: "rm a.txt; make",
+      }),
+    ).toEqual([]);
     expect(
       qwenProjectRulesFromChoice(projectOpt("Always Allow in project: git log *"), {
         kind: "command",
@@ -3173,9 +3199,66 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(qwenEnvDeny).toContain(
       `Edit(//${realFromQwenEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
     );
-    expect(qwenEnvDeny).not.toContain(
+    expect(qwenEnvDeny).toContain(
       `Edit(//${realFromHomeEnv.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
     );
+
+    // Tab after export, leading NBSP, and colon+newline in ~/.env (Qwen's second reader, #4228).
+    await rm(join(home, ".qwen", ".env"), { force: true });
+    const tabDir = join(dir, "qwen-tab");
+    const nbspDir = join(dir, "qwen-nbsp");
+    const nlDir = join(dir, "qwen-nl");
+    await mkdir(tabDir, { recursive: true });
+    await mkdir(nbspDir, { recursive: true });
+    await mkdir(nlDir, { recursive: true });
+    const [realTab, realNbsp, realNl] = await Promise.all([
+      realpath(tabDir),
+      realpath(nbspDir),
+      realpath(nlDir),
+    ]);
+    await writeFile(
+      join(home, ".env"),
+      `export\tQWEN_HOME=${tabDir}\n\u00a0QWEN_HOME=${nbspDir}\nQWEN_HOME:\n${nlDir}\n`,
+      "utf8",
+    );
+    const lenientEnvDeny = await qwenProtectedSettingsDenyRules(convA, { HOME: home });
+    for (const target of [realTab, realNbsp, realNl]) {
+      expect(lenientEnvDeny).toContain(
+        `Edit(//${target.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+      );
+      expect(lenientEnvDeny).toContain(
+        `Write(//${target.replace(/\\/g, "/").replace(/^\/+/, "")}/**)`,
+      );
+    }
+
+    // 7. Symlinked settings.json inside ~/.qwen and inside QWEN_HOME (stow/chezmoi) has its real target denied (#4228).
+    const dotfiles = join(dir, "dotfiles");
+    await mkdir(dotfiles, { recursive: true });
+    const linkedSettings = join(dotfiles, "settings.json");
+    await writeFile(linkedSettings, "{}\n", "utf8");
+    const realLinkedSettings = await realpath(linkedSettings);
+    await rm(join(home, ".qwen", "settings.json"), { force: true });
+    await symlink(linkedSettings, join(home, ".qwen", "settings.json"));
+    const linkDeny = await qwenProtectedSettingsDenyRules(convA, { HOME: home });
+    const normLinked = realLinkedSettings.replace(/\\/g, "/").replace(/^\/+/, "");
+    expect(linkDeny).toContain(`Edit(//${normLinked})`);
+    expect(linkDeny).toContain(`Write(//${normLinked})`);
+    expect(linkDeny).toContain(`Edit(//${normLinked}/**)`);
+    expect(linkDeny).toContain(`Write(//${normLinked}/**)`);
+
+    const qhLinkedSettings = join(dotfiles, "qh-settings.json");
+    await writeFile(qhLinkedSettings, "{}\n", "utf8");
+    const realQhLinked = await realpath(qhLinkedSettings);
+    await symlink(qhLinkedSettings, join(tildeHomeDir, "settings.json"));
+    const qhLinkDeny = await qwenProtectedSettingsDenyRules(convA, {
+      HOME: home,
+      QWEN_HOME: "~/qwen-work",
+    });
+    const normQhLinked = realQhLinked.replace(/\\/g, "/").replace(/^\/+/, "");
+    expect(qhLinkDeny).toContain(`Edit(//${normQhLinked})`);
+    expect(qhLinkDeny).toContain(`Write(//${normQhLinked})`);
+    await writeFile(join(home, ".env"), `\uFEFFexport QWEN_HOME: "${fromHomeEnv}"\n`, "utf8");
+    await writeFile(join(home, ".qwen", ".env"), `QWEN_HOME=${fromQwenEnv}\n`, "utf8");
 
     const passedEnvWins = await qwenProtectedSettingsDenyRules(convA, {
       HOME: home,
@@ -3554,6 +3637,242 @@ describe("Qwen Code ACP conversation & version-gated sealed Check", () => {
       expect(found.length).toBeGreaterThan(0);
       expect([...new Set(found)].sort()).toEqual([...new Set(QWEN_BUILTIN_TOOLS)].sort());
     },
+  );
+
+  it.skipIf(!hasQwenPkg)(
+    "oracle: qwenProjectRulesFromChoice never records a rule wider than Qwen Code's own rule extractor (skipped unless INCARNAMIND_QWEN_PACKAGE is set; required in Nightly acp-real-macos)",
+    async () => {
+      const pkgRoot = process.env.INCARNAMIND_QWEN_PACKAGE ?? "";
+      const chunksDir = join(pkgRoot, "chunks");
+      let rulesFile: string | null = null;
+      let splitFile: string | null = null;
+      for (const file of await readdir(chunksDir)) {
+        if (!file.endsWith(".js")) continue;
+        const src = await readFile(join(chunksDir, file), "utf8");
+        if (!rulesFile && /export\s*\{[^}]*\bextractCommandRules\b/.test(src)) rulesFile = file;
+        if (
+          !splitFile &&
+          /export\s*\{[^}]*\bsplitCommands\b/.test(src) &&
+          /export\s*\{[^}]*\bgetCommandRoot\b/.test(src)
+        ) {
+          splitFile = file;
+        }
+        if (rulesFile && splitFile) break;
+      }
+      expect(rulesFile, "Qwen chunk exporting extractCommandRules").toBeTruthy();
+      expect(splitFile, "Qwen chunk exporting splitCommands/getCommandRoot").toBeTruthy();
+
+      const words = [
+        "rm",
+        "bash",
+        "git",
+        "touch",
+        "npm",
+        "make",
+        "env",
+        "ls",
+        "echo",
+        "export",
+        "declare",
+        "unset",
+        "local",
+        "readonly",
+        "typeset",
+        "[ -f x ]",
+        "[[ a == b ]]",
+        "true",
+        "time",
+        "FOO=1",
+        "cd",
+        "node",
+        "sh -c 'true'",
+        "python",
+        "y,bash",
+        "env,bash",
+      ];
+      const args = [
+        "",
+        " x",
+        " -x",
+        " --flag",
+        " --flag x",
+        " -- x",
+        " x y",
+        " #c",
+        " x #c",
+        " 'q'",
+        ' "q"',
+        " $X",
+        " a#b",
+      ];
+      const joins = [" && ", " ; ", " || ", " | ", "\n", " & ", " ;# c\n"];
+      const cmds = new Set<string>([
+        // Case, brackets, wrappers, commas, quotes, comments, assignments, declaration builtins.
+        "case x in a) rm y ;; esac",
+        "case x in x) rm y",
+        "case x in",
+        "[[ a == b ]] && touch x",
+        "[[ a == b ]] && bash -c 'true'",
+        "[[ a =~ b ]] && rm x",
+        "[[ -f x && -f y ]] && touch z",
+        "[ -f x ] && touch z",
+        "export FOO=1",
+        "declare -a x=(1 2)",
+        "declare -A x=([a]=1)",
+        "readonly X=1",
+        "typeset X=1",
+        "unset PATH",
+        "local x=1",
+        "touch ok.txt; y,bash c.txt",
+        "y,bash c.txt",
+        "env,bash c.txt",
+        "./x,sh",
+        "x,rm b3.txt",
+        "y,sudo",
+        "sh -c 'touch z'",
+        "bash -c 'touch z'",
+        "sudo rm -rf x",
+        "xargs rm",
+        "npx cowsay hi",
+        "coproc rm x",
+        'FOO="a b" touch c4',
+        "A=$(id) touch c5",
+        "'FOO=1' touch c2",
+        '"FOO"=1 touch c3',
+        "A=1;touch c6",
+        "touch a16 #; bash b16",
+        "'rm' x",
+        '"bash" -c x',
+        "a\\ b",
+        "git -- status",
+        "rm -- -rf",
+        "npm test",
+        "npm install",
+        "npm run build",
+        "git push",
+        "git --no-pager log x",
+        "touch x",
+        "make",
+        "ls",
+        "rm a.txt; make",
+      ]);
+      for (const w of words) for (const a of args) cmds.add(w + a);
+      for (const w1 of words) {
+        for (const w2 of words) {
+          for (const j of joins) {
+            cmds.add(w1 + j + w2);
+            cmds.add(`${w1} x${j}${w2}`);
+          }
+        }
+      }
+      for (const w of words) {
+        for (const p of ["FOO=1 ", "A=1 B=2 ", "! ", "time ", "FOO='a b' "]) {
+          cmds.add(`${p}${w} x`);
+          cmds.add(`${p}${w}`);
+        }
+      }
+      const flags = [
+        "--no-pager",
+        "--paginate",
+        "-C .",
+        "-c a=b",
+        "--git-dir x",
+        "--bare",
+        "--version",
+      ];
+      for (const f of flags) {
+        for (const sub of ["log", "push", "status", "commit", "x"]) {
+          for (const rest of ["", " x", " #c"]) cmds.add(`git ${f} ${sub}${rest}`);
+        }
+      }
+
+      const oracleDir = await makeTempDir("incarnamind-qwen-oracle-");
+      const cmdsFile = join(oracleDir, "cmds.json");
+      const outFile = join(oracleDir, "out.json");
+      await writeFile(cmdsFile, JSON.stringify([...cmds]), "utf8");
+      const rulesUrl = pathToFileURL(join(chunksDir, rulesFile ?? "")).href;
+      const splitUrl = pathToFileURL(join(chunksDir, splitFile ?? "")).href;
+      // Run Qwen's bundled ESM chunks in a clean Node process so tree-sitter WASM loads natively
+      // without Vitest's module runner or lingering chunk handles.
+      const oracleScript = `
+        import { readFileSync, writeFileSync } from "node:fs";
+        const A = await import(${JSON.stringify(rulesUrl)});
+        const C = await import(${JSON.stringify(splitUrl)});
+        const list = JSON.parse(readFileSync(${JSON.stringify(cmdsFile)}, "utf8"));
+        const out = [];
+        for (const raw of list) {
+          let subs, roots, ownRules = [];
+          try {
+            const command = C.stripShellWrapper ? C.stripShellWrapper(raw) : raw;
+            subs = C.splitCommands(command);
+            roots = [...new Set(subs.map((c) => C.getCommandRoot(c)).filter(Boolean))];
+            try {
+              for (const s of subs) ownRules.push(...(await A.extractCommandRules(s)));
+            } catch {
+              ownRules = [];
+            }
+          } catch {
+            continue;
+          }
+          ownRules = [...new Set(ownRules)];
+          const label = ownRules.length > 0 ? ownRules.join(", ") : roots.join(", ");
+          if (label) out.push([raw, label, ownRules]);
+        }
+        writeFileSync(${JSON.stringify(outFile)}, JSON.stringify(out));
+        process.exit(0);
+      `;
+      execFileSync(process.execPath, ["--input-type=module", "-e", oracleScript], {
+        encoding: "utf8",
+        timeout: 45_000,
+      });
+      const evaluated = JSON.parse(await readFile(outFile, "utf8")) as Array<
+        [string, string, string[]]
+      >;
+
+      const violations: Array<{
+        raw: string;
+        label: string;
+        ownRules: string[];
+        recorded: string[];
+      }> = [];
+      const byCommand = new Map<
+        string,
+        { label: string; ownRules: string[]; recorded: string[] }
+      >();
+      let withOwnRules = 0;
+      for (const [raw, label, ownRules] of evaluated) {
+        if (ownRules.length > 0) withOwnRules++;
+        const recorded = qwenProjectRulesFromChoice(
+          {
+            id: "proceed_always_project",
+            label: `Always Allow in project: ${label}`,
+            kind: "allow_always",
+          },
+          { kind: "command", value: raw },
+        ).map((rule) => rule.slice(5, -1));
+        byCommand.set(raw, { label, ownRules, recorded });
+        const wider = recorded.filter((r) => !ownRules.includes(r));
+        if (wider.length > 0) {
+          violations.push({ raw, label, ownRules, recorded });
+        }
+      }
+
+      expect(evaluated.length).toBeGreaterThan(5000);
+      expect(withOwnRules).toBeGreaterThan(1000);
+      expect(violations).toEqual([]);
+
+      // Positive controls: multi-word/wildcard rules keep working; bare fallback labels keep nothing.
+      expect(byCommand.get("npm test")?.recorded).toEqual(["npm test"]);
+      expect(byCommand.get("git push")?.recorded).toEqual(["git push"]);
+      expect(byCommand.get("git --no-pager log x")?.recorded).toEqual(["git log *"]);
+      expect(byCommand.get("touch x")?.recorded).toEqual(["touch *"]);
+      expect(byCommand.get("export FOO=1")?.recorded).toEqual([]);
+      expect(byCommand.get("[[ a == b ]] && touch x")?.recorded).toEqual([]);
+      expect(byCommand.get("[[ a == b ]] && bash -c 'true'")?.recorded).toEqual([]);
+      expect(byCommand.get("make")?.recorded).toEqual([]);
+      expect(byCommand.get("ls")?.recorded).toEqual([]);
+    },
+    60_000,
   );
 
   it("rejects look-alike servers (incarnamind-notes) and look-alike tools (propose_changes__call_1) in directOurAcpTool and Note permission cards", async () => {

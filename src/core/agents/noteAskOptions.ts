@@ -21,6 +21,7 @@ export type NoteAskOptionScope =
   | "kimi-path"
   | "kimi-action"
   | "qwen-project-command"
+  | "qwen-project-command-once"
   | "qwen-project-web"
   | "qwen-project"
   | "qwen-user-command"

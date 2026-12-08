@@ -480,7 +480,12 @@ export function questionOfAcp(
     ...(options?.executeTitleIsCommand && { executeTitleIsCommand: true }),
   });
   if (!action) return null;
-  const scoped = withLastingScopes(offered, options?.scopeProgram ?? "custom", action);
+  const scoped = withLastingScopes(
+    offered,
+    options?.scopeProgram ?? "custom",
+    action,
+    mergedToolCall,
+  );
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,

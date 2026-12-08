@@ -188,6 +188,8 @@ export const messages = {
     "Every action of this kind in this conversation, until IncarnaMind closes.",
   "ownAsk.scope.qwen-project-command":
     "Commands starting the same way in this conversation, until IncarnaMind closes.",
+  "ownAsk.scope.qwen-project-command-once":
+    "Allowed this time. Qwen Code keeps no lasting rule for this command here.",
   "ownAsk.scope.qwen-project-web":
     "This site and its subdomains in this conversation, until IncarnaMind closes.",
   "ownAsk.scope.qwen-session-file":
