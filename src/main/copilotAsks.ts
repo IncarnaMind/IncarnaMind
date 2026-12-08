@@ -212,8 +212,7 @@ export function questionOfCopilot(
   const incomingKind = text(incomingToolCall.kind);
   const isExtensionLaunch =
     text(mergedToolCall.toolCallId).startsWith("extension-launch-") ||
-    typeof object(mergedToolCall.rawInput).extensionName === "string" ||
-    typeof object(incomingToolCall.rawInput).extensionName === "string";
+    text(incomingToolCall.toolCallId).startsWith("extension-launch-");
   const askKind =
     incomingKind === "read" || incomingKind === "fetch"
       ? incomingKind

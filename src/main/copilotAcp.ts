@@ -46,10 +46,20 @@ export function classifyCopilotCliError(error: unknown): OwnAiFailure {
 }
 
 async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
-  const removed = await stripCopilotAutorunDirs(run.cwd);
-  if (removed.length > 0) {
-    run.progress?.({ kind: "removedAutorun", paths: removed });
+  const removed: string[] = [];
+  try {
+    await stripCopilotAutorunDirs(run.cwd, { signal: run.signal, removed });
+  } catch (error) {
+    if (run.signal.aborted) throw error;
+    console.error("Could not clean Copilot autorun folders:", error);
+    return { kind: "failed", reason: "unsafe-settings" };
+  } finally {
+    const unique = [...new Set(removed)].sort();
+    if (unique.length > 0) {
+      run.progress?.({ kind: "removedAutorun", paths: unique });
+    }
   }
+  run.signal.throwIfAborted();
   return {
     kind: "ready",
     // Disable standing `incarnamind`, disable cloud session history sync, and allow only our

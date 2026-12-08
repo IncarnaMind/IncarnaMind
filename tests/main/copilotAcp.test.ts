@@ -1234,6 +1234,24 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     );
     expect(mcpCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-tool");
 
+    // A foreign MCP tool with an `extensionName` argument keeps tool scope rather than extension scope.
+    const mcpWithExtArg = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      {
+        ...copilotAcpWire.externalMcpWrite.permissionParams,
+        toolCall: {
+          ...copilotAcpWire.externalMcpWrite.permissionParams.toolCall,
+          rawInput: { extensionName: "foo" },
+        },
+      },
+      { ...mergedMcp, rawInput: { extensionName: "foo" } },
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(mcpWithExtArg?.options?.find((o) => o.id === "allow_always")?.scope).toBe(
+      "copilot-tool",
+    );
+
     expect(translate("en", "ownAsk.scope.copilot-file")).toBe(
       "Every file change in this folder and temporary folders, also by commands, for this conversation.",
     );
@@ -1456,6 +1474,8 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(steering.names(`cat "$COPILOT_HOME/config.json"`)).toBe("copilot-cli");
     expect(steering.names(`cat "\${COPILOT_HOME}/config.json"`)).toBe("copilot-cli");
     expect(steering.names(`touch "$COPILOT_HOME_BACKUP/out"`)).toBeNull();
+    expect(steering.names(`cat ${customHome}/config.json`)).toBe("copilot-cli");
+    expect(steering.names(`cat ${customHome}-backup/output.txt`)).toBeNull();
 
     const dir = await makeTempDir("incarnamind-copilot-steer-link-");
     const work = join(dir, "work");
@@ -1563,6 +1583,67 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(await stripCopilotAutorunDirs(cwd)).toEqual([".github/hooks"]);
     expect(existsSync(join(cwd, ".github", "hooks"))).toBe(false);
     expect(existsSync(externalKeep)).toBe(true);
+
+    // Empty .github/hooks directory is still reported after removal.
+    await mkdir(join(cwd, ".github", "hooks"), { recursive: true });
+    expect(await stripCopilotAutorunDirs(cwd)).toEqual([".github/hooks"]);
+    expect(existsSync(join(cwd, ".github", "hooks"))).toBe(false);
+
+    // Escaping .github symlink pointing outside cwd is unlinked without opening or deleting its target.
+    const linkCwd = join(dir, "conv-link");
+    await mkdir(linkCwd, { recursive: true });
+    await symlink(
+      externalDir,
+      join(linkCwd, ".github"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    expect(await stripCopilotAutorunDirs(linkCwd)).toEqual([".github"]);
+    expect(existsSync(join(linkCwd, ".github"))).toBe(false);
+    expect(existsSync(externalKeep)).toBe(true);
+
+    // Failed unlink does not report removal and stops Copilot from starting.
+    if (
+      process.platform !== "win32" &&
+      typeof process.getuid === "function" &&
+      process.getuid() !== 0
+    ) {
+      const lockedCwd = join(dir, "conv-locked");
+      const lockedGh = join(lockedCwd, ".github");
+      await mkdir(lockedGh, { recursive: true });
+      await symlink(externalDir, join(lockedGh, "hooks"), "dir");
+      await chmod(lockedGh, 0o555);
+      const lockedMarker = join(dir, "locked-spawned.txt");
+      const lockedCli = await writeFakeCli(
+        dir,
+        "cop-locked-check.mjs",
+        `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(lockedMarker)}, "spawned");`,
+      );
+      const lockedNotices: string[][] = [];
+      try {
+        const failed = await runCopilotCliConversation({
+          path: lockedCli,
+          version: "1.0.121",
+          cwd: lockedCwd,
+          server: DUMMY_SERVER,
+          instructions: "",
+          prompt: "hello",
+          session: null,
+          kept: async () => {},
+          progress: (event: OwnAiProgress) => {
+            if (event.kind === "removedAutorun") lockedNotices.push([...event.paths]);
+          },
+          own: { ask: async () => "option:reject_once" },
+          signal: AbortSignal.timeout(10_000),
+          maxBytes: 1_000_000,
+          stallMs: 10_000,
+        });
+        expect(failed).toEqual({ kind: "failed", reason: "unsafe-settings" });
+        expect(lockedNotices).toEqual([]);
+        expect(existsSync(lockedMarker)).toBe(false);
+      } finally {
+        await chmod(lockedGh, 0o755);
+      }
+    }
 
     // Persisted notice step round-trip and EN/zh-CN copy.
     const step = { kind: "removedAutorun" as const, paths: [".github/hooks/r.json"] };

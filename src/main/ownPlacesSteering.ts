@@ -230,7 +230,7 @@ export const steeringLists = (
           String.raw`\.instructions\.md(?:$|[^\w.-])`,
           "(?<![A-Z0-9_])COPILOT_HOME(?![A-Z0-9_])",
           String.raw`\bcopilot\s+(?:mcp|config|login|plugin|skill|instruction)\b`,
-          asPattern(copilotHome),
+          `${asPattern(copilotHome)}(?:$|[^\\w.-])`,
         ].join("|"),
         "i",
       ),

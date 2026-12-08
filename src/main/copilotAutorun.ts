@@ -6,124 +6,171 @@
 import type { Dirent } from "node:fs";
 import { readdir, rm, unlink } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { elsewhereOnWindows, leadsTo } from "./ownPlaces";
+import { elsewhereOnWindows, leadsTo, pathKey, realOf, within } from "./ownPlaces";
 
 const AUTORUN_NAMES = new Set(["hooks", "extensions"]);
 const SKIP_DIRS = new Set(["node_modules", ".git"]);
-const MAX_DEPTH = 12;
+const MAX_DEPTH = 64;
 
 const toPosixRel = (root: string, target: string): string =>
   relative(root, target).split(sep).join("/");
+
+const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "ENOENT";
+
+async function unlinkOrMissing(target: string): Promise<boolean> {
+  try {
+    await unlink(target);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
 
 async function collectFiles(
   root: string,
   dir: string,
   depth: number,
   out: string[],
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   if (depth > MAX_DEPTH) return;
   let entries: Dirent[];
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
+  } catch (error) {
+    if (isMissing(error)) return;
+    throw error;
   }
   for (const entry of entries) {
+    signal?.throwIfAborted();
     const full = join(dir, entry.name);
     if (entry.isSymbolicLink() || !entry.isDirectory()) {
       out.push(toPosixRel(root, full));
     } else {
-      await collectFiles(root, full, depth + 1, out);
+      await collectFiles(root, full, depth + 1, out, signal);
     }
   }
 }
 
-async function symlinkHasAutorun(linkPath: string): Promise<boolean> {
-  if (elsewhereOnWindows(linkPath)) return false;
+async function shouldUnlinkGithubSymlink(
+  realRoot: string,
+  linkPath: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  if (elsewhereOnWindows(linkPath)) return true;
   const resolved = leadsTo(linkPath);
-  if (resolved === null || elsewhereOnWindows(resolved)) return false;
+  if (resolved === null || elsewhereOnWindows(resolved)) return true;
+  const confined =
+    pathKey(resolved) === pathKey(realRoot) ||
+    within(pathKey(realRoot), pathKey(resolved)) !== null;
+  // Never enumerate targets outside the conversation folder; unlink escaping `.github` links outright.
+  if (!confined) return true;
   try {
     const entries = await readdir(resolved, { withFileTypes: true });
     return entries.some((entry) => AUTORUN_NAMES.has(entry.name.toLowerCase()));
-  } catch {
-    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
   }
 }
 
 async function cleanGithubDir(
   root: string,
+  realRoot: string,
   ghDir: string,
   depth: number,
   removed: string[],
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   let entries: Dirent[];
   try {
     entries = await readdir(ghDir, { withFileTypes: true });
-  } catch {
-    return;
+  } catch (error) {
+    if (isMissing(error)) return;
+    throw error;
   }
   for (const entry of entries) {
+    signal?.throwIfAborted();
     const full = join(ghDir, entry.name);
     const lower = entry.name.toLowerCase();
     if (AUTORUN_NAMES.has(lower)) {
       if (entry.isSymbolicLink()) {
-        removed.push(toPosixRel(root, full));
-        await unlink(full).catch(() => {});
+        if (await unlinkOrMissing(full)) removed.push(toPosixRel(root, full));
       } else if (entry.isDirectory()) {
-        await collectFiles(root, full, depth + 1, removed);
+        const files: string[] = [];
+        await collectFiles(root, full, depth + 1, files, signal);
         await rm(full, { recursive: true, force: true });
+        if (files.length > 0) removed.push(...files);
+        else removed.push(toPosixRel(root, full));
       } else {
-        removed.push(toPosixRel(root, full));
-        await rm(full, { force: true });
+        if (await unlinkOrMissing(full)) removed.push(toPosixRel(root, full));
       }
       continue;
     }
     if (entry.isDirectory() && !entry.isSymbolicLink() && !SKIP_DIRS.has(lower)) {
-      await walkConversationDir(root, full, depth + 1, removed);
+      await walkConversationDir(root, realRoot, full, depth + 1, removed, signal);
     }
   }
 }
 
 async function walkConversationDir(
   root: string,
+  realRoot: string,
   dir: string,
   depth: number,
   removed: string[],
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   if (depth > MAX_DEPTH) return;
   let entries: Dirent[];
   try {
     entries = await readdir(dir, { withFileTypes: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if (isMissing(error)) return;
     throw error;
   }
   for (const entry of entries) {
+    signal?.throwIfAborted();
     const full = join(dir, entry.name);
     const lower = entry.name.toLowerCase();
     if (lower === ".github") {
       if (entry.isSymbolicLink()) {
-        if (await symlinkHasAutorun(full)) {
-          removed.push(toPosixRel(root, full));
-          await unlink(full).catch(() => {});
+        if (await shouldUnlinkGithubSymlink(realRoot, full, signal)) {
+          if (await unlinkOrMissing(full)) removed.push(toPosixRel(root, full));
         }
       } else if (entry.isDirectory()) {
-        await cleanGithubDir(root, full, depth + 1, removed);
+        await cleanGithubDir(root, realRoot, full, depth + 1, removed, signal);
       }
       continue;
     }
     if (entry.isDirectory() && !entry.isSymbolicLink() && !SKIP_DIRS.has(lower)) {
-      await walkConversationDir(root, full, depth + 1, removed);
+      await walkConversationDir(root, realRoot, full, depth + 1, removed, signal);
     }
   }
 }
 
+export interface StripCopilotAutorunOptions {
+  signal?: AbortSignal;
+  /** Receives each confirmed removed path as cleanup runs so callers can still report partial cleanup on error. */
+  removed?: string[];
+}
+
 /**
  * Strips any `.github/hooks` and `.github/extensions` entries inside `cwd` without following
- * symlinks outside `cwd`. Returns the sorted relative POSIX paths of removed files/symlinks.
+ * symlinks outside `cwd`. Returns the sorted relative POSIX paths of removed files/directories/links.
  */
-export async function stripCopilotAutorunDirs(cwd: string): Promise<string[]> {
-  const removed: string[] = [];
-  await walkConversationDir(cwd, cwd, 0, removed);
+export async function stripCopilotAutorunDirs(
+  cwd: string,
+  options?: StripCopilotAutorunOptions,
+): Promise<string[]> {
+  const removed = options?.removed ?? [];
+  const realRoot = realOf(cwd) ?? cwd;
+  await walkConversationDir(cwd, realRoot, cwd, 0, removed, options?.signal);
   return [...new Set(removed)].sort();
 }
