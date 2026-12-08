@@ -189,12 +189,27 @@ export const steeringLists = (
     {
       files: new Set(["copilot-instructions.md"]),
       folders: new Set([".copilot"]),
-      near: ["copilot-instructions.md", ".copilot"],
+      matches: (parts) => {
+        const lower = parts.map((part) => part.toLowerCase());
+        return lower.some(
+          (part, index) =>
+            part === ".github" &&
+            lower[index + 1] === "instructions" &&
+            (lower.at(-1)?.endsWith(".instructions.md") ?? false),
+        );
+      },
+      near: [
+        "copilot-instructions.md",
+        ".copilot",
+        join(".github", "copilot-instructions.md"),
+        join(".github", "instructions"),
+      ],
       own: () => [...new Set([copilotHome, join(home, ".copilot")])],
       named: new RegExp(
         [
           String.raw`copilot-instructions\.md|\.copilot(?:$|[^\w.-])`,
-          "COPILOT_HOME",
+          String.raw`\.github[\\/]instructions(?:$|[^\w.-])|\.instructions\.md(?:$|[^\w.-])`,
+          "(?<![A-Z0-9_])COPILOT_HOME(?![A-Z0-9_])",
           String.raw`\bcopilot\s+(?:mcp|config|login|plugin|skill|instruction)\b`,
           asPattern(copilotHome),
         ].join("|"),

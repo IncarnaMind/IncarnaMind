@@ -252,6 +252,8 @@ function there(path: string): boolean {
 export interface SteeringNames {
   files: ReadonlySet<string>;
   folders: ReadonlySet<string>;
+  /** Extra path matcher for nested steering locations (e.g. `.github/instructions/*.instructions.md`). */
+  matches?: (parts: readonly string[]) => boolean;
   /** What it reads in the folder it works in and in each folder above it, by name. */
   near: readonly string[];
   /** Its own files and folders, wherever its own home is. */
@@ -453,7 +455,11 @@ export function steeringOf(names: SteeringNames) {
 
   const asNamed = (path: string) => {
     const parts = path.split(/[\\/]/).map(asFound);
-    return names.files.has(parts.at(-1) ?? "") || parts.some((part) => names.folders.has(part));
+    return (
+      names.files.has(parts.at(-1) ?? "") ||
+      parts.some((part) => names.folders.has(part)) ||
+      (names.matches?.(parts) ?? false)
+    );
   };
 
   /**

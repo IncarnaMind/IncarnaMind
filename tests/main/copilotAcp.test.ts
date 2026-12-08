@@ -1250,7 +1250,18 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(steering.mark(`${customHome}/config.json`, "/tmp/work")).toEqual({
       steers: "copilot-cli",
     });
+    expect(
+      steering.mark("/tmp/work/.github/instructions/python.instructions.md", "/tmp/work"),
+    ).toEqual({
+      steers: "copilot-cli",
+    });
+    expect(steering.names(`echo x > .github/instructions/python.instructions.md`)).toBe(
+      "copilot-cli",
+    );
     expect(steering.names(`COPILOT_HOME=/tmp/other touch x`)).toBe("copilot-cli");
+    expect(steering.names(`cat "$COPILOT_HOME/config.json"`)).toBe("copilot-cli");
+    expect(steering.names(`cat "\${COPILOT_HOME}/config.json"`)).toBe("copilot-cli");
+    expect(steering.names(`touch "$COPILOT_HOME_BACKUP/out"`)).toBeNull();
   });
 });
 
