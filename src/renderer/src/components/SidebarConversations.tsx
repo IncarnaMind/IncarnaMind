@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { NoteConversationSummary } from "../../../core/api";
-import { conversationRows } from "../conversationRows";
+import { conversationRows, drawnConversationIndices, scrollTopForRow } from "../conversationRows";
 import { useT } from "../i18n";
 import {
   openColumnAt,
@@ -28,6 +36,10 @@ import {
 import { menuClass, menuItemClass } from "./ui";
 import { usePopoverMenu } from "./usePopoverMenu";
 
+export interface ConversationsNav {
+  handleKey(event: KeyboardEvent<HTMLElement>, container: HTMLElement): boolean;
+}
+
 function open(conversation: NoteConversationSummary, mindId: string): void {
   setSelectedPairingForMind(mindId, conversation.pairingId);
   selectConversation(conversation.pairingId, conversation.id);
@@ -39,10 +51,12 @@ function ConversationRow({
   conversation,
   mindId,
   name,
+  index,
 }: {
   conversation: NoteConversationSummary;
   mindId: string;
   name: string;
+  index: number;
 }) {
   const t = useT();
   const rename = useRename<HTMLButtonElement>(`sidebar-conversation:${conversation.id}`);
@@ -71,6 +85,7 @@ function ConversationRow({
           {...TREE_ROW}
           ref={rename.nameProps.ref}
           data-testid="sidebar-conversation-open"
+          data-conversation-index={index}
           title={name}
           onClick={() => open(conversation, mindId)}
           onKeyDown={(event) => {
@@ -149,12 +164,14 @@ const ROW_HEIGHT = 28;
  * request, named by its Note. Pressing one opens its Note with the conversation open; its ⋯
  * renames it or deletes it, which never deletes the Note.
  */
-export function SidebarConversations() {
+export function SidebarConversations({ navRef }: { navRef?: RefObject<ConversationsNav | null> }) {
   const t = useT();
   const list = useNoteConversations((state) => state.list);
   const loaded = useNoteConversations((state) => state.loaded);
   const minds = useAppStore((state) => state.minds);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const [pinnedIndex, setPinnedIndex] = useState<number | null>(null);
+  const pendingFocus = useRef<number | null>(null);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
@@ -163,7 +180,113 @@ export function SidebarConversations() {
   const count = rows.length;
   const lines = useCallback(() => count, [count]);
   const view = useWindowed(scroller, body, lines, ROW_HEIGHT, null);
-  const drawn = rows.slice(view.from, view.to);
+
+  const focusIndex = useCallback(
+    (raw: number) => {
+      if (count === 0) return;
+      const index = Math.max(0, Math.min(count - 1, raw));
+      if (scroller) {
+        scroller.scrollTop = scrollTopForRow(
+          index,
+          ROW_HEIGHT,
+          scroller.scrollTop,
+          scroller.clientHeight,
+        );
+        const existing = scroller.querySelector<HTMLElement>(
+          `[data-conversation-index="${index}"]`,
+        );
+        if (existing) {
+          pendingFocus.current = null;
+          existing.focus({ preventScroll: true });
+          return;
+        }
+      }
+      pendingFocus.current = index;
+      setPinnedIndex(index);
+    },
+    [count, scroller],
+  );
+
+  useLayoutEffect(() => {
+    if (pinnedIndex === null || pendingFocus.current !== pinnedIndex || !scroller) return;
+    const button = scroller.querySelector<HTMLElement>(
+      `[data-conversation-index="${pinnedIndex}"]`,
+    );
+    if (!button) return;
+    pendingFocus.current = null;
+    button.focus({ preventScroll: true });
+  }, [pinnedIndex, scroller]);
+
+  useEffect(() => {
+    if (
+      pinnedIndex !== null &&
+      (pinnedIndex >= count || (pinnedIndex >= view.from && pinnedIndex < view.to))
+    ) {
+      setPinnedIndex(null);
+    }
+  }, [pinnedIndex, view.from, view.to, count]);
+
+  useEffect(() => {
+    if (!navRef) return;
+    navRef.current = {
+      handleKey(event, container) {
+        if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+        if (count === 0) return false;
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "End") {
+          return false;
+        }
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (!target?.matches("[data-tree-row]")) return false;
+        if (event.key === "End") {
+          event.preventDefault();
+          focusIndex(count - 1);
+          return true;
+        }
+        const rawIndex = target.dataset.conversationIndex;
+        if (rawIndex !== undefined) {
+          const index = Number(rawIndex);
+          if (event.key === "ArrowDown") {
+            if (index + 1 < count) {
+              event.preventDefault();
+              focusIndex(index + 1);
+            }
+            return true;
+          }
+          if (index > 0) {
+            event.preventDefault();
+            focusIndex(index - 1);
+            return true;
+          }
+          const priorRows = Array.from(
+            container.querySelectorAll<HTMLElement>("[data-tree-row]"),
+          ).filter((row) => !row.closest('[data-testid="sidebar-conversations"]'));
+          const before = priorRows.at(-1);
+          if (before) {
+            event.preventDefault();
+            before.focus();
+            return true;
+          }
+          return false;
+        }
+        if (event.key === "ArrowDown") {
+          const priorRows = Array.from(
+            container.querySelectorAll<HTMLElement>("[data-tree-row]"),
+          ).filter((row) => !row.closest('[data-testid="sidebar-conversations"]'));
+          if (target === priorRows.at(-1)) {
+            event.preventDefault();
+            focusIndex(0);
+            return true;
+          }
+        }
+        return false;
+      },
+    };
+    return () => {
+      navRef.current = null;
+    };
+  }, [navRef, count, focusIndex]);
+
+  const indices = drawnConversationIndices(view.from, view.to, count, pinnedIndex);
   return (
     <section
       data-testid="sidebar-conversations"
@@ -177,15 +300,24 @@ export function SidebarConversations() {
         className="thin-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
       >
         <div ref={body} className="relative shrink-0" style={{ height: count * ROW_HEIGHT }}>
-          {drawn.map(({ conversation, mindId, name }, offset) => (
-            <div
-              key={conversation.id}
-              className="absolute inset-x-0"
-              style={{ top: (view.from + offset) * ROW_HEIGHT }}
-            >
-              <ConversationRow conversation={conversation} mindId={mindId} name={name} />
-            </div>
-          ))}
+          {indices.map((index) => {
+            const entry = rows[index];
+            if (!entry) return null;
+            return (
+              <div
+                key={entry.conversation.id}
+                className="absolute inset-x-0"
+                style={{ top: index * ROW_HEIGHT }}
+              >
+                <ConversationRow
+                  conversation={entry.conversation}
+                  mindId={entry.mindId}
+                  name={entry.name}
+                  index={index}
+                />
+              </div>
+            );
+          })}
         </div>
         {loaded && count === 0 && (
           <p data-testid="sidebar-conversations-empty" className="px-2 text-small text-ink-meta">
