@@ -30,6 +30,7 @@ export const steeringLists = (
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
   kimiHome: string,
+  geminiHome: string,
   copilotHome: string,
 ): [Steered, SteeringNames][] => [
   [
@@ -151,9 +152,34 @@ export const steeringLists = (
       files: new Set(["gemini.md"]),
       folders: new Set([".gemini"]),
       near: ["GEMINI.md", ".gemini"],
-      own: () => [join(home, ".gemini")],
+      own: () => [...new Set([geminiHome, join(home, ".gemini")])],
       named: new RegExp(
-        [String.raw`gemini\.md|\.gemini(?:$|[^\w.-])`, String.raw`\bagy\s+acp\b`].join("|"),
+        [
+          String.raw`gemini\.md|\.gemini(?:$|[^\w.-])`,
+          String.raw`\bagy\s+acp\b`,
+          "GEMINI_CLI_HOME",
+          "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
+          String.raw`\bgemini\s+(?:mcp|extensions?|skills?)\b`,
+          asPattern(geminiHome),
+        ].join("|"),
+        "i",
+      ),
+    },
+  ],
+  [
+    "goose",
+    {
+      files: new Set([".goosehints"]),
+      folders: new Set([".goose"]),
+      near: [".goosehints", ".goose"],
+      own: () => [join(home, ".config", "goose")],
+      named: new RegExp(
+        [
+          String.raw`\.goosehints|\.goose(?:$|[^\w.-])`,
+          String.raw`\.config[\\/]goose(?:$|[^\w.-])`,
+          "GOOSE_MODE",
+          String.raw`\bgoose\s+(?:configure|acp|mcp)\b`,
+        ].join("|"),
         "i",
       ),
     },

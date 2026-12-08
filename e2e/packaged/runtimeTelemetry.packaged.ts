@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ElectronApplication, expect, test } from "@playwright/test";
+import { expectDocumentStatus } from "../all";
 import { coreOf, dismissChatSetup, setWindowSize } from "../app";
 import {
   copyModelsIn,
@@ -54,8 +55,7 @@ test("the packaged app's reranking model runs without onnxruntime's telemetry fo
   const path = join(sources, "harbour.txt");
   await writeFile(path, paragraphs.join("\n\n"));
   await window.getByTestId("add-documents-input").setInputFiles(path);
-  const row = window.getByTestId("document-list-item").filter({ hasText: "harbour" });
-  await expect.poll(() => row.getAttribute("data-status"), { timeout: 3 * 60_000 }).toBe("ready");
+  await expectDocumentStatus(window, "harbour", "ready", { timeout: 3 * 60_000 });
 
   // The built-in reranking model downloads itself once a Document is ready to search.
   const bridge = await coreOf(window);

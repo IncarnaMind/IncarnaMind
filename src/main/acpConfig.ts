@@ -2,7 +2,8 @@
  * Parses ACP v1 `session/new`, `session/resume`, `session/load`, `session/set_config_option`, and
  * `session/update` mode/model configuration payloads (#4049).
  */
-import type { OwnAiModel } from "../core/adapters";
+import type { OwnAiFailure, OwnAiModel } from "../core/adapters";
+import type { AgentLaunch } from "../core/api";
 import { object } from "./agentCommand";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -164,3 +165,88 @@ export function explicitModeOf(
   }
   return interactionMode;
 }
+
+/** Default ACP JSON-RPC error classification into IncarnaMind's failure categories. */
+export function defaultAcpFailure(error: unknown): OwnAiFailure {
+  const message = text(object(error).message);
+  if (/unauthorized|authentication|not signed in|invalid.*key/i.test(message)) {
+    return "signed-out";
+  }
+  if (/rate.?limit|quota|usage.?limit|too many requests|429/i.test(message)) return "plan-limit";
+  if (/billing|insufficient.*credit|payment/i.test(message)) return "billing";
+  return "service";
+}
+
+/** Whether an ACP JSON-RPC error means the session no longer exists (protocol code `-32002` only). */
+export function missingAcpSession(error: unknown): boolean {
+  return object(error).code === -32002;
+}
+
+/** Builds an ACP v1 stdio `mcpServers` entry for IncarnaMind's per-run grant server. */
+export function acpStdioMcpServer(name: string, server: AgentLaunch): Record<string, unknown> {
+  return {
+    name,
+    command: server.command,
+    args: [...server.args],
+    env: Object.entries(server.env).map(([envName, value]) => ({ name: envName, value })),
+  };
+}
+
+export type AcpEndTurnAction = "done" | "background" | "settle";
+
+export interface AcpBackgroundOptions {
+  settleMs?: number;
+  canSettle: () => boolean;
+  onSettle: () => void;
+}
+
+export interface AcpBackgroundTracker {
+  markChildUpdatesSupported(): void;
+  startRequest(): void;
+  onToolCompleted(toolCall: Record<string, unknown>): "helper" | "shell" | null;
+  onParentToolCompleted(): void;
+  onChildStatus(childSessionId: string, status: string): "opened" | "closed" | null;
+  onEndTurn(): AcpEndTurnAction;
+  onParentEvent(messageId?: string): boolean;
+  onParentReply(): void;
+  onAskDenied(): void;
+  armSettle(): void;
+  cancelSettle(): void;
+  dispose(): void;
+  open(): number;
+  hasOpenHelper(): boolean;
+  hasOpenShell(): boolean;
+  isLive(): boolean;
+  isQuietWaiting(): boolean;
+  waitedOnBackground(): boolean;
+  repliedAfterBackground(): boolean;
+}
+
+export interface AcpBackgroundSupport {
+  childUpdateMethod: string;
+  isChildSession(params: Record<string, unknown>, update: Record<string, unknown>): boolean;
+  supportsChildUpdates(agentCapabilities: Record<string, unknown>): boolean;
+  create(options: AcpBackgroundOptions): AcpBackgroundTracker;
+}
+
+export const NOOP_ACP_BACKGROUND: AcpBackgroundTracker = {
+  markChildUpdatesSupported() {},
+  startRequest() {},
+  onToolCompleted: () => null,
+  onParentToolCompleted() {},
+  onChildStatus: () => null,
+  onEndTurn: () => "done",
+  onParentEvent: () => false,
+  onParentReply() {},
+  onAskDenied() {},
+  armSettle() {},
+  cancelSettle() {},
+  dispose() {},
+  open: () => 0,
+  hasOpenHelper: () => false,
+  hasOpenShell: () => false,
+  isLive: () => false,
+  isQuietWaiting: () => false,
+  waitedOnBackground: () => false,
+  repliedAfterBackground: () => false,
+};

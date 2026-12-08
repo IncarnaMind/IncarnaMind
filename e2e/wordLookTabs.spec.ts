@@ -305,6 +305,7 @@ test("the caret and a selection of a tab fall where the text is drawn", async ()
       body: stopped([["center", 4320]], `${run("Name")}${TAB}${run("Centred")}`),
     }),
   );
+  await focusSettled(window, window.getByTestId("mind-editor"));
   const box = (text: string) =>
     window.evaluate((wanted) => {
       const editor = document.querySelector('[data-testid="mind-editor"]');

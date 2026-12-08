@@ -39,7 +39,9 @@ export interface Places {
   opencodeDb?: string;
   /** Kimi Code's home folder (`KIMI_CODE_HOME`, else `~/.kimi-code`). */
   kimiHome?: string;
-  /** GitHub Copilot CLI's home folder (`~/.copilot`). */
+  /** Gemini CLI's home folder (`GEMINI_CLI_HOME`, else `~/.gemini`). */
+  geminiHome?: string;
+  /** GitHub Copilot CLI's home folder (`COPILOT_HOME`, else `~/.copilot`). */
   copilotHome?: string;
 }
 
@@ -567,6 +569,10 @@ export const opencodeDbOf = (
 export const kimiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
   environment.KIMI_CODE_HOME || join(environment.HOME || homedir(), ".kimi-code");
 
+/** Gemini CLI's home folder: `GEMINI_CLI_HOME`, else `~/.gemini`. */
+export const geminiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
+  environment.GEMINI_CLI_HOME || join(environment.HOME || homedir(), ".gemini");
+
 /** GitHub Copilot CLI's home folder: `COPILOT_HOME`, else `~/.copilot`. */
 export const copilotHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
   environment.COPILOT_HOME || join(environment.HOME || homedir(), ".copilot");
@@ -590,6 +596,7 @@ function allSteering(
   opencodeConfigFile: string | undefined,
   opencodeDb: string | undefined,
   kimiHome: string,
+  geminiHome: string,
   copilotHome: string,
 ) {
   const lists = steeringLists(
@@ -600,6 +607,7 @@ function allSteering(
     opencodeConfigFile,
     opencodeDb,
     kimiHome,
+    geminiHome,
     copilotHome,
   ).map(([agent, names]) => [agent, steeringOf(names)] as const);
   const steering = (path: string, cwd: string) => {
@@ -638,6 +646,7 @@ export function agentSteering(places: Places) {
   const opencodeConfigFile = places.opencodeConfigFile?.trim() || undefined;
   const opencodeDb = places.opencodeDb?.trim() || undefined;
   const kimiHome = places.kimiHome || join(home, ".kimi-code");
+  const geminiHome = places.geminiHome || join(home, ".gemini");
   const copilotHome = places.copilotHome || join(home, ".copilot");
   const at = [
     home,
@@ -647,6 +656,7 @@ export function agentSteering(places: Places) {
     opencodeConfigFile ?? "",
     opencodeDb ?? "",
     kimiHome,
+    geminiHome,
     copilotHome,
   ].join("\u0000");
   const found = kept.get(at);
@@ -659,6 +669,7 @@ export function agentSteering(places: Places) {
     opencodeConfigFile,
     opencodeDb,
     kimiHome,
+    geminiHome,
     copilotHome,
   );
   kept.set(at, steering);

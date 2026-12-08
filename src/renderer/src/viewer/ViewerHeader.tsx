@@ -14,7 +14,7 @@ import { displayName, sourceOf } from "../../../shared/documentNames";
 import { useAnnotations } from "../annotations";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { CountItLine } from "../components/CountItLine";
-import { YourNoteLabel } from "../components/DocumentsSection";
+import { YourNoteLabel } from "../components/DocumentLabels";
 import { InlineName } from "../components/InlineName";
 import {
   AreaIcon,
@@ -23,7 +23,6 @@ import {
   OpenExternallyIcon,
   PinLineIcon,
 } from "../components/icons";
-import { moveDocumentsBeside } from "../components/library/DocumentMoveTo";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { DocumentTagChips } from "../components/TagChips";
@@ -32,6 +31,7 @@ import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChi
 import { useLeftOutOfEvidence } from "../evidence";
 import { useGap, useLanguage, useT } from "../i18n";
 import { isListedDocument } from "../meetingTranscript";
+import { moveFromMenu } from "../sidebarMoves";
 import { useAppStore, type ViewerTarget } from "../store";
 import { useRename } from "../useRename";
 import { pageDate } from "../webPages";
@@ -221,6 +221,14 @@ function Toolbar({
     ) : null;
   }
 
+  const hasCheck = Boolean(
+    document &&
+      !viewingOldVersion &&
+      checksFile(document) &&
+      document.status !== "failed" &&
+      document.status !== "no-text",
+  );
+
   return (
     <>
       <header
@@ -229,8 +237,8 @@ function Toolbar({
         {...(document ? objectMenu.rowProps : {})}
         ref={header}
         className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
-          listInPlace ? " viewer-header--list-only" : ""
-        }`}
+          hasCheck ? " viewer-header--check" : ""
+        }${listInPlace ? " viewer-header--list-only" : ""}`}
       >
         {leading}
         {document && (
@@ -323,7 +331,7 @@ ${sourceOf(document)}`
             <OpenExternallyIcon />
           </button>
         )}
-        {document && !viewingOldVersion && checksFile(document) && (
+        {document && !viewingOldVersion && (
           <FileCheckButton
             document={document}
             contentHash={showingCited ? (cited?.contentHash ?? null) : null}
@@ -357,7 +365,8 @@ ${sourceOf(document)}`
             here={{
               ...(onRetry && { "document.retry": onRetry }),
               "document.rename": rename.start,
-              "document.moveTo": () => moveDocumentsBeside(header.current, [document.id]),
+              "document.moveTo": () =>
+                moveFromMenu(header.current, { kind: "document", id: document.id }),
             }}
             more={
               tabId

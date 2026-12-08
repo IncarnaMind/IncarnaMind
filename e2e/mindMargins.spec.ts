@@ -5,6 +5,7 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { wordFile } from "../tests/helpers/word";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   checkNote,
@@ -198,7 +199,7 @@ for (const language of ["en", "zh-CN"] as const) {
         ? "2 sentences not checked yet · 1 needs a look"
         : "2 句未核对 · 需要留意 1 处";
     await expect(button).toHaveAttribute("data-state", "check", { timeout: 60_000 });
-    await expect(button.locator(".note-check-count")).toHaveText("2");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button).toHaveAttribute("title", title);
     // Where both marks stand, the ✓ included, which shows with every result (#3358).
     await showEveryCheckResult(window);
@@ -206,7 +207,7 @@ for (const language of ["en", "zh-CN"] as const) {
     for (const across of [800, 700, 800]) {
       await sizeMind(app, window, across);
       await expect(button).toHaveAttribute("data-state", "check");
-      await expect(button.locator(".note-check-count")).toHaveText("2");
+      await expect(button.locator(".note-check-count")).toHaveCount(0);
       await expect(button).toHaveAttribute("title", title);
     }
 
@@ -423,11 +424,9 @@ for (const language of ["en", "zh-CN"] as const) {
       430,
     );
     const strip = window.locator('[data-testid="tab-strip"]:has([data-testid="note-check"])');
-    const count = button.locator(".note-check-count");
-    await expect(count, "the count at a 480px Note").toBeVisible();
-    await expect(count).toHaveText("2");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button, "the words are the button's name").toHaveAccessibleName(
-      language === "en" ? "Check 2" : "核对 2",
+      language === "en" ? "Check" : "核对",
     );
     if ((await strip.getAttribute("data-check-compact")) === null) {
       expect(
@@ -461,7 +460,7 @@ for (const language of ["en", "zh-CN"] as const) {
       { note: "Spring tides follow the Moon." },
       { question: "When do spring tides happen?", answer: "At new moon and at full moon." },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+    await openFromAll(window, "Tides", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor.getByTestId("answer")).toHaveAttribute("data-status", "done");
     const question = editor.getByTestId("question");
@@ -677,7 +676,7 @@ for (const language of ["en", "zh-CN"] as const) {
         answer: "At new moon and at full moon.",
       },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+    await openFromAll(window, "Tides", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor.getByTestId("answer")).toHaveAttribute("data-status", "done");
     await editor.evaluate(

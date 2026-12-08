@@ -16,7 +16,7 @@ import type * as Y from "yjs";
 import { useAskedAgent } from "../askedAgent";
 import { useNoModel } from "../askYourAi";
 import { useCheckDecision } from "../checkDecision";
-import { setCheckCardOpen, useChecks } from "../checks";
+import { dismissCheckProblem, setCheckCardOpen, useChecks } from "../checks";
 import { useTabPlace } from "../components/tabs/tabItems";
 import { buttonStyle } from "../components/ui";
 import { useScrollFade } from "../components/useScrollFade";
@@ -27,7 +27,14 @@ import { fixableClaims, fixSentences } from "../fixSentence";
 import { useLanguage, useT } from "../i18n";
 import { pressCheck, stopItemCheck } from "../itemCheck";
 import { frontTabOfMind } from "../layoutSlice";
-import { cardClosed, type Planned, useMindCheck, useMindCheckRun } from "../mindCheck";
+import { useMeetingOf } from "../meetings";
+import {
+  cardClosed,
+  type Planned,
+  startCheckAsking,
+  useMindCheck,
+  useMindCheckRun,
+} from "../mindCheck";
 import { noteStateOf } from "../noteState";
 import { useAppStore } from "../store";
 import { useCheckUnread } from "../unreadFiles";
@@ -55,6 +62,7 @@ import { HealthCard, useHealth } from "./NoteHealth";
 import { Popover } from "./Popover";
 import { pendingIn } from "./proposalReview";
 import { useEveryCheckResult } from "./useEveryCheckResult";
+import { useVerification } from "./useVerification";
 
 /**
  * Whether a run ended since the User last typed: on while `busy`, and from the render it ends in
@@ -122,6 +130,8 @@ function useMindHealth(editor: Editor, doc: Y.Doc, running: boolean) {
 function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId: string }) {
   const t = useT();
   const language = useLanguage();
+  const meeting = useMeetingOf(mindId);
+  const verification = useVerification(doc);
   const running = useChecks((state) => state.running[mindId]);
   const run = useRunningCheck(editor, mindId);
   // The User's own AI asked to check the Note: the button says how that goes until its marks land (#3587).
@@ -138,7 +148,15 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const narrowUnread = useCheckUnread(editor, doc, { narrowerThanAll: true });
   useWatchAddedDocuments(editor, mindId);
   const justChecked = useJustChecked(editor, running !== undefined || backgroundRun);
-  const problem = useChecks((state) => state.problems[mindId] !== undefined);
+  const chatReady = useAppStore(
+    (state) => state.chatReadiness?.ready === true && state.chatReadiness.consent !== "needed",
+  );
+  const problemState = useChecks((state) => state.problems[mindId]);
+  const staleNotReady = problemState?.kind === "not-ready" && chatReady;
+  useEffect(() => {
+    if (staleNotReady) dismissCheckProblem(mindId);
+  }, [mindId, staleNotReady]);
+  const problem = problemState !== undefined && !staleNotReady;
   const askingMind = useMindCheck((state) => state.asking[mindId] !== undefined);
   const askingContradictions = useContradictions((state) => state.asking[mindId] !== undefined);
   const place = useCardPlace(mindId);
@@ -169,11 +187,16 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     editor,
     selector: ({ editor: current }) => pendingIn(current.state).length,
   });
+  const checkFailed =
+    problemState !== undefined &&
+    !staleNotReady &&
+    (problemState.kind === "failed" || problemState.kind === "find-failed");
   const baseView = checkButtonOf(
     {
       state,
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
+      failed: checkFailed ? t("checks.problem.failed") : null,
       waiting,
       justChecked,
       wholeCheck,
@@ -181,7 +204,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     t,
     language,
   );
-  const view: CheckButtonView | null =
+  const view: CheckButtonView =
     baseView ??
     (waitingChanges > 0
       ? {
@@ -191,11 +214,24 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
           short: null,
           title: t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting"),
           tone: "neutral",
-          mark: "notChecked",
+          mark: "check",
           fresh: false,
           widest: t("checkButton.checking.uncounted"),
         }
-      : null);
+      : {
+          kind: "unavailable",
+          words: t("mindCheck.command"),
+          count: null,
+          short: null,
+          title: t(
+            meeting?.kind === "meeting" ? "checkButton.meetingEmpty" : "checkButton.nothingToCheck",
+          ),
+          tone: "neutral",
+          mark: "check",
+          disabled: true,
+          fresh: false,
+          widest: t("checkButton.checking.uncounted"),
+        });
   // Once the Note's check is done its card offers to check again, quietly: the new and edited
   // sentences when there are any. A question, a problem's line or the User's own AI's line holds
   // the next step instead.
@@ -212,7 +248,9 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       // A problem lands in a card that opened with less, as a Check pressed with it open leaves
       // one: the card takes its height again then, so the line is not left below its fold (#3533).
       holdKey={problem ? "problem" : asked ? "asked" : "plain"}
-      onCheck={() => void pressCheck({ kind: "note", mindId })}
+      onCheck={() =>
+        void (verification ? pressCheck({ kind: "note", mindId }) : startCheckAsking(mindId))
+      }
       onStop={running || backgroundRun ? () => void stopItemCheck({ kind: "note", mindId }) : null}
       actions={
         <CheckActions
@@ -579,7 +617,7 @@ function BadgeFrame({
           anchor={anchor}
           placement={fromTop ? "bottom-end" : "top-end"}
           fromBottom={!fromTop}
-          middleware={placing}
+          middleware={checkCardPlacing}
           aria-label={t("health.label")}
           data-testid="check-card"
           className="check-card"
@@ -622,7 +660,7 @@ function stepThroughCard(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 // Beside its button, and never taller than the room it opens into: its rows scroll instead.
-const placing = () => [
+export const checkCardPlacing = () => [
   offset(8),
   flip({ padding: CARD_MARGIN }),
   shift({ padding: CARD_MARGIN }),

@@ -10,9 +10,25 @@
  * folder. Whatever stops a move, each file is in one place or the other, and the move goes on.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { constants, lstatSync, realpathSync } from "node:fs";
-import { cp, lstat, mkdir, open, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
+import { lstatSync, realpathSync } from "node:fs";
+import { cp, lstat, mkdir, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
 import nodePath from "node:path";
+import { clearFormerOpenCodeInstructions } from "./opencodeInstructions";
+import { sameFile } from "./sameFile";
+import { SESSION_RECORD_DIRS } from "./sessionRecordDirs";
+
+export {
+  ANTIGRAVITY_SESSIONS,
+  CODEX_THREADS,
+  COPILOT_CLI_SESSIONS,
+  CUSTOM_ACP_SESSIONS,
+  GEMINI_SESSIONS,
+  GOOSE_SESSIONS,
+  KIMI_SESSIONS,
+  OPENCODE_SESSIONS,
+  QWEN_SESSIONS,
+  SESSION_RECORD_DIRS,
+} from "./sessionRecordDirs";
 
 /** The folder inside the data folder that held the conversations' folders before #3959. */
 export const FORMER_CONVERSATIONS = "Own AI conversations";
@@ -25,27 +41,7 @@ const KEPT_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 
 /** IncarnaMind's records, beside the conversations' folders, of what their runs left running. */
 export const RUNNING = ".running";
-/** The same of each conversation's threads in Codex. */
-export const CODEX_THREADS = ".codex-threads";
-/** The same of each conversation's sessions in OpenCode. */
-export const OPENCODE_SESSIONS = ".opencode-sessions";
-/** The same of each conversation's sessions in Qwen Code. */
-export const QWEN_SESSIONS = ".qwen-sessions";
-/** The same of each conversation's sessions in Kimi Code. */
-export const KIMI_SESSIONS = ".kimi-sessions";
-/** The same of each conversation's sessions in Antigravity. */
-export const ANTIGRAVITY_SESSIONS = ".antigravity-sessions";
-/** The same of each conversation's sessions in GitHub Copilot CLI. */
-export const COPILOT_CLI_SESSIONS = ".copilot-sessions";
-const SESSION_RECORDS: ReadonlySet<string> = new Set([
-  CODEX_THREADS,
-  OPENCODE_SESSIONS,
-  QWEN_SESSIONS,
-  KIMI_SESSIONS,
-  ANTIGRAVITY_SESSIONS,
-  COPILOT_CLI_SESSIONS,
-]);
-const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORDS];
+const RECORDS: readonly string[] = [RUNNING, ...SESSION_RECORD_DIRS];
 /** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
 export const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
 /** A conversation's folder, by its key: its own, or one a move kept beside it. */
@@ -170,9 +166,8 @@ async function kindOf(path: string): Promise<Kind> {
 /** The conversation `at` in the conversations' folder `root` is of: by its folder, or the file of its records it is. */
 function conversationAt(root: string, at: string): string | null {
   const [first = "", second] = nodePath.relative(root, at).split(nodePath.sep);
-  if (SESSION_RECORDS.has(first)) {
+  if ((SESSION_RECORD_DIRS as readonly string[]).includes(first))
     return second === undefined ? null : (RECORD.exec(second)?.[1] ?? null);
-  }
   return CONVERSATION.exec(first)?.[1] ?? null;
 }
 
@@ -327,6 +322,7 @@ export function createMover(root: string, deleted: (key: string) => boolean = ()
       ]) {
         await each(name);
       }
+      await clearFormerOpenCodeInstructions(former);
       await removeEmpty(former);
     },
   };
@@ -384,38 +380,6 @@ async function sameTree(a: string, b: string): Promise<boolean> {
     if (!(await sameTree(nodePath.join(a, name), nodePath.join(b, name)))) return false;
   }
   return true;
-}
-
-/** Opened without waiting, and read only once it is a file, so a pipe put in its place never holds a move. */
-const READ_NOW = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
-
-async function sameFile(a: string, b: string): Promise<boolean> {
-  const one = await open(a, READ_NOW);
-  try {
-    const two = await open(b, READ_NOW);
-    try {
-      const [infoOne, infoTwo] = await Promise.all([one.stat(), two.stat()]);
-      if (!infoOne.isFile() || !infoTwo.isFile() || infoOne.size !== infoTwo.size) return false;
-      const left = Buffer.alloc(64 * 1024);
-      const right = Buffer.alloc(64 * 1024);
-      for (let at = 0; at < infoOne.size; ) {
-        const [read, readToo] = await Promise.all([
-          one.read(left, 0, left.length, at),
-          two.read(right, 0, right.length, at),
-        ]);
-        if (read.bytesRead !== readToo.bytesRead || read.bytesRead === 0) return false;
-        if (!left.subarray(0, read.bytesRead).equals(right.subarray(0, readToo.bytesRead))) {
-          return false;
-        }
-        at += read.bytesRead;
-      }
-      return true;
-    } finally {
-      await two.close();
-    }
-  } finally {
-    await one.close();
-  }
 }
 
 /**

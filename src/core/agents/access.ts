@@ -61,6 +61,7 @@ import { mindName } from "../../shared/naming";
 import type { CheckRow } from "../../shared/noteHealth";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { noteWriterOf, recordNoteWriter } from "../../shared/noteWriter";
+import { plainText } from "../../shared/plainText";
 import {
   addsOnly,
   aiUseOfAccepted,
@@ -131,7 +132,6 @@ import {
   type RecordAiUseInput,
 } from "../api";
 import type { CheckRecord } from "../checkRecord";
-import { plainText } from "../conversations/search";
 import type { CitationSource } from "../documents";
 import { keywordTerms } from "../documents/keywords";
 import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";
@@ -14485,14 +14485,9 @@ export function createAgentAccess(
             if (activeDelivery.stale) {
               throw notJudged("changed", mind);
             }
-            if (activeDelivery.sheetsKey !== "" && deps.checkSheets) {
-              const live = deps.checkSheets(
-                mind.id,
-                checkReach(pairing),
-                libraryVersionOf(pairing, scopeMindId),
-              );
-              if (!live.ok) throw notJudged(live.reason, mind);
-              if (JSON.stringify(live.value.sheets) !== activeDelivery.sheetsKey) {
+            if (activeDelivery.sheetsKey !== "" && sheetsNow) {
+              if (!sheetsNow.ok) throw notJudged(sheetsNow.reason, mind);
+              if (JSON.stringify(sheetsNow.value.sheets) !== activeDelivery.sheetsKey) {
                 activeDelivery.stale = true;
                 throw notJudged("changed", mind);
               }

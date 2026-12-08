@@ -16,6 +16,7 @@ export const messages = {
   "noteAsk.connectToAsk": "连接你的 AI 后即可提问",
   "noteAsk.conversation": "这篇笔记与你的 AI 的对话",
   "noteAsk.conversationEmpty": "还没有提问。",
+  "noteAsk.customAcpModeUnknown": "IncarnaMind 无法判断 {agent} 行动前是否会先询问你。",
   "noteAsk.did.ask": "搜索了你的文档",
   "noteAsk.did.check_mind": "核对了笔记",
   "noteAsk.did.check_this_note": "查看了核对状态",
@@ -159,8 +160,11 @@ export const messages = {
   "noteAsk.problem.planLimit.resetsOn": "将于 {time} 重置。",
   "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
   "noteAsk.problem.refused": "{agent} 已停止，因为同一份报告无法接受。",
+  "noteAsk.problem.restricted-mode":
+    "{agent} 无法启动：环境中设置了 GEMINI_RESTRICTED_MODE=true。取消设置并重启 IncarnaMind。",
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
+  "noteAsk.problem.signed-out.custom": "{agent} 尚未在这台电脑上登录。请先在终端中登录 {agent}。",
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
   "noteAsk.problem.standing-server":
     "{agent} 的设置里已有常驻的 IncarnaMind 服务。请先在那里移除它，然后重试。",

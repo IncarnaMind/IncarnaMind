@@ -13,6 +13,7 @@ import { migrate, openDatabase } from "../src/core/storage";
 import { migrations } from "../src/core/storage/migrations";
 import { ensureWorkspace } from "../src/core/workspace";
 import { recordProposalRequest, targetHash } from "../src/shared/proposals";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   capture,
@@ -34,7 +35,6 @@ import {
   setLanguage,
   setSidebarShown,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   toggleConversationFromPageMenu,
   writeNote,
@@ -128,14 +128,7 @@ async function connected(window: Page): Promise<string> {
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -194,7 +187,7 @@ test("the Note's conversation opens upward in its input's box and moves to the w
     // box is the input row alone.
     await expect(group.getByTestId("note-head-badge").getByTestId("note-check")).toBeVisible();
     await expect(button).toHaveAttribute("data-state", "check");
-    await expect(button.locator(".note-check-count")).toHaveText("3");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button).toHaveAttribute("title", "3 sentences not checked yet");
     await expect(box.getByTestId("note-ask-top")).toHaveCount(0);
     const [buttonBox, exportBox] = [

@@ -7,7 +7,10 @@ import { zhCN } from "../../src/shared/i18n/zh-CN";
  * a button of its own, and never a terminal, which the User never has to open.
  */
 const lines = (messages: Record<string, string>) =>
-  Object.entries(messages).filter(([key]) => key.startsWith("noteAsk.problem."));
+  Object.entries(messages).filter(
+    // User-configured CLI commands ("Another program…") have no in-app sign-in flow (#4049).
+    ([key]) => key.startsWith("noteAsk.problem.") && key !== "noteAsk.problem.signed-out.custom",
+  );
 
 describe("the lines that say why a request in a Note didn't run", () => {
   test.each([

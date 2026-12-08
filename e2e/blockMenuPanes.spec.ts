@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -64,10 +65,7 @@ async function twoPanes(window: Page, app: Parameters<typeof setWindowSize>[0]) 
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   await mindWithTable(window);
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Pane table" }),
-  );
+  await openFromAll(window, "Pane table", false);
   await expect(window.getByTestId("mind-editor").locator("table tr")).toHaveCount(3);
   await splitFromTabMenu(window);
   const groups = window.getByTestId("tab-group");

@@ -55,6 +55,8 @@ export function YourAiConsent({
   const qwenCode = connects.find((client) => client.id === "qwen-code");
   const kimiCode = connects.some((client) => client.id === "kimi-code");
   const antigravity = connects.some((client) => client.id === "antigravity");
+  const geminiCli = connects.some((client) => client.id === "gemini-cli");
+  const goose = connects.some((client) => client.id === "goose");
   const copilotCli = connects.some((client) => client.id === "copilot-cli");
   const said = one
     ? t(propose ? "setupPage.ai.consent.one.write" : "setupPage.ai.consent.one", { agent })
@@ -125,6 +127,16 @@ export function YourAiConsent({
       {antigravity && (
         <p data-testid="setup-consent-background-antigravity" className={dialogTextClass}>
           {t("agents.connect.background.antigravity")}
+        </p>
+      )}
+      {geminiCli && (
+        <p data-testid="setup-consent-background-gemini" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {goose && (
+        <p data-testid="setup-consent-background-goose" className={dialogTextClass}>
+          {t("agents.connect.background.goose")}
         </p>
       )}
       {copilotCli && (

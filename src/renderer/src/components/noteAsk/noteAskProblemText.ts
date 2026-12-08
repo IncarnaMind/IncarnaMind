@@ -8,9 +8,12 @@ type Translate = ReturnType<typeof useT>;
 export function failureProblemText(
   t: Translate,
   language: "en" | "zh-CN",
-  ask: Pick<NoteAsk, "problem" | "agent" | "limit" | "versions">,
+  ask: Pick<NoteAsk, "problem" | "agent" | "limit" | "versions"> & { client?: string | null },
 ): string {
   if (ask.problem === "read-only") return t("noteAsk.readOnly", { agent: ask.agent });
+  if (ask.problem === "signed-out" && ask.client === "custom-acp") {
+    return t("noteAsk.problem.signed-out.custom", { agent: ask.agent });
+  }
   if (ask.problem === "plan-limit") {
     const limitBase =
       ask.limit?.kind === "plan"

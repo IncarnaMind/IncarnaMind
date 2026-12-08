@@ -261,7 +261,7 @@ test("a hidden sidebar peeks at the left edge, and keyboard focus shows it", asy
   await expect.poll(() => sidebarLeft(window)).toBeLessThan(0);
 
   // Keyboard focus into it (Tab, as ⌘K will) shows it, and leaving the sidebar hides it.
-  const allDocuments = window.getByTestId("open-library");
+  const allDocuments = window.getByTestId("sidebar-all");
   await allDocuments.focus();
   await window.keyboard.press("Shift+Tab");
   await window.keyboard.press("Tab");
@@ -298,7 +298,7 @@ test("dragging the divider past its minimum hides the sidebar, and its width and
   expect(await isHidden(window)).toBe(false);
 
   // Far past the minimum: it folds away, and the focus it held comes to the button that shows it.
-  await window.getByTestId("open-library").focus();
+  await window.getByTestId("sidebar-all").focus();
   box = await rod.boundingBox();
   if (!box) throw new Error("No divider.");
   await window.mouse.move(box.x + box.width / 2, 400, { steps: 4 });

@@ -1,7 +1,14 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
 import type { NoteConversationClientId } from "./agents/clientDefinitions";
+import type {
+  CustomAcpInvalidReason,
+  CustomAcpProbeResult,
+  CustomAcpSetResult,
+} from "./agents/customAcpTypes";
+import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
+import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -35,6 +42,7 @@ import type {
 import type { DecisionHost } from "./providers/catalog/decisions";
 import type { VersionsApi, VersionTarget } from "./versions/types";
 
+export type * from "./agents/noteAskOptions";
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
@@ -92,6 +100,7 @@ export type {
 } from "./organizeReview/types";
 export type { DecisionHost } from "./providers/catalog/decisions";
 export type { TagKind } from "./tags/kinds";
+export type { CustomAcpInvalidReason, CustomAcpProbeResult, CustomAcpSetResult };
 
 import type {
   CheckDoc,
@@ -4478,13 +4487,12 @@ export interface AgentOpened {
 /** At most this many groups sit side by side. */
 export const MAX_TAB_GROUPS = 3;
 
-/** What a tab shows. The Library has one tab per window. */
+/** What a tab shows. All (`library`) and Home have one tab per window. */
 export type TabItem =
   | { kind: "mind"; mindId: string }
   | { kind: "figures"; mindId: string }
   | { kind: "library" }
   | { kind: "home" }
-  | { kind: "artifacts" }
   | { kind: "document"; documentId: string }
   | { kind: "canvas"; canvasId: string };
 
@@ -13337,6 +13345,8 @@ export interface AgentSettings {
   tickedOnly?: string[];
   /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
   disconnectedNames?: Record<string, string>;
+  /** Saved command for "Another program…" (custom ACP v1 CLI) on this device (#4049). */
+  customAcpCommand?: string | null;
 }
 
 /** What Disconnect left behind (#3430). */
@@ -13440,8 +13450,10 @@ export const AGENT_CLIENT_IDS = [
   "codebuddy",
   "qwen-code",
   "kimi-code",
+  "goose",
   "workbuddy",
   "minimax-code",
+  "custom-acp",
   "other",
 ] as const;
 
@@ -13907,10 +13919,7 @@ export type NoteTurnProblem =
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
-  /** A workspace settings folder or file inside the conversation folder was a link or couldn't be replaced safely (#4049). */
-  | "unsafe-settings"
-  /** The program's own settings still list a standing IncarnaMind server that can't be suppressed per run (#4049). */
-  | "standing-server"
+  | OwnAiEnvProblem
   /** The conversation's folder couldn't be made (#3959). */
   | "folder"
   /** What the data folder kept of the conversation couldn't be moved out of it, or not yet (#3959). */
@@ -14225,6 +14234,8 @@ export interface NoteAction {
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
   background?: true;
   unsandboxed?: true;
+  /** For kind `"other"`: the program is asking the User a direct question rather than running a tool. */
+  question?: true;
   /** For a command: what the AI says it does, in its own words, as its own prompt shows them. */
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */
@@ -14265,31 +14276,6 @@ export type NoteSuggested =
   /** Folders as `files` names them, `""` the conversation's own. */
   | { kind: "folders"; kept: NoteKept; folders: string[] }
   | { kind: "other"; kept: NoteKept; text: string };
-
-/**
- * An answer to a question: "deny"; "once"; "suggested", the AI's own "don't ask again", which
- * applies every answer its question suggests, as it gave them; or "request", the AI's own "allow
- * until this request ends" where its question offers one (Codex's "for this session").
- */
-export type NoteAnswer = "deny" | "once" | "suggested" | "request";
-
-/** What the User's own AI asks before it does something with a tool of its own (#3653). */
-export interface NoteQuestion {
-  id: string;
-  action: NoteAction;
-  /**
-   * In the card's order: "deny", "suggested" when it suggests any, "request" when it offers it,
-   * "once".
-   */
-  answers: NoteAnswer[];
-  /** The answers its own question suggests, all applied by "suggested". */
-  suggested: NoteSuggested[];
-  /** What "request" allows until the request ends; empty where it isn't offered. */
-  forRequest: NoteSuggested[];
-}
-
-/** How a step of the AI's own went with its question: as answered, or ended before it was. */
-export type NoteAnswered = NoteAnswer | "stopped" | "closed" | "refused";
 
 /**
  * A Citation in a reply at a Note's foot, as IncarnaMind gave it: its Document's name, its quote,
@@ -17244,6 +17230,8 @@ export interface CoreApi extends VersionsApi {
    * IncarnaMind; unticking takes that consent away without touching any optional external setup.
    */
   setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<AgentSettings>;
+  /** Probes and saves (or clears when null/blank) the command for "Another program…" (#4049). */
+  setCustomAcpCommand(command: string | null): Promise<CustomAcpSetResult>;
   /**
    * Pairs a new agent, and records the User's consent to its data flow: call
    * it only once the User has confirmed what the agent will be able to read
@@ -18367,6 +18355,7 @@ const methods: Record<CoreApiMethod, true> = {
   getAgents: true,
   setAgentsEnabled: true,
   setOwnAiProgram: true,
+  setCustomAcpCommand: true,
   connectAgent: true,
   updateAgent: true,
   disconnectAgent: true,

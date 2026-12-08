@@ -165,6 +165,16 @@ export function ConnectAgentFields({
           {t("agents.connect.background.antigravity")}
         </p>
       )}
+      {client.id === "gemini-cli" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {client.id === "goose" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.goose")}
+        </p>
+      )}
       {client.id === "copilot-cli" && (
         <p data-testid="connect-agent-background" className={dialogTextClass}>
           {t("agents.connect.background.copilotCli")}

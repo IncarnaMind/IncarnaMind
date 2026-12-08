@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectDocumentCount } from "./all";
 import {
   addFilesLabel,
   confirmLink,
@@ -243,10 +244,9 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await expect(more).toBeVisible();
   await expect(more.getByRole("menuitem")).toHaveText([
     /Import a Word file…/,
-    /Check someone else’s file…/,
-    /From starter Folders…/,
     /Add a web page…/,
     /Find sources…/,
+    /Import references…/,
   ]);
 
   // The arrow keys, Home and End move between the rows; → opens More, ← closes it; Esc closes the
@@ -287,7 +287,7 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
   await expect(items.first()).toBeFocused();
   await window.keyboard.press("ArrowDown");
   await window.keyboard.press("Enter");
-  await expect(window.getByTestId("document-list-item")).toHaveCount(1);
+  await expectDocumentCount(window, 1);
 
   // A folder picked there instead is offered to be read where it is, then linked.
   const folder = join(sources, "Library");
@@ -327,10 +327,9 @@ test("the + menu and the shell speak Chinese too", async () => {
   await window.getByTestId("plus-more").hover();
   await expect(window.getByRole("menu", { name: "更多" }).getByRole("menuitem")).toHaveText([
     /导入 Word 文件…/,
-    /核对别人的文件…/,
-    /从预设文件夹新建…/,
     /添加网页…/,
     /查找资料…/,
+    /导入引用信息…/,
   ]);
   if (SCREENSHOTS) await window.screenshot({ path: join(SCREENSHOTS, "shell-zh-menu.png") });
   await window.keyboard.press("Escape");

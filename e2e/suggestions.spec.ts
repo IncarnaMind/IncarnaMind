@@ -12,6 +12,7 @@ import {
   exportFromMenu,
   launchApp,
   newMind,
+  openSettings,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -164,9 +165,7 @@ test("a pause at the end of a paragraph its Documents support shows grey text wi
   await expect(lastParagraph(window)).not.toContainText("tides happen at new moon");
 
   // Settings → General: the switch, and today's count.
-  await window.getByRole("button", { name: "Settings" }).click();
-  const settings = window.getByTestId("settings");
-  await settings.getByTestId("settings-nav-general").click();
+  const settings = await openSettings(window, "general");
   const section = settings.getByTestId("suggestion-settings");
   await expect(section.getByTestId("suggestion-switch")).toBeChecked();
   await expect(section.getByTestId("suggestion-counts")).toHaveText(

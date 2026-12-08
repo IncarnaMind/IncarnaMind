@@ -13,6 +13,7 @@ import { offeredSettingsPages, settingsPages } from "../../src/renderer/src/sett
 import type { TestHooks } from "../../src/shared/testHooks";
 import { writeFixtures } from "./fixtures";
 import {
+  allItemNamed,
   answerOpenDialog,
   click,
   close,
@@ -221,7 +222,7 @@ test("A1 first run: the example Mind and its Citation card", async () => {
     await step(T, "example mind", async () => {
       await click(
         window,
-        window.getByTestId("mind-list-item").filter({ hasText: "Draft: credit committee paper" }),
+        (await allItemNamed(window, "Draft: credit committee paper")).getByTestId("all-open"),
       );
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveText(
         "Draft: credit committee paper",
@@ -426,8 +427,7 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
       await scan(window, "A23-sidebar-source-locations");
       record("walk.overflow.sidebar", await overflowProbe(window));
     });
-    // The sidebar lists the first few Documents and "Show more" for the rest: the steps that
-    // open a Document by its row need them all.
+    // All lists every Document: the steps that open a Document by its item start there.
     await step(T, LISTED, ["documents settle"], async () => {
       await showAllDocuments(window);
     });
@@ -509,12 +509,9 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
     const viewerOpen: Record<string, number> = {};
     for (const [kind, name, selector] of formats) {
       await step(T, `viewer ${kind}`, [LISTED], async () => {
-        const row = window
-          .getByTestId("document-list-item")
-          .filter({ has: window.getByTestId("row-text").getByText(name, { exact: true }) })
-          .first();
+        const row = await allItemNamed(window, name);
         const start = Date.now();
-        await click(window, row.getByTestId("open-document"));
+        await click(window, row.getByTestId("all-open"));
         await expect(window.locator(selector).first()).toBeVisible({ timeout: 20_000 });
         viewerOpen[kind] = Date.now() - start;
         await window.waitForTimeout(kind.startsWith("pdf") || kind.startsWith("docx") ? 1500 : 600);
@@ -541,10 +538,7 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
     });
 
     await step(T, "a Document's More menu and Tags", [LISTED], async () => {
-      const row = window
-        .getByTestId("document-list-item")
-        .filter({ hasText: fixtures.names.md })
-        .first();
+      const row = await allItemNamed(window, fixtures.names.md);
       await glide(window, row);
       await window.waitForTimeout(200);
       await shot(window.getByTestId("sidebar"), "A32-sidebar-row-hover");
@@ -568,14 +562,14 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
     });
 
     await step(T, "the Library (document sheet)", ["documents settle"], async () => {
-      await click(window, window.getByTestId("open-library"));
-      await expect(window.getByTestId("library")).toBeVisible();
+      await click(window, window.getByTestId("sidebar-all"));
+      await expect(window.getByTestId("all-page")).toBeVisible();
       await window.waitForTimeout(800);
       await shot(window, "A36-library");
       await scan(window, "A36-library");
       record("walk.overflow.library", await overflowProbe(window));
       await click(window, window.getByTestId("library-tab").getByTestId("tab-close"));
-      await expect(window.getByTestId("library")).toBeHidden();
+      await expect(window.getByTestId("all-page")).toBeHidden();
     });
 
     await step(T, "export dialog", [MIND], async () => {
@@ -653,11 +647,8 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
       await shot(window, "A42-zh-main-viewer");
       record("walk.overflow.zh-main", await overflowProbe(window));
       await scan(window, "A42-zh-main-viewer");
-      const row = window
-        .getByTestId("document-list-item")
-        .filter({ hasText: fixtures.names.chinese })
-        .first();
-      await click(window, row.getByTestId("open-document"));
+      const row = await allItemNamed(window, fixtures.names.chinese);
+      await click(window, row.getByTestId("all-open"));
       await window.waitForTimeout(800);
       await shot(window, "A43-zh-viewer-chinese-doc");
       // A Chinese Note: line height of CJK text in the Mind.
@@ -704,7 +695,7 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
         record(`walk.overflow.zh-settings-${page}`, await overflowProbe(window));
       }
       await window.keyboard.press("Escape");
-      await click(window, window.getByTestId("open-library"));
+      await click(window, window.getByTestId("sidebar-all"));
       await window.waitForTimeout(800);
       await shot(window, "A46-zh-library");
       record("walk.overflow.zh-library", await overflowProbe(window));
@@ -724,12 +715,9 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
         rmSync(join(fixtures.formats, "Interview transcript.txt"));
         await window.waitForTimeout(4000);
         await shot(window.getByTestId("sidebar"), "A47-sidebar-missing-document");
-        const missing = window
-          .getByTestId("document-list-item")
-          .filter({ hasText: fixtures.names.txt })
-          .first();
+        const missing = await allItemNamed(window, fixtures.names.txt);
         if (await missing.count()) {
-          await click(window, missing.getByTestId("open-document"));
+          await click(window, missing.getByTestId("all-open"));
           await window.waitForTimeout(800);
           await shot(window, "A48-viewer-missing-document");
         }
@@ -846,7 +834,7 @@ test("A6 window sizes, the three steps, the @ and / menus, hover states", async 
     await step(T, "an empty Mind (Get started showing)", async () => {
       await click(
         window,
-        window.getByTestId("mind-list-item").filter({ hasText: "Draft: credit committee paper" }),
+        (await allItemNamed(window, "Draft: credit committee paper")).getByTestId("all-open"),
       );
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveText(
         "Draft: credit committee paper",
@@ -888,15 +876,12 @@ test("A6 window sizes, the three steps, the @ and / menus, hover states", async 
       record("walk.states.ask", await states(window, ask));
       const tab = window.getByTestId("mind-tab").first();
       record("walk.states.tab", await states(window, tab));
-      const row = window.getByTestId("mind-list-item").first();
+      const row = window.getByTestId("sidebar-all");
       record("walk.states.sidebarRow", await states(window, row));
     });
     await step(T, "a failed action: the toast", async () => {
       // Renaming a Document to a pasted name that is too long fails in the core.
-      const row = window
-        .getByTestId("document-list-item")
-        .filter({ hasText: fixtures.names.csv })
-        .first();
+      const row = await allItemNamed(window, fixtures.names.csv);
       await glide(window, row);
       await click(window, row.getByTestId("document-file-menu"));
       await click(window, window.getByRole("menuitem", { name: /Rename/ }).first());
@@ -918,7 +903,7 @@ test("A6 window sizes, the three steps, the @ and / menus, hover states", async 
       // Back to the example Mind, with a Citation's page open beside it.
       await click(
         window,
-        window.getByTestId("mind-list-item").filter({ hasText: "Draft: credit committee paper" }),
+        (await allItemNamed(window, "Draft: credit committee paper")).getByTestId("all-open"),
       );
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveText(
         "Draft: credit committee paper",

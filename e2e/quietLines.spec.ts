@@ -2,6 +2,7 @@ import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { documentInAll, expectDocumentCount, openAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -87,7 +88,7 @@ for (const language of LANGUAGES) {
       await addDocuments(window, paths);
 
       // A ready Document says nothing of its state, to the eye or to a screen reader.
-      await expect(window.getByTestId("document-list-item")).toHaveCount(3);
+      await expectDocumentCount(window, 3);
       await expect(window.getByTestId("document-status")).toHaveCount(0);
       await expect(window.getByTestId("sidebar")).not.toContainText(w.ready);
 
@@ -156,8 +157,9 @@ for (const language of LANGUAGES) {
       await setLanguage(window, language);
       await window.getByTestId("add-documents-input").setInputFiles([report, results]);
 
-      const failed = window.getByTestId("document-list-item").filter({ hasText: "Report" });
-      const ready = window.getByTestId("document-list-item").filter({ hasText: "Results" });
+      await openAll(window);
+      const failed = documentInAll(window, "Report");
+      const ready = documentInAll(window, "Results");
       await expect(failed).toHaveAttribute("data-status", "failed");
       await expect(failed.getByTestId("document-status")).toContainText(w.failed);
       await expect(ready).toHaveAttribute("data-status", "ready");

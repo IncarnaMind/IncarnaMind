@@ -101,8 +101,10 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
   addOwnAiReplyCitedUnits,
@@ -375,7 +377,7 @@ import {
   pacedBy,
   withPageReader,
 } from "./library/classifier";
-import { libraryLists, libraryVersion } from "./library/lists";
+import { libraryLists, libraryVersion, removeEmptyFolders } from "./library/lists";
 import { createLibraryOrganizer } from "./library/organizeLibrary";
 import { documentCitedPages, documentPageImages } from "./library/pageImages";
 import type { PlanRequest } from "./library/plan";
@@ -2398,7 +2400,7 @@ export function createCore(adapters: CoreAdapters): Core {
         throw error;
       }
     },
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     tagByRun: (ids, signal, runId) =>
       libraryOrganizer.tag(
         { documentIds: [...ids] },
@@ -4296,8 +4298,8 @@ export function createCore(adapters: CoreAdapters): Core {
     const unbound = own ? library.unbindLinkedFolder(linkedFolderId, own) : [];
     documents.linkedFolders.remove(linkedFolderId, keep);
     outputs.forgetLinkedFolder(linkedFolderId);
-    // Its Folder keeps the User's Notes (ADR-0030); one that held only the folder's files goes.
-    for (const id of unbound) if (library.isEmpty(id)) library.removeQuietly(id);
+    // Its Folder keeps the User's Notes (ADR-0030); remove empty child Folders before their parents.
+    removeEmptyFolders(unbound, library.isEmpty, library.removeQuietly);
   };
 
   // Automatic tagging: Jev when it is set up on this device, otherwise the
@@ -4421,7 +4423,7 @@ export function createCore(adapters: CoreAdapters): Core {
    * Organize tags and files new Documents itself only while it does so automatically; otherwise
    * automatic tagging tags them, and they wait for Organize to be moved. Automatic covers tagging only.
    */
-  const organizesNewDocuments = () => organizing() && library.settings().automatic;
+  const organizesNewDocuments = () => organizing() && library.backgroundTagging();
   // Ollama's decision models run only on this computer, as when one is picked by hand: elsewhere
   // they would get Document text with no consent asked.
   const decisionModelElsewhere = (classifier: TaggingClassifier) =>
@@ -4501,7 +4503,7 @@ export function createCore(adapters: CoreAdapters): Core {
       organizeReview.proposeTags(run, proposals);
     },
     enabled: () => !organizesNewDocuments(),
-    automatic: () => library.settings().automatic,
+    automatic: () => library.backgroundTagging(),
     organizing: (id) => organizing() && library.isOrganizing(id),
     stopped: (id) => library.taggingStoppedFor(id),
     canRun: async () => {
@@ -4604,6 +4606,7 @@ export function createCore(adapters: CoreAdapters): Core {
   let isExampleDocument: (documentId: string) => boolean = () => false;
   const library = createLibrary({
     db,
+    backgroundTagging: () => adapters.backgroundTagging === true,
     offeredTags: tagsOfferedTo,
     tags,
     tagged: announceTagged,
@@ -5194,7 +5197,7 @@ export function createCore(adapters: CoreAdapters): Core {
     settings: () => library.settings(),
     language: () => settings.get().language,
     isExampleDocument: (id) => isExampleDocument(id),
-    taggingOn: (id) => library.settings().automatic && !library.taggingStoppedFor(id),
+    taggingOn: (id) => library.taggingOn(id),
     wallOf: (folderId) => library.wallOf(folderId),
     embedding: embedding.model,
     organizeService: (chosen) => {
@@ -7518,6 +7521,7 @@ export function createCore(adapters: CoreAdapters): Core {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     say: (key, params) => translate(settings.get().language, key, params),
   });
+  adapters.ownAi?.setCustomAcpCommand?.(readCustomAcpCommand(settings));
   const agents = createAgents({
     offered: adapters.agents?.offered ?? true,
     log: adapters.log ?? silentLogger,
@@ -7535,6 +7539,7 @@ export function createCore(adapters: CoreAdapters): Core {
       agentSocketPath(dataDir, process.platform, { runtimeDir: adapters.agents?.runtimeDir }),
     // Without a host's launcher there is no shim to start; tests and the evaluation give theirs.
     launcher: adapters.agents?.launcher ?? { command: process.execPath, args: [] },
+    isHostedDescendant: adapters.agents?.isHostedDescendant,
     version: adapters.agents?.version ?? "0.0.0",
     access: {
       sorting: createAgentSorting(
@@ -10358,6 +10363,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     // Both mark them pending before anything is awaited, so saying it again finds none.
     backOnline: async () => {
+      if (!library.backgroundTagging()) return;
       const ids = tagger.unreached();
       const held = organizesNewDocuments() ? ids.filter((id) => library.isOrganizing(id)) : [];
       if (held.length > 0) library.classify(held);
@@ -11118,17 +11124,15 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getAgents: async () => agents.settings(),
     setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
-    setOwnAiProgram: async (client, enabled) => {
-      const { settings: next, newlyConnected } = await agents.setOwnAiProgram(client, enabled);
-      invalidateClientPreflight(client);
-      if (newlyConnected) recordAiConnected(client);
-      await dataFlowsChanged();
-      if (!enabled) {
-        const clientPairings = next.pairings.filter((each) => each.client === client);
-        await Promise.all(clientPairings.map((each) => ownAiConversations.stopPairing(each.id)));
-      }
-      return next;
-    },
+    ...createOwnProgramHandlers({
+      runner: adapters.ownAi,
+      settings,
+      agents,
+      ownAiConversations,
+      invalidateClientPreflight,
+      recordAiConnected,
+      dataFlowsChanged,
+    }),
     connectAgent: async (input) => {
       const connected = await agents.connect(input);
       invalidateClientPreflight(connected.pairing.client);
@@ -11281,11 +11285,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiConversations.editHeld(input);
     },
     answerInNote: async (conversationId, questionId, answer) => {
-      if (
-        typeof conversationId !== "string" ||
-        typeof questionId !== "string" ||
-        (answer !== "deny" && answer !== "once" && answer !== "suggested" && answer !== "request")
-      )
+      if (!isValidNoteAnswerInput(conversationId, questionId, answer))
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       ownAiConversations.answer(conversationId, questionId, answer);
     },

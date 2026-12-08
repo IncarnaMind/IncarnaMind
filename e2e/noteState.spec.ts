@@ -133,7 +133,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // Nothing has checked it since the last edit: the button checks it, and says so, whatever its Citation.
     await expect(button(window)).toHaveAttribute("data-state", "check");
-    await expect(button(window).locator(".note-check-count")).toHaveText("1");
+    await expect(button(window).locator(".note-check-count")).toHaveCount(0);
     await expect(button(window)).toHaveAttribute("title", words.notChecked);
     await screenshot(window, `note-state-${language}-900-not-checked`);
 

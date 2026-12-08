@@ -16,6 +16,7 @@ import type { PageText } from "../src/shared/citedPage";
 import { findQuoteInPieces } from "../src/shared/quoteMatch";
 import { xlsxPackage } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentCount, expectDocumentStatus } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -111,11 +112,8 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await linkFolderFromSidebar(app, window, library);
-  const items = window.getByTestId("document-list-item");
-  await expect(items).toHaveCount(FILES.length);
-  for (let index = 0; index < FILES.length; index++) {
-    await expect(items.nth(index)).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-  }
+  await expectDocumentCount(window, FILES.length);
+  await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
 
   // A section, a slide and two sheets' rows, cited in one Answer.
   const core = await bridge(window);
@@ -136,10 +134,8 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
 
   // A PDF's page, cited in the next.
   await core.evaluate((incarnamind, path) => incarnamind.addDocuments([path]), pdf);
-  await expect(items).toHaveCount(FILES.length + 1);
-  await expect(items.filter({ hasText: "Tide Gauges" })).toHaveAttribute("data-status", "ready", {
-    timeout: 30_000,
-  });
+  await expectDocumentCount(window, FILES.length + 1);
+  await expectDocumentStatus(window, "Tide Gauges", "ready", { timeout: 30_000 });
   const next = await core.evaluate(
     (incarnamind, { text, conversationId }) =>
       incarnamind.askInConversation({ text, conversationId }),
@@ -237,11 +233,8 @@ test("a picture the compositor drops is asked for again on the next frame, and t
     };
   });
   await linkFolderFromSidebar(app, window, library);
-  const items = window.getByTestId("document-list-item");
-  await expect(items).toHaveCount(FILES.length);
-  for (let index = 0; index < FILES.length; index++) {
-    await expect(items.nth(index)).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-  }
+  await expectDocumentCount(window, FILES.length);
+  await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
 
   const asked = await (await bridge(window)).evaluate(
     (incarnamind, text) => incarnamind.askInConversation({ text }),
@@ -307,11 +300,8 @@ test("a sheet's cited row with something in it far right of the window is saved 
   try {
     const core = await bridge(window);
     await core.evaluate((incarnamind, given) => incarnamind.addDocuments(given), paths);
-    const items = window.getByTestId("document-list-item");
-    await expect(items).toHaveCount(paths.length);
-    for (let index = 0; index < paths.length; index++) {
-      await expect(items.nth(index)).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-    }
+    await expectDocumentCount(window, paths.length);
+    await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
     // Each quotes the clause in the row's far cell, past the columns drawn in view.
     for (const question of [
       "In quotation marks: when are the dredging arrears payable within thirty ledger days?",

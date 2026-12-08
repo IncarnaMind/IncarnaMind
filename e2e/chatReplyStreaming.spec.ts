@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -14,7 +15,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
 } from "./app";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
@@ -100,14 +100,7 @@ async function setupWorkspace(window: Page): Promise<{ mindId: string }> {
     { paths: [enDoc, zhDoc] },
   );
   await expectReadyDocuments(window, 2);
-  const folderRow = sidebarFolder(window, "Field Study").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${made.mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${made.mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", made.mindId);
   return made;
 }

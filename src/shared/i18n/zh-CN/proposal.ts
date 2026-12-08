@@ -44,6 +44,7 @@ export const messages = {
   "proposal.foot.label": "待处理的修订",
   "proposal.foot.next": "下一处修订",
   "proposal.foot.position": "第 {index} 处，共 {count} 处",
+  "proposal.foot.positionCompact": "{index}/{count}",
   "proposal.foot.previous": "上一处修订",
   "proposal.held.mostText": "会改写大部分内容",
   "proposal.held.selection": "会删掉选中的一部分内容",

@@ -3,23 +3,22 @@ import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { allItem, fromAllItemMenu, fromFolderMenu, openAll, openFolderInAll } from "./all";
 import {
   addDocuments,
   coreOf,
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  openDocumentMenu,
   openManageTags,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
-  sidebarFolder,
 } from "./app";
 
 /*
  * Recently deleted (#228): deleting a Mind, Document, Folder or Tag asks nothing and shows
- * the undo line; the Library's Recently deleted view lists them, newest first, with Restore
+ * the undo line; Recently deleted, at the foot of All, lists them, newest first, with Restore
  * and Delete Permanently, the only question. Set INCARNAMIND_SCREENSHOTS to a folder to also
  * save screenshots there.
  */
@@ -90,14 +89,12 @@ const row = (window: Page, name: string) =>
     has: window.getByTestId("deleted-name").filter({ hasText: exactText(name) }),
   });
 
-/** Recently deleted, at the foot of the Library page: its section, opened if it was folded. */
+/** Recently deleted, at the foot of All: its section, opened if it was folded. */
 async function openDeleted(window: Page): Promise<Locator> {
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const head = window.getByTestId("deleted-section-head");
-  if ((await head.getAttribute("data-open")) === "false") {
-    await pointAndClick(window, head.getByTestId("deleted-heading"));
-  }
-  await expect(head).toHaveAttribute("data-open", "true");
+  await openAll(window);
+  const head = window.getByTestId("deleted-heading");
+  if ((await head.getAttribute("aria-expanded")) === "false") await pointAndClick(window, head);
+  await expect(head).toHaveAttribute("aria-expanded", "true");
   return window.getByTestId("recently-deleted");
 }
 
@@ -128,13 +125,9 @@ const exists = (path: string) =>
     () => false,
   );
 
-async function deleteFromSidebar(window: Page, name: string): Promise<void> {
-  const item = window
-    .getByTestId("sidebar")
-    .getByTestId("document-list-item")
-    .filter({ hasText: name });
-  await openDocumentMenu(item);
-  await item.getByTestId("document-file-actions").getByTestId("document.delete").click();
+async function deleteFromAll(window: Page, name: string): Promise<void> {
+  await openAll(window);
+  await fromAllItemMenu(window, allItem(window, name), "document.delete");
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
     `Moved “${name}” to Recently deleted`,
   );
@@ -144,11 +137,8 @@ async function restoreAndOpen(window: Page, name: string): Promise<Locator> {
   await openDeleted(window);
   await row(window, name).getByTestId("deleted-restore").click();
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(`Restored “${name}”`);
-  const item = window
-    .getByTestId("sidebar")
-    .getByTestId("document-list-item")
-    .filter({ hasText: name });
-  await item.getByTestId("open-document").click();
+  await openAll(window);
+  await pointAndClick(window, allItem(window, name).getByTestId("all-open"));
   const viewer = window.getByTestId("viewer");
   await expect(viewer).toBeVisible();
   return viewer;
@@ -179,12 +169,9 @@ test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in 
   expect(before.minds).toEqual([`Shortlist:${finance}`]);
   expect(before.documents).toEqual([`Invoice 4471:${finance}`]);
 
-  // A Mind, from its menu, in its open Folder.
-  await sidebarFolder(window, "Finance").getByTestId("folder-row").click();
-  const mind = window.getByTestId("mind-row").filter({ hasText: "Shortlist" });
-  await mind.hover();
-  await mind.getByTestId("mind-menu").click();
-  await mind.getByTestId("mind-actions").getByTestId("mind.delete").click();
+  // A Mind, from its menu, in its Folder in All.
+  await openFolderInAll(window, "Finance");
+  await fromAllItemMenu(window, allItem(window, "Shortlist"), "mind.delete");
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
     "Moved “Shortlist” to Recently deleted",
   );
@@ -203,19 +190,16 @@ test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in 
   );
 
   // A Document, from its menu.
-  const document = window.getByTestId("document-list-item").filter({ hasText: "Invoice 4471" });
-  await openDocumentMenu(document);
-  await document.getByTestId("document-file-actions").getByTestId("document.delete").click();
+  await openAll(window);
+  await fromAllItemMenu(window, allItem(window, "Invoice 4471"), "document.delete");
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
     "Moved “Invoice 4471” to Recently deleted",
   );
   await noQuestion(window);
 
   // A Folder, from its menu.
-  const folder = sidebarFolder(window, "Finance");
-  await folder.getByTestId("folder-row").hover();
-  await folder.getByTestId("folder-menu").click();
-  await folder.getByTestId("folder.delete").click();
+  await openFolderInAll(window, "Finance");
+  await fromFolderMenu(window, "folder.delete");
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
     "Moved “Finance” to Recently deleted",
   );
@@ -269,7 +253,7 @@ test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in 
   await expect(view).toBeVisible();
 });
 
-test("a Folder and its Documents selected and deleted at once come back in the Folder, restored together (#2274)", async () => {
+test("a Folder and its Documents, deleted, come back in the Folder when restored together (#2274)", async () => {
   test.setTimeout(120_000);
   const invoice = join(sources, "Invoice 4471.txt");
   const budget = join(sources, "Budget 2026.txt");
@@ -293,23 +277,22 @@ test("a Folder and its Documents selected and deleted at once come back in the F
       },
       finance,
     );
-    const folder = sidebarFolder(window, "Finance");
-    await expect(folder).toHaveAttribute("data-count", "2");
-
-    const tree = window.getByTestId("sidebar-sections");
-    const folderRow = tree.getByRole("treeitem", { name: "Finance" });
-    await folderRow.focus();
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await window.keyboard.press("ArrowRight");
-    }
-    await expect(tree.getByRole("treeitem", { name: "Invoice 4471" })).toBeVisible();
-    await window.keyboard.press("Shift+ArrowDown");
-    await window.keyboard.press("Shift+ArrowDown");
-    await expect(window.getByTestId("sidebar-selection")).toContainText("3 selected");
-
+    await openFolderInAll(window, "Finance");
+    const invoiceItem = allItem(window, "Invoice 4471");
+    await pointAndClick(window, invoiceItem.getByTestId("all-open"), {
+      modifiers: ["ControlOrMeta"],
+    });
+    await pointAndClick(window, allItem(window, "Budget 2026").getByTestId("all-open"), {
+      modifiers: ["ControlOrMeta"],
+    });
+    await expect(window.getByTestId("all-selection")).toContainText("2 selected");
     await window.keyboard.press("ControlOrMeta+Backspace");
     await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-      "Moved 3 items to Recently deleted",
+      "Moved 2 Documents to Recently deleted",
+    );
+    await fromFolderMenu(window, "folder.delete");
+    await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
+      "Moved “Finance” to Recently deleted",
     );
     await expect
       .poll(async () => (await deletedNames(window)).toSorted())
@@ -326,7 +309,6 @@ test("a Folder and its Documents selected and deleted at once come back in the F
     await pointAndClick(window, window.getByTestId("deleted-restore-selected"));
     await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Restored 3 items");
     await nothingDeleted(window);
-    await expect(folder).toHaveAttribute("data-count", "2");
     const inFolder = await read(
       window,
       async (core, folderId) =>
@@ -347,9 +329,9 @@ test("Delete Permanently asks once and says what is lost; the Document's file st
   await dismissChatSetup(window);
   await addDocuments(window, [file]);
   const documentId = await read(window, async (core) => (await core.listDocuments())[0]?.id ?? "");
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Tides" });
-  await openDocumentMenu(item);
-  await item.getByTestId("document-file-actions").getByTestId("document.delete").click();
+  const item = allItem(window, "Tides");
+  await openAll(window);
+  await fromAllItemMenu(window, item, "document.delete");
   await expect(item).toHaveCount(0);
   await access(file);
 
@@ -395,7 +377,7 @@ test("a Document the old layout copied into the data folder keeps its copy in Re
   await dismissChatSetup(window);
   const copy = await addOldLayoutCopy(window);
 
-  await deleteFromSidebar(window, "Tide notes");
+  await deleteFromAll(window, "Tide notes");
   expect(await exists(copy)).toBe(true);
   const viewer = await restoreAndOpen(window, "Tide notes");
   await expect(viewer.getByTestId("viewer-text")).toContainText(
@@ -403,7 +385,7 @@ test("a Document the old layout copied into the data folder keeps its copy in Re
   );
   await expect(viewer.getByTestId("viewer-removed")).toHaveCount(0);
 
-  await deleteFromSidebar(window, "Tide notes");
+  await deleteFromAll(window, "Tide notes");
   await openDeleted(window);
   await row(window, "Tide notes").getByTestId("deleted-delete").click();
   await window.getByTestId("confirm-delete-permanently").click();
@@ -416,7 +398,7 @@ test("one an older build deleted, its copy already gone, comes back as a Documen
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   const copy = await addOldLayoutCopy(window);
-  await deleteFromSidebar(window, "Tide notes");
+  await deleteFromAll(window, "Tide notes");
   // What deleting did before #1432.
   await rm(copy, { force: true });
 
@@ -424,12 +406,11 @@ test("one an older build deleted, its copy already gone, comes back as a Documen
 
   await expect(viewer.getByTestId("viewer-removed")).toContainText("is missing from its folder");
   await expect(viewer.getByTestId("viewer-locate-file")).toBeVisible();
-  await expect(
-    window
-      .getByTestId("sidebar")
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Tide notes" }),
-  ).toHaveAttribute("data-file-status", "missing");
+  await openAll(window);
+  await expect(allItem(window, "Tide notes").getByTestId("document-status")).toHaveAttribute(
+    "data-file-status",
+    "missing",
+  );
 });
 
 test("a Document restored from Recently deleted comes back with no Organize mark, in English and Chinese (#1433)", async () => {
@@ -452,13 +433,10 @@ test("a Document restored from Recently deleted comes back with no Organize mark
 
   // The Library read again, as a restart or another change reads it, so the row shows the assignment the core holds.
   await window.reload();
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const library = window.getByTestId("library");
-  const item = library
-    .getByTestId("library-document")
-    .filter({ has: window.getByRole("button", { name: "Harbour notes", exact: true }) });
+  const item = allItem(window, "Harbour notes");
   const organizeOf = async () => {
-    await item.locator("[data-row-main]").focus();
+    await openAll(window);
+    await item.getByTestId("all-open").focus();
     await window.keyboard.press("ControlOrMeta+i");
     const info = window.getByTestId("info-panel");
     await expect(info).toBeVisible();
@@ -534,7 +512,7 @@ test("deleted names stay readable beside metadata and actions in English and Chi
   for (const language of ["en", "zh-CN"] as const) {
     await read(window, (core, language) => core.updateSettings({ user: { language } }), language);
     await expect(window.getByTestId("deleted-heading")).toHaveText(
-      language === "en" ? "Recently deleted" : "回收站",
+      language === "en" ? `Recently deleted · ${names.length}` : `回收站 · ${names.length}`,
     );
     for (const width of [1280, 900, 1600]) {
       await setWindowSize(app, window, width, 660);
@@ -612,9 +590,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await dismissChatSetup(window);
     await addDocuments(window, [file]);
     await read(window, (core, language) => core.updateSettings({ user: { language } }), language);
-    const document = window.getByTestId("sidebar").getByTestId("document-list-item");
-    await openDocumentMenu(document);
-    await pointAndClick(window, document.getByTestId("document.delete"));
+    await openAll(window);
+    await fromAllItemMenu(window, allItem(window, name), "document.delete");
     await noQuestion(window);
 
     for (const width of [1600, 900]) {

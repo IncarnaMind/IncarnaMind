@@ -8,6 +8,7 @@ import {
   type AcpModeRpcWriter,
   type AcpPermissionModeConfig,
   type AcpPermissionState,
+  acpAnswersRequests,
   acpModeWriteRequest,
   normalizeAcpConversationMode,
   sendAcpModeWrite,
@@ -15,43 +16,53 @@ import {
 
 const RESTORE_ON_END_MS = 1_500;
 
-function writeModeOnce(options: {
-  rpc: AcpModeRpcWriter;
-  sessionId: string;
-  selector: AcpModeSelector;
+interface AcpModeShared {
   config: AcpPermissionModeConfig | undefined;
   state: AcpPermissionState;
-  mode: string;
-  restore?: boolean;
-  ownMode: string;
-  pickVersion: number;
-  signal: AbortSignal;
   extractMode(result: Record<string, unknown>): string;
   reportOwnMode?(live: string): string | null;
   waitInspection?(signal: AbortSignal): Promise<void>;
-  onModeWriteStart?(): void;
-  onModeRestored?(): void;
-  onModeChanged?(nextMode: string): void;
   onModeConfirmed?(confirmedMode: string): void;
   onModeRefused?(mode: string, reason: string): void;
-}): Promise<void> {
+}
+
+function writeModeOnce(
+  options: AcpModeShared & {
+    rpc: AcpModeRpcWriter;
+    sessionId: string;
+    selector: AcpModeSelector;
+    mode: string;
+    restore?: boolean;
+    nextRequest?: boolean;
+    ownMode: string;
+    pickVersion: number;
+    signal: AbortSignal;
+    onModeWriteStart?(): void;
+    onModeRestored?(): void;
+    onModeChanged?(nextMode: string): void;
+  },
+): Promise<void> {
   const { rpc, sessionId, selector, config, state, mode, ownMode, pickVersion, signal } = options;
   if (signal.aborted) return Promise.resolve();
   const restoringOwn =
     Boolean(options.restore) ||
     (mode !== "default" && mode !== "auto" && ownMode !== "" && mode === ownMode);
   const normalized = restoringOwn ? "ask" : normalizeAcpConversationMode(mode);
-  const reported = restoringOwn
-    ? (options.reportOwnMode?.(ownMode) ?? (ownMode || "default"))
-    : normalized === "acts"
-      ? "auto"
-      : "default";
+  const reported =
+    options.nextRequest && (!restoringOwn || ownMode === "" || ownMode === config?.values?.ask)
+      ? "asks-next-request"
+      : restoringOwn
+        ? (options.reportOwnMode?.(ownMode) ?? (ownMode || "default"))
+        : normalized === "acts"
+          ? "auto"
+          : "default";
   const target = restoringOwn ? ownMode || config?.values?.ask : config?.values?.[normalized];
 
   const finishConfirm = () => {
     const outcome = state.confirmPick(restoringOwn ? undefined : mode, pickVersion);
     if (outcome === "superseded") return;
     if (outcome === "latched" || (normalized === "acts" && !state.isFullAccessConfirmed())) {
+      state.rejectPick(pickVersion);
       options.onModeRefused?.("auto", "other");
       return;
     }
@@ -63,23 +74,19 @@ function writeModeOnce(options: {
     options.onModeRefused?.("auto", "other");
     return Promise.resolve();
   }
-
   if (target === undefined) {
-    if (normalized === "acts") {
-      if (config?.inspectsActsMode) {
-        return Promise.resolve(options.waitInspection?.(signal)).then(() => {
-          if (signal.aborted) return;
-          if (state.isLiveActsConfirmed()) {
-            finishConfirm();
-          } else {
-            state.rejectPick(pickVersion);
-            options.onModeRefused?.("auto", "auto_mode_settings");
-          }
-        });
+    if (normalized === "acts" && !acpAnswersRequests(config)) {
+      if (!config?.inspectsActsMode) {
+        state.rejectPick(pickVersion);
+        options.onModeRefused?.("auto", "other");
+        return Promise.resolve();
       }
-      state.rejectPick(pickVersion);
-      options.onModeRefused?.("auto", "other");
-      return Promise.resolve();
+      return Promise.resolve(options.waitInspection?.(signal)).then(() => {
+        if (signal.aborted) return;
+        if (state.isLiveActsConfirmed()) return finishConfirm();
+        state.rejectPick(pickVersion);
+        options.onModeRefused?.("auto", "auto_mode_settings");
+      });
     }
     finishConfirm();
     return Promise.resolve();
@@ -128,31 +135,27 @@ function writeModeOnce(options: {
 }
 
 /** Serializes startup and mid-turn conversation-mode switches on an open ACP session. */
-export function createAcpModeController(options: {
-  getRpc(): AcpModeRpcWriter | null;
-  getSessionId(): string | null;
-  getSelector(): AcpModeSelector;
-  getOwnMode?(): string;
-  childGone?: AbortSignal;
-  config: AcpPermissionModeConfig | undefined;
-  state: AcpPermissionState;
-  extractMode(result: Record<string, unknown>): string;
-  reportOwnMode?(live: string): string | null;
-  waitInspection?(signal: AbortSignal): Promise<void>;
-  onModeWriteStart?(sessionId: string): void;
-  onModeChanged?(
-    sessionId: string,
-    nextMode: string,
-    signal: AbortSignal,
-    teardown?: boolean,
-  ): void;
-  onModeConfirmed?(confirmedMode: string): void;
-  onModeRefused?(mode: string, reason: string): void;
-}): AcpModeController {
+export function createAcpModeController(
+  options: AcpModeShared & {
+    getRpc(): AcpModeRpcWriter | null;
+    getSessionId(): string | null;
+    getSelector(): AcpModeSelector;
+    getOwnMode?(): string;
+    childGone?: AbortSignal;
+    onModeWriteStart?(sessionId: string): void;
+    onModeChanged?(
+      sessionId: string,
+      nextMode: string,
+      signal: AbortSignal,
+      teardown?: boolean,
+    ): void;
+  },
+): AcpModeController {
   let writeChain: Promise<void> = Promise.resolve();
   let stopHearing: (() => void) | null = null;
   let modeWritten = false;
   let restoringOnEnd = false;
+  let launchedInActs = false;
   let endValue: OwnAiEnd | null = null;
   let endFallback: (() => void) | null = null;
   const noop = () => undefined;
@@ -160,31 +163,28 @@ export function createAcpModeController(options: {
     stopHearing?.();
     stopHearing = null;
   };
-
   const apply = (
     mode: string,
     pickVersion: number,
     signal: AbortSignal,
     restore?: boolean,
+    nextRequest?: boolean,
   ): Promise<void> => {
     const task = writeChain.then(() => {
       const rpc = options.getRpc();
       const sessionId = options.getSessionId();
       if (!rpc || sessionId === null) return;
       return writeModeOnce({
+        ...options,
         rpc,
         sessionId,
         selector: options.getSelector(),
-        config: options.config,
-        state: options.state,
         mode,
-        ...(restore !== undefined && { restore }),
+        restore,
+        nextRequest,
         ownMode: options.getOwnMode?.() ?? "",
         pickVersion,
         signal,
-        extractMode: options.extractMode,
-        ...(options.reportOwnMode && { reportOwnMode: options.reportOwnMode }),
-        ...(options.waitInspection && { waitInspection: options.waitInspection }),
         onModeWriteStart: () => {
           modeWritten = true;
           options.onModeWriteStart?.(sessionId);
@@ -193,11 +193,9 @@ export function createAcpModeController(options: {
           modeWritten = false;
         },
         onModeChanged: (nextMode) => options.onModeChanged?.(sessionId, nextMode, signal),
-        ...(options.onModeConfirmed && { onModeConfirmed: options.onModeConfirmed }),
-        ...(options.onModeRefused && { onModeRefused: options.onModeRefused }),
       });
     });
-    writeChain = task.catch(() => undefined);
+    writeChain = task.catch(noop);
     return task;
   };
 
@@ -302,9 +300,12 @@ export function createAcpModeController(options: {
     isRestoringOnEnd: () => restoringOnEnd,
     startHearing(modes, signal) {
       if (stopHearing !== null || !modes) return;
+      launchedInActs = Boolean(options.config?.actsUsesLaunchFlag && modes.start === "auto");
       stopHearing = modes.hear((nextMode, restore = false) => {
         const ver = options.state.beginPick(restore ? undefined : nextMode);
-        void apply(nextMode, ver, signal, restore);
+        const nextRequest =
+          launchedInActs && (restore || normalizeAcpConversationMode(nextMode) === "ask");
+        void apply(nextMode, ver, signal, restore, nextRequest);
       });
     },
     stop: unhear,

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   askInAssistant,
   blocksUpdate,
@@ -77,10 +78,7 @@ async function mindOf(window: Page, kind: keyof typeof MINDS): Promise<string> {
     },
     [update] as const,
   );
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Q3 review" }),
-  );
+  await openFromAll(window, "Q3 review", false);
   await expect(window.locator('[data-testid="mind-editor"]:visible')).toBeVisible();
   return mindId;
 }

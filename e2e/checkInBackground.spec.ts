@@ -6,6 +6,7 @@ import type { CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { processRunning } from "../tests/helpers/processRunning";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   agentsToConnect,
@@ -26,7 +27,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   urlsOpened,
   writeNote,
 } from "./app";
@@ -110,14 +110,7 @@ async function connected(
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -258,7 +251,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await both(app, window, "background-signed-out", async () => {
       await expect(asked).toHaveText("Claude Code 尚未在这台电脑上登录。");
       await expect(window.getByTestId("checks-asked-sign-in")).toHaveText("登录");
-      await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("再次核对");
+      await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("重新核对");
       await expect(window.getByTestId("check-card")).not.toContainText("设置 AI 模型");
     });
     await nextRun("limit");

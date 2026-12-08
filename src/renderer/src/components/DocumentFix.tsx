@@ -6,27 +6,21 @@ import { canOpenFix, documentFix } from "../documentFix";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { ViewerMessage } from "../viewer/ViewerMessage";
-import { quietButtonClass } from "./library/LibrarySection";
-import { actionParts, MetaLine } from "./MetaLine";
 import type { ProblemAction } from "./ProblemLine";
 import { useOfficeConverter } from "./SkippedFilesLine";
 
 /**
- * A Document that needs attention, in one place (#763): why in plain words,
- * then its next step. The Library row and the viewer both show this, so their
- * words and buttons cannot disagree; `fallback` shows when it has no fix.
+ * A Document that needs attention, in its viewer (#763): why in plain words, with the reader's
+ * own message on hover, then its next step; `fallback` shows when it has no fix.
  */
 export function DocumentFix({
   document,
   fallback = null,
-  view = false,
   message,
   reload,
 }: {
   document: Document;
   fallback?: ReactNode;
-  /** The viewer's line, with the reader's own message on hover: not the Library's row. */
-  view?: boolean;
   message?: string;
   /** Opens the file again in place, for a view that keeps its own copy of it. */
   reload?: () => void;
@@ -61,7 +55,7 @@ export function DocumentFix({
     void commands
       .run("document.openExternally", {
         focus: { kind: "document", id: document.id },
-        surface: view ? "viewer" : "library",
+        surface: "viewer",
       })
       .catch(useAppStore.getState().reportError);
   const retry = () => {
@@ -76,7 +70,7 @@ export function DocumentFix({
   if (convertible) {
     actions.push({
       label: t(converting ? "skipped.converting" : "skipped.convert"),
-      testId: view ? "viewer-fix-convert" : "library-fix-convert",
+      testId: "viewer-fix-convert",
       disabled: converting,
       onClick: () => void convert(),
     });
@@ -84,7 +78,7 @@ export function DocumentFix({
   if (canOpenFix(document)) {
     actions.push({
       label: t("library.fix.open"),
-      testId: view ? "viewer-fix-open" : "library-fix-open",
+      testId: "viewer-fix-open",
       onClick: open,
     });
   }
@@ -97,58 +91,17 @@ export function DocumentFix({
             ? "documents.printToPdfAction"
             : "library.fix.retry",
       ),
-      testId: view
-        ? fix.retry === "print"
-          ? "viewer-fix-print"
-          : "viewer-retry"
-        : fix.retry === "print"
-          ? "library-fix-print"
-          : "library-fix-retry",
+      testId: fix.retry === "print" ? "viewer-fix-print" : "viewer-retry",
       onClick: retry,
     });
   }
   const failedLine = convertFailed && (
     <span data-testid="library-fix-convert-failed">{t("skipped.convert.failed")}</span>
   );
-  if (view) {
-    return (
-      <ViewerMessage tone="error" action={actions[0]} also={actions[1]}>
-        <span title={message || undefined}>{reason}</span>
-        {failedLine && <> {failedLine}</>}
-      </ViewerMessage>
-    );
-  }
-  const showDot = document.status === "failed" && document.failure?.reason !== "pages-unread";
   return (
-    <div data-testid="library-fix" className="pl-6 text-ui leading-5 text-ink-meta">
-      <p data-testid="library-fix-reason">
-        {showDot && (
-          <span
-            aria-hidden="true"
-            className="mr-1.5 mb-px inline-block size-1.5 rounded-full bg-attention align-middle"
-          />
-        )}
-        {reason}
-      </p>
-      {failedLine && <p>{failedLine}</p>}
-      {actions.length > 0 && (
-        <MetaLine
-          parts={actionParts(
-            actions.map((action) => (
-              <button
-                key={action.testId}
-                type="button"
-                data-testid={action.testId}
-                onClick={action.onClick}
-                disabled={action.disabled}
-                className={quietButtonClass}
-              >
-                {action.label}
-              </button>
-            )),
-          )}
-        />
-      )}
-    </div>
+    <ViewerMessage tone="error" action={actions[0]} also={actions[1]}>
+      <span title={message || undefined}>{reason}</span>
+      {failedLine && <> {failedLine}</>}
+    </ViewerMessage>
   );
 }

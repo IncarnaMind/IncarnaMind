@@ -100,6 +100,7 @@ import { DocumentChipView } from "../editor/DocumentChipView";
 import { useDefaultStyleNotice } from "../editor/defaultStyleNotice";
 import { DocumentChipKeys } from "../editor/documentChipKeys";
 import {
+  buildNoteHintText,
   EndHint,
   type HintPlace,
   type HintText,
@@ -114,7 +115,7 @@ import { FootnotePopover } from "../editor/FootnotePopover";
 import { type FootnoteLabel, footnoteView } from "../editor/FootnoteView";
 import { FigureEvidence } from "../editor/figureEvidence";
 import { FindInMind } from "../editor/findInMind";
-import { FootnoteKeys, focusNow } from "../editor/footnoteSchema";
+import { FootnoteKeys, focusAtEdge, focusNow } from "../editor/footnoteSchema";
 import { HeldSelection } from "../editor/heldSelection";
 import { InlineImageView } from "../editor/InlineImageView";
 import { drawHistory } from "../editor/keptHistories";
@@ -222,7 +223,7 @@ import { useMindTools } from "../mindTools";
 import { onMindWriting, writingPartOf, writingPlaceOf } from "../mindWriting";
 import { forgetNewMindKeys, takeNewMindKeys } from "../newMindKeys";
 import { firstOpenOf } from "../nudges";
-import { writingAsAsked } from "../ownAiInNote";
+import { useNoteAskShown, writingAsAsked } from "../ownAiInNote";
 import { hiddenForOwnAiNow, ownAiOnlyNow, useHiddenForOwnAi, useOwnAiOnly } from "../ownAiPanel";
 import { holdReviewable, useReviewPanes } from "../reviewPane";
 import { holdShownPage } from "../shownPages";
@@ -547,7 +548,6 @@ function useTabPlaceKept(editor: Editor, mindId: string, tabId: string | undefin
 }
 
 /** Stands in for the hint's button in its translated words, which are split around it. */
-const ASK = "\uE000";
 
 /**
  * A local copy of the Mind's Yjs document, kept in step with the core's
@@ -781,29 +781,17 @@ function MindEditorView({
   const notesFocus = notesAsked ?? mineAsked;
   // The example Mind invites a Question of one's own at its end.
   const [explained, setExplained] = useState(mindExplained);
-  const hintText = (place: HintPlace): HintText => {
-    if (place === "empty" && meetingKind) {
-      return {
-        before: t(
-          meetingKind === "memo"
-            ? "memos.hint"
-            : meeting?.status === "stopped"
-              ? "meetings.hint.notes"
-              : "meetings.hint.agenda",
-        ),
-        ask: "",
-        after: "",
-      };
-    }
-    const key =
-      place === "empty"
-        ? explained
-          ? "editor.hint.empty"
-          : "editor.hint.first"
-        : "editor.hint.afterAnswer";
-    const [before = "", after = ""] = t(key, { ask: ASK }).split(ASK);
-    return { before, ask: t(`${key}.ask`, { shortcut: shortcutLabel("composer.focus") }), after };
-  };
+  const noteAskShown = useNoteAskShown(mindId);
+  const hintText = (place: HintPlace): HintText =>
+    buildNoteHintText({
+      t,
+      place,
+      meetingKind,
+      meetingStopped: meeting?.status === "stopped",
+      explained,
+      noteAskShown,
+      shortcut: shortcutLabel("composer.focus"),
+    });
   const label = t("mind.editor.label");
   const emptyFormula = t("editor.math.empty");
   /** How a footnote's marker is named, in the interface's language as it is now. */
@@ -1377,7 +1365,7 @@ function MindEditorView({
   const importedFromWord = wordState.file !== null;
   useEffect(() => {
     if (!bodyHere || readOnly || editor.isDestroyed || tookTypedKeys.current) return;
-    editor.commands.focus(importedFromWord ? "start" : "end");
+    focusAtEdge(editor, importedFromWord ? "start" : "end");
     useAppStore.getState().bodyFocused();
   }, [bodyHere, readOnly, editor, importedFromWord]);
 

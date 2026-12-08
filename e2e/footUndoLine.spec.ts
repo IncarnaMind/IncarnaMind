@@ -12,6 +12,7 @@ import {
   nameMind,
   newMind,
   removeDataFolder,
+  renameInTab,
   setLanguage,
   setSidebarShown,
   setWindowSize,
@@ -121,11 +122,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const title = `Tides ${language} ${width}`;
         await nameMind(window, title);
 
-        await window.getByTestId("mind-list-item").filter({ hasText: title }).dblclick();
-        const field = window.getByTestId("mind-rename");
-        await expect(field).toBeVisible();
-        await field.fill(LONG_NAME);
-        await field.press("Enter");
+        await renameInTab(window, LONG_NAME);
         await expect(message).toContainText(words.renamed);
         await expect(line.getByTestId("undo-action")).toHaveText(words.undo);
         const renameMessage = await message.textContent();

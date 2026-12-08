@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
 import { ALL_SHARED_ID } from "../../src/core/api";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -13,6 +13,8 @@ import {
 } from "../helpers/documents";
 import { replyingModel } from "../helpers/models";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 /**
  * The window asks for a Note's figure schedule and the Documents added since a Note's checks again

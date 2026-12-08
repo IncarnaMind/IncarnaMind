@@ -50,6 +50,8 @@ import { mindName } from "../../shared/naming";
 import { filingFolder } from "../../shared/searchScope";
 import { tagLinks } from "../../shared/tagLinks";
 import { showOpened } from "./agentOpened";
+import { showJustLinked } from "./allLinked";
+import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
 import { attentionOrder } from "./attention";
 import { canvasOf, loadCanvases } from "./canvases";
@@ -226,30 +228,22 @@ export interface AppState extends LayoutSlice {
   tagsDialogOpen: boolean;
   library: LibrarySnapshot | null;
   /**
-   * What the Library was asked to show: "all"; a Folder's id, "unsorted" or
-   * `LIBRARY_DELETED`, whose section the page brings into view (then "all"
-   * again); or "starters", the starter Folders at its top.
-   */
-  libraryFilter: string;
-  /** The Document the sidebar's Review asked the Library to show: its row, once the page is ready. */
-  reviewTarget: string | null;
-  /**
    * The Documents needing attention the User has already been taken to, so the
    * sidebar's status counts the rest and goes once every one was seen (#2308).
    */
   reviewedAttention: ReadonlySet<string>;
-  /** The Folder the Library is open on, for a Question's Folder in front (#2529); null: none. */
+  /** The one Folder All is filtered to, for a Question's Folder in front (#2529); null: none. */
   libraryFolderId: string | null;
   refreshLibrary(): Promise<void>;
   /**
-   * Shows the Library (one tab per window), at a Folder's section if given:
-   * its tab where it is open, else a new tab in the focused group, to the side,
-   * or behind the one shown.
+   * Shows All (one tab per window), filtered to a Folder if one is given, or with Recently deleted
+   * open (`LIBRARY_DELETED`): its tab where it is open, else a new tab in the focused group, to
+   * the side, or behind the one shown.
    */
   openLibrary(filter?: string, options?: { side?: boolean; behind?: boolean }): void;
   /**
-   * Takes the User to the first Document needing attention the Library hasn't
-   * shown them yet, its row in view with its problem's line and action (#2308).
+   * Takes the User to the first Document needing attention they haven't been
+   * shown yet, opened where its problem is said with its action (#2308).
    */
   reviewAttention(): void;
   /** Keeps only the reviewed Documents that still need attention, so a new failure shows again. */
@@ -260,8 +254,6 @@ export interface AppState extends LayoutSlice {
    * that group shows.
    */
   openHome(options?: { side?: boolean; first?: boolean }): Promise<void>;
-  /** Shows the list of AI-made items (one tab per window). */
-  openArtifacts(options?: { side?: boolean; behind?: boolean }): void;
   /** Every Skill, in name order, on or off. Set once loaded, then follows the core's event. */
   skills: Skill[];
   /** The first-run example Mind and its Documents (onboarding). Null until loaded. */
@@ -1146,8 +1138,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     tagFilter: [],
     tagsDialogOpen: false,
     library: null,
-    libraryFilter: "all",
-    reviewTarget: null,
     reviewedAttention: new Set(),
     libraryFolderId: null,
     refreshLibrary: async () => {
@@ -1158,10 +1148,6 @@ export const useAppStore = create<AppState>()((set, get) => {
       documentUpdates.flush();
       set({
         library,
-        ...(!["all", "unsorted", "starters", LIBRARY_DELETED].includes(get().libraryFilter) &&
-        !library.groups.some((g) => g.id === get().libraryFilter)
-          ? { libraryFilter: "all" }
-          : {}),
         ...(get().libraryFolderId !== null &&
         !library.groups.some((g) => g.id === get().libraryFolderId)
           ? { libraryFolderId: null }
@@ -1188,17 +1174,11 @@ export const useAppStore = create<AppState>()((set, get) => {
             : { in: "place" },
       });
     },
-    openArtifacts: (options) => {
-      void get().changeLayout({
-        type: "open",
-        item: { kind: "artifacts" },
-        where: options?.side ? { in: "side" } : { in: "place" },
-        ...(options?.behind && { behind: true }),
-      });
-    },
-    openLibrary: (filter = "all", options) => {
+    openLibrary: (filter, options) => {
       const folder = get().library?.groups.some((group) => group.id === filter) ?? false;
-      set({ libraryFilter: filter, libraryFolderId: folder ? filter : null });
+      if (filter !== undefined && folder) showAllOf(filter);
+      if (filter === "all") showAllOf(null);
+      if (filter === LIBRARY_DELETED) useAllView.setState({ deletedOpen: true });
       void get().changeLayout({
         type: "open",
         item: { kind: "library" },
@@ -1208,12 +1188,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
     reviewAttention: () => {
       const state = get();
-      // The Library takes its target once the layout has answered: a press before then, as a
-      // double click's second, would count the first Document seen without showing it.
-      if (state.reviewTarget !== null) {
-        get().openLibrary();
-        return;
-      }
       const library = state.library;
       const own = state.documents.filter((document) => isOwnDocument(document, allExamples(state)));
       const order = attentionOrder(
@@ -1225,8 +1199,16 @@ export const useAppStore = create<AppState>()((set, get) => {
       );
       const next = order.find((id) => !state.reviewedAttention.has(id));
       if (next === undefined) return;
-      set({ reviewTarget: next, reviewedAttention: new Set([...state.reviewedAttention, next]) });
-      get().openLibrary();
+      set({ reviewedAttention: new Set([...state.reviewedAttention, next]) });
+      // The Document itself, where its problem is said with what to do about it (#4169).
+      void get()
+        .changeLayout({
+          type: "open",
+          item: { kind: "document", documentId: next },
+          preview: false,
+          where: { in: "place" },
+        })
+        .catch(get().reportError);
     },
     keepReviewedAttention: (live) => {
       const reviewed = get().reviewedAttention;
@@ -1545,7 +1527,12 @@ export const useAppStore = create<AppState>()((set, get) => {
         const step = stepNamed(name);
         justMade = { id: folder.id, step, stepNamed };
         push(step);
-        if (!named?.trim()) useRequests.getState().ask({ nameFolder: folder.id });
+        if (!named?.trim()) {
+          // All shows the new Folder with its name to type, as its row in the sidebar did (#4169).
+          showAllOf(folder.id);
+          get().openLibrary();
+          useRequests.getState().ask({ nameFolder: folder.id });
+        }
         madeId = folder.id;
       });
       return madeId;
@@ -2688,4 +2675,20 @@ core.on("library.changed", () => {
     .getState()
     .refreshLibrary()
     .catch((error) => useAppStore.getState().reportError(error));
+});
+
+// The Folder All is filtered to is the one a question, Find sources or an import is about (#2529).
+useAllView.subscribe((view) => {
+  const libraryFolderId = onlyFolderOf(view);
+  if (useAppStore.getState().libraryFolderId !== libraryFolderId) {
+    useAppStore.setState({ libraryFolderId });
+  }
+});
+
+// A folder just linked: All shows it, its Documents arriving as they are read (#763).
+useRequests.subscribe((requests) => {
+  const linkedId = requests.showLinked;
+  if (linkedId === null) return;
+  useRequests.getState().clear("showLinked");
+  void showJustLinked(linkedId).catch((error) => useAppStore.getState().reportError(error));
 });

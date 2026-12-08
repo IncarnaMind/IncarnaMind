@@ -12,6 +12,8 @@ export const messages = {
     "在 GitHub Copilot CLI 中：把它加到 ~/.copilot/mcp-config.json 的 mcpServers 下。",
   "agents.done.paste.devin":
     "在 Devin Desktop 中：Customize › MCPs › This computer，把它加到 mcpServers 下。",
+  "agents.done.paste.goose":
+    "在 Goose 中运行 goose configure，添加命令行扩展，按“技术细节”逐项填写。",
   "agents.done.paste.kilo-code":
     "在 Kilo Code 中：Settings › MCP › Add Server › Local (stdio)，按“技术细节”逐项填写。",
   "agents.done.paste.minimax-code":

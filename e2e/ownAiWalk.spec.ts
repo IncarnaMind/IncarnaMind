@@ -7,6 +7,7 @@ import { type CoreBridge, NOT_IN_A_FOLDER_ID } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
+import { openDocumentFromAll, openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxOf,
@@ -124,10 +125,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(next).toHaveText(t("home.next.checkFile", { mind: "Budget" }));
 
       // The check is kept with the file (#4170): the workbook opens as itself, with one Check.
-      await pointAndClick(
-        window,
-        window.getByTestId("document-list-item").filter({ hasText: "Budget" }).first(),
-      );
+      await openDocumentFromAll(window, "Budget");
       const button = window.getByTestId("file-check").getByTestId("note-check");
       await expect(button).toHaveAttribute("data-state", "check");
       await shot(window, `handed-before-${language}`);
@@ -235,10 +233,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const mindId = await writeNote(window, "Draft notes", [
         { text: "Rent for 2026 is 14000 according to the lease." },
       ]);
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 
       const group = window.locator('[data-testid="tab-group"][data-focused]');

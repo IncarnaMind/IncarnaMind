@@ -4,9 +4,8 @@ import type { Mind } from "../../core/api";
 import { isProcessing } from "../../shared/documentStatus";
 import { isListedMind } from "../../shared/listedMinds";
 import { core } from "./core";
-import { createHomeNoteStateReader } from "./homeNoteStates";
+import { createHomeNoteStateReader, type HomeNoteReading } from "./homeNoteStates";
 import { isListedDocument } from "./meetingTranscript";
-import type { NoteReading } from "./noteState";
 import { useSelection } from "./selection";
 import { type AppState, exampleMindIds, useAppStore } from "./store";
 
@@ -87,13 +86,13 @@ export function useMindSnippets(): ReadonlyMap<string, string> {
  */
 export function useMindNoteStates(
   minds: readonly Pick<Mind, "id" | "folderId">[],
-): ReadonlyMap<string, NoteReading> {
+): ReadonlyMap<string, HomeNoteReading> {
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
   const keptCitationTexts = useAppStore((state) => state.keptCitationTexts);
   const library = useAppStore((state) => state.library);
-  const [states, setStates] = useState<ReadonlyMap<string, NoteReading>>(new Map());
+  const [states, setStates] = useState<ReadonlyMap<string, HomeNoteReading>>(new Map());
   const readerRef = useRef<ReturnType<typeof createHomeNoteStateReader> | null>(null);
   useEffect(() => {
     const reader = createHomeNoteStateReader({

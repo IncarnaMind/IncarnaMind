@@ -99,6 +99,8 @@ When Antigravity's command-line program (`agy` 1.5.20 or later) is installed on 
 
 For Gemini Code Assist Standard and Enterprise; Google AI Pro and Ultra subscribers use Antigravity, above. Click **Connect**: IncarnaMind copies one line, `gemini mcp add -s user …` ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)). Paste it into Terminal and press Return, then start Gemini CLI again; `/mcp` lists IncarnaMind.
 
+With Gemini CLI `0.71.1` or later installed, you can also ask Gemini CLI directly at the foot of a Note. IncarnaMind runs `gemini --acp` in the conversation's own folder with `--allowed-mcp-server-names incarnamind_note` (and `INCARNAMIND_HOSTED_RUN=1`) so only IncarnaMind's per-session server starts without writing a workspace `.gemini/settings.json`, attaches that per-session server (`incarnamind_note`), and shows Gemini CLI's asks before it acts outside your Notes and Library. Sealed background Checks are not offered on Gemini CLI; pressing **Check** asks in the Note's conversation instead.
+
 <a id="devin"></a>
 ### Devin Desktop (formerly Windsurf)
 
@@ -144,6 +146,11 @@ Click **Connect**: IncarnaMind copies one line, `qwen mcp add --scope user …` 
 
 Click **Connect**: IncarnaMind adds itself to Kimi Code's MCP settings, `~/.kimi-code/mcp.json` ([docs](https://www.kimi.com/code/docs/kimi-code-cli/customization/mcp.html)), and shows you first what it adds. Start Kimi Code again. Right after connecting, **Undo** takes the change back.
 
+<a id="goose"></a>
+### Goose
+
+IncarnaMind runs Goose (`goose acp`, 1.61.1 or later) directly inside a Note's conversation in manual approval mode. To also use IncarnaMind from Goose itself, run `goose configure` and add a Command-line Extension using each part under **Details for technical users** ([docs](https://block.github.io/goose/docs/getting-started/using-extensions)).
+
 <a id="workbuddy"></a>
 ### WorkBuddy
 
@@ -157,7 +164,9 @@ Click **Connect**: IncarnaMind copies its settings. In MiniMax Code, open plugin
 <a id="other"></a>
 ### Other agent
 
-Any other agent that can start a local MCP server works. Click **Connect**, and give it a name if you like: IncarnaMind copies its settings, in the `mcpServers` form most agents take (`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`). Paste them where your agent adds an MCP server, then restart it. The connected agent's **Details for technical users** copies them again and, if your agent asks for the command, arguments and environment one by one, shows each with its own **Copy** (the key is hidden on screen and included when you copy). IncarnaMind doesn't write into these agents' files. Goose and Cherry Studio connect this way: both ask for the command, the arguments and the environment one by one.
+Any other agent that can start a local MCP server works. Click **Connect**, and give it a name if you like: IncarnaMind copies its settings, in the `mcpServers` form most agents take (`{ "mcpServers": { "incarnamind": { "command", "args", "env" } } }`). Paste them where your agent adds an MCP server, then restart it. The connected agent's **Details for technical users** copies them again and, if your agent asks for the command, arguments and environment one by one, shows each with its own **Copy** (the key is hidden on screen and included when you copy). IncarnaMind doesn't write into these agents' files. Cherry Studio connects this way, asking for the command, the arguments and the environment one by one.
+
+To run any command-line AI that speaks ACP v1 directly inside a Note's conversation, open **Settings → AI → Another program…**, enter the command that starts it in ACP mode (for example `mytool acp`), and click **Check and use**. IncarnaMind probes it with ACP `initialize` in an isolated temporary home folder (with no model request and no session; the probe does not stop the program from signing in or reaching the network) to verify ACP v1 and per-session MCP server support; on macOS and Linux (and for `.exe` binaries on Windows) it starts the program directly without a shell (`.cmd` and `.bat` wrappers on Windows start through `cmd.exe`). Because IncarnaMind cannot read an unknown program's permission mode, the Note input shows a notice that IncarnaMind can't tell whether that program asks before it acts, and permission asks appear as cards offering every answer the program itself offers (including any lasting answer, kept by that program in its own settings). Background Check and Call Help never run on it.
 
 Chat apps that only work on the internet (ChatGPT and Claude on the web, Gemini, Le Chat, Grok, Microsoft 365 Copilot, 扣子, 元宝) can't reach IncarnaMind, which serves only this computer.
 

@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   addTideConnector,
@@ -582,7 +583,7 @@ for (const language of ["en", "zh-CN"] as const) {
         { note: "Spring tides follow the Moon." },
         { question: "When do spring tides happen?", answer: "At new moon and at full moon." },
       ]);
-      await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+      await openFromAll(window, "Tides", false);
       const editor = window.getByTestId("mind-editor");
       const answer = editor.getByTestId("answer");
       await expect(answer).toHaveAttribute("data-status", "done");

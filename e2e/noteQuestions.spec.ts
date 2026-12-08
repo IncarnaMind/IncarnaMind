@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { CoreBridge } from "../src/core/api";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
 import type { TestHooks } from "../src/shared/testHooks";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxOf,
@@ -21,7 +22,6 @@ import {
   secondWindow,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
@@ -40,6 +40,8 @@ import {
  * Stop with it open; and IncarnaMind closed with it open. With the stand-in for Claude Code (no
  * model, no key). Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
+
+test.describe.configure({ mode: "parallel" });
 
 let dataDir: string;
 let sources: string;
@@ -161,14 +163,7 @@ async function harbourNotes(window: Page): Promise<{ mindId: string; otherId: st
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -4676,15 +4671,10 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await shot(window, "card-auto-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // Elsewhere: the Note's tab and its row carry the dot an approval waiting shows.
+    // Elsewhere: the Note's tab carries the dot an approval waiting shows.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-command", "Count the late crossings");
     await open(window, notes.otherId);
-    const row = window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first();
-    await expect(row.getByTestId("mind-approval")).toHaveAttribute(
-      "aria-label",
-      "Waiting for your approval",
-    );
     await expect(
       window.locator('[data-testid="mind-tab-status"][data-status="waiting-for-approval"]'),
     ).toHaveCount(1);

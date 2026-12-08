@@ -11,8 +11,10 @@ import {
 } from "../../src/main/acpAdapter";
 import { GENERAL_ACP_ASKS } from "../../src/main/acpAsks";
 import {
+  acpAnswersRequests,
   createAcpModeController,
   createAcpPermissionState,
+  decideAcpPermission,
 } from "../../src/main/acpPermissionMode";
 import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
 import { ANTIGRAVITY_ACP_PROGRAM, ANTIGRAVITY_NOTE_SERVER } from "../../src/main/antigravityAcp";
@@ -937,7 +939,8 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
     const cwd = join(dir, "conv");
     await mkdir(cwd, { recursive: true });
 
-    // Runner contract: choosesModes is true for Claude Code and all ACP clients; Antigravity offers Asks first only.
+    // Runner contract: choosesModes is true for Claude Code and all ACP clients (including custom-acp);
+    // every program offers both "Asks first" and "On its own".
     const runner = createOwnAi({ command: null, codexCommand: null });
     expect(runner.choosesModes("claude-code")).toBe(true);
     expect(runner.choosesModes("codex")).toBe(false);
@@ -945,10 +948,12 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
     expect(runner.choosesModes("qwen-code")).toBe(true);
     expect(runner.choosesModes("kimi-code")).toBe(true);
     expect(runner.choosesModes("antigravity")).toBe(true);
+    expect(runner.choosesModes("custom-acp")).toBe(true);
     expect(runner.offeredModes?.("qwen-code")).toEqual(["default", "auto"]);
     expect(runner.offeredModes?.("kimi-code")).toEqual(["default", "auto"]);
     expect(runner.offeredModes?.("opencode")).toEqual(["default", "auto"]);
-    expect(runner.offeredModes?.("antigravity")).toEqual(["default"]);
+    expect(runner.offeredModes?.("antigravity")).toEqual(["default", "auto"]);
+    expect(runner.offeredModes?.("custom-acp")).toEqual(["default", "auto"]);
 
     const cli = await writeMockAcpCli(
       dir,
@@ -2303,5 +2308,190 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
       }),
     ).rejects.toThrow();
     expect(JSON.parse(await readFile(sessionModeFile, "utf8"))["s-stop"]).toBe("auto");
+  });
+
+  it("rejects refused Acts picks in plan mode so leaving plan later still cards, and requires explicit answersRequestsInActs", async () => {
+    // Item 1: acpAnswersRequests is opt-in (false for undefined).
+    expect(acpAnswersRequests(undefined)).toBe(false);
+    const answersConfig = { actsModes: new Set<string>(), answersRequestsInActs: true };
+    expect(acpAnswersRequests(answersConfig)).toBe(true);
+
+    const shellParams = {
+      sessionId: "s-1",
+      toolCall: { toolCallId: "sh-1", name: "run_shell_command", kind: "execute" },
+      options: STD_OPTIONS,
+    };
+
+    // B1 (startup): modes.start = "auto", session starts in "plan" -> modeRefused + rejectPick;
+    // when the program later leaves "plan" by itself ("default"), next shell ask gets a card.
+    const stateStart = createAcpPermissionState(answersConfig, "auto");
+    stateStart.observeLiveMode("plan");
+    const refusedStart: string[] = [];
+    const ctrlStart = createAcpModeController({
+      getRpc: () => ({ request: () => 1 }),
+      getSessionId: () => "s-1",
+      getSelector: () => ({
+        modeConfigId: null,
+        hasModesState: true,
+        currentMode: "plan",
+        modeNames: {},
+      }),
+      config: answersConfig,
+      state: stateStart,
+      extractMode: () => "",
+      onModeRefused: (mode) => refusedStart.push(mode),
+    });
+    const startVer = stateStart.beginPick("auto");
+    await ctrlStart.apply("auto", startVer, new AbortController().signal);
+    expect(refusedStart).toEqual(["auto"]);
+    expect(stateStart.chosen()).toBe("ask");
+    stateStart.observeLiveMode("default");
+    expect(stateStart.isFullAccessConfirmed()).toBe(false);
+    expect(
+      decideAcpPermission({ canAnswer: true, state: stateStart, params: shellParams }),
+    ).toEqual({ kind: "card" });
+
+    // B1 (mid-run): session starts in "plan", mid-run pick "auto" is refused; leaving "plan" later still cards.
+    const stateMid = createAcpPermissionState(answersConfig, undefined);
+    stateMid.observeLiveMode("plan");
+    const refusedMid: string[] = [];
+    const ctrlMid = createAcpModeController({
+      getRpc: () => ({ request: () => 1 }),
+      getSessionId: () => "s-1",
+      getSelector: () => ({
+        modeConfigId: null,
+        hasModesState: true,
+        currentMode: "plan",
+        modeNames: {},
+      }),
+      config: answersConfig,
+      state: stateMid,
+      extractMode: () => "",
+      onModeRefused: (mode) => refusedMid.push(mode),
+    });
+    const listeners: Array<(mode: string, restore?: boolean) => void> = [];
+    ctrlMid.startHearing(
+      {
+        hear: (fn) => {
+          listeners.push(fn);
+          return () => {
+            const idx = listeners.indexOf(fn);
+            if (idx >= 0) listeners.splice(idx, 1);
+          };
+        },
+      },
+      new AbortController().signal,
+    );
+    listeners[0]?.("auto");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(refusedMid).toEqual(["auto"]);
+    expect(stateMid.chosen()).toBe("ask");
+    stateMid.observeLiveMode("default");
+    expect(stateMid.isFullAccessConfirmed()).toBe(false);
+    expect(decideAcpPermission({ canAnswer: true, state: stateMid, params: shellParams })).toEqual({
+      kind: "card",
+    });
+
+    // B3: interaction_ and kind:"question" stay cards in confirmed Acts; dead mode:"form" is not a question.
+    const stateActs = createAcpPermissionState(answersConfig, "auto");
+    stateActs.observeLiveMode("default");
+    stateActs.confirmPick("auto", 1);
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: { toolCallId: "interaction_7", title: "Pick one" },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: { toolCallId: "q-7", kind: "question", title: "Confirm?" },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: { toolCallId: "q-8", name: "ask_user", kind: "other", title: "Which env?" },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: {
+          ...shellParams,
+          toolCall: {
+            toolCallId: "q-9",
+            _meta: { toolName: "ask_user_question" },
+            kind: "other",
+          },
+        },
+      }),
+    ).toEqual({ kind: "card" });
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state: stateActs,
+        params: { ...shellParams, mode: "form" },
+      }).kind,
+    ).toBe("respond");
+
+    // Antigravity started in "On its own" with own setting "accept-edits": restoring "Your setting"
+    // must report the restored own setting rather than "asks-next-request", while switching to
+    // "Asks first" still reports "asks-next-request".
+    const agyConfig = {
+      values: { ask: "default" },
+      actsModes: new Set<string>(),
+      answersRequestsInActs: true,
+      actsUsesLaunchFlag: true,
+    };
+    const agyState = createAcpPermissionState(agyConfig, "auto");
+    agyState.observeLiveMode("accept-edits");
+    const agyConfirmed: string[] = [];
+    const agyListeners: ((mode: string, restore?: boolean) => void)[] = [];
+    const agyCtrl = createAcpModeController({
+      getRpc: () => ({
+        request: (_m, _p, cb) => {
+          cb({ result: {} });
+          return 1;
+        },
+      }),
+      getSessionId: () => "s-agy",
+      getSelector: () => ({ modeConfigId: null, hasModesState: true }),
+      getOwnMode: () => "accept-edits",
+      config: agyConfig,
+      state: agyState,
+      extractMode: () => "",
+      onModeConfirmed: (mode) => agyConfirmed.push(mode),
+    });
+    await agyCtrl.apply("auto", 1, new AbortController().signal);
+    agyCtrl.startHearing(
+      {
+        start: "auto",
+        hear: (fn) => {
+          agyListeners.push(fn);
+          return () => {};
+        },
+      },
+      new AbortController().signal,
+    );
+    agyListeners[0]?.("", true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(agyConfirmed).toEqual(["auto", "accept-edits"]);
+    agyListeners[0]?.("default", false);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(agyConfirmed).toEqual(["auto", "accept-edits", "asks-next-request"]);
   });
 });

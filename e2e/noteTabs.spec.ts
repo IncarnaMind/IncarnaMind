@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { openFromAll } from "./all";
 import {
   checkCard,
   createDataFolder,
@@ -92,7 +93,7 @@ function report(language: Language): NoteBlock[] {
 }
 
 async function openNote(window: Page, title: string): Promise<Locator> {
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+  await openFromAll(window, title, false);
   const editor = window.getByTestId("mind-editor");
   await expect(editor).toBeVisible();
   return editor;

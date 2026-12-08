@@ -8,6 +8,7 @@ import {
   createDataFolder,
   launchApp,
   newMind,
+  openExample,
   pointAndClick,
   removeDataFolder,
   useCloudChatModel as setCloudChatModel,
@@ -76,10 +77,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // A file of their own and the example's first checked Citation: still nothing to set up
       // or to try next, in the example or the assistant.
       await addDocuments(window, [notes]);
-      await pointAndClick(
-        window,
-        window.getByTestId("example-section").getByTestId("mind-list-item"),
-      );
+      await openExample(window);
       const pane = window.getByTestId("mind-pane");
       const citations = pane.getByTestId("mind-editor").getByTestId("citation-chip");
       await expect(citations.nth(0)).toHaveAttribute("data-check", "found", { timeout: 20_000 });

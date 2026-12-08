@@ -2,9 +2,10 @@
  * General ACP tool-call and permission-card translation for ACP v1 CLIs such as Qwen Code (#4049,
  * ADR-0026, ADR-0034). Recognizes IncarnaMind's Tools for step attribution and sealed Checks from
  * explicit `name`, `_meta.toolName` (`mcp__<server>__<tool>`), and unambiguous double-underscore
- * `toolCallId` prefixes. Offers Deny and Allow once only (omitting opaque `allow_always` rules).
+ * `toolCallId` prefixes. Passes every permission option the program offers through verbatim.
  */
 import { resolve } from "node:path";
+import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { AGENT_TOOLS, type NoteAction } from "../core/api";
 import type { AcpQuestion, AcpToolAsks } from "./acpAdapter";
 import {
@@ -14,11 +15,15 @@ import {
   hasFileEditFields,
   withCommandDiff,
 } from "./acpFileActions";
+import { type AcpScopeProgram, withLastingScopes } from "./acpLastingScope";
+import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
 import {
   BUILTIN_TOOL_NAMES,
   EDIT_TOOL_NAMES,
   geminiCliMcpMetaOf,
+  isQuestionAcpCall,
   mcpToolFromName,
+  QUESTION_TOOL_NAMES,
   READ_TOOL_NAMES,
   SEARCH_TOOL_NAMES,
   SHELL_TOOL_NAMES,
@@ -31,13 +36,6 @@ import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
-
-const ALLOWED_OPTION_KINDS = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -243,7 +241,11 @@ export function actionOfAcpTool(
   places: Places,
   steering: Steering,
   server: string,
-  { forCard = false }: { forCard?: boolean } = {},
+  {
+    forCard = false,
+    executeTitleIsCommand = false,
+    isQuestion = false,
+  }: { forCard?: boolean; executeTitleIsCommand?: boolean; isQuestion?: boolean } = {},
 ): NoteAction | null {
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
@@ -302,7 +304,16 @@ export function actionOfAcpTool(
 
   // The program's own tools and names shaped like our server never disguise a command or file path.
   if (SHELL_TOOL_NAMES.has(name) || kind === "execute" || (forCard && explicitCommand !== "")) {
-    const command = forCard ? explicitCommand : explicitCommand || title;
+    const titleIsCommand =
+      executeTitleIsCommand &&
+      kind === "execute" &&
+      name === "" &&
+      Object.keys(input).length === 0 &&
+      Object.keys(object(toolCall._meta)).length === 0 &&
+      title.trim() !== "";
+    const command = forCard
+      ? explicitCommand || (titleIsCommand ? title : "")
+      : explicitCommand || title;
     if (command === "") return null;
     const cwd =
       text(input.directory) || text(input.dir_path) || text(input.workdir) || text(input.cwd);
@@ -397,9 +408,12 @@ export function actionOfAcpTool(
   }
 
   if (forCard) {
-    if (BUILTIN_TOOL_NAMES.has(name)) return null;
-    const label = name || title;
-    if (label === "") return null;
+    const question = isQuestion || isQuestionAcpCall(toolCall);
+    if (BUILTIN_TOOL_NAMES.has(name) && !question) return null;
+    const label = question
+      ? title || (QUESTION_TOOL_NAMES.has(name.toLowerCase()) ? "" : name)
+      : name || title;
+    if (label === "" && !question) return null;
     const extraText = textContentOf(toolCall);
     const content =
       Object.keys(input).length > 0
@@ -410,6 +424,7 @@ export function actionOfAcpTool(
     return {
       kind: "other",
       value: label,
+      ...(question && { question: true as const }),
       ...(content !== undefined && { content }),
     };
   }
@@ -431,17 +446,23 @@ export function refusalOfAcp(params: Record<string, unknown>): Record<string, un
     : { outcome: { outcome: "cancelled" } };
 }
 
-/** `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
+/** Plain `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
 export function allowOnceOfAcp(params: Record<string, unknown>): Record<string, unknown> | null {
   const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  const allowId = optionIdOf(options, "allow_once");
-  return allowId ? { outcome: { outcome: "selected", optionId: allowId } } : null;
+  const allow = plainAllowOnceOption(
+    options.map((each) => ({
+      id: text(each.optionId),
+      kind: text(each.kind),
+      name: text(each.name),
+    })),
+  );
+  return allow ? { outcome: { outcome: "selected", optionId: allow.id } } : null;
 }
 
 /**
- * Builds the card question for an ACP `session/request_permission` request (Deny and Allow once
- * only; never exposes opaque `allow_always`). Fails closed when `allow_once` is missing, an
- * option kind is unrecognized, or the tool action cannot be shown truthfully.
+ * Builds the card question for an ACP `session/request_permission` request, passing every option
+ * the program offers through verbatim in its own order (#4049). Fails closed when options are
+ * invalid, no allow option is offered, or the tool action cannot be shown truthfully.
  */
 export function questionOfAcp(
   params: Record<string, unknown>,
@@ -449,25 +470,29 @@ export function questionOfAcp(
   places: Places,
   steering: Steering,
   server: string,
+  options?: { executeTitleIsCommand?: boolean; scopeProgram?: AcpScopeProgram },
 ): AcpQuestion | null {
-  const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
-  const allowId = optionIdOf(options, "allow_once");
-  if (!allowId) return null;
-  const rejectId = optionIdOf(options, "reject_once");
-  const action = actionOfAcpTool(mergedToolCall, places, steering, server, { forCard: true });
+  const offered = offeredOptionsOfAcp(params);
+  if (!offered) return null;
+  const action = actionOfAcpTool(mergedToolCall, places, steering, server, {
+    forCard: true,
+    isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
+    ...(options?.executeTitleIsCommand && { executeTitleIsCommand: true }),
+  });
   if (!action) return null;
+  const scoped = withLastingScopes(
+    offered,
+    options?.scopeProgram ?? "custom",
+    action,
+    mergedToolCall,
+  );
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
     action,
     suggested: [],
-    answer: (given) =>
-      given === "once"
-        ? { outcome: { outcome: "selected", optionId: allowId } }
-        : rejectId
-          ? { outcome: { outcome: "selected", optionId: rejectId } }
-          : { outcome: { outcome: "cancelled" } },
+    options: scoped,
+    answer: (given) => answerOfferedOption(scoped, given),
   };
 }
 

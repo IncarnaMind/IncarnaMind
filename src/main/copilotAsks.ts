@@ -15,19 +15,15 @@ import {
   mergeAcpToolCall,
   refusalOfAcp,
 } from "./acpAsks";
-import { BUILTIN_TOOL_NAMES } from "./acpToolNames";
+import { withLastingScopes } from "./acpLastingScope";
+import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
+import { BUILTIN_TOOL_NAMES, isQuestionAcpCall } from "./acpToolNames";
 import { object } from "./agentCommand";
 import type { agentSteering, Places } from "./ownPlaces";
 
 type Steering = ReturnType<typeof agentSteering>;
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
-const ALLOWED_OPTION_KINDS = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-]);
 const MCP_SERVER_TOOL_TITLE = /^([A-Za-z0-9_.-]+)-([A-Za-z][A-Za-z0-9_]*)$/;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -134,8 +130,11 @@ export function actionOfCopilotTool(
   places: Places,
   steering: Steering,
   server: string,
-  { forCard = false }: { forCard?: boolean } = {},
+  { forCard = false, isQuestion = false }: { forCard?: boolean; isQuestion?: boolean } = {},
 ): NoteAction | null {
+  if (isQuestion) {
+    return actionOfAcpTool(toolCall, places, steering, server, { forCard, isQuestion: true });
+  }
   const input = object(toolCall.rawInput);
   const kind = text(toolCall.kind);
   const mcp =
@@ -195,11 +194,6 @@ export function actionOfCopilotTool(
   return null;
 }
 
-function optionIdOf(options: readonly Record<string, unknown>[], kind: string): string | null {
-  const found = options.find((each) => each.kind === kind && text(each.optionId) !== "");
-  return found ? text(found.optionId) : null;
-}
-
 export function questionOfCopilot(
   params: Record<string, unknown>,
   mergedToolCall: Record<string, unknown>,
@@ -207,24 +201,21 @@ export function questionOfCopilot(
   steering: Steering,
   server: string,
 ): AcpQuestion | null {
-  const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
-  const allowId = optionIdOf(options, "allow_once");
-  if (!allowId) return null;
-  const rejectId = optionIdOf(options, "reject_once");
-  const action = actionOfCopilotTool(mergedToolCall, places, steering, server, { forCard: true });
+  const offered = offeredOptionsOfAcp(params);
+  if (!offered) return null;
+  const action = actionOfCopilotTool(mergedToolCall, places, steering, server, {
+    forCard: true,
+    isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
+  });
   if (!action) return null;
+  const scoped = withLastingScopes(offered, "copilot", action, mergedToolCall);
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
     action,
     suggested: [],
-    answer: (given) =>
-      given === "once"
-        ? { outcome: { outcome: "selected", optionId: allowId } }
-        : rejectId
-          ? { outcome: { outcome: "selected", optionId: rejectId } }
-          : { outcome: { outcome: "cancelled" } },
+    options: scoped,
+    answer: (given) => answerOfferedOption(scoped, given),
   };
 }
 

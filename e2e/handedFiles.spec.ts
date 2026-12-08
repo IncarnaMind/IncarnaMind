@@ -5,6 +5,7 @@ import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
+import { documentInAll, openAll } from "./all";
 import {
   checkAssistantWrites,
   createDataFolder,
@@ -100,7 +101,14 @@ for (const language of ["en", "zh-CN"] as const) {
       // The check is kept with the file's version, not in a Note: the deck opens as itself, and its
       // Check says what needs a look.
       expect(first.mindId.startsWith("file:")).toBe(true);
-      await expect(window.getByTestId("mind-row")).toHaveCount(0);
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listMinds()).length;
+          }),
+        )
+        .toBe(0);
       const documentId = await window.evaluate(async () => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         const listed = await bridge.listDocuments();
@@ -111,7 +119,6 @@ for (const language of ["en", "zh-CN"] as const) {
       const check = window.getByTestId("file-check").getByTestId("note-check");
       await expect(check).toHaveAttribute("data-state", "look");
       await shot(window, `handed-version-1-${language}`);
-
       await writeFile(
         deck,
         plainDeck([{ title: "Harbour review" }, { lines: [RIGHT] }, { lines: [SPRING] }]),
@@ -123,12 +130,21 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       expect(second).toMatchObject({ version: 2, needLook: 0 });
       await agent.close();
-      // Version 2 has a check of its own; still no Note, and the file is one tab.
+      // Version 2 has a check of its own; still no Note, and the file is one item in All and one tab.
       expect(second.mindId).not.toBe(first.mindId);
-      await expect(window.getByTestId("mind-row")).toHaveCount(0);
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listMinds()).length;
+          }),
+        )
+        .toBe(0);
       await expect(window.getByTestId("document-tab")).toHaveCount(1);
       await expect(check).not.toHaveAttribute("data-state", "look");
       await shot(window, `handed-version-2-${language}`);
+      await openAll(window);
+      await expect(documentInAll(window, "Harbour review")).toHaveCount(1);
     } finally {
       await app.close();
     }

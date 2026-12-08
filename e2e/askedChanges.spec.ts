@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -392,7 +393,7 @@ async function askClosingTarget(window: Page, question: string, other: string) {
   await expect(window.getByTestId("assistant-question")).toHaveCount(before + 1);
   await expect(window.getByTestId("assistant-question").last()).toContainText(question);
   await window.keyboard.press("ControlOrMeta+w");
-  await pointAndClick(window, window.getByTestId("sidebar").getByText(other, { exact: true }));
+  await openFromAll(window, other);
   return pending;
 }
 
@@ -641,10 +642,7 @@ test("a change in a Mind that isn't open applies in the core and survives a rest
   await forceQuit(app);
 
   const restarted = await launchApp(dataDir, { fakeChat: true });
-  await pointAndClick(
-    restarted.window,
-    restarted.window.getByTestId("sidebar").getByText("Project plan", { exact: true }),
-  );
+  await openFromAll(restarted.window, "Project plan");
   await expect(restarted.window.getByTestId("mind-editor").locator(":scope > p")).toHaveText([
     "Hire a designer.",
     "a note about the meeting",

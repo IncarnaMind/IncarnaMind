@@ -73,8 +73,11 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await exportFromMenu(window, "docx");
   const comments = result.getByTestId("export-comments");
   await expect(comments).toHaveText("1 check comment");
-  // The last part before Change.
-  await expect(result.getByTestId("export-done")).toContainText(/1 check comment\s*·\s*Change$/);
+  // The last part before Change on the saved line, with the note's check state below it.
+  await expect(
+    result.getByTestId("export-done").locator(":scope > div > span").first(),
+  ).toContainText(/1 check comment\s*·\s*Change$/);
+  await expect(result.getByTestId("export-unchecked")).toHaveText("1 needs a look");
   await expect(result.getByTestId("export-tracked")).toHaveCount(0);
   await expect(result.getByTestId("export-unmarked")).toHaveCount(0);
   const word = unzip(await readFile(join(out, "Memo.docx")));

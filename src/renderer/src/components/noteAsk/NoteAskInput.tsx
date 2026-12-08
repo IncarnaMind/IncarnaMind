@@ -9,6 +9,7 @@ import {
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
 import { useLanguage, useT } from "../../i18n";
+import { useBackgroundAgent } from "../../ownAiInNote";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
@@ -48,6 +49,7 @@ export function NoteAskInput({
   quote,
   onWholeNote,
   working,
+  canStop = working,
   onSend,
   onStop,
   onKeyDown,
@@ -68,6 +70,7 @@ export function NoteAskInput({
   quote: string;
   onWholeNote(): void;
   working: boolean;
+  canStop?: boolean;
   onSend(): void;
   onStop(): void;
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
@@ -81,6 +84,7 @@ export function NoteAskInput({
 }) {
   const t = useT();
   const language = useLanguage();
+  const activePairing = useBackgroundAgent(mindId);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
   const composing = useRef<{ words: string; at: number } | null>(null);
@@ -172,7 +176,7 @@ export function NoteAskInput({
           onKeyDown={onKeyDown}
           className="note-ask-input-text"
         />
-        {working && trimmedLength === 0 ? (
+        {canStop && trimmedLength === 0 ? (
           <button
             type="button"
             data-testid="note-ask-stop"
@@ -264,6 +268,14 @@ export function NoteAskInput({
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />
         <NoteModeChoice mindId={mindId} conversationId={conversationId} />
       </div>
+      {activePairing?.client === "custom-acp" && (
+        <p
+          data-testid="note-ask-custom-acp-mode-note"
+          className="px-3.5 pb-2 text-small text-ink-meta"
+        >
+          {t("noteAsk.customAcpModeUnknown", { agent: activePairing.name })}
+        </p>
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -27,7 +28,6 @@ import {
   saveProviderUnasked,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   tokenColor,
   writeNote,
@@ -179,6 +179,7 @@ async function noteOf(window: Page, sentences: readonly string[]) {
   await pointAndClick(window, editor);
   await window.keyboard.type(sentences.join(" "));
   await expect(editor).toContainText(sentences.at(-1) ?? "");
+  await expect(noteCheck(window)).toHaveAttribute("data-state", "check");
 }
 
 async function launchWithTides(language: "en" | "zh-CN") {
@@ -206,8 +207,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await atEachSize(app, window, `check-${language}`, async () => {
         await expect(button).toHaveAttribute("data-state", "check");
         await expect(button.locator(".note-check-words")).toHaveText(words.check);
-        await expect(button.locator(".note-check-count")).toHaveText("2");
-        await expect(button).toHaveAccessibleName(`${words.check} 2`);
+        await expect(button.locator(".note-check-count")).toHaveCount(0);
+        await expect(button).toHaveAccessibleName(words.check);
         expect(await darkButtons(window)).toEqual(["note-check"]);
         expect(await hittable(button)).toBe(true);
       });
@@ -260,7 +261,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // Sentences the Document holds: Checked, quietly, its press opening the card too.
       await noteOf(window, SUPPORTED);
       await expect(button).toHaveAttribute("data-state", "check");
-      await expect(button.locator(".note-check-count")).toHaveText("2");
+      await expect(button.locator(".note-check-count")).toHaveCount(0);
       await pointAndClick(window, button);
       await expect(button).toHaveAttribute("data-state", "checked", { timeout: 30_000 });
       await atEachSize(app, window, `checked-${language}`, async () => {
@@ -330,7 +331,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // so the row is short of room whichever language names the Check.
       const strip = groups.last().getByTestId("tab-strip");
       await pointAndClick(window, strip.getByTestId("new-tab"));
-      await expect(noteCheck(groups.last())).toHaveCount(0);
+      await expect(noteCheck(groups.last())).toHaveAttribute("data-state", "unavailable");
       await motionSettled(window);
       await window.keyboard.press("Control+Shift+Tab");
       await motionSettled(window);
@@ -346,8 +347,8 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(await hittable(strip.getByTestId("page-menu"))).toBe(true);
       };
       await holds();
-      await expect(narrow.locator(".note-check-count")).toBeVisible();
-      await expect(narrow).toHaveAccessibleName(`${words.check} 2`);
+      await expect(narrow.locator(".note-check-count")).toHaveCount(0);
+      await expect(narrow).toHaveAccessibleName(words.check);
       await shot(window, `tight-least-${language}-1440`);
       // While it runs: its mark and Stop stay in the row.
       await holdModel(app, "hold", true);
@@ -562,17 +563,10 @@ test.describe("with the User's own AI", () => {
           [{ heading: "Ferry notes", level: 1 }],
           { folderId },
         );
-        const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-        if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-          await pointAndClick(window, folderRow);
-        }
-        await pointAndClick(
-          window,
-          window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-        );
+        await openFromAllByKey(window, `mind:${mindId}`);
         await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-        // Nothing to check yet: no button.
-        await expect(noteCheck(window)).toHaveCount(0);
+        // Nothing to check yet: stays in place as unavailable.
+        await expect(noteCheck(window)).toHaveAttribute("data-state", "unavailable");
 
         // The AI writes two sentences into the Note.
         await nextRun("summary");
@@ -592,7 +586,7 @@ test.describe("with the User's own AI", () => {
         await atEachSize(app, window, `line-check-${language}`, async () => {
           await expect(onLine).toHaveCount(0);
           await expect(inStrip).toHaveAttribute("data-state", "check");
-          await expect(inStrip.locator(".note-check-count")).toHaveText("2");
+          await expect(inStrip.locator(".note-check-count")).toHaveCount(0);
           await expect(inStrip.locator(".note-check-words")).toHaveText(words.check);
           const ink = await tokenColor(window, "--color-ink");
           expect(
@@ -662,7 +656,7 @@ test.describe("with the User's own AI", () => {
         await atEachSize(app, window, `example-${language}`, async () => {
           await expect(button).toHaveAttribute("data-state", "check");
           await expect(button.locator(".note-check-words")).toHaveText(words.check);
-          await expect(button.locator(".note-check-count")).toHaveText(/^[1-9]\d*$/);
+          await expect(button.locator(".note-check-count")).toHaveCount(0);
           expect(await wordDrawn(button)).toBe(true);
           expect(await hittable(button)).toBe(true);
           expect(await darkButtons(window)).toEqual(["note-check"]);

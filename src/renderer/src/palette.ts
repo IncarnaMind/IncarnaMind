@@ -29,7 +29,7 @@ import { focusComposer } from "./commands/assistant";
 import { placeAt } from "./commands/edit";
 import { citationHandle, noteHandle, paletteOpen } from "./commands/handles";
 import { placeHere } from "./commands/here";
-import { menuKeysLabel, objectAt } from "./commands/keymap";
+import { amongSelectedRows, menuKeysLabel, objectAt } from "./commands/keymap";
 import {
   COMMAND_GROUPS,
   type Command,
@@ -110,9 +110,7 @@ function acting(
  */
 export function contextAt(active: Element | null): CommandContext {
   const { surface, items, picked } = useSelection.getState();
-  // By the list's own mark: the Figure schedule holds a selection without being a command surface.
-  const list = active?.closest<HTMLElement>("[data-surface]")?.dataset.surface;
-  if (surface !== null && items.length > 0 && list === surface) {
+  if (surface !== null && items.length > 0 && amongSelectedRows(active, surface)) {
     return acting(items.length === 1 ? items[0] : undefined, active, {
       selection: items,
       focus: null,
@@ -611,18 +609,21 @@ export function askGroup(text: string, conversation: string, t: Translate): Pale
 /**
  * The row Enter acts on: the one chosen with the arrows or the pointer, else the
  * first that isn't the Ask row. While the words inside are still being searched
- * for, the Ask row isn't the fallback: more may be found, and a row lit
- * for a moment would lose the highlight to it.
+ * for, neither rows from an earlier query nor the Ask row are chosen as the
+ * target: Enter must not open a stale hit while results for the current query
+ * are still coming.
  */
 export function activeOf(
   items: readonly PaletteItem[],
   chosen: string | null,
   searching: boolean,
+  isStale?: (item: PaletteItem) => boolean,
 ): PaletteItem | undefined {
+  const fresh = (item: PaletteItem) => !isStale?.(item);
   return (
-    items.find((item) => item.key === chosen) ??
-    items.find((item) => item.kind !== "ask") ??
-    (searching ? undefined : items[0])
+    items.find((item) => item.key === chosen && fresh(item)) ??
+    items.find((item) => item.kind !== "ask" && fresh(item)) ??
+    (searching ? undefined : items.find(fresh))
   );
 }
 

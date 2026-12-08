@@ -15,18 +15,20 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
+  setSidebarShown,
   setWindowSize,
   useLocalChatModel,
 } from "./app";
 
 /*
- * The assistant yields to a Citation's page opened from the Note (#2270): at 1,440px the Note
- * and the page cannot keep their even split beside the open assistant, so it folds to its rail
- * and comes back when the page closes; at 1,600px it stays open. A Citation clicked inside the
- * assistant leaves it open, and the Note and the page share what is left. The User's own fold or
- * unfold wins, and unfolding it while the page is open gives the page the narrower share, never so
- * narrow that its toolbar is cut. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots
- * there.
+ * The assistant yields to a Citation's page opened from the Note (#2270): when the sidebar hides
+ * for the viewer at 1,440px, the Note, the viewer and the assistant all fit with the Note at its
+ * readable width; at 1,200px with the sidebar already hidden the Note and the page cannot keep
+ * their even split beside the open assistant, so it folds to its rail and comes back when the page
+ * closes. A Citation clicked inside the assistant leaves it open, and the Note and the page share
+ * what is left. The User's own fold or unfold wins, and unfolding it while the page is open gives
+ * the page the narrower share, never so narrow that its toolbar is cut. Set INCARNAMIND_SCREENSHOTS
+ * to a folder to also save screenshots there.
  */
 
 const TIDES = buildPdf([
@@ -122,7 +124,7 @@ async function screenshot(window: Page, name: string): Promise<void> {
 
 for (const language of ["en", "zh-CN"] as const) {
   for (const folds of [true, false] as const) {
-    const width = folds ? 1440 : 1600;
+    const width = folds ? 1200 : 1440;
     test(`a Citation's page ${folds ? "folds the assistant" : "leaves the assistant open"} at ${width}px (${language})`, async () => {
       const { app, window } = await launchApp(dataDir, { fakeChat: true });
       await dismissChatSetup(window);
@@ -130,6 +132,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       await setWindowSize(app, window, width, 900);
       await draftCiting(window);
+      if (folds) await setSidebarShown(window, false);
 
       await pointAndClick(window, editorOf(window).getByTestId("citation-chip"));
       await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
@@ -139,6 +142,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(window.getByTestId("assistant-rail")).toBeVisible();
       } else {
         await expect(assistantOf(window)).not.toHaveAttribute("data-folded");
+        await expect(assistantOf(window)).toBeVisible();
       }
       // The Note and the page keep their even split, each at least the width a Note is written at.
       await expect
@@ -159,15 +163,47 @@ for (const language of ["en", "zh-CN"] as const) {
     });
   }
 
-  test(`a Citation clicked in the assistant at 1440px leaves it open, its Answer in view, beside the Note and the page (${language})`, async () => {
+  test(`with the sidebar shown at 1200px a Citation opens its card and Open the page opens a tab in the same group (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
-    await setWindowSize(app, window, 1440, 900);
+    await setWindowSize(app, window, 1200, 900);
+    await draftCiting(window);
+    await expect(window.getByTestId("sidebar")).toBeVisible();
+
+    await pointAndClick(window, editorOf(window).getByTestId("citation-chip"));
+    const card = window.getByTestId("citation-card");
+    await expect(card).toBeVisible();
+    await expect(window.getByTestId("viewer")).toHaveCount(0);
+    await expect(window.getByTestId("sidebar")).toBeVisible();
+    await expect(assistantOf(window)).not.toHaveAttribute("data-folded");
+    await expect(assistantOf(window)).toBeVisible();
+
+    await pointAndClick(window, card.getByTestId("citation-open"));
+    await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
+    await expect(window.getByTestId("tab-group")).toHaveCount(1);
+    await expect(window.getByRole("tab", { name: "Tides", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(window.getByRole("tab", { name: "Draft", exact: true })).toBeVisible();
+    await expect(window.getByTestId("sidebar")).toBeVisible();
+    await expect(assistantOf(window)).not.toHaveAttribute("data-folded");
+    await expect(assistantOf(window)).toBeVisible();
+    await app.close();
+  });
+
+  test(`a Citation clicked in the assistant at 1200px leaves it open, its Answer in view, beside the Note and the page (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    await dismissChatSetup(window);
+    await useLocalChatModel(window);
+    await setLanguage(window, language);
+    await setWindowSize(app, window, 1200, 900);
     const answer = await draftCiting(window);
+    await setSidebarShown(window, false);
     await motionSettled(window);
-    await screenshot(window, `assistant-yields-before-click-${language}-1440`);
+    await screenshot(window, `assistant-yields-before-click-${language}-1200`);
 
     await pointAndClick(window, answer.getByTestId("citation-chip").first());
     await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
@@ -182,7 +218,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(answer).toBeInViewport();
     await expect(window.getByTestId("citation-card")).toBeVisible();
     await motionSettled(window);
-    await screenshot(window, `assistant-yields-from-assistant-${language}-1440`);
+    await screenshot(window, `assistant-yields-from-assistant-${language}-1200`);
     await app.close();
   });
 
@@ -191,8 +227,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
-    await setWindowSize(app, window, 1440, 560);
+    await setWindowSize(app, window, 1200, 560);
     const first = await draftCiting(window);
+    await setSidebarShown(window, false);
     // More Answers, so the thread scrolls in this short window.
     await askInAssistant(window, "What raises the tides?");
     await askInAssistant(window, "When are spring tides highest?");
@@ -235,8 +272,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
-    await setWindowSize(app, window, 1440, 760);
+    await setWindowSize(app, window, 1280, 760);
     await draftCiting(window);
+    await setSidebarShown(window, false);
 
     // A Citation in the Note folds it.
     await pointAndClick(window, editorOf(window).getByTestId("citation-chip"));
@@ -270,13 +308,14 @@ for (const language of ["en", "zh-CN"] as const) {
     await app.close();
   });
 
-  test(`a reopen at 1520px gives the page the narrower share, its toolbar whole (${language})`, async () => {
+  test(`a reopen at 1280px gives the page the narrower share, its toolbar whole (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
-    await setWindowSize(app, window, 1520, 760);
+    await setWindowSize(app, window, 1280, 760);
     await draftCiting(window);
+    await setSidebarShown(window, false);
 
     await pointAndClick(window, editorOf(window).getByTestId("citation-chip"));
     await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
@@ -290,7 +329,7 @@ for (const language of ["en", "zh-CN"] as const) {
       .toBeGreaterThan(2);
     await motionSettled(window);
     expect(await menuWhole(window)).toBe(true);
-    await screenshot(window, `assistant-yields-user-unfolded-${language}-1520`);
+    await screenshot(window, `assistant-yields-user-unfolded-${language}-1280`);
     await app.close();
   });
 }

@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
+import { openFirstNote } from "./all";
 import {
   closeSettings,
   createDataFolder,
@@ -192,7 +193,7 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
   await app.close();
   const restarted = await launchApp(dataDir);
   await setWindowSize(restarted.app, restarted.window, 1800, 900);
-  await pointAndClick(restarted.window, restarted.window.getByTestId("mind-row").first());
+  await openFirstNote(restarted.window);
   await expect(restarted.window.locator(".comment-mark")).toHaveText("tides here");
   await expect(card(restarted.window)).toContainText("Is this still true?");
   await restarted.app.close();
@@ -302,7 +303,7 @@ test("a Word file's comments on the same words each keep theirs: through typing,
 
     const restarted = await launchApp(dataDir);
     await setWindowSize(restarted.app, restarted.window, 1800, 900);
-    await pointAndClick(restarted.window, restarted.window.getByTestId("mind-row").first());
+    await openFirstNote(restarted.window);
     await expect(restarted.window.getByTestId("mind-editor").locator("p").first()).toHaveText(
       "Revenue grew 12% in May and June. Later.",
     );

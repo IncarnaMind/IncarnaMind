@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
+import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -178,19 +179,20 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
     await again.getByTestId("setup-next").click();
 
     await skipTheRest(window);
-    // The first pick's example is in front (#3791), and both examples are listed, its first.
-    await expectExampleInFront(window);
+    // The first pick's example is in front (#3791), and both examples are listed in All, its first.
+    await expectExampleInFront(window, "contracts");
     await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts.en.title);
-    await expect(exampleRow(window)).toHaveText([
-      EXAMPLE_SETS.contracts.en.title,
-      EXAMPLE_SETS.papers.en.title,
-    ]);
     await expect(window.getByTestId("example-line")).toContainText("Add your own files");
     expect((await bridge(window).settings()).device).toMatchObject({
       work: ["legal", "research"],
       setupFinished: true,
     });
     await shot(window, "after-setup-legal-en-1440");
+    await openAll(window);
+    await expect(exampleRow(window).getByTestId("all-open")).toHaveText([
+      EXAMPLE_SETS.contracts.en.title,
+      EXAMPLE_SETS.papers.en.title,
+    ]);
     expect(posthog.events().map((each) => each.event)).toEqual(["work_picked"]);
   } finally {
     await posthog.close();
@@ -214,7 +216,7 @@ test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads t
   await atStep(window, "ai");
   await skipTheRest(window);
 
-  await expectExampleInFront(window);
+  await expectExampleInFront(window, "credit");
   await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.credit.en.title);
   // With no AI connected and no model, the example's foot says how to ask (#3791).
   await expect(window.getByTestId("note-ask-no-ai")).toHaveText(/Connect your AI to ask/);

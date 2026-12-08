@@ -68,13 +68,13 @@
    * the 28px Tags button.
    */
   .viewer-title-slot {
-    @apply flex min-w-0 shrink items-center gap-1.5 overflow-hidden;
+    @apply flex min-w-0 shrink items-center gap-1 overflow-hidden;
   }
   .viewer-name-area {
     @apply flex min-w-7 flex-1 basis-0 items-center gap-1 overflow-hidden;
   }
   .viewer-title {
-    @apply ml-1 min-w-10 shrink truncate text-ui text-ink;
+    @apply ml-0.5 min-w-16 shrink truncate text-ui text-ink;
   }
   /* Keep open, on a preview: a small secondary button, as on the design. */
   .viewer-keep {
@@ -90,6 +90,11 @@
   }
   @container viewer (width < 760px) {
     .viewer-keep > span {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 790px) {
+    .viewer-header--check .viewer-keep > span {
       @apply sr-only;
     }
   }
@@ -141,6 +146,11 @@
       @apply sr-only;
     }
   }
+  @container viewer (width < 730px) {
+    .viewer-header--check .viewer-meta {
+      @apply sr-only;
+    }
+  }
   .viewer-page-input {
     @apply h-6 shrink-0 rounded-sm border border-rule bg-sheet px-1 text-center text-ink tabular-nums;
 
@@ -176,14 +186,39 @@
       min-width: 0;
     }
   }
+  @container viewer (width < 870px) {
+    .viewer-header--check {
+      @apply gap-px;
+    }
+    .viewer-header--check .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-header--check .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
+    .viewer-header--check .viewer-zoom-level {
+      @apply sr-only;
+      min-width: 0;
+    }
+  }
   /* Fifth, after the page count and before the dividers: then it is in the ⋯ menu too. */
   @container viewer (width < 590px) {
     .viewer-annotations-toggle {
       @apply hidden;
     }
   }
+  @container viewer (width < 680px) {
+    .viewer-header--check .viewer-annotations-toggle {
+      @apply hidden;
+    }
+  }
   @container viewer (width < 600px) {
     .viewer-page-count {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 770px) {
+    .viewer-header--check .viewer-page-count {
       @apply sr-only;
     }
   }
@@ -195,10 +230,25 @@
       @apply hidden;
     }
   }
-  /* Once the Tags leave the bar (below 630px), the name's room no longer keeps theirs. */
+  @container viewer (width < 750px) {
+    .viewer-header--check .viewer-divider {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 660px) {
+    .viewer-header--check .version-chip {
+      @apply hidden;
+    }
+  }
+  /* Once the Tags leave the bar (below 630px, or 800px with Check), the Tags slot needs no minimum width. */
   @container viewer (width < 630px) {
     .viewer-name-area {
-      @apply min-w-18;
+      @apply min-w-0;
+    }
+  }
+  @container viewer (width < 800px) {
+    .viewer-header--check .viewer-name-area {
+      @apply min-w-0;
     }
   }
 
@@ -274,6 +324,7 @@
    * A Transcript is native sheet UI, so its rows and highlights follow the theme. */
   .viewer-page {
     @apply bg-sheet;
+    isolation: isolate;
     box-shadow:
       0 0 0 1px var(--color-rule),
       0 1px 2px var(--color-shadow-soft);
@@ -922,13 +973,15 @@
 
   /*
    * Holds a PDF page's text layer, with the scale the layer was made at (`--scale-factor`, set
-   * with it). The layer sizes itself from these, as in pdf.js's own viewer.
+   * with it). Blending on the wrapper keeps the quote wash multiplied over the page canvas even
+   * while `transform: scale(...)` temporarily isolates the wrapper during a resize or zoom (#4226).
    */
   .pdf-page-text {
     --user-unit: 1;
     --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
     --scale-round-x: 1px;
     --scale-round-y: 1px;
+    mix-blend-mode: multiply;
   }
 }
 
@@ -1118,6 +1171,17 @@
       overflow: visible;
     }
     .viewer-header .viewer-tags > :not([popover]) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 800px) {
+    .viewer-header--check .viewer-tags {
+      width: 0;
+      min-width: 0;
+      gap: 0;
+      overflow: visible;
+    }
+    .viewer-header--check .viewer-tags > :not([popover]) {
       @apply hidden;
     }
   }

@@ -30,9 +30,21 @@ const CLIENT_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>
     "note-requests": "consent.data.note-requests.antigravity",
     "own-ai-context": "consent.data.own-ai-context.antigravity",
   },
+  "gemini-cli": {
+    "note-requests": "consent.data.note-requests.gemini-cli",
+    "own-ai-context": "consent.data.own-ai-context.gemini-cli",
+  },
+  goose: {
+    "note-requests": "consent.data.note-requests.goose",
+    "own-ai-context": "consent.data.own-ai-context.goose",
+  },
   "copilot-cli": {
     "note-requests": "consent.data.note-requests.copilot-cli",
     "own-ai-context": "consent.data.own-ai-context.copilot-cli",
+  },
+  "custom-acp": {
+    "note-requests": "consent.data.note-requests.custom-acp",
+    "own-ai-context": "consent.data.own-ai-context.custom-acp",
   },
 };
 

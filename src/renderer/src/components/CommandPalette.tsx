@@ -18,7 +18,7 @@ import { mindInFront } from "../commands/targets";
 import { conversationById, conversationLabel, useConversations } from "../conversations";
 import { core } from "../core";
 import { errorMessage } from "../errors";
-import { findable } from "../finding";
+import { findable, keepsPreviousFound, staleFound } from "../finding";
 import "../findingKinds";
 import { useLanguage, useT } from "../i18n";
 import { prepareName } from "../matcher";
@@ -106,7 +106,7 @@ function useFound<T>(
       clearTimeout(timer);
     };
   }, [searching, text]);
-  return searching ? found : null;
+  return searching && found && keepsPreviousFound(found.query, text) ? found : null;
 }
 
 /** Folds every name in idle time once ⌘K opens, so the first key typed waits for none. */
@@ -215,9 +215,8 @@ function Palette() {
     documents,
   ]);
 
-  const waiting =
-    searching &&
-    [notes, passages, annotations, said].some((each) => each === null || each.query !== text);
+  const asyncHits = [notes, passages, annotations, said] as const;
+  const waiting = searching && asyncHits.some((each) => each === null || each.query !== text);
   const asking =
     text !== "" && !actionsOnly && assistantHandle.current !== null
       ? askGroup(text, conversationLabel(openConversation), t)
@@ -228,7 +227,7 @@ function Palette() {
   const problem = failed ? errorMessage(failed.error, t) : undefined;
 
   const items = [...groups, ...asking].flatMap((group) => group.items);
-  const active = activeOf(items, activeKey, waiting);
+  const active = activeOf(items, activeKey, waiting, staleFound(text, asyncHits));
   const previewable = opensInPreview(active);
   const opensTab = previewable || (active?.kind === "object" && active.ref.kind === "canvas");
 

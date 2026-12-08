@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -99,8 +100,11 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
       window.getByTestId("palette-item").filter({ hasText: "Checks this note" }).first(),
     );
     // The one Check runs from its one press; its card opens from the Check button when it is done.
-    await expect(noteCheck(window)).not.toHaveAttribute("data-state", "check", { timeout: 30_000 });
-    const card = await checkCard(window, window, { stopTimeout: 30_000 });
+    const noteGroup = window.getByTestId("tab-group").filter({ has: editorOf(window) });
+    await expect(noteCheck(noteGroup)).not.toHaveAttribute("data-state", "check", {
+      timeout: 30_000,
+    });
+    const card = await checkCard(window, noteGroup, { stopTimeout: 30_000 });
     await expect(card.getByTestId("check-card-head")).toHaveAttribute(
       "data-stage",
       /^(done|clean)$/,
@@ -129,10 +133,7 @@ test("typing in a long Mind, its count shown", async () => {
   );
 
   await feel.step("open the long Mind", async () => {
-    await pointAndClick(
-      window,
-      window.getByTestId("mind-list-item").filter({ hasText: "Harbour log" }),
-    );
+    await openFromAll(window, "Harbour log", false);
     await expect(editorOf(window)).toContainText("Paragraph 1:");
   });
   await showCountWhileWriting(window);
@@ -181,10 +182,7 @@ test("the assistant writes into the Mind, then Undo", async () => {
     { heading: "Summary" },
     { note: "The quarter was good. Sales rose and the margin held." },
   ]);
-  await pointAndClick(
-    window,
-    window.getByTestId("mind-list-item").filter({ hasText: "Q3 review" }),
-  );
+  await openFromAll(window, "Q3 review", false);
   await expect(editorOf(window)).toContainText("The quarter was good.");
 
   await feel.step("ask for a section", async () => {

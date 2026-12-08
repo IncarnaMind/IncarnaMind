@@ -11,18 +11,20 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../../core/api";
-import { appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
-import { pendingIn } from "./proposalReview";
+import { APPLIED_CHANGE_KEY, appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
+import { proposalsIn } from "./proposalReview";
 
 interface CardMarksState {
   selectedIds: ReadonlySet<string>;
   hoveredIds: ReadonlySet<string>;
+  steppedIds: ReadonlySet<string>;
   decorations: DecorationSet;
 }
 
 type CardMarksMeta =
   | { selectedIds: ReadonlySet<string> }
   | { hoveredIds: ReadonlySet<string> }
+  | { steppedIds: ReadonlySet<string> }
   | { refresh: true };
 
 export const changeCardMarksKey = new PluginKey<CardMarksState>("changeCardMarks");
@@ -37,11 +39,13 @@ function buildDecorations(
   state: EditorState,
   selectedIds: ReadonlySet<string>,
   hoveredIds: ReadonlySet<string>,
+  steppedIds: ReadonlySet<string>,
 ): DecorationSet {
   const decorations: Decoration[] = [];
-  if (selectedIds.size > 0 || hoveredIds.size > 0) {
-    for (const proposal of pendingIn(state)) {
-      const marked = selectedIds.has(proposal.id) || hoveredIds.has(proposal.id);
+  if (selectedIds.size > 0 || hoveredIds.size > 0 || steppedIds.size > 0) {
+    for (const proposal of proposalsIn(state.doc)) {
+      const marked =
+        selectedIds.has(proposal.id) || hoveredIds.has(proposal.id) || steppedIds.has(proposal.id);
       if (!marked) continue;
       for (const range of proposal.ranges) {
         if (range.from >= range.to) continue;
@@ -80,13 +84,15 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
       init: (_config, state) => ({
         selectedIds: EMPTY_IDS,
         hoveredIds: EMPTY_IDS,
-        decorations: buildDecorations(state, EMPTY_IDS, EMPTY_IDS),
+        steppedIds: EMPTY_IDS,
+        decorations: buildDecorations(state, EMPTY_IDS, EMPTY_IDS, EMPTY_IDS),
       }),
       apply(tr, value, _oldState, state): CardMarksState {
         const meta = tr.getMeta(changeCardMarksKey) as CardMarksMeta | undefined;
-        let { selectedIds, hoveredIds } = value;
+        let { selectedIds, hoveredIds, steppedIds } = value;
         if (meta && "selectedIds" in meta) selectedIds = meta.selectedIds;
         if (meta && "hoveredIds" in meta) hoveredIds = meta.hoveredIds;
+        if (meta && "steppedIds" in meta) steppedIds = meta.steppedIds;
         if (tr.selectionSet && !meta) {
           selectedIds = EMPTY_IDS;
         }
@@ -94,14 +100,16 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
           !meta &&
           !tr.docChanged &&
           selectedIds === value.selectedIds &&
-          hoveredIds === value.hoveredIds
+          hoveredIds === value.hoveredIds &&
+          steppedIds === value.steppedIds
         ) {
           return value;
         }
         return {
           selectedIds,
           hoveredIds,
-          decorations: buildDecorations(state, selectedIds, hoveredIds),
+          steppedIds,
+          decorations: buildDecorations(state, selectedIds, hoveredIds, steppedIds),
         };
       },
     },
@@ -109,18 +117,27 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
       const doc = yDocOf(view.state);
       if (!doc) return {};
       const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
-      const onSettings = () => {
-        if (!view.isDestroyed) {
+      let disposed = false;
+      let queued = false;
+      // Defer past the active Yjs transaction so ySyncPlugin updates view.state.doc before we dispatch;
+      // dispatching synchronously inside settings.observe would sync stale ProseMirror state back to Yjs.
+      const onSettings = (event: Y.YMapEvent<unknown>) => {
+        if (!event.keysChanged.has(APPLIED_CHANGE_KEY) || disposed || queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (disposed || view.isDestroyed) return;
           view.dispatch(
             view.state.tr.setMeta(changeCardMarksKey, {
               refresh: true,
             } satisfies CardMarksMeta),
           );
-        }
+        });
       };
       settings.observe(onSettings);
       return {
         destroy() {
+          disposed = true;
           settings.unobserve(onSettings);
         },
       };
@@ -152,6 +169,16 @@ export function setHoveredCardIds(editor: Editor, ids: readonly string[]): void 
   const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
   editor.view.dispatch(
     editor.state.tr.setMeta(changeCardMarksKey, { hoveredIds: next } satisfies CardMarksMeta),
+  );
+}
+
+export function setSteppedCardIds(editor: Editor, ids: readonly string[]): void {
+  if (editor.isDestroyed) return;
+  const current = changeCardMarksKey.getState(editor.state)?.steppedIds ?? EMPTY_IDS;
+  if (current.size === ids.length && ids.every((id) => current.has(id))) return;
+  const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
+  editor.view.dispatch(
+    editor.state.tr.setMeta(changeCardMarksKey, { steppedIds: next } satisfies CardMarksMeta),
   );
 }
 

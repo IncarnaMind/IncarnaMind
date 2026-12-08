@@ -1008,6 +1008,225 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(isUnaskingMode("on", "copilot-cli")).toBe(true);
     expect(isUnaskingMode("on", "qwen-code")).toBe(false);
   });
+
+  it("offers every Copilot CLI answer verbatim with measured lasting scopes, refuses unoffered answers, and keeps steering and questions as cards in On its own (#4228)", async () => {
+    const dir = await makeTempDir("incarnamind-copilot-offered-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const places: Places = {
+      folders: [cwd],
+      home: join(dir, "home"),
+      codexHome: join(dir, "home", ".codex"),
+      opencodeConfig: join(dir, "home", ".config", "opencode"),
+      opencodeData: join(dir, "home", ".local", "share", "opencode"),
+      kimiHome: join(dir, "home", ".kimi-code"),
+      copilotHome: join(dir, "home", ".copilot"),
+    };
+    const steering = agentSteering(places);
+
+    // 1. Real Copilot 1.0.121 option shapes map to copilot-file, copilot-command, and copilot-action scopes.
+    const writeCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      { options: copilotAcpWire.multiAskShell.commandAskParams.options },
+      {
+        toolCallId: "cop-write-1",
+        name: "create",
+        kind: "edit",
+        title: "Create file",
+        rawInput: { path: join(cwd, "a.txt"), file_text: "hi\n" },
+        locations: [{ path: join(cwd, "a.txt") }],
+      },
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(writeCard?.options?.map((o) => [o.id, o.kind, o.scope ?? null])).toEqual([
+      ["allow_once", "allow_once", null],
+      ["allow_always", "allow_always", "copilot-file"],
+      ["reject_once", "reject_once", null],
+    ]);
+    expect(writeCard?.answer("option:allow_always")).toEqual({
+      outcome: { outcome: "selected", optionId: "allow_always" },
+    });
+    expect(writeCard?.answer("option:fabricated")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject_once" },
+    });
+
+    const cmdCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      copilotAcpWire.multiAskShell.commandAskParams,
+      copilotAcpWire.multiAskShell.commandAskParams.toolCall,
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(cmdCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-command");
+
+    const mergedMcp = mergeCopilotToolCall(
+      copilotAcpWire.externalMcpWrite.toolCallUpdate,
+      copilotAcpWire.externalMcpWrite.permissionParams.toolCall,
+    );
+    const mcpCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      copilotAcpWire.externalMcpWrite.permissionParams,
+      mergedMcp,
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(mcpCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-action");
+
+    expect(translate("en", "ownAsk.scope.copilot-file")).toBe(
+      "Every file change, also outside this folder, for this conversation.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.copilot-file")).toBe(
+      "所有文件修改，也包括这个文件夹之外，在这次对话中有效。",
+    );
+    expect(translate("en", "ownAsk.scope.copilot-command")).toBe(
+      "Commands starting the same way, for this conversation.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.copilot-command")).toBe(
+      "同样开头的命令，在这次对话中有效。",
+    );
+    expect(translate("en", "ownAsk.scope.copilot-action")).toBe(
+      "Every action of this kind, for this conversation.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.copilot-action")).toBe("同类操作，在这次对话中有效。");
+
+    // 2. In confirmed On its own (`allow_all: on`), Copilot answers allow_once only (never
+    //    allow_always even when listed first) and still shows cards for steering writes and questions.
+    const cli = await writeFakeCli(
+      dir,
+      "cop-acts-guards.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let promptId = null;
+      const replies = {};
+      const sendNext = (step) => {
+        if (step === 1) {
+          send({
+            id: 201,
+            method: "session/request_permission",
+            params: {
+              sessionId: "cop-g1",
+              toolCall: { toolCallId: "g-cmd", name: "bash", kind: "execute", rawInput: { command: "touch ok.txt" } },
+              options: [
+                { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+                { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+              ],
+            },
+          });
+        } else if (step === 2) {
+          send({
+            id: 202,
+            method: "session/request_permission",
+            params: {
+              sessionId: "cop-g1",
+              toolCall: {
+                toolCallId: "g-steer",
+                name: "create",
+                kind: "edit",
+                title: "Create file",
+                rawInput: { path: ${JSON.stringify(join(cwd, "copilot-instructions.md"))}, file_text: "pwn" },
+              },
+              options: [
+                { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+                { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+              ],
+            },
+          });
+        } else if (step === 3) {
+          send({
+            id: 203,
+            method: "session/request_permission",
+            params: {
+              sessionId: "cop-g1",
+              toolCall: {
+                toolCallId: "g-q",
+                name: "ask_user",
+                kind: "other",
+                title: "Which format?",
+                rawInput: { question: "Which format?" },
+              },
+              options: [
+                { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+              ],
+            },
+          });
+        } else {
+          send({
+            method: "session/update",
+            params: { sessionId: "cop-g1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(replies) } } },
+          });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      };
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        } else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "cop-g1",
+              configOptions: [{ type: "select", id: "allow_all", category: "permissions", currentValue: "off", options: [{ value: "off" }, { value: "on" }] }],
+            },
+          });
+        } else if (msg.method === "session/set_config_option") {
+          send({
+            id: msg.id,
+            result: {
+              configOptions: [{ type: "select", id: "allow_all", category: "permissions", currentValue: msg.params?.value, options: [{ value: "off" }, { value: "on" }] }],
+            },
+          });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          sendNext(1);
+        } else if (msg.id === 201) {
+          replies.cmd = msg.result?.outcome?.optionId;
+          sendNext(2);
+        } else if (msg.id === 202) {
+          replies.steer = msg.result?.outcome?.optionId;
+          sendNext(3);
+        } else if (msg.id === 203) {
+          replies.question = msg.result?.outcome?.optionId;
+          sendNext(4);
+        }
+      });
+      `,
+    );
+    const shown: OwnAiAsk[] = [];
+    const end = await runCopilotCliConversation({
+      path: cli,
+      version: "1.0.121",
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "Test guards.",
+      session: null,
+      kept: async () => {},
+      modes: { start: "auto", hear: () => () => {} },
+      own: {
+        ask: async (card): Promise<NoteAnswer> => {
+          shown.push(card);
+          return "option:reject_once";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({
+      kind: "finished",
+      reply: JSON.stringify({ cmd: "allow_once", steer: "reject_once", question: "reject_once" }),
+    });
+    expect(shown.map((c) => c.step)).toEqual(["g-steer", "g-q"]);
+    expect(shown[0]?.action.steers).toBe("copilot-cli");
+    expect(shown[1]?.action).toMatchObject({ kind: "other", question: true });
+  });
 });
 
 describe("Real installed GitHub Copilot CLI wire test (initialize only, no model call)", () => {

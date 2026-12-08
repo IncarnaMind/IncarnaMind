@@ -82,6 +82,21 @@
   --color-danger-wash: light-dark(#fef0ee, #3b1c1a);
   /* A destructive button pointed at: a step darker, as a primary is. */
   --color-danger-strong: light-dark(#912018, #e35d54);
+  /* One small mark per item kind in All: a pale tile and a line icon of the same hue. */
+  --color-kind-word: light-dark(oklch(0.945 0.028 262), oklch(0.28 0.045 262));
+  --color-kind-word-ink: light-dark(oklch(0.53 0.15 262), oklch(0.76 0.12 262));
+  --color-kind-deck: light-dark(oklch(0.945 0.028 55), oklch(0.28 0.045 55));
+  --color-kind-deck-ink: light-dark(oklch(0.56 0.13 50), oklch(0.76 0.12 55));
+  --color-kind-workbook: light-dark(oklch(0.945 0.028 175), oklch(0.28 0.045 175));
+  --color-kind-workbook-ink: light-dark(oklch(0.53 0.1 175), oklch(0.76 0.1 175));
+  --color-kind-page: light-dark(oklch(0.945 0.028 298), oklch(0.28 0.045 298));
+  --color-kind-page-ink: light-dark(oklch(0.53 0.15 298), oklch(0.76 0.12 298));
+  --color-kind-meeting: light-dark(oklch(0.945 0.028 352), oklch(0.28 0.045 352));
+  --color-kind-meeting-ink: light-dark(oklch(0.55 0.15 352), oklch(0.76 0.12 352));
+  --color-kind-note: light-dark(#f1f2f4, #2a2d32);
+  --color-kind-note-ink: light-dark(#6b7079, #b2b7be);
+  --color-kind-file: light-dark(#f4f5f6, #26292e);
+  --color-kind-file-ink: light-dark(#767c85, #9ca2ab);
   /*
    * Tag colours (DESIGN.md, Tags; src/shared/tagColours.ts), bright and Finder-like:
    * a pale fill and its text, 7:1 or better, for named chips; a dot, for where a
@@ -263,6 +278,16 @@
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* A workbook's card in All (#4169): a sheet's cells, drawn as lines rather than read from the file. */
+@utility all-sheet-grid {
+  background-image:
+    linear-gradient(var(--color-rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-rule) 1px, transparent 1px);
+  background-size:
+    100% 12px,
+    36px 100%;
 }
 
 /* The Word look's point (wordLookCss.ts): a length, so its zoom to the frame's width is worked out once, not in every rule. */
@@ -1268,9 +1293,6 @@
     background: color-mix(in srgb, var(--color-accent-wash) 78%, transparent);
     box-shadow: inset 0 0 0 2px var(--color-accent);
     pointer-events: none;
-    transition:
-      left 80ms ease-out,
-      width 80ms ease-out;
 
     > span {
       padding: 4px 10px;
@@ -1282,9 +1304,6 @@
       line-height: 16px;
       white-space: nowrap;
     }
-  }
-  :root:not([data-motion="on"]) .tab-drop-zone {
-    transition: none;
   }
 
   /*
@@ -1441,12 +1460,39 @@
 
   /* A verified document's references line (#818), in the Verify card. */
   .mind-verify {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
     min-width: 0;
     margin: -16px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
+  }
+  .mind-verify--sticky {
+    position: sticky;
+    top: -6px;
+    z-index: 2;
+    background: var(--color-sheet);
+    border-bottom: 1px solid var(--color-rule);
+    padding-bottom: 6px;
+  }
+  .mind-verify-done {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .mind-verify-actions {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
   }
   .mind-verify-link {
     border-radius: 4px;
@@ -1460,21 +1506,62 @@
   .mind-verify-problem {
     margin: -8px 0 16px;
   }
-  /* A checked reference list's entries, under its line: those that need a look first. */
+  /* A checked reference list's entries, grouped by result: those that need a look first. */
   .mind-references {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 8px;
     margin: -8px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
+  }
+  .mind-reference-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mind-reference-group-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0 2px;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+  }
+  .mind-reference-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .mind-reference-found-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
+    margin-left: -8px;
+    border-radius: 6px;
+    font-size: var(--text-small);
+    line-height: 18px;
+    color: var(--color-ink-secondary);
+    text-align: left;
+
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
   }
   .mind-reference {
     display: flex;
     flex-direction: column;
     gap: 2px;
     width: 100%;
+    min-width: 0;
     padding: 6px 8px;
     margin-left: -8px;
     border-radius: 6px;
@@ -1485,24 +1572,24 @@
       background: var(--color-hover);
     }
   }
-  .mind-reference-mark {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .mind-reference-text {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-ink);
   }
-  .mind-reference-text {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow-wrap: anywhere;
-  }
+  .mind-reference-reason,
   .mind-reference-detail {
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
   }
   .mind-reference-record {
-    margin: -4px 0 4px;
+    margin: -2px 0 4px;
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
     overflow-wrap: anywhere;
   }
@@ -2024,6 +2111,10 @@
   .note-check-mark--wide {
     width: 18px;
   }
+  /* Word-only pills hide their icon at normal width; ultra-narrow compact strips show the circle mark. */
+  .note-check-mark--compact-only {
+    display: none;
+  }
   .note-check-short {
     display: none;
   }
@@ -2040,10 +2131,16 @@
       width: 6px;
       height: 6px;
       border-radius: 3px;
-      background: var(--color-accent);
+      background: var(--color-ink-secondary);
     }
   }
-  /* Sentences wait: the app's primary button. */
+  .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: mind-pulse 1.6s ease-in-out infinite;
+  }
+  :root:not([data-motion="on"]) .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: none;
+  }
+  /* Never checked or out of date after an edit: the app's primary button, one press. */
   .note-check-button[data-state="check"] {
     background: var(--color-ink);
     color: var(--color-on-primary);
@@ -2056,7 +2153,37 @@
       transform: scale(0.98);
     }
   }
-  /* What needs a look: the warning colour on its wash, as the margin marks it. */
+  /* Checking in progress: neutral framed pill with pulsing dot. */
+  .note-check-button[data-state="checking"] {
+    background: var(--color-chip);
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* All supported, failed, or passive status: quiet framed neutral pill, no colour. */
+  .note-check-button[data-state="checked"],
+  .note-check-button[data-state="failed"],
+  .note-check-button[data-state="said"] {
+    background: var(--color-sheet);
+    color: var(--color-ink-secondary);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* Cannot be checked (empty, waiting changes, unreadable): stays in place, quiet and muted. */
+  .note-check-button[data-state="unavailable"] {
+    background: transparent;
+    color: var(--color-ink-meta);
+    box-shadow: inset 0 0 0 1px var(--color-rule);
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.72;
+    }
+    &:disabled:hover,
+    &:disabled:active {
+      background: transparent;
+      color: var(--color-ink-meta);
+    }
+  }
+  /* What needs a look: warning wash and ink, as the margin marks it. */
   .note-check-button[data-state="look"] {
     background: var(--color-warning-wash);
     color: var(--color-warning);
@@ -2073,6 +2200,9 @@
   /* A mark of what is left, as the margin draws those sentences' own: never the checked green. */
   .note-check-button[data-tone="neutral"]:not([data-state="check"]) .note-check-mark {
     color: var(--color-ink-meta);
+  }
+  .note-check-button[data-state="failed"] .note-check-mark {
+    color: var(--color-ink-secondary);
   }
   .note-check-button[data-state="said"][data-tone="warning"] {
     color: var(--color-warning);
@@ -2126,6 +2256,9 @@
     .note-check-button {
       gap: 4px;
       padding: 0 8px;
+    }
+    .note-check-mark--compact-only {
+      display: inline-flex;
     }
     .note-check-words {
       position: absolute;
@@ -4710,17 +4843,18 @@
   .own-ask-card .approval-title {
     align-items: flex-start;
   }
+  .own-ask-card .approval-explanation {
+    margin-left: 0;
+  }
   /* Who asks, and for what, whole however narrow the card (#3942). */
   .own-ask-headline {
     flex: 1 1 auto;
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .own-ask-card .approval-dot {
-    margin-top: 7px;
-  }
   .own-ask-card .own-ask-details {
     gap: 8px;
+    padding-left: 16px;
     &:has(+ .own-ask-grants-box[data-open]) {
       padding-bottom: 8px;
     }
@@ -4932,12 +5066,18 @@
     align-items: stretch;
     gap: 8px;
     min-width: 0;
-    padding: 10px 16px 12px 32px;
+    padding: 10px 16px 12px 16px;
     /* Allow controls stay hidden and out of reach until what the card would do has been read
        (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
       & .own-ask-covers,
-      & .approval-button:not([data-testid="own-ask-deny"]) {
+      & .own-ask-option-warning,
+      &
+        .approval-button:not(
+          [data-testid="own-ask-deny"],
+          [data-option-kind="reject_once"],
+          [data-option-kind="reject_always"]
+        ) {
         visibility: hidden;
         pointer-events: none;
       }
@@ -5029,6 +5169,12 @@
         text-wrap: pretty;
       }
     }
+  }
+  .own-ask-option-warning {
+    margin: -2px 2px 2px;
+    font-size: var(--text-small);
+    line-height: 1.4;
+    color: var(--color-ink-secondary);
   }
   @media (max-height: 320px) {
     .note-ask-foot:has(.own-ask-card) {
@@ -8432,6 +8578,36 @@
     line-height: var(--text-small--line-height);
     color: var(--color-ink-secondary);
     white-space: nowrap;
+
+    &[data-narrow] {
+      gap: 6px;
+      padding-inline: 5px;
+    }
+  }
+  .changes-foot-sep {
+    width: 1px;
+    height: 14px;
+    flex-shrink: 0;
+    background: var(--color-rule);
+  }
+  .conversation-live-dot {
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+    animation: mind-pulse 1.6s ease-in-out infinite;
+
+    &[data-state="waiting"] {
+      background: var(--color-attention);
+      animation: none;
+    }
+  }
+  :root:not([data-motion="on"]) .conversation-live-dot,
+  .sidebar-panel[data-hidden]:not([data-open]) .conversation-live-dot {
+    animation: none;
   }
   .changes-foot-nav {
     display: inline-flex;
@@ -9392,10 +9568,9 @@
       animation: none;
     }
   }
-  /* An Answer just finished: its checks come in one after another, top to bottom. */
+  /* Arriving check marks fade in together with opacity only, no cascade (DESIGN.md, Motion). */
   .margin-check--reveal {
-    animation: margin-check-in 160ms ease-out backwards;
-    animation-delay: var(--reveal-delay, 0ms);
+    animation: margin-check-in 150ms ease-out backwards;
   }
   /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). Driven by
      attributes on `.margin-checks` rather than `:has()` on `.mind-column`, which rescans the Note
@@ -10723,7 +10898,7 @@
   .references-cite-as {
     box-sizing: border-box;
     width: min(440px, calc(100vw - 32px));
-    max-height: min(560px, calc(100vh - 32px));
+    max-height: min(560px, calc(100vh - 32px), var(--cite-as-room, 560px));
     overflow-y: auto;
     padding: 12px 16px;
     border-radius: 10px;
@@ -14531,7 +14706,10 @@
     }
   }
   .note-history-row-title {
+    display: flex;
+    align-items: center;
     width: 100%;
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -16362,7 +16540,6 @@
 @keyframes margin-check-in {
   from {
     opacity: 0;
-    transform: translateX(-4px);
   }
 }
 
@@ -16710,6 +16887,17 @@ svg.app-icon.note-column-saved-check-icon,
   width: 14px;
   height: 14px;
 }
+/* All's per-kind mark: 22px tile (15px icon) on a grid card, 26px tile (17px icon) on a list row. */
+.all-kind-tile--card > svg.app-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+.all-kind-tile--row > svg.app-icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
+}
 
 /* A menu opened with the pointer shows no item in focus until a key is pressed (DESIGN.md, Menus; #3761, #3815). */
 [role="menu"][data-pointer-open] :focus-visible {
@@ -16747,6 +16935,10 @@ svg.app-icon.note-column-saved-check-icon,
     opacity: 0.55;
     pointer-events: none;
   }
+}
+
+.mind-editor-frame[data-margin-cards] {
+  min-height: var(--change-cards-height, 0px);
 }
 
 .change-cards-layer {

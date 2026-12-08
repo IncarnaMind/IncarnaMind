@@ -57,19 +57,9 @@ const returnTargets = new Map<string, TabReturnTarget>();
 
 function selectorFor(element: Element | null): string | null {
   if (!(element instanceof HTMLElement)) return null;
-  const libraryRow = element.closest<HTMLElement>(
-    '[data-testid="library-document"][data-document-id]',
-  );
-  if (libraryRow?.dataset.documentId) {
-    return `[data-testid="library-document"][data-document-id="${CSS.escape(libraryRow.dataset.documentId)}"] [data-row-main]`;
-  }
-  const sidebarRow = element.closest<HTMLElement>(
-    '[data-testid="document-list-item"][data-document-id]',
-  );
-  if (sidebarRow?.dataset.documentId) {
-    return `[data-testid="document-list-item"][data-document-id="${CSS.escape(sidebarRow.dataset.documentId)}"] [data-testid="open-document"]`;
-  }
-  return null;
+  const item = element.closest<HTMLElement>('[data-testid="all-page"] [data-item]');
+  if (!item?.dataset.item) return null;
+  return `[data-testid="all-page"] [data-item="${CSS.escape(item.dataset.item)}"] [data-all-open]`;
 }
 
 /** Remembers where focus was when `tabId` was opened from the keyboard, so closing it returns there. */

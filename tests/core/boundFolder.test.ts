@@ -505,7 +505,7 @@ describe("filing as one Folder, turned off and on (#3613)", () => {
 
   // protects=Undo of turning it on gives a Document Organize had a row for that row back as it was: in no Folder, Organize's, with its state, model and time (#3507); fails_when=Undo leaves it filed by the User, or with no row
   it("Undo of on gives a Document Organize had read its row back", async () => {
-    const { core, files } = await started();
+    const { core, files } = await started([], { adapters: { backgroundTagging: true } });
     const linked = await core.addLinkedFolder(files);
     await core.unbindFolder(boundOf(linked).folder.id, boundOf(linked).filed);
     await writeFile(join(files, "Quay plan.md"), PLAN);

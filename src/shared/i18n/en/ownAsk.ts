@@ -122,6 +122,7 @@ export const messages = {
   "ownAsk.lines": "{count} lines",
   "ownAsk.mode.accept-edits":
     "{agent} is set to edit files without asking, though commands still ask you.",
+  "ownAsk.mode.asks-next-request": "Asks first starts from the next request.",
   "ownAsk.mode.auto": "{agent} is set to decide for itself, so here it acts without asking you.",
   "ownAsk.mode.auto-edit":
     "{agent} is set to edit files automatically, so here it acts without asking you.",
@@ -138,19 +139,79 @@ export const messages = {
   "ownAsk.mode.guardian_subagent":
     "{agent} is set to let its reviewer decide, so here it acts without asking you.",
   "ownAsk.mode.never": "{agent} is set never to ask, so here it acts without asking you.",
+  "ownAsk.mode.smart_approve":
+    "{agent} is set to approve actions automatically, so here it acts without asking you.",
   "ownAsk.mode.yolo": "{agent} is set to skip every question, so here it acts without asking you.",
   "ownAsk.newFile.one": "New file · {count} line",
   "ownAsk.newFile.other": "New file · {count} lines",
   "ownAsk.noDetail": "{agent} gave no details for this step.",
   "ownAsk.noPurpose": "{agent} gave no reason for this command",
+  "ownAsk.option.allow_always": "Always allow",
+  "ownAsk.option.allow_once": "Allow",
+  "ownAsk.option.reject_always": "Always deny",
+  "ownAsk.option.reject_once": "Deny",
   "ownAsk.runs.background": "in the background",
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
+  "ownAsk.scope.copilot-action": "Every action of this kind, for this conversation.",
+  "ownAsk.scope.copilot-command": "Commands starting the same way, for this conversation.",
+  "ownAsk.scope.copilot-file":
+    "Every file change, also outside this folder, for this conversation.",
+  "ownAsk.scope.gemini-saved-command":
+    "Matching commands, in every Gemini CLI session, also outside IncarnaMind.",
+  "ownAsk.scope.gemini-saved-file": "Kept by Gemini CLI in its own settings.",
+  "ownAsk.scope.gemini-saved-tool":
+    "Every use of this tool, in every Gemini CLI session, also outside IncarnaMind.",
+  "ownAsk.scope.gemini-session-command": "Matching commands, until this request ends.",
+  "ownAsk.scope.gemini-session-file": "Every file change, until this request ends.",
+  "ownAsk.scope.gemini-session-server": "Every tool on this server, until this request ends.",
+  "ownAsk.scope.gemini-session-tool": "Every use of this tool, until this request ends.",
+  "ownAsk.scope.goose-command":
+    "Every shell command, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-command-deny":
+    "Blocks every shell command in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-edit":
+    "Every edit with this tool, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-edit-deny":
+    "Blocks edits with this tool in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-file":
+    "Every write with this tool, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-file-deny":
+    "Blocks writes with this tool in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-tool":
+    "Every use of this tool, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-tool-deny":
+    "Blocks this tool in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.kimi-action": "This exact action, for this conversation.",
+  "ownAsk.scope.kimi-command": "This exact command, for this conversation.",
+  "ownAsk.scope.kimi-path": "This exact path, for this conversation.",
+  "ownAsk.scope.opencode-action": "Every action of this kind in this project.",
+  "ownAsk.scope.opencode-command": "Matching commands in this project.",
+  "ownAsk.scope.opencode-file": "Every file change, also outside this folder, in this project.",
+  "ownAsk.scope.program-settings": "Kept by {agent} in its own settings.",
+  "ownAsk.scope.qwen-project":
+    "Every action of this kind in this conversation, until IncarnaMind closes.",
+  "ownAsk.scope.qwen-project-command":
+    "Commands starting the same way in this conversation, until IncarnaMind closes.",
+  "ownAsk.scope.qwen-project-command-once":
+    "Allowed this time. Qwen Code keeps no lasting rule for this command here.",
+  "ownAsk.scope.qwen-project-web":
+    "This site and its subdomains in this conversation, until IncarnaMind closes.",
+  "ownAsk.scope.qwen-session-file":
+    "Every file change, also outside this folder, for this conversation.",
+  "ownAsk.scope.qwen-user":
+    "Every action of this kind, in every Qwen Code session, also outside IncarnaMind.",
+  "ownAsk.scope.qwen-user-command":
+    "Commands starting the same way, in every Qwen Code session, also outside IncarnaMind.",
+  "ownAsk.scope.qwen-user-web":
+    "This site and its subdomains, in every Qwen Code session, also outside IncarnaMind.",
+  "ownAsk.scope.session-memory": "Until this request ends.",
   "ownAsk.showChange": "Show the change",
   "ownAsk.showDetails": "Show details",
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",
   "ownAsk.steers.geminiShared": "Antigravity and Gemini CLI",
   "ownAsk.title.change": "Change a file",
   "ownAsk.title.command": "Run a command",
+  "ownAsk.title.question": "Answer a question",
   "ownAsk.title.read": "Read files",
   "ownAsk.title.search": "Search the web",
   "ownAsk.title.skill": "Use the skill “{skill}”",
@@ -162,6 +223,7 @@ export const messages = {
   // What the User's own AI asks before it uses a tool of its own in a Note's conversation, and its
   // steps with them (#3653).
   "ownAsk.wants.command": "{agent} wants to run a command",
+  "ownAsk.wants.question": "{agent} is asking you",
   "ownAsk.wants.read": "{agent} wants to read files",
   "ownAsk.wants.search": "{agent} wants to search the web",
   "ownAsk.wants.skill": "{agent} wants to use the skill “{skill}”",

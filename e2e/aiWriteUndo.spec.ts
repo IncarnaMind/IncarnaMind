@@ -8,6 +8,7 @@ import type { CitationAttributes, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { paragraphStart } from "../src/shared/sentenceChanges";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -107,8 +108,7 @@ async function acceptCheckpointsOf(window: Page, mindId: string): Promise<number
 }
 
 async function openVersionsFor(window: Page, mindId: string) {
-  const row = window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first();
-  await pointAndClick(window, row.getByTestId("mind-list-item"));
+  await openFromAllByKey(window, `mind:${mindId}`);
   await pointAndClick(window, window.getByTestId("version-chip").first());
   const list = window.getByTestId("version-list-popover");
   await expect(list).toBeVisible();

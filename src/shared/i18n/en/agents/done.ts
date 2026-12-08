@@ -10,6 +10,8 @@ export const messages = {
     "In GitHub Copilot CLI: add it under mcpServers in ~/.copilot/mcp-config.json.",
   "agents.done.paste.devin":
     "In Devin Desktop: Customize › MCPs › This computer; add it under mcpServers.",
+  "agents.done.paste.goose":
+    "In Goose, run goose configure and add a Command-line Extension using each part from Details.",
   "agents.done.paste.kilo-code":
     "In Kilo Code: Settings › MCP › Add Server › Local (stdio); fill in each part from Details.",
   "agents.done.paste.minimax-code":

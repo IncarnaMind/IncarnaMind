@@ -2,24 +2,24 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { allItem, allItemByKey, allPage, fromFolderMenu, openAll, openFolderInAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
+  frontMindName,
   launchApp,
   nameMind,
   newMind,
   removeDataFolder,
   setWindowSize,
-  sidebarFolder,
   typeWithInputMethod,
 } from "./app";
 
 /*
- * In every sidebar list (docs/agents/interaction.md, rules 1 and 6): Enter on
- * a focused Mind, Document or Folder opens it (a Folder unfolds or folds);
- * F2 or a double-click renames it in place; Esc cancels; Enter saves, but not
- * while an input method is composing. Each runs in English and Chinese.
+ * In All (docs/agents/interaction.md, rules 1 and 6): Enter on a focused Note or Document opens
+ * it; F2 renames it in place; Esc cancels; Enter saves, but not while an input method is
+ * composing. A Folder is renamed the same way from its line. Each runs in English and Chinese.
  */
 
 let dataDir: string;
@@ -52,92 +52,42 @@ const createFolder = (window: Page, name: string) =>
     name,
   );
 
-interface Row {
-  /** The row's button, which takes the keys. */
-  main: Locator;
-  /** The row, to find its state in. */
-  row: Locator;
-  /** The field the name is typed in: while it is there, the row has no name to find it by. */
-  field: Locator;
-  /** What the row shows now. */
-  name: Locator;
-}
+/** The field an item's name is typed in, while it is being renamed. */
+const nameField = (window: Page): Locator => allPage(window).locator("input");
 
-/** F2 renames and Esc cancels; a double-click renames and Enter saves; an input method's Enter doesn't. */
-async function renames(window: Page, find: (name: string) => Row, from: string, to: string) {
-  const row = find(from);
-  await row.main.focus();
+/** F2 renames and Esc cancels; Enter saves; an input method's Enter doesn't. */
+async function renames(window: Page, from: string, to: string) {
+  const key = await allItem(window, from).getAttribute("data-item");
+  if (!key) throw new Error(`${from} isn't in All.`);
+  const item = allItemByKey(window, key).getByTestId("all-open");
+  const opener = (name: string) => item.filter({ hasText: name });
+  const field = nameField(window);
+  await opener(from).focus();
   await window.keyboard.press("F2");
-  await expect(row.field).toBeFocused();
-  await expect(row.field).toHaveValue(from);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(from);
   await window.keyboard.type("Not this");
   await window.keyboard.press("Escape");
-  await expect(row.field).toHaveCount(0);
-  await expect(row.name).toHaveText(from);
-  await expect(row.main).toBeFocused();
+  await expect(field).toHaveCount(0);
+  await expect(opener(from)).toBeFocused();
 
-  await row.main.dblclick();
-  await expect(row.field).toBeFocused();
-  await row.field.fill(to);
-  await window.keyboard.press("Enter");
-  const renamed = find(to);
-  await expect(renamed.name).toHaveText(to);
-  // The row has the focus again, wherever the new name put it in the list.
-  await expect(renamed.main).toBeFocused();
-  await expect(renamed.field).toHaveCount(0);
-
-  await renamed.main.focus();
   await window.keyboard.press("F2");
-  await expect(renamed.field).toBeFocused();
-  await typeWithInputMethod(window, renamed.field, "新名称");
-  const final = find("新名称");
-  await expect(final.name).toHaveText("新名称");
-  await expect(final.main).toBeFocused();
-  await expect(final.field).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await field.fill(to);
+  await window.keyboard.press("Enter");
+  // The item has the focus again, wherever the new name put it in the list.
+  await expect(opener(to)).toBeFocused();
+  await expect(field).toHaveCount(0);
+
+  await window.keyboard.press("F2");
+  await expect(field).toBeFocused();
+  await typeWithInputMethod(window, field, "新名称");
+  await expect(opener("新名称")).toBeFocused();
+  await expect(field).toHaveCount(0);
 }
 
-const mindAt =
-  (window: Page) =>
-  (name: string): Row => {
-    const row = window
-      .getByTestId("mind-row")
-      .filter({ has: window.getByTestId("mind-list-item").filter({ hasText: name }) });
-    return {
-      main: row.getByTestId("mind-list-item"),
-      row,
-      field: window.getByTestId("mind-rename"),
-      name: row.getByTestId("row-text"),
-    };
-  };
-
-const documentAt =
-  (window: Page) =>
-  (name: string): Row => {
-    const row = window
-      .getByTestId("document-list-item")
-      .filter({ has: window.getByTestId("row-text").filter({ hasText: name }) });
-    return {
-      main: row.getByTestId("open-document"),
-      row,
-      field: window.getByTestId("document-list-item").locator("input"),
-      name: row.getByTestId("row-text"),
-    };
-  };
-
-const folderAt =
-  (window: Page) =>
-  (name: string): Row => {
-    const row = sidebarFolder(window, name);
-    return {
-      main: row.getByTestId("folder-row"),
-      row,
-      field: window.getByTestId("folder-rename-field"),
-      name: row.getByTestId("folder-row").getByTestId("row-text"),
-    };
-  };
-
 for (const language of ["en", "zh-CN"] as const) {
-  test(`Enter opens a focused Mind, Document or Folder in the sidebar, and F2 or a double-click renames it (${language})`, async () => {
+  test(`Enter opens a focused Note or Document in All, F2 renames it, and a Folder renames from its line (${language})`, async () => {
     await writeFile(join(sources, "Tides.txt"), "Spring tides come twice a month.\n");
     const { app, window } = await launchApp(dataDir);
     try {
@@ -151,38 +101,36 @@ for (const language of ["en", "zh-CN"] as const) {
       await nameMind(window, "Notes");
       await setLanguage(window, language);
 
-      // Enter opens a Mind that isn't open, and starts no rename.
-      const shortlist = mindAt(window)("Shortlist");
-      await expect(shortlist.main).not.toHaveAttribute("aria-current", "page");
-      await shortlist.main.focus();
+      // Enter opens a Note that isn't open, and starts no rename.
+      await openAll(window);
+      const shortlist = allItem(window, "Shortlist").getByTestId("all-open");
+      await shortlist.focus();
       await window.keyboard.press("Enter");
-      await expect(shortlist.main).toHaveAttribute("aria-current", "page");
-      await expect(shortlist.field).toHaveCount(0);
-      // Nor on the one already open.
-      await window.keyboard.press("Enter");
-      await expect(shortlist.field).toHaveCount(0);
+      await expect(frontMindName(window)).toHaveText("Shortlist");
+      await expect(nameField(window)).toHaveCount(0);
 
       // Enter opens a Document in the viewer.
-      const tides = documentAt(window)("Tides");
-      await tides.main.focus();
+      await openAll(window);
+      await allItem(window, "Tides").getByTestId("all-open").focus();
       await window.keyboard.press("Enter");
-      // Beside the Note, which keeps the focus, as the window has room for two groups.
       await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
-      await expect(tides.field).toHaveCount(0);
 
-      // Enter on a Folder unfolds it, and again folds it.
-      const ocean = folderAt(window)("Ocean");
-      const before = (await ocean.row.getAttribute("data-expanded")) ?? "";
-      await ocean.main.focus();
-      await window.keyboard.press("Enter");
-      await expect(ocean.row).not.toHaveAttribute("data-expanded", before);
-      await expect(ocean.field).toHaveCount(0);
-      await window.keyboard.press("Enter");
-      await expect(ocean.row).toHaveAttribute("data-expanded", before);
+      await openAll(window);
+      await renames(window, "Notes", "Reading list");
+      await renames(window, "Tides", "Tide tables");
 
-      await renames(window, mindAt(window), "Notes", "Reading list");
-      await renames(window, documentAt(window), "Tides", "Tide tables");
-      await renames(window, folderAt(window), "Ocean", "Seas");
+      // A Folder renames from its line in All, Esc cancelling and Enter saving.
+      await openFolderInAll(window, "Ocean");
+      await fromFolderMenu(window, "folder.rename");
+      const field = window.getByTestId("all-folder-line").locator("input");
+      await expect(field).toBeFocused();
+      await window.keyboard.type("Not this");
+      await window.keyboard.press("Escape");
+      await expect(window.getByTestId("all-folder-line")).toContainText("Ocean");
+      await fromFolderMenu(window, "folder.rename");
+      await field.fill("Seas");
+      await window.keyboard.press("Enter");
+      await expect(window.getByTestId("all-folder-line")).toContainText("Seas");
     } finally {
       await app.close();
     }

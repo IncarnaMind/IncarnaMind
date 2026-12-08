@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { processRunning } from "../tests/helpers/processRunning";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   conversationsOf,
@@ -17,7 +18,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 import { cardWidth, detailsPressedTwice, foldedRoomTo, pushNoteTop } from "./ownAskDetails";
@@ -75,14 +75,7 @@ async function harbourNotes(window: Page): Promise<string> {
     [{ text: "The early ferry crossing runs late most weekdays." }],
     { folderId },
   );
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
   return mindId;
 }
@@ -213,9 +206,11 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
     let consented = false;
     for (const [language, narrow, laid, separator] of [
       ["en", null, "split", ": "],
-      ["en", 200, "stacked", ": "],
+      ["en", 200, "split", ": "],
+      ["en", 132, "stacked", ": "],
       ["zh-CN", null, "row", "："],
       ["zh-CN", 200, "split", "："],
+      ["zh-CN", 132, "split", "："],
     ] as const) {
       const at = [language, laid];
       await setLanguage(window, language);
@@ -296,7 +291,7 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
   }
 });
 
-test("on the User's own Codex, Details pressed and then pressed again where it was, 700 ms later or as a double-click, only closes it and never answers, and neither press changes the height of the purpose or the command's box above it: the card 200, 240, 300 and 700 px wide in a box that grows to 520 or 440 px, and 700 wide to 400 or 340, in English and Chinese, with the rule alone and with both lasting answers, on one row, split and one under another, and 300 and 240 px wide in a box of 520 px at 125%; an answer pressed once the pointer has moved onto it answers, and so do Tab and Enter", async () => {
+test("on the User's own Codex, Details pressed and then pressed again where it was, 700 ms later or as a double-click, only closes it and never answers, and neither press changes the height of the purpose or the command's box above it: the card 132, 200, 240, 300 and 700 px wide in a box that grows to 520 or 440 px, and 700 wide to 400 or 340, in English and Chinese, with the rule alone and with both lasting answers, on one row, split and one under another, and 300 and 240 px wide in a box of 520 px at 125%; an answer pressed once the pointer has moved onto it answers, and so do Tab and Enter", async () => {
   test.setTimeout(600_000);
   const { app, window } = await launchApp(dataDir, {
     home,
@@ -312,7 +307,7 @@ test("on the User's own Codex, Details pressed and then pressed again where it w
     const mindId = await harbourNotes(window);
     await setWindowSize(app, window, 900, 900);
     const runs = [
-      ...[200, 240, 300, 700].flatMap((width) =>
+      ...[132, 200, 240, 300, 700].flatMap((width) =>
         (width === 700 ? [520, 440, 400, 340] : [520, 440]).flatMap((tall) =>
           (["en", "zh-CN"] as const).flatMap((language) =>
             (["conv-rule", "conv-both"] as const).map((mode) => ({

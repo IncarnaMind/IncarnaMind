@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAllByKey } from "./all";
 import {
   checkCard,
   createDataFolder,
@@ -16,7 +17,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   useLocalChatModel,
   writeNote,
@@ -157,13 +157,8 @@ async function kestrelBay(window: Page, folder: string) {
   return { memo, crossings };
 }
 
-async function openNote(window: Page, folder: string, mindId: string) {
-  const row = sidebarFolder(window, folder).getByTestId("folder-row");
-  if ((await row.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, row);
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+async function openNote(window: Page, mindId: string) {
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -213,14 +208,15 @@ for (const [language, width, height] of [
     await setLanguage(window, language);
     await setWindowSize(app, window, width, height);
     const { memo, crossings } = await kestrelBay(window, words.folder);
-    await openNote(window, words.folder, memo);
+    await openNote(window, memo);
     const button = noteCheck(window);
     const stop = window.getByTestId("note-check-place").getByTestId("note-check-stop");
 
     // Not checked yet: the card says so and how many sentences against what, and has no Check of
     // its own: the Note's button, in sight above it, is the one press.
     await expect(button).toHaveAttribute("data-state", "check");
-    await expect(button).toHaveAccessibleName(`${t("mindCheck.command")} 6`);
+    await expect(button).toHaveAccessibleName(t("mindCheck.command"));
+    await expect(button).toHaveAttribute("title", t("health.toCheck", { count: "6" }));
     const card = await checkCard(window);
     await expect(card).toHaveAccessibleName(t("health.label"));
     const head = card.getByTestId("check-card-head");
@@ -364,7 +360,7 @@ for (const [language, width, height] of [
 
     // All supported: the other Note, checked and its sentences cited, says All supported and
     // when, how many against what on its line, with no row saying the same count again.
-    await openNote(window, words.folder, crossings);
+    await openNote(window, crossings);
     await pointAndClick(window, button);
     await expect(stop).toHaveCount(0, { timeout: 60_000 });
     await expect(button).toHaveAttribute("data-state", "checked");
@@ -380,6 +376,7 @@ for (const [language, width, height] of [
     await expect(cited.getByTestId("health-notYetCited")).toHaveCount(0);
     const cleanAt = (await cited.getByTestId("check-card-head-aside").textContent()) ?? "";
     expect(times(await cardText(cited), cleanAt)).toBe(1);
+    await expect(button).toHaveAttribute("data-state", "checked");
     await expect(button).toHaveAttribute("data-tone", "success");
     expect((await button.getAttribute("title")) ?? "").not.toContain(cleanAt);
     await expect(cited.getByTestId("check-card-again")).toHaveText(words.checkAgain);

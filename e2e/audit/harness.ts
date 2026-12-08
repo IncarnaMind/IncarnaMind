@@ -186,14 +186,22 @@ export async function typeLike(window: Page, text: string, delay = 70) {
   }
 }
 
-/** The sidebar lists a few Documents and a "Show more" for the rest: clicks until it lists them all. */
+const ALL_ITEMS = '[data-testid="all-card"], [data-testid="all-row"]';
+
+/** Brings All, which lists every Document and Note, to the front by the sidebar's All. */
 export async function showAllDocuments(window: Page) {
-  const more = window.getByTestId("show-more-documents");
-  for (let clicks = 0; clicks < 20 && (await more.count()) > 0; clicks++) {
-    await click(window, more.first());
-    await window.waitForTimeout(150);
-  }
-  await expect(more).toHaveCount(0);
+  if (await window.getByTestId("all-page").isVisible()) return;
+  await click(window, window.getByTestId("sidebar-all"));
+  await expect(window.getByTestId("all-page")).toBeVisible();
+}
+
+/** An item in All by its name, with All brought to the front first. */
+export async function allItemNamed(window: Page, name: string): Promise<Locator> {
+  await showAllDocuments(window);
+  return window
+    .locator(ALL_ITEMS)
+    .filter({ has: window.getByTestId("all-open").getByText(name) })
+    .first();
 }
 
 export async function shot(target: Page | Locator, name: string, fullPage = false) {

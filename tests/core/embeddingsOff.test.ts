@@ -18,7 +18,12 @@ import {
 import { fuseRankingScores } from "../../src/core/documents/search";
 import { openDatabase } from "../../src/core/storage";
 import { organizeState } from "../../src/renderer/src/libraryPage";
-import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  queryDatabase,
+  startCore,
+} from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -33,6 +38,8 @@ import {
 } from "../helpers/embedding";
 import { mockEmbeddingModels } from "../helpers/embeddingProviders";
 import { classifierModel, proposedFor } from "../helpers/library";
+
+enableBackgroundTaggingForTests();
 
 const PLANTS = `Photosynthesis converts light energy into chemical energy stored in glucose.
 

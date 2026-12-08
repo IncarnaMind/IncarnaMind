@@ -98,13 +98,14 @@ import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
-import { isNoteConversationClient } from "./clients";
+import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import {
   extractCitationTokens,
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { instructionsOf, type OwnAiLiveMeeting, promptOf } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
@@ -170,6 +171,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   "managed-settings": "failed",
   "unsafe-settings": "unsafe-settings",
   "standing-server": "standing-server",
+  "restricted-mode": "restricted-mode",
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
@@ -320,6 +322,8 @@ export interface OwnAiConversationsOptions {
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    onToolsUnavailable?(listener: () => void): () => void;
+    discoverOnlyUnlisted?(): boolean;
     setProgramVersion?(version: string | null): void;
     programVersion?(): string | null;
     setPartDelivery?(verified: boolean): void;
@@ -764,6 +768,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const preflightReady = new Set<OwnAiClient>();
   /** Programs that were warmed at least once in this session, even if removed before the next ask. */
   const everWarm = new Set<OwnAiClient>();
+  /** Programs seen installed in this session (e.g. when a Note opened), so removal reports missing. */
+  const everInstalled = new Set<OwnAiClient>();
   const modelsChecked = new Set<OwnAiClient>();
   // The model each conversation's last run named: the User's own setting may name another than the
   // list's first, which is the agent's general default.
@@ -1207,12 +1213,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const fresh = await runner.preflightFresh(client);
         if (fresh) return { installed: true, fresh: true };
         const stillInstalled = await runner.installed(client);
+        if (stillInstalled) everInstalled.add(client);
         dropClientState(client, { replaced: stillInstalled });
         return { installed: stillInstalled, fresh: false };
       }
+      everInstalled.add(client);
       return { installed: true, fresh: true };
     }
     const present = await runner.installed(client);
+    if (present) everInstalled.add(client);
     if (!present && preflightReady.has(client)) {
       dropClientState(client, { replaced: false });
     }
@@ -2528,7 +2537,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           (verifiedInstalled === null && !(await runner.installed(client)))
         ) {
           if (stopped.signal.aborted) return stopPreflight();
-          if (everWarm.has(client) || options.isTickedOnly?.(pairing)) {
+          if (
+            everInstalled.has(client) ||
+            everWarm.has(client) ||
+            options.isTickedOnly?.(pairing)
+          ) {
             const hadQueued = failPreflight("missing");
             return {
               kind: "problem",
@@ -2542,6 +2555,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           failPreflight(null);
           return { kind: "link" };
         }
+        everInstalled.add(client);
         if (stopped.signal.aborted) return stopPreflight();
         explicitModel = resolveExplicitModel(client, model);
         if (!(await options.consented(pairing))) {
@@ -2638,12 +2652,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         failPreflight(null);
         return { kind: "link" };
       }
-      if (status.kind === "signed-out") {
-        const hadQueued = failPreflight("signed-out");
+      if (status.kind === "signed-out" || status.kind === "restricted-mode") {
+        const hadQueued = failPreflight(status.kind);
         return {
           kind: "problem",
           pairing,
-          problem: "signed-out",
+          problem: status.kind,
           conversationId: conversation.id,
           turnId,
           ...(hadQueued && { hadQueued: true }),
@@ -3004,6 +3018,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         null,
         options.noteEmpty?.(mindId) ?? false,
+        isSealedCheckClient(client),
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
@@ -3037,6 +3052,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Its answers are the AI's own.
     const questionOf = ({ id, asked }: { id: string; asked: OwnAiAsk }): NoteQuestion => {
       const forRequest = asked.forRequest ?? [];
+      if (asked.options && asked.options.length > 0) {
+        return {
+          id,
+          action: asked.action,
+          answers: asked.options.map((each) => optionAnswerOf(each.id)),
+          options: asked.options,
+          suggested: [],
+          forRequest: [],
+        };
+      }
       return {
         id,
         action: asked.action,
@@ -3734,14 +3759,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "answered") {
-        if (shouldRecheckOwnAiPreflight(step.end)) invalidatePreflight(client);
+        const answered =
+          step.end.kind === "finished" && grant.discoverOnlyUnlisted?.() === true
+            ? ({ kind: "failed", reason: "tools-unavailable" } as const)
+            : step.end;
+        if (shouldRecheckOwnAiPreflight(answered)) invalidatePreflight(client);
         if (current)
           close(
             current,
-            answeredOf(current, step.end),
-            step.end.kind === "finished" ? step.end.reply.trim() : "",
-            step.end.kind === "finished" && step.end.endedAtAsk === true,
-            step.end.kind === "finished" ? step.end.newest : undefined,
+            answeredOf(current, answered),
+            answered.kind === "finished" ? answered.reply.trim() : "",
+            answered.kind === "finished" && answered.endedAtAsk === true,
+            answered.kind === "finished" ? answered.newest : undefined,
           );
         return;
       }
@@ -3810,6 +3839,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (mode !== step.mode) {
           mode = step.mode;
           modeNew =
+            mode === "asks-next-request" ||
             db.get<{ found: number }>(
               `SELECT 1 AS found FROM own_ai_turns
                WHERE conversation_id = ? AND id != ? AND mode = ? AND deleted_at IS NULL LIMIT 1`,
@@ -4117,12 +4147,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               of.waitedMs += Math.max(0, Date.parse(options.now()) - of.askingSince);
               of.askingSince = null;
             }
-            step.by = answer;
-            if (answer === "deny") {
+            const recorded = recordedNoteAnswer(answer, asked.options);
+            step.by = recorded;
+            if (recorded === "deny") {
               delete step.going;
               if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
             }
-            settle(id, answer);
+            settle(id, recorded);
             heard();
             tellWorking();
             resolve(answer);
@@ -4774,6 +4805,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         folderParts,
         options.noteEmpty?.(mindId) ?? false,
+        isSealedCheckClient(client),
       );
     };
     const runOnce = (resume: boolean, sid: string) => {
@@ -4781,6 +4813,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return Promise.resolve({ kind: "failed" as const, reason: "other" as const });
       }
       const wantModels = !modelsChecked.has(client);
+      const toolsFailedController = new AbortController();
+      let toolsFailedMidRun = false;
+      const stopToolsWatch = grant.onToolsUnavailable?.(() => {
+        toolsFailedMidRun = true;
+        toolsFailedController.abort();
+      });
+      const runSignal = stopToolsWatch
+        ? AbortSignal.any([signal, toolsFailedController.signal])
+        : signal;
       return options.runner
         ? options.runner
             .run({
@@ -4861,9 +4902,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               }),
               ...(wantModels && { listModels: true }),
               progress,
-              signal,
+              signal: runSignal,
             })
             .then((result) => {
+              if (
+                !signal.aborted &&
+                (toolsFailedMidRun ||
+                  (result.kind === "finished" && grant.discoverOnlyUnlisted?.() === true))
+              ) {
+                return { kind: "failed" as const, reason: "tools-unavailable" as const };
+              }
               if (result.kind === "finished" && wantModels) {
                 modelsChecked.add(client);
               }
@@ -4873,6 +4921,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return result;
             })
             .catch((error: unknown) => {
+              if (!signal.aborted && toolsFailedMidRun) {
+                return { kind: "failed" as const, reason: "tools-unavailable" as const };
+              }
               trace?.current()?.record("error", traceError(error));
               if (!signal.aborted) {
                 invalidatePreflight(client);
@@ -4883,6 +4934,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return { kind: "failed" as const, reason: "other" as const };
             })
             .finally(() => {
+              stopToolsWatch?.();
               send = null;
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
@@ -4965,7 +5017,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const finalEnd = end ?? { kind: "failed" as const, reason: "other" as const };
     // A message sent into the run that its AI never took isn't refused once the reply ends or the
     // User stops it: the next run begins with it (#3765). Failed or held back, it stays never sent.
-    const next = carried(!lost && (finalEnd.kind === "finished" || stop.signal.aborted));
+    const next = carried(
+      !lost &&
+        (finalEnd.kind === "finished" ||
+          stop.signal.aborted ||
+          (finalEnd.kind === "failed" && finalEnd.handOnQueued === true && !signal.aborted)),
+    );
     // What its AI never took is kept as such before the last end is told: every window reads the
     // conversation again on that.
     const neverTaken = unsent();
@@ -6192,6 +6249,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...pending.map((each) => each.ended),
       ]);
       await closeWarmLeases({ pairingId });
+    },
+
+    /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
+    resetPairingModes(pairingId: string): void {
+      lastOwnMode.delete(pairingId);
+      pendingModes.delete(pairingId);
+      const rows = db.all<{ id: string; mind_id: string }>(
+        "SELECT id, mind_id FROM own_ai_conversations WHERE pairing_id = ?",
+        [pairingId],
+      );
+      for (const row of rows) {
+        chosenModes.delete(row.id);
+        ownModes.delete(row.id);
+        modeBefore.delete(row.id);
+        refusedModes.delete(row.id);
+        options.moded(row.id, row.mind_id);
+      }
+      options.moded(null, "");
     },
 
     /** Deletes a connection's conversations: it was removed, or its consent taken back. */

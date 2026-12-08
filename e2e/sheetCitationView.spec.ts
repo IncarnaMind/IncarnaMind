@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { xlsxPackage } from "../tests/helpers/office";
+import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -197,11 +198,7 @@ async function start(width: number): Promise<{ app: ElectronApplication; window:
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await addDocuments(window, [file]);
-  await expect(window.getByTestId("document-list-item").first()).toHaveAttribute(
-    "data-status",
-    "ready",
-    { timeout: 30_000 },
-  );
+  await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
   return { app, window };
 }
 

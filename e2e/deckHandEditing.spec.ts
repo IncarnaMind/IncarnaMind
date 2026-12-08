@@ -14,6 +14,7 @@ import type { TestHooks } from "../src/shared/testHooks";
 import { part, unzip } from "../tests/helpers/docx";
 import { gradientPng } from "../tests/helpers/png";
 import { para, pptxOf, rel, sp, txBody, xfrm } from "../tests/helpers/pptx";
+import { expectDocumentFileStatus, openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -151,8 +152,7 @@ async function opened(language: "en" | "zh-CN" = "en", deck: Uint8Array = DECK) 
   await dismissChatSetup(window);
   await setLanguage(window, language);
   await addDocuments(window, [path]);
-  const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-  await pointAndClick(window, item.getByTestId("open-document"));
+  await openDocumentFromAll(window, "Harbour plan");
   const viewer = window.getByTestId("viewer");
   await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
   const slides = viewer.getByTestId("viewer-slide-editor");
@@ -812,8 +812,7 @@ test("a change that waits outlives its tab, and another app's save of the file: 
     await pointAndClick(window, viewer.getByTestId("viewer-header"));
     await window.keyboard.press("ControlOrMeta+w");
     await expect(viewer).toHaveCount(0);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await pointAndClick(window, item.getByTestId("open-document"));
+    await openDocumentFromAll(window, "Harbour plan");
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     await expect(problem).toBeVisible();
     // The other app saves as it closes, and its lock file goes: the change is never written over that.
@@ -847,8 +846,7 @@ test("a change that waits keeps its line and its Save a copy when its file goes 
     // The file is moved away with its lock: the deck can't be edited, and the change still waits.
     await rm(path);
     await rm(lock);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await expect(item).toContainText("Missing", { timeout: 15_000 });
+    await expectDocumentFileStatus(window, "Harbour plan", "missing", { timeout: 15_000 });
     await expect(viewer.getByTestId("viewer-slide-editor")).toHaveCount(0);
     await expect(problem).toContainText(
       `“${NAME}” was moved or deleted, so the change isn’t saved yet.`,
@@ -901,8 +899,7 @@ test("after a second sitting, the deck as it was before IncarnaMind first change
     await pointAndClick(window, viewer.getByTestId("viewer-header"));
     await window.keyboard.press("ControlOrMeta+w");
     await expect(viewer).toHaveCount(0);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await pointAndClick(window, item.getByTestId("open-document"));
+    await openDocumentFromAll(window, "Harbour plan");
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     const before = await readFile(path);
     await editor().locator('[data-shape-id="4"]').click();
@@ -934,8 +931,7 @@ test("a refused edit and a refused Undo leave the slide and its sitting as they 
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await addDocuments(window, [path]);
-    const item = window.getByTestId("document-list-item").filter({ hasText: "Harbour plan" });
-    await pointAndClick(window, item.getByTestId("open-document"));
+    await openDocumentFromAll(window, "Harbour plan");
     const viewer = window.getByTestId("viewer");
     await expect(viewer.getByTestId("viewer-slides")).toHaveAttribute("data-drawn", "yes");
     const slide = viewer.getByTestId("viewer-slide-editor").first();

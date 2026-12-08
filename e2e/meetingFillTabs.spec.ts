@@ -1,6 +1,7 @@
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { notesInAll, openAll } from "./all";
 import {
   clickEditItem,
   createDataFolder,
@@ -301,7 +302,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await tab.hover();
       await pointAndClick(window, tab.getByTestId("tab-close"));
       await expect(notes).toHaveCount(0);
-      await pointAndClick(window, window.getByRole("treeitem").first());
+      await openAll(window);
+      await pointAndClick(window, (await notesInAll(window)).first().getByTestId("all-open"));
       await expect(notes).toBeVisible();
       await motionSettled(window);
       await expect(line).toHaveCount(0);

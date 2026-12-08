@@ -18,13 +18,20 @@ import { translate } from "../../src/shared/i18n";
 import { answerRequests, askAssistant } from "../helpers/assistant";
 import { answerEnded, setUpWithDocuments } from "../helpers/citations";
 import { logFileIn, testProcesses, tideServer, waitForState } from "../helpers/connectors";
-import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  manualClock,
+  startCore,
+} from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { planReply } from "../helpers/library";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 import { fakePrinter } from "../helpers/printer";
 import { transcribingCore, until } from "../helpers/transcription";
 import { startWeb, webSearchingModel } from "../helpers/web";
+
+enableBackgroundTaggingForTests();
 
 /**
  * The assistant does what the User can in the app (#1421), from the one command list: the
