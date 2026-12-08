@@ -257,7 +257,7 @@ export interface OwnAiConversationsOptions {
   traceAllPrograms?: boolean;
   db: Database;
   /** The agents the User can ask about this Note now (or about any Note when null), newest first. */
-  askable(mindId: string | null, documentId?: string): AgentPairing[];
+  askable(mindId: string | null): AgentPairing[];
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
   /** Whether a pairing's hosted Note switch is currently on (full hosted-agents consent accepted). */
@@ -5411,8 +5411,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * The installed hosted Note candidates for `mindId` (or any Note when null), ordered
      * identically to `askInNote` so the Note composer and its controls match the core's selection.
      */
-    hostedCandidates(mindId: string | null, documentId?: string): Promise<AgentPairing[]> {
-      return availableHostedCandidates(options.askable(mindId, documentId));
+    hostedCandidates(mindId: string | null): Promise<AgentPairing[]> {
+      return availableHostedCandidates(options.askable(mindId));
     },
 
     /**

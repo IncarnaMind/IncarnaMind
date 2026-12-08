@@ -104,7 +104,6 @@ import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/cl
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
-import { findMeetingAgent, meetingAskable } from "./agents/meetingAskable";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
@@ -6322,7 +6321,7 @@ export function createCore(adapters: CoreAdapters): Core {
     const documentId = meeting.transcript?.documentId ?? undefined;
     // Refused for the AI chosen for call help too: the Transcript is gone or kept from citing.
     if (documentId && liveDocument(documentId)?.notCited !== false) return null;
-    const own = meetingAskable(agents, meeting.mindId, documentId).filter(ownCallAgentAllowed);
+    const own = agents.askable(meeting.mindId, documentId).filter(ownCallAgentAllowed);
     if (own.length === 0) return null;
     const choice = await chat.answeringModel(modelInUseIn(meeting.mindId) ?? undefined);
     const readiness = await chat.readiness(choice);
@@ -6356,7 +6355,9 @@ export function createCore(adapters: CoreAdapters): Core {
         (documentId && (!document || document.notCited))
       )
         return null;
-      const pairing = findMeetingAgent(agents, current.mindId, pairingId, documentId ?? undefined);
+      const pairing = agents
+        .askable(current.mindId, documentId ?? undefined)
+        .find((each) => each.id === pairingId);
       if (!pairing || (!chosen && !ownCallAgentAllowed(pairing))) return null;
       return pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
     };
@@ -7834,7 +7835,7 @@ export function createCore(adapters: CoreAdapters): Core {
     insideWall: (mindId, documentId) =>
       walledFolder(mindId) !== null || walledDocument(documentId) !== null,
     client: (mindId, documentId, route) =>
-      meetingAskable(agents, mindId, documentId).find((pair) => pair.id === route)?.client ?? null,
+      agents.askable(mindId, documentId).find((pair) => pair.id === route)?.client ?? null,
     agent: adapters.summarizeWithMeetingAgent,
   });
   const liveSummaries = createLiveSummaries({
@@ -7984,9 +7985,9 @@ export function createCore(adapters: CoreAdapters): Core {
       const chosen = settings.get().device.meetingNotesAgentId;
       const pairing =
         chosen && !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
-          ? meetingAskable(agents, mindId).find(
-              (p) => p.id === chosen && (p.client === "codex" || p.client === "claude-code"),
-            )
+          ? agents
+              .askable(mindId)
+              .find((p) => p.id === chosen && (p.client === "codex" || p.client === "claude-code"))
           : null;
       const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       const model =
@@ -8003,7 +8004,7 @@ export function createCore(adapters: CoreAdapters): Core {
             }
           : null;
       const mayRead = (id: string, noteId = mindId) =>
-        !pairing || meetingAskable(agents, noteId, id).some((p) => p.id === pairing.id);
+        !pairing || agents.askable(noteId, id).some((p) => p.id === pairing.id);
       const attached = content.read(mindId, (blocks) => {
         const cited: CitedVersions = new Map();
         addCitedVersions(blocks, cited);
@@ -8060,7 +8061,7 @@ export function createCore(adapters: CoreAdapters): Core {
     async generate(mindId, route, packet, check, signal) {
       const chosen = settings.get().device.meetingNotesAgentId;
       if (chosen) {
-        const agent = chosen === route.id ? findMeetingAgent(agents, mindId, chosen) : undefined;
+        const agent = agents.askable(mindId).find((p) => p.id === chosen && chosen === route.id);
         if (
           !adapters.summarizeWithMeetingAgent ||
           (agent?.client !== "codex" && agent?.client !== "claude-code")
@@ -11201,8 +11202,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     listAgentsToAsk: async (mindId, documentId) =>
       agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId),
-    listNoteAgents: async (mindId, documentId) =>
-      ownAiConversations.hostedCandidates(mindId && mindId !== "" ? mindId : null, documentId),
+    listNoteAgents: async (mindId) =>
+      ownAiConversations.hostedCandidates(
+        typeof mindId === "string" && mindId !== "" ? mindId : null,
+      ),
     askAgent: (input) => agentAsk.ask(input),
     checkWithOwnAi(mindId, pairingId) {
       if (

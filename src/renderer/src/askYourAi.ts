@@ -86,10 +86,10 @@ export async function preloadAgentsToAsk(
   const key = keyOf(mindId, documentId);
   const seq = nextReadSeq(key);
   try {
-    const readHosted = hasNoteAgentsApi();
+    const readHosted = documentId === undefined && hasNoteAgentsApi();
     const [agents, noteAgents] = await Promise.all([
       core.listAgentsToAsk(mindId, documentId),
-      readHosted ? core.listNoteAgents(mindId, documentId) : Promise.resolve(undefined),
+      readHosted ? core.listNoteAgents(mindId) : Promise.resolve(undefined),
     ]);
     if (!isLatestRead(key, seq) || !Array.isArray(agents)) return;
     const anyFound = agents.length > 0 || (noteAgents?.length ?? 0) > 0;
@@ -124,23 +124,31 @@ export const useAgentsToAsk = (
 export const useAgentsByMind = (): Readonly<Record<string, readonly AgentPairing[]>> =>
   useAskable((state) => state.byMind);
 
-/**
- * Connected AIs for `mindId` (or at all when null), combining hosted in-app and external pairings,
- * and null until they are first read so nothing paints that would change.
- */
+/** As `useAgentsToAsk`, and null until they are first read so nothing paints that would change. */
 export const useAgentsToAskRead = (
   mindId: string | null,
   documentId?: string,
 ): readonly AgentPairing[] | null =>
   useAskable((state) => {
-    const key = keyOf(mindId, documentId);
+    const known = state.byMind[keyOf(mindId, documentId)];
+    if (known !== undefined) return known;
+    // A Note or Document's readers are a subset of all connected agents: if none is connected,
+    // this Note has none either, so its foot paints on the first frame without shifting (#1741).
+    return state.byMind[""]?.length === 0 ? NONE : null;
+  });
+
+/**
+ * Connected AIs for `mindId` (or at all when null), combining hosted in-app and external pairings,
+ * and null until they are first read so nothing paints that would change.
+ */
+export const useConnectedAgentsRead = (mindId: string | null): readonly AgentPairing[] | null =>
+  useAskable((state) => {
+    const key = keyOf(mindId);
     const connected = state.connectedByMind[key];
     if (connected !== undefined) return connected;
     if (!state.noteAgentsKnown) {
       const known = state.byMind[key];
       if (known !== undefined) return known;
-      // A Note or Document's readers are a subset of all connected agents: if none is connected,
-      // this Note has none either, so its foot paints on the first frame without shifting (#1741).
       return state.byMind[""]?.length === 0 ? NONE : null;
     }
     return state.connectedByMind[""]?.length === 0 ? NONE : null;
@@ -193,7 +201,7 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
       const reportError = useAppStore.getState().reportError;
       const key = keyOf(mindId, documentId);
       const seq = nextReadSeq(key);
-      const readHosted = hasNoteAgentsApi();
+      const readHosted = documentId === undefined && hasNoteAgentsApi();
       // Read with the agents, as a Note opens: their command line may have been installed since.
       // Only hold `byMind` behind `ownAiRunsHere` on the first unread check when an agent can read
       // this Note (so the Ask pill never flashes before the Note's own input); once `runsHere` is
@@ -205,7 +213,7 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
           if (current && isLatestRead(key, seq)) putAgents(key, agents);
         }, reportError);
         if (readHosted) {
-          core.listNoteAgents(mindId, documentId).then((noteAgents) => {
+          core.listNoteAgents(mindId).then((noteAgents) => {
             if (current && isLatestRead(key, seq) && Array.isArray(noteAgents)) {
               putNoteAgents(key, noteAgents);
             }
@@ -231,7 +239,7 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
         },
       );
       const noteList = readHosted
-        ? core.listNoteAgents(mindId, documentId).catch((error: unknown) => {
+        ? core.listNoteAgents(mindId).catch((error: unknown) => {
             if (current) reportError(error);
             return NONE;
           })
