@@ -134,8 +134,8 @@ const PROBLEMS = {
       "zh-CN": "转写已停止，仍在录制。重试会从录音补全漏掉的部分。· 重试",
     },
     stoppedLine: {
-      en: "Transcription stopped and recording ended; audio wasn’t kept. · Try again",
-      "zh-CN": "转写已停止，录制已结束且未保留录音。· 重试",
+      en: "Transcription stopped; recording ended (kept for a day). Try again finishes it. · Try again",
+      "zh-CN": "转写中途停止，录制已结束，录音保留一天。重试会补全漏掉的部分。· 重试",
     },
   },
   "the speech model can't be downloaded": {

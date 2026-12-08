@@ -466,7 +466,18 @@ for (const language of ["en", "zh-CN"] as const) {
     expect((await partials.getByTestId("transcript-speaker").allInnerTexts()).sort()).toEqual(
       [...words.speakers].sort(),
     );
-    await expect(partials.locator(".transcript-text").first()).toHaveCSS("font-style", "italic");
+    const partialText = partials.locator(".transcript-text").first();
+    const metaColor = await partials
+      .locator(".transcript-time")
+      .first()
+      .evaluate((time) => getComputedStyle(time).color);
+    const bodyColor = await transcript.evaluate((el) => getComputedStyle(el).color);
+    await expect(partialText).toHaveCSS("font-style", "italic");
+    await expect(partialText).toHaveCSS("color", metaColor);
+    expect(metaColor).not.toBe(bodyColor);
+    expect(await partialText.evaluate((el) => getComputedStyle(el, "::after").content)).toContain(
+      "…",
+    );
     for (const said of await partials.locator(".transcript-text").allInnerTexts()) {
       expect(
         [...FAKE_LINES, ...FAKE_THEIR_LINES].some((line) => line.startsWith(said.trim())),

@@ -206,9 +206,9 @@ test("a Soniox key set up from Defaults' Meeting transcription is checked, chose
   await expect(soniox.getByTestId("transcription-key-change")).toHaveText("Change key");
   await expect(soniox.getByTestId("transcription-key-remove")).toHaveText("Remove key");
 
-  // Settings › Meetings shows where transcription runs in place, with no key rows of its own.
+  // Settings › Meetings says where the audio goes, with no picker or key rows of its own.
   const meetings = (await showSettingsPage(window, "meetings")).getByTestId("meetings-settings");
-  await expect(meetings.getByTestId("meetings-route")).toHaveValue("soniox");
+  await expect(meetings.getByTestId("meetings-route")).toHaveCount(0);
   await expect(meetings.getByTestId("meetings-route-line")).toContainText(
     "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
   );
@@ -473,18 +473,21 @@ for (const width of [900, 1440] as const) {
       const section = meetings.getByTestId("meetings-settings");
       await expect(section.getByTestId("transcription-key-row")).toHaveCount(0);
       await shot(window, `after-meetings-${language}-${width}`);
-      // Meetings lets the person change where transcription runs in place, on one row.
-      const route = section.getByTestId("meetings-route");
-      await expect(route).toBeVisible();
+      // Meetings says where the audio goes; the choice is made in Settings › AI, one press away.
+      await expect(section.getByTestId("meetings-route")).toHaveCount(0);
+      const change = section.getByTestId("meetings-route-change");
       const sectionBox = await section.boundingBox();
-      const routeBox = await route.boundingBox();
+      const changeBox = await change.boundingBox();
       expect(
-        sectionBox && routeBox && routeBox.x + routeBox.width <= sectionBox.x + sectionBox.width,
+        sectionBox && changeBox && changeBox.x + changeBox.width <= sectionBox.x + sectionBox.width,
       ).toBe(true);
       const meetingsPage = meetings.locator('[data-testid="settings-page-meetings"]');
       expect(await meetingsPage.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(
         true,
       );
+      await change.click();
+      await expect(settings).toHaveAttribute("data-page", "ai");
+      await expect(transcription.getByTestId("meetings-route")).toBeFocused();
     }
     await expect(settings).toBeVisible();
   });

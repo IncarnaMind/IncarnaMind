@@ -28,8 +28,12 @@ export const messages = {
   "meetings.transcript.starting": "正在启动实时转写…",
   "meetings.transcript.stoppedBeforeEnd":
     "转写中途停止，录制已结束且保留了录音。重试会补全漏掉的部分。",
+  "meetings.transcript.stoppedBeforeEndDayAfter":
+    "转写中途停止，录制已结束，录音保留一天。重试会补全漏掉的部分。",
   "meetings.transcript.stoppedBeforeEndToday":
     "转写中途停止，录制已结束，录音保留到今天 {time}。重试会补全漏掉的部分。",
   "meetings.transcript.stoppedBeforeEndTomorrow":
     "转写中途停止，录制已结束，录音保留到明天 {time}。重试会补全漏掉的部分。",
+  "meetings.transcript.stoppedBeforeEndUntil":
+    "转写中途停止，录制已结束，录音保留到 {time}。重试会补全漏掉的部分。",
 } satisfies Record<keyof typeof english, string>;

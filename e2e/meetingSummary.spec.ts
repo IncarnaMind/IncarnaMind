@@ -232,12 +232,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(help).toHaveValue("");
       await expect(help.locator(`option[value="${agents.vscode}"]`)).toHaveCount(0);
       await help.selectOption(agents.claude);
-      await expect(notes).toHaveValue(agents.codex);
-      expect(
-        await bridge.evaluate(
-          async (core) => (await core.getSettings()).device.meetingNotesAgentId,
-        ),
-      ).toBeNull();
+      await expect(notes).toHaveValue("");
       await expect(route).toHaveValue("");
       await help.selectOption("");
       await expect(route.locator(`option[value="${agents.vscode}"]`)).toHaveCount(0);

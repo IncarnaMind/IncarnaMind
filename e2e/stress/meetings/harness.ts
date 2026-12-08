@@ -287,16 +287,49 @@ export async function playTurnRealtime(
   await new Promise((r) => setTimeout(r, turn.durationMs + (turn.pauseAfterMs ?? 0)));
 }
 
-/** Reads the saved VTT cues and gaps for a meeting from disk. */
+/** Parses raw VTT cue start timestamps in file order BEFORE readVtt sorts them. */
+export function countRawNonMonotonicVtt(raw: string): number {
+  const cueLine = /^(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s+-->\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3})/;
+  let prevStart = -1;
+  let nonMonotonic = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    const m = cueLine.exec(line.trim());
+    if (!m) continue;
+    const startMs = ((Number(m[1]) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 + Number(m[4]);
+    if (prevStart >= 0 && startMs < prevStart) nonMonotonic++;
+    prevStart = startMs;
+  }
+  return nonMonotonic;
+}
+
+/** Reads the saved VTT cues, gaps, and raw-file monotonic violations for a meeting from disk. */
 export async function readSavedVtt(
   dataDir: string,
   meetingId: string,
-): Promise<{ cues: Cue[]; gaps: TranscriptGap[] }> {
+): Promise<{ cues: Cue[]; gaps: TranscriptGap[]; rawNonMonotonicCount: number }> {
   const path = join(dataDir, "Transcripts", `${meetingId}.vtt`);
-  if (!existsSync(path)) return { cues: [], gaps: [] };
+  if (!existsSync(path)) return { cues: [], gaps: [], rawNonMonotonicCount: 0 };
   const raw = await readFile(path, "utf8");
+  const rawNonMonotonicCount = countRawNonMonotonicVtt(raw);
   const parsed = readVtt(raw);
-  return { cues: parsed.cues, gaps: parsed.gaps };
+  return { cues: parsed.cues, gaps: parsed.gaps, rawNonMonotonicCount };
+}
+
+/** Finds the exact live transcription utility process by Electron's ProcessMetric name (`IncarnaMind transcription`). */
+export async function findTranscriberProcess(
+  app: ElectronApplication,
+): Promise<{ pid: number; name: string; serviceName: string } | null> {
+  return app.evaluate(({ app: electronApp }) => {
+    const match = electronApp
+      .getAppMetrics()
+      .find(
+        (m) =>
+          m.name === "IncarnaMind transcription" || m.serviceName === "IncarnaMind transcription",
+      );
+    return match
+      ? { pid: match.pid, name: match.name ?? "", serviceName: match.serviceName ?? "" }
+      : null;
+  });
 }
 
 /** Waits until the meeting's Transcript is saved and speaker pass finished (or failed). */

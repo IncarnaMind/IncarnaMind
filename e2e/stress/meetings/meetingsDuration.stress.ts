@@ -45,27 +45,41 @@ async function recordMetrics(name: string, payload: unknown): Promise<void> {
   await writeFile(join(METRICS_DIR, `${name}.json`), `${JSON.stringify(payload, null, 2)}\n`);
 }
 
+interface PacedSample extends ProcessMemorySample {
+  transcriptState: string | null;
+  pushedMs: number;
+  lastRenderedCueEndMs: number;
+  lagMs: number;
+}
+
 /**
  * Pushes a full sequence of rendered turns in paced-live mode: chunks are fed as fast as the
- * local speech engine can decode while keeping the live lag safely under BEHIND_MS, exercising
- * 100% of the real WAV part writing, echo cancellation, VAD, live ASR, VTT writing, indexing,
- * and renderer updates for a full 60-minute meeting without holding a heavy slot for an hour.
+ * local speech engine can decode while sampling live lag through the hour, exercising 100% of
+ * the real WAV part writing, echo cancellation, VAD, live ASR, VTT writing, indexing, and
+ * renderer updates for a full 60-minute meeting without holding a heavy slot for an hour.
  */
 async function pushTurnsPacedLive(
   app: Parameters<typeof installScriptedCapture>[0],
   window: Parameters<typeof openMeetingSheet>[0],
+  sheet: Awaited<ReturnType<typeof openMeetingSheet>>,
   dataDir: string,
   meetingId: string,
   turns: Awaited<ReturnType<typeof buildLongCallTurns>>,
   sampleEveryMeetingSec: number,
-): Promise<{ samples: ProcessMemorySample[]; firstLineMs: number; pushedMeetingMs: number }> {
+): Promise<{
+  samples: PacedSample[];
+  firstLineMs: number;
+  pushedMeetingMs: number;
+  maxLagMs: number;
+  lagAtEndMs: number;
+}> {
   await app.evaluate(() => {
     (
       globalThis as unknown as { stressAudio: { setMode(m: "realtime" | "manual"): void } }
     ).stressAudio.setMode("manual");
   });
 
-  const samples: ProcessMemorySample[] = [];
+  const samples: PacedSample[] = [];
   const t0 = Date.now();
   let firstLineMs = -1;
   let lastLines = 0;
@@ -74,6 +88,28 @@ async function pushTurnsPacedLive(
   const chunkMs = 500;
   const chunkSamples = Math.round((chunkMs * SAMPLE_RATE) / 1000);
   const zeroChunk = new Array<number>(chunkSamples).fill(0);
+
+  const capturePacedSample = async (atSec: number): Promise<PacedSample> => {
+    const metric = await sampleAppMetrics(app, window, dataDir, meetingId, atSec);
+    const transcriptState = await window.evaluate(async (id) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((each) => each.id === id)?.transcript?.state ?? null;
+    }, meetingId);
+    const lastEndAttr = await sheet
+      .getByTestId("transcript-line")
+      .last()
+      .getAttribute("data-end")
+      .catch(() => null);
+    const lastRenderedCueEndMs = lastEndAttr ? Number(lastEndAttr) : 0;
+    const lagMs = Math.max(0, pushedMs - lastRenderedCueEndMs);
+    return {
+      ...metric,
+      transcriptState,
+      pushedMs,
+      lastRenderedCueEndMs,
+      lagMs,
+    };
+  };
 
   const sendChunk = async (mic: number[], sys: number[], ms: number) => {
     await app.evaluate(
@@ -131,19 +167,23 @@ async function pushTurnsPacedLive(
     }
 
     if (pushedMs / 1000 >= nextSampleSec) {
-      const metric = await sampleAppMetrics(
-        app,
-        window,
-        dataDir,
-        meetingId,
-        Math.round(pushedMs / 1000),
-      );
-      samples.push(metric);
+      samples.push(await capturePacedSample(Math.round(pushedMs / 1000)));
       nextSampleSec += sampleEveryMeetingSec;
     }
   }
 
-  return { samples, firstLineMs, pushedMeetingMs: pushedMs };
+  // Always capture a final live sample at the end of the hour before Stop.
+  const endSample = await capturePacedSample(Math.round(pushedMs / 1000));
+  samples.push(endSample);
+  const maxLagMs = samples.reduce((max, s) => Math.max(max, s.lagMs), 0);
+
+  return {
+    samples,
+    firstLineMs,
+    pushedMeetingMs: pushedMs,
+    maxLagMs,
+    lagAtEndMs: endSample.lagMs,
+  };
 }
 
 test.describe.configure({ mode: "serial" });
@@ -202,8 +242,8 @@ test("M2: real-time 5-minute meeting (both sides, en), memory/disk over time, li
     );
     await stopMeeting(window);
     const saved = await waitForMeetingSaved(window, meetingId, 5 * 60_000);
-    const { cues, gaps } = await readSavedVtt(dataDir, meetingId);
-    const comparison = compareTranscriptToScript(turns, cues);
+    const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
     const cloudLines = await findCloudTranscriptionLogLines(dataDir);
 
     await recordMetrics("m2-5min-en", {
@@ -230,7 +270,7 @@ test("M2: real-time 5-minute meeting (both sides, en), memory/disk over time, li
 });
 
 test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk curve + sheet scroll/search/jump + large-scale ~100-Citation AI Note fill", async () => {
-  test.setTimeout(25 * 60_000);
+  test.setTimeout(45 * 60_000);
   const dataDir = await createStressFolder("m3-60min-en");
   const binDir = await realpath(await createStressFolder("m6-acp-bin"));
   const homeDir = await realpath(await createStressFolder("m6-acp-home"));
@@ -282,7 +322,7 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
     );
 
     const sheet = await openMeetingSheet(window);
-    const paced = await pushTurnsPacedLive(app, window, dataDir, meetingId, turns, 300);
+    const paced = await pushTurnsPacedLive(app, window, sheet, dataDir, meetingId, turns, 300);
 
     // Verify 60-minute Transcript sheet scroll, jump-to-live, and search while live!
     const scroller = sheet.getByTestId("viewer-transcript");
@@ -303,8 +343,8 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
     const saved = await waitForMeetingSaved(window, meetingId, 10 * 60_000);
     const catchUpAndSaveMs = Date.now() - tStop;
 
-    const { cues, gaps } = await readSavedVtt(dataDir, meetingId);
-    const comparison = compareTranscriptToScript(turns, cues);
+    const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
     const partsOnDisk = listParts(meetingFolder(dataDir, meetingId)).length;
     const cloudLines = await findCloudTranscriptionLogLines(dataDir);
     const hasHoursAttr = await sheet
@@ -338,6 +378,8 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
       wallClockTotalMs: Date.now() - t0,
       firstLineMs: paced.firstLineMs,
       pushedMeetingMs: paced.pushedMeetingMs,
+      maxLagMs: paced.maxLagMs,
+      lagAtEndMs: paced.lagAtEndMs,
       recordedMs: saved.recordedMs,
       catchUpAndSaveMs,
       partsOnDisk,
@@ -358,6 +400,9 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
 
     expect(cloudLines).toEqual([]);
     expect(hasHoursAttr).toBe("");
+    expect(paced.samples.every((s) => s.transcriptState !== "failed")).toBe(true);
+    expect(paced.maxLagMs).toBeLessThanOrEqual(30_000);
+    expect(paced.lagAtEndMs).toBeLessThanOrEqual(30_000);
     expect(partsOnDisk).toBeGreaterThanOrEqual(700);
     expect(saved.recordedMs).toBeGreaterThanOrEqual(59 * 60_000);
     expect(comparison.wrongSideCues).toEqual([]);

@@ -628,6 +628,7 @@ async function main(): Promise<void> {
             off();
           }
 
+          const turnSec = (Date.now() - t0) / 1000;
           let snap = await host.readMindSnapshot(mindId);
           if (snap) {
             const accept = buildAcceptProposalsUpdate(snap);
@@ -645,7 +646,7 @@ async function main(): Promise<void> {
             run: runIdx,
             mode: "note",
             firstWordsSec,
-            totalSec: (Date.now() - t0) / 1000,
+            totalSec: turnSec,
             steps: ev ? ev.steps.length : 0,
             asks,
             noteChars: inspected ? inspected.text.length : 0,
@@ -683,7 +684,9 @@ async function main(): Promise<void> {
     }
 
     const mdLines = [
-      `# Meetings Own-AI Fill vs Standalone (${spec.title}, runs=${args.runs})`,
+      `# Meetings Own-AI Fill & Standalone Reference (${spec.title}, runs=${args.runs})`,
+      "",
+      "Note: the Note arm reads via MCP and writes cited blocks into the Note, while the standalone arm replies with plain text from the `.vtt` file; these measure different jobs and are reported side by side as reference figures rather than a speed claim.",
       "",
       "| Case | Run | Mode | First visible (s) | Total (s) | Steps | Asks | Chars | Citations | Error |",
       "|---|---|---|---:|---:|---:|---:|---:|---:|---|",

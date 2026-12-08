@@ -1,29 +1,242 @@
-import { describe, expect, test } from "vitest";
-import type { Cue } from "../../src/core/documents/formats/vtt";
+/**
+ * Asserts the live Transcript 60-minute script-cost fix at its real call sites inside TranscriptView
+ * (with 600 turns rendered, appending 1 line re-renders a bounded number of turns and calls
+ * Intl.Segmenter a bounded number of times), and asserts live Find does not yank scroll on arrival.
+ */
+import { DOMParser } from "linkedom";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { Document, Meeting } from "../../src/core/api";
+import type { ViewerTarget } from "../../src/renderer/src/store";
 import { findTranscriptMatches } from "../../src/renderer/src/viewer/transcriptFind";
-import {
-  type PartRow,
-  reuseUnchangedTurns,
-  turnHasLine,
-  turnRowsOf,
-} from "../../src/renderer/src/viewer/transcriptTurnRows";
+import type { PartRow } from "../../src/renderer/src/viewer/transcriptTurnRows";
 import { wordPieces } from "../../src/renderer/src/viewer/transcriptWords";
+import * as speakersModule from "../../src/shared/speakers";
 
-function partRow(startMs: number, endMs: number, speaker: string, text: string): PartRow {
-  const cue: Cue = { startMs, endMs, speaker, text };
-  return {
-    id: `${startMs}-${endMs}-${speaker}`,
-    cue,
-    part: { at: 0, lineMs: startMs, startMs, endMs, text, label: speaker },
-    pieces: [...wordPieces(text, "en")],
-  };
+let servedVtt = "WEBVTT\n";
+
+class FileRequest {
+  status = 200;
+  responseType = "";
+  response: ArrayBuffer | null = null;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  open() {}
+  send() {
+    this.response = new TextEncoder().encode(servedVtt).buffer as ArrayBuffer;
+    queueMicrotask(() => this.onload?.());
+  }
+  abort() {}
 }
 
-describe("Transcript find and live rendering performance helpers", () => {
+function vttTime(ms: number): string {
+  const totalSec = Math.floor(ms / 1000);
+  const h = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+  const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+  const s = String(totalSec % 60).padStart(2, "0");
+  return `${h}:${m}:${s}.000`;
+}
+
+function makeVtt(count: number): string {
+  const lines = ["WEBVTT", ""];
+  for (let i = 0; i < count; i++) {
+    const startMs = i * 6_000;
+    const endMs = startMs + 4_000;
+    const speaker = i % 2 === 0 ? "Me" : "Them";
+    lines.push(
+      `${vttTime(startMs)} --> ${vttTime(endMs)}`,
+      `<v ${speaker}>Turn number ${i + 1} discusses Rotterdam roof budget item ${i + 1}.`,
+      "",
+    );
+  }
+  return lines.join("\n");
+}
+
+function liveMeeting(lines: number): Meeting {
+  return {
+    id: "meeting-600",
+    mindId: "mind-600",
+    documentId: "doc-600",
+    status: "recording",
+    startedAt: "2026-10-14T09:00:00.000Z",
+    stoppedAt: null,
+    durationMs: lines * 6_000,
+    systemAudio: true,
+    microphonePausedAtMs: null,
+    systemAudioState: "recording",
+    systemAudioProblem: null,
+    transcript: {
+      state: "transcribing",
+      lines,
+      problem: null,
+      route: "local",
+      caughtUp: true,
+      behindMs: 0,
+      modelDownload: null,
+      lastSpeechAtMs: lines * 6_000,
+    },
+    fill: null,
+    audio: { kept: true, expiresAt: null, deletedAt: null, keptUntilDeleted: false },
+    templateId: null,
+    summaryRoute: null,
+    calendarEventId: null,
+    calendarTitle: null,
+    attendees: [],
+  } as unknown as Meeting;
+}
+
+function transcriptDoc(version: string): Document {
+  return {
+    id: "doc-600",
+    name: "Transcript · 60m Call",
+    title: null,
+    kind: "transcript",
+    status: "ready",
+    fileStatus: "available",
+    meetingMindId: "mind-600",
+    contentHash: version,
+    speakers: null,
+  } as unknown as Document;
+}
+
+const TARGET: ViewerTarget = { documentId: "doc-600", request: 1 };
+
+let root: Root | null = null;
+let container: HTMLElement;
+
+beforeEach(() => {
+  servedVtt = "WEBVTT\n";
+  const dom = new DOMParser().parseFromString(
+    "<!doctype html><html><body></body></html>",
+    "text/html",
+  );
+  const view = dom.defaultView;
+  const bridge = new Proxy(
+    { on: () => () => undefined },
+    {
+      get: (each, name) => {
+        if (name === "on") return each.on;
+        if (name === "listApprovalRequests" || name === "listUserQuestions") {
+          return () => Promise.resolve([]);
+        }
+        return () => Promise.resolve(undefined);
+      },
+    },
+  );
+  Object.assign(view, {
+    incarnamind: bridge,
+    incarnamindFiles: bridge,
+    matchMedia: () => ({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }),
+  });
+  const globals: Record<string, unknown> = {
+    document: dom,
+    window: view,
+    HTMLElement: view.HTMLElement,
+    Element: view.Element,
+    Event: view.Event,
+    Node: view.Node,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: view.MutationObserver,
+    requestAnimationFrame: (run: () => void) => {
+      run();
+      return 0;
+    },
+    cancelAnimationFrame: () => undefined,
+    navigator: { platform: "Linux", languages: ["en"] },
+    localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+    XMLHttpRequest: FileRequest,
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+    IntersectionObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+  container = dom.createElement("div", {}) as HTMLElement;
+  dom.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  if (root) {
+    await act(async () => root?.unmount());
+    root = null;
+  }
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const flush = async () => {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+};
+
+describe("Transcript 60-minute live rendering cost and Find", () => {
+  // protects=appending 1 live line to a 600-turn TranscriptView re-renders a bounded number of TranscriptTurn rows and segments only the new line instead of all 600; fails_when=memo(TranscriptTurn), reuseUnchangedTurns, stable callbacks, or wordPieces caching is removed at its call site
+  test("appending 1 line to a 600-turn TranscriptView re-renders <= 2 turns and segments <= 2 lines", async () => {
+    const { TranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+
+    servedVtt = makeVtt(600);
+    await act(async () => {
+      useMeetings.setState({ meetings: [liveMeeting(600)] });
+      root?.render(
+        createElement(TranscriptView, {
+          document: transcriptDoc("v600"),
+          target: TARGET,
+        }),
+      );
+    });
+    await flush();
+    expect(container.querySelectorAll('[data-testid="transcript-turn"]')).toHaveLength(600);
+
+    const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    const speakerSpy = vi.spyOn(speakersModule, "shownSpeaker");
+    segmentSpy.mockClear();
+    speakerSpy.mockClear();
+
+    servedVtt = makeVtt(601);
+    const updated = liveMeeting(601);
+    await act(async () => {
+      useMeetings.setState({ meetings: [updated] });
+      root?.render(
+        createElement(TranscriptView, {
+          document: transcriptDoc("v601"),
+          target: TARGET,
+        }),
+      );
+    });
+    await flush();
+
+    expect(container.querySelectorAll('[data-testid="transcript-turn"]')).toHaveLength(601);
+    expect(segmentSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(speakerSpy.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  // protects=findTranscriptMatches matches English and Chinese case-insensitively and ignores blank queries; fails_when=substring search misses repeated hits or Chinese text
   test("findTranscriptMatches finds case-insensitive English and Chinese matches across lines", () => {
+    const row = (startMs: number, endMs: number, speaker: string, text: string): PartRow => ({
+      id: `${startMs}-${endMs}-${speaker}`,
+      cue: { startMs, endMs, speaker, text },
+      part: { at: 0, lineMs: startMs, startMs, endMs, text, label: speaker },
+      pieces: [...wordPieces(text, "en")],
+    });
     const parts = [
-      partRow(0, 3000, "Me", "Rotterdam solar roof reduced Rotterdam electricity use."),
-      partRow(3000, 6000, "Them", "鹿特丹中心屋顶光伏改造完成。"),
+      row(0, 3000, "Me", "Rotterdam solar roof reduced Rotterdam electricity use."),
+      row(3000, 6000, "Them", "鹿特丹中心屋顶光伏改造完成。"),
     ];
     expect(findTranscriptMatches(parts, "")).toEqual([]);
     expect(findTranscriptMatches(parts, "   ")).toEqual([]);
@@ -36,41 +249,98 @@ describe("Transcript find and live rendering performance helpers", () => {
     ]);
   });
 
-  test("wordPieces caches repeated segmentations per language", () => {
-    const line = "Third quarter revenue reached forty-eight point two million dollars.";
-    const first = wordPieces(line, "en");
-    const second = wordPieces(line, "en");
-    const zh = wordPieces(line, "zh-CN");
-    expect(second).toBe(first);
-    expect(zh).not.toBe(first);
-    expect(first.some((p) => p.word && p.text === "revenue")).toBe(true);
-  });
+  // protects=Find on a live Transcript does not yank scroll back to the active match when new lines arrive, scrolling only on query or step changes; fails_when=live line arrival triggers scroller.scrollTop adjustment
+  test("live Find does not pull scroll back when new lines arrive", async () => {
+    const { useTranscriptFind } = await import("../../src/renderer/src/viewer/transcriptFind");
+    const onNavigate = vi.fn();
+    const listEl = document.createElement("ol") as unknown as HTMLOListElement;
+    const scrollerEl = document.createElement("div") as unknown as HTMLDivElement;
+    // linkedom's createRange lacks setStart/setEnd/getBoundingClientRect; provide a minimal stub.
+    Object.defineProperty(document, "createRange", {
+      configurable: true,
+      value: () => {
+        let startNode: Node | null = null;
+        return {
+          setStart(node: Node) {
+            startNode = node;
+          },
+          setEnd() {},
+          getBoundingClientRect() {
+            const parent = startNode?.parentElement;
+            return parent
+              ? parent.getBoundingClientRect()
+              : { top: 0, bottom: 20, height: 20, left: 0, right: 300, width: 300 };
+          },
+        };
+      },
+    });
+    scrollerEl.scrollTop = 0;
+    Object.defineProperty(scrollerEl, "getBoundingClientRect", {
+      value: () => ({ top: 0, bottom: 200, height: 200, left: 0, right: 400, width: 400 }),
+    });
+    const addLineDom = (id: string, text: string, top: number) => {
+      const span = document.createElement("span");
+      span.dataset.line = id;
+      span.textContent = text;
+      Object.defineProperty(span, "getBoundingClientRect", {
+        value: () => ({ top, bottom: top + 20, height: 20, left: 0, right: 300, width: 300 }),
+      });
+      listEl.append(span);
+    };
+    addLineDom("0-3000-Me", "Rotterdam roof budget", 500);
+    addLineDom("6000-9000-Them", "Another Rotterdam note", 700);
+    scrollerEl.append(listEl);
+    container.append(scrollerEl);
 
-  test("reuseUnchangedTurns keeps object identity for unchanged turns during live growth", () => {
-    const initial = turnRowsOf(
-      [partRow(0, 2000, "Me", "First turn."), partRow(2500, 4500, "Them", "Second turn.")],
-      null,
-      [],
-      null,
-    );
-    const grown = reuseUnchangedTurns(
-      initial,
-      turnRowsOf(
-        [
-          partRow(0, 2000, "Me", "First turn."),
-          partRow(2500, 4500, "Them", "Second turn."),
-          partRow(5000, 7000, "Me", "Third turn."),
-        ],
-        null,
-        [],
-        null,
-      ),
-    );
-    expect(grown).toHaveLength(3);
-    expect(grown[0]).toBe(initial[0]);
-    expect(grown[1]).toBe(initial[1]);
-    expect(grown[2]).not.toBe(initial[0]);
-    expect(turnHasLine(grown[0] as (typeof grown)[0], "0-2000-Me")).toBe(true);
-    expect(turnHasLine(grown[0] as (typeof grown)[0], "5000-7000-Me")).toBe(false);
+    const makePart = (startMs: number, speaker: string, text: string): PartRow => ({
+      id: `${startMs}-${startMs + 3000}-${speaker}`,
+      cue: { startMs, endMs: startMs + 3000, speaker, text },
+      part: { at: 0, lineMs: startMs, startMs, endMs: startMs + 3000, text, label: speaker },
+      pieces: [...wordPieces(text, "en")],
+    });
+
+    let latestApi: ReturnType<typeof useTranscriptFind> | null = null;
+    function Harness({ parts }: { parts: PartRow[] }) {
+      latestApi = useTranscriptFind({
+        owner: "live-find-test",
+        container: { current: scrollerEl },
+        list: { current: listEl },
+        parts,
+        onNavigate,
+      });
+      return null;
+    }
+
+    const initialParts = [
+      makePart(0, "Me", "Rotterdam roof budget"),
+      makePart(6000, "Them", "Another Rotterdam note"),
+    ];
+    await act(async () => {
+      root?.render(createElement(Harness, { parts: initialParts }));
+    });
+    await act(async () => {
+      latestApi?.openFind();
+      latestApi?.barProps.onQueryChange("Rotterdam");
+    });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+
+    // User scrolls elsewhere while reading; a new live line arrives.
+    scrollerEl.scrollTop = 950;
+    addLineDom("12000-15000-Me", "Third Rotterdam line arrives", 900);
+    await act(async () => {
+      root?.render(
+        createElement(Harness, {
+          parts: [...initialParts, makePart(12000, "Me", "Third Rotterdam line arrives")],
+        }),
+      );
+    });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(scrollerEl.scrollTop).toBe(950);
+
+    // Explicitly stepping to the next match DOES scroll.
+    await act(async () => {
+      latestApi?.barProps.onStep(1);
+    });
+    expect(onNavigate).toHaveBeenCalledTimes(2);
   });
 });

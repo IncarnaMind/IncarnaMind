@@ -57,6 +57,32 @@ test.describe("Find in Transcript (⌘F and find button)", () => {
 
         const query = "launch";
 
+        // While the Transcript sheet is open over an empty Note, the Note's empty hint stays hidden
+        // so no letter tip peeks above the sheet's top-left corner (#4226).
+        const tabSheet = window.locator(".mind-tab-sheet").first();
+        await expect(tabSheet).toHaveAttribute("data-meeting-sheet-open", "");
+        const hintHidden = await tabSheet.evaluate((el) => {
+          const endHint = el.querySelector<HTMLElement>('[data-testid="end-hint"]');
+          const empty = el.querySelector<HTMLElement>(".ProseMirror .is-editor-empty");
+          return {
+            endHintVisibility: endHint ? getComputedStyle(endHint).visibility : null,
+            emptyBeforeVisibility: empty ? getComputedStyle(empty, "::before").visibility : null,
+          };
+        });
+        expect(
+          hintHidden.endHintVisibility !== null || hintHidden.emptyBeforeVisibility !== null,
+        ).toBe(true);
+        if (hintHidden.endHintVisibility !== null) {
+          expect(hintHidden.endHintVisibility).toBe("hidden");
+        }
+        if (hintHidden.emptyBeforeVisibility !== null) {
+          expect(hintHidden.emptyBeforeVisibility).toBe("hidden");
+        }
+
+        // ⌘⌥F while the Transcript sheet is open must not open the Note's Replace bar behind it.
+        await window.keyboard.press(`${MOD}+Alt+f`);
+        await expect(window.getByTestId("find-bar")).toHaveCount(0);
+
         // ⌘F while the Transcript sheet is open opens Transcript Find, NOT the Note's Find bar behind it.
         await window.keyboard.press(`${MOD}+f`);
         const sheetFindBar = sheet.getByTestId("transcript-find-bar");
@@ -86,9 +112,30 @@ test.describe("Find in Transcript (⌘F and find button)", () => {
         await pointAndClick(window, sheet.getByTestId("meeting-sheet-find"));
         await expect(sheetFindBar).toBeVisible();
 
-        // Close Find bar, then open Transcript beside and verify ⌘F works in the standalone viewer tab.
+        // Close Find bar, hide the sheet to confirm Note hint returns, then open beside and verify ⌘F.
         await pointAndClick(window, sheetFindBar.getByTestId("transcript-find-close"));
         await expect(sheetFindBar).toHaveCount(0);
+
+        await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
+        await expect(tabSheet).not.toHaveAttribute("data-meeting-sheet-open");
+        const hintRestored = await tabSheet.evaluate((el) => {
+          const endHint = el.querySelector<HTMLElement>('[data-testid="end-hint"]');
+          const empty = el.querySelector<HTMLElement>(".ProseMirror .is-editor-empty");
+          return {
+            endHintVisibility: endHint ? getComputedStyle(endHint).visibility : null,
+            emptyBeforeVisibility: empty ? getComputedStyle(empty, "::before").visibility : null,
+          };
+        });
+        expect(
+          hintRestored.endHintVisibility !== null || hintRestored.emptyBeforeVisibility !== null,
+        ).toBe(true);
+        if (hintRestored.endHintVisibility !== null) {
+          expect(hintRestored.endHintVisibility).toBe("visible");
+        }
+        if (hintRestored.emptyBeforeVisibility !== null) {
+          expect(hintRestored.emptyBeforeVisibility).toBe("visible");
+        }
+        await openMeetingSheet(window);
 
         await stopMeeting(window);
         await pointAndClick(window, sheet.getByTestId("meeting-sheet-beside"));

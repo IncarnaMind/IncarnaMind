@@ -11,6 +11,7 @@ import { openFromAllByKey } from "../../all";
 import {
   coreOf,
   dismissChatSetup,
+  launchApp,
   openMeetingSheet,
   openTranscriptBeside,
   pointAndClick,
@@ -19,13 +20,20 @@ import {
   setWindowSize,
   stopMeeting,
 } from "../../app";
-import { compareTranscriptToScript, renderTurns, SHORT_EN_TURNS, SHORT_ZH_TURNS } from "./audio";
+import {
+  compareScriptedTranscriptExact,
+  compareTranscriptToScript,
+  renderTurns,
+  SHORT_EN_TURNS,
+  SHORT_ZH_TURNS,
+} from "./audio";
 import {
   AUDIO_CACHE_DIR,
   closeMeetingApp,
   configureLocalMeetings,
   createStressFolder,
   findCloudTranscriptionLogLines,
+  findTranscriberProcess,
   installScriptedCapture,
   launchMeetingApp,
   playTurnRealtime,
@@ -50,6 +58,69 @@ async function recordMetrics(name: string, payload: unknown): Promise<void> {
   await mkdir(METRICS_DIR, { recursive: true });
   await writeFile(join(METRICS_DIR, `${name}.json`), `${JSON.stringify(payload, null, 2)}\n`);
 }
+
+test("M1-scripted: scripted stand-in recogniser exact line-by-line check (text, side, order, nothing missing or doubled)", async () => {
+  test.setTimeout(3 * 60_000);
+  const dataDir = await createStressFolder("m1-scripted-exact");
+  const meLines = [
+    "Rotterdam solar roof reduced electricity usage by twenty-two percent.",
+    "We agreed to keep the leverage cap at three point two five.",
+    "Send the signed compliance certificate before Friday afternoon.",
+  ];
+  const theirLines = [
+    "Third quarter revenue reached forty-eight point two million dollars.",
+    "Operating margin improved to eighteen point four percent this quarter.",
+    "Confirmed, legal will review the addendum tomorrow morning.",
+  ];
+  const { app, window } = await launchApp(dataDir, {
+    transcriber: { lines: meLines, theirLines },
+  });
+  try {
+    await setWindowSize(app, window, 1100, 760);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await recordMeeting(window);
+    const meetingId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+    });
+    const sheet = await openMeetingSheet(window);
+    await expect
+      .poll(async () => sheet.getByTestId("transcript-line").count(), { timeout: 30_000 })
+      .toBeGreaterThanOrEqual(meLines.length + theirLines.length);
+    await stopMeeting(window);
+    await waitForMeetingSaved(window, meetingId);
+
+    const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const meCues = cues.filter((c) => c.speaker === "Me");
+    const themCues = cues.filter((c) => c.speaker !== "Me");
+    const meExact = compareScriptedTranscriptExact(
+      meLines.map((text) => ({ side: "me" as const, text })),
+      meCues.slice(0, meLines.length),
+      rawNonMonotonicCount,
+    );
+    const themExact = compareScriptedTranscriptExact(
+      theirLines.map((text) => ({ side: "them" as const, text })),
+      themCues.slice(0, theirLines.length),
+      rawNonMonotonicCount,
+    );
+    // Check no line was dropped or doubled within the first complete cycle on each channel.
+    expect(rawNonMonotonicCount).toBe(0);
+    expect(meExact.exact).toBe(true);
+    expect(themExact.exact).toBe(true);
+    for (let i = 1; i < cues.length; i++) {
+      expect(cues[i]?.startMs ?? 0).toBeGreaterThanOrEqual(cues[i - 1]?.startMs ?? 0);
+    }
+    await recordMetrics("m1-scripted-exact", {
+      totalCues: cues.length,
+      rawNonMonotonicCount,
+      meExact,
+      themExact,
+    });
+  } finally {
+    await closeMeetingApp(app, dataDir);
+  }
+});
 
 test("M1 + M14: short everyday meeting (both sides, en & zh-CN, 1100 & 1600) with local-only transcription and script comparison", async () => {
   test.setTimeout(10 * 60_000);
@@ -110,8 +181,8 @@ test("M1 + M14: short everyday meeting (both sides, en & zh-CN, 1100 & 1600) wit
       const saved = await waitForMeetingSaved(window, meetingId);
       const totalMs = Date.now() - t0;
 
-      const { cues, gaps } = await readSavedVtt(dataDir, meetingId);
-      const comparison = compareTranscriptToScript(rendered, cues);
+      const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(rendered, cues, rawNonMonotonicCount);
       const cloudLines = await findCloudTranscriptionLogLines(dataDir);
 
       results[`${config.lang}-${config.width}`] = {
@@ -738,8 +809,8 @@ test("M10: close Note tab and reopen mid-recording without losing audio or Trans
     await stopMeeting(window);
     await waitForMeetingSaved(window, meetingId);
 
-    const { cues } = await readSavedVtt(dataDir, meetingId);
-    const comparison = compareTranscriptToScript(turns, cues);
+    const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
     await recordMetrics("m10-close-reopen", {
       totalMs: Date.now() - t0,
       statusWhileClosed,
@@ -810,38 +881,78 @@ test("M11: graceful quit, hard kill (SIGKILL), and transcription utility crash m
         )
         .toBeGreaterThan(0);
 
-      // Find exact PID of OUR transcription utility process (Electron names utility Node processes
-      // "node.mojom.NodeService" in getAppMetrics; the speech engine holds the largest working set).
-      const transcriberPid = await app.evaluate(({ app: electronApp }) => {
-        const candidates = electronApp
-          .getAppMetrics()
-          .filter(
-            (m) =>
-              m.serviceName === "IncarnaMind transcription" ||
-              m.serviceName === "node.mojom.NodeService" ||
-              m.type === "Utility",
-          )
-          .sort((a, b) => b.memory.workingSetSize - a.memory.workingSetSize);
-        return candidates[0]?.pid ?? null;
-      });
-      expect(transcriberPid).toBeTruthy();
-      if (transcriberPid) process.kill(transcriberPid, "SIGKILL");
+      // Identify the exact transcription utility process via ProcessMetric.name ("IncarnaMind transcription").
+      const transcriberProc = await findTranscriberProcess(app);
+      expect(transcriberProc).not.toBeNull();
+      expect(transcriberProc?.name).toBe("IncarnaMind transcription");
+      if (transcriberProc) process.kill(transcriberProc.pid, "SIGKILL");
 
-      // Continue speaking immediately during & after the crash
+      // Speak turn 1 ("Bergen") during the crash/restart window.
       await playTurnRealtime(app, at(turns, 1));
+
+      // Wait for automatic restart of a NEW "IncarnaMind transcription" PID and live state BEFORE speaking turn 2.
+      let restartedProc: { pid: number; name: string; serviceName: string } | null = null;
+      await expect
+        .poll(
+          async () => {
+            restartedProc = await findTranscriberProcess(app);
+            if (!restartedProc || restartedProc.pid === transcriberProc?.pid) return null;
+            const state = await window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (
+                (await core.listMeetings()).find((m) => m.id === id)?.transcript?.state ?? null
+              );
+            }, meetingId);
+            return state === "live" || state === "behind" ? restartedProc.pid : null;
+          },
+          { timeout: 60_000 },
+        )
+        .not.toBeNull();
+
+      // Speak turn 2 ("Stockholm") after restart and verify it appears LIVE in the Transcript sheet
+      // while STILL recording (proving live crash recovery independently of Stop's post-call catch-up).
+      const sheet = await openMeetingSheet(window);
       await playTurnRealtime(app, at(turns, 2));
-      await new Promise((r) => setTimeout(r, 4000));
+      await expect
+        .poll(
+          async () => {
+            const lines = await sheet.getByTestId("transcript-line").allInnerTexts();
+            const meeting = await window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (await core.listMeetings()).find((m) => m.id === id) ?? null;
+            }, meetingId);
+            return {
+              hasStockholm: lines.some((text) => /stockholm|delivery|targets/i.test(text)),
+              lines,
+              transcriptState: meeting?.transcript?.state ?? null,
+              transcriptLines: meeting?.transcript?.lines ?? 0,
+              problem: meeting?.transcript?.problem ?? null,
+            };
+          },
+          { timeout: 30_000 },
+        )
+        .toMatchObject({ hasStockholm: true });
+      const stillRecordingBeforeStop = await window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.id === id)?.status ?? null;
+      }, meetingId);
+      expect(stillRecordingBeforeStop).toBe("recording");
+
       await stopMeeting(window);
       const saved = await waitForMeetingSaved(window, meetingId);
-      const { cues, gaps } = await readSavedVtt(dataDir, meetingId);
-      const comparison = compareTranscriptToScript(turns, cues);
+      const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
       report.utilityCrash = {
-        killedPid: transcriberPid,
+        killedPid: transcriberProc?.pid ?? null,
+        killedName: transcriberProc?.name ?? null,
+        restartedPid: (restartedProc as { pid: number } | null)?.pid ?? null,
+        recoveredLiveBeforeStop: stillRecordingBeforeStop === "recording",
         savedState: saved.transcript?.state,
         gaps,
         comparison,
         cues: cues.map((c) => `[${c.startMs}-${c.endMs}] ${c.speaker}: ${c.text}`),
       };
+      expect(comparison.nonMonotonicCount).toBe(0);
       expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.65);
     } finally {
       await closeMeetingApp(app, dataDir);
@@ -933,8 +1044,8 @@ test("M11: graceful quit, hard kill (SIGKILL), and transcription utility crash m
         await core.stopMeeting(id);
       }, meetingId);
       const finalMeeting = await waitForMeetingSaved(second.window, meetingId);
-      const { cues, gaps } = await readSavedVtt(dataDir, meetingId);
-      const comparison = compareTranscriptToScript(turns, cues);
+      const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
 
       report.hardKillRecovery = {
         recoveredStatus: recovered?.status,
@@ -993,8 +1104,8 @@ test("M11: graceful quit, hard kill (SIGKILL), and transcription utility crash m
         await core.stopMeeting(id);
       }, meetingId);
       const saved = await waitForMeetingSaved(second.window, meetingId);
-      const { cues } = await readSavedVtt(dataDir, meetingId);
-      const comparison = compareTranscriptToScript(turns, cues);
+      const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
       report.gracefulQuit = {
         recoveredStatus: recovered?.status,
         recoveredPausedBy: recovered?.pausedBy,
@@ -1076,11 +1187,10 @@ test("M12: disk nearly full mid-recording (real ENOSPC on mounted small volume)"
         .toBe("full");
 
       const sheet = await openMeetingSheet(window);
-      const sheetText = (await sheet.textContent()) ?? "";
-      const bodyText = (await window.locator("body").textContent()) ?? "";
-      const uiMentionsFull = /disk|full|space|磁盘|空间/i.test(sheetText + bodyText);
+      const expectedFullLine = translate("en", "meetings.line.saveFailed.full");
+      await expect(sheet.getByTestId("meeting-line-save")).toHaveText(expectedFullLine);
 
-      // Free space by removing filler, play one more turn -> saveError must clear!
+      // Free space by removing filler, play two turns -> saveError must clear!
       await rm(fillerPath, { force: true });
       await playTurnRealtime(app, at(turns, 0));
       await playTurnRealtime(app, at(turns, 1));
@@ -1098,24 +1208,28 @@ test("M12: disk nearly full mid-recording (real ENOSPC on mounted small volume)"
 
       await stopMeeting(window);
       const saved = await waitForMeetingSaved(window, meetingId);
-      const { cues } = await readSavedVtt(dataDir, meetingId);
+      const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
       const partsOnDisk = listParts(meetingFolder(dataDir, meetingId)).length;
-      const savedText = cues.map((c) => c.text).join(" ");
+      const playedTurns = [...turns, at(turns, 0), at(turns, 1)];
+      const comparison = compareTranscriptToScript(playedTurns, cues, rawNonMonotonicCount);
 
       await recordMetrics("m12-disk-full", {
         hitEnospc: true,
-        uiMentionsFull,
+        expectedFullLineShown: true,
         recoveredAfterFreeingSpace: true,
         savedState: saved.transcript?.state,
         cues: cues.length,
         partsOnDisk,
+        comparison,
       });
 
-      expect(uiMentionsFull).toBe(true);
       expect(saved.transcript?.state).toBe("saved");
-      expect(cues.length).toBeGreaterThan(0);
-      expect(partsOnDisk).toBeGreaterThan(0);
-      expect(savedText).toMatch(/quarterly|revenue|Rotterdam|margin/i);
+      expect(saved.saveError ?? null).toBeNull();
+      expect(cues.length).toBeGreaterThanOrEqual(2);
+      expect(partsOnDisk).toBeGreaterThanOrEqual(2);
+      expect(comparison.nonMonotonicCount).toBe(0);
+      expect(comparison.wrongSideCues).toEqual([]);
+      expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
     } finally {
       await app.close().catch(() => undefined);
     }
@@ -1179,8 +1293,8 @@ test("M13: system sleep and wake mid-recording (powerMonitor suspend/resume)", a
     await new Promise((r) => setTimeout(r, 3500));
     await stopMeeting(window);
     const saved = await waitForMeetingSaved(window, meetingId);
-    const { cues, gaps } = await readSavedVtt(dataDir, meetingId);
-    const comparison = compareTranscriptToScript(turns, cues);
+    const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
 
     await recordMetrics("m13-sleep-wake", {
       recordedMs: saved.recordedMs,

@@ -325,12 +325,63 @@ function isSameSide(speaker: string | null, expected: "me" | "them"): boolean {
 }
 
 /**
- * Compares saved VTT cues against the played script: checks keyword recall (lost words),
- * consecutive duplicate cues (doubled words), wrong-side speaker attribution, and time order.
+ * Exact line-by-line comparison for the scripted stand-in recogniser: asserts exact text, side,
+ * order, count (nothing missing, nothing doubled), and zero raw-file timestamp inversions.
+ */
+export function compareScriptedTranscriptExact(
+  expected: readonly { side: "me" | "them"; text: string }[],
+  cues: readonly Cue[],
+  rawNonMonotonicCount: number,
+): {
+  exact: boolean;
+  missing: number[];
+  extra: number[];
+  mismatches: { index: number; expected: string; actual: string }[];
+  rawNonMonotonicCount: number;
+} {
+  const mismatches: { index: number; expected: string; actual: string }[] = [];
+  const missing: number[] = [];
+  const extra: number[] = [];
+  const common = Math.min(expected.length, cues.length);
+  for (let i = 0; i < common; i++) {
+    const exp = expected[i];
+    const act = cues[i];
+    if (!exp || !act) continue;
+    const sameSide = isSameSide(act.speaker, exp.side);
+    const sameText = act.text.trim() === exp.text.trim();
+    const monotonic = i === 0 || act.startMs >= (cues[i - 1]?.startMs ?? 0);
+    if (!sameSide || !sameText || !monotonic) {
+      mismatches.push({
+        index: i,
+        expected: `${exp.side === "me" ? "Me" : "Them"}: ${exp.text}`,
+        actual: `${act.speaker ?? "?"}: ${act.text} (startMs=${act.startMs})`,
+      });
+    }
+  }
+  for (let i = common; i < expected.length; i++) missing.push(i);
+  for (let i = common; i < cues.length; i++) extra.push(i);
+  return {
+    exact:
+      rawNonMonotonicCount === 0 &&
+      missing.length === 0 &&
+      extra.length === 0 &&
+      mismatches.length === 0,
+    missing,
+    extra,
+    mismatches,
+    rawNonMonotonicCount,
+  };
+}
+
+/**
+ * Compares saved VTT cues from the real local speech recogniser against the played script:
+ * checks keyword recall, duplicate cues (consecutive or repeated within 60 s when not scripted),
+ * wrong-side speaker attribution, and raw-file timestamp monotonicity before readVtt sorts.
  */
 export function compareTranscriptToScript(
   turns: readonly RenderedTurn[],
   cues: readonly Cue[],
+  rawNonMonotonicCount = 0,
 ): ScriptComparison {
   const fullNorm = normalize(cues.map((c) => c.text).join(" "));
   const nextSearchFrom = new Map<string, number>();
@@ -377,10 +428,19 @@ export function compareTranscriptToScript(
 
   const wrongSideCues: ScriptComparison["wrongSideCues"] = [];
   const doubledCues: ScriptComparison["doubledCues"] = [];
-  let nonMonotonicCount = 0;
+  let nonMonotonicCount = rawNonMonotonicCount;
   let maxGapMs = 0;
   let meCueCount = 0;
   let themCueCount = 0;
+
+  // Count how many times each normalized turn text appears in the script so genuine repeated turns
+  // in long calls aren't mistaken for duplicated cues, while unscripted repeats within 60 s are caught.
+  const scriptedNormCounts = new Map<string, number>();
+  for (const turn of turns) {
+    const key = normalize(turn.text);
+    if (key) scriptedNormCounts.set(key, (scriptedNormCounts.get(key) ?? 0) + 1);
+  }
+  const seenLongCue = new Map<string, { text: string; startMs: number; speaker: string | null }>();
 
   for (let i = 0; i < cues.length; i++) {
     const cue = cues[i];
@@ -415,6 +475,18 @@ export function compareTranscriptToScript(
       ) {
         doubledCues.push({ first: prev.text, second: cue.text, startMs: cue.startMs });
       }
+    }
+    if (norm.length >= 24 && (scriptedNormCounts.get(norm) ?? 0) <= 1) {
+      const prior = seenLongCue.get(norm);
+      if (
+        prior &&
+        prior.speaker === cue.speaker &&
+        cue.startMs - prior.startMs > 2000 &&
+        cue.startMs - prior.startMs < 60_000
+      ) {
+        doubledCues.push({ first: prior.text, second: cue.text, startMs: cue.startMs });
+      }
+      seenLongCue.set(norm, { text: cue.text, startMs: cue.startMs, speaker: cue.speaker });
     }
   }
 

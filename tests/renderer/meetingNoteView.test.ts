@@ -1014,8 +1014,30 @@ describe("the meeting's control and sheet after #3762's review", () => {
     await show();
     await click("meeting-foot-transcript");
     const foot = () => find("meeting-sheet-foot");
-    // Even while filling, ⋯ holds Copy transcript when lines exist.
-    expect(foot().querySelector('[data-testid="meeting-sheet-more"]')).not.toBeNull();
+    const openMoreMenu = async () => {
+      const moreBtn = find("meeting-sheet-more", foot());
+      const menuEl = moreBtn.nextElementSibling as HTMLElement | null;
+      if (!menuEl || menuEl.getAttribute("role") !== "menu") {
+        throw new Error("meeting-sheet-more popover menu missing");
+      }
+      const origMatches = menuEl.matches.bind(menuEl);
+      Object.defineProperty(menuEl, "matches", {
+        configurable: true,
+        value: (sel: string) => (sel === ":popover-open" ? true : origMatches(sel)),
+      });
+      await act(async () => {
+        const ev = new window.Event("beforetoggle", { bubbles: false });
+        Object.defineProperty(ev, "newState", { value: "open" });
+        menuEl.dispatchEvent(ev);
+      });
+      return menuEl;
+    };
+    // While filling, ⋯ holds only Copy transcript (no template rows or fill actions yet).
+    const fillingMenu = await openMoreMenu();
+    const fillingItems = [...fillingMenu.querySelectorAll('[role="menuitem"]')].map(
+      (item) => item.textContent?.trim() ?? "",
+    );
+    expect(fillingItems).toEqual([translate("en", "meetings.foot.copyTranscript")]);
     await act(async () =>
       useMeetings.setState({
         meetings: [
@@ -1027,6 +1049,9 @@ describe("the meeting's control and sheet after #3762's review", () => {
     );
     const more = find("meeting-sheet-more", foot());
     expect(more.getAttribute("aria-label")).toBe(translate("en", "meetings.bar.more"));
+    const filledMenu = await openMoreMenu();
+    expect(filledMenu.querySelector('[data-testid="meeting-sheet-copy"]')).not.toBeNull();
+    expect(filledMenu.textContent).toContain(translate("en", "meetings.template.chip"));
     expect(find("meeting-sheet-resume-meeting", foot())).toBeDefined();
     expect(find("meeting-sheet-review-speakers", foot())).toBeDefined();
   });
@@ -1429,6 +1454,47 @@ describe("the meeting's control and sheet after #3762's review", () => {
       await click("meeting-foot-transcript");
       expect(find("meeting-line-save", find("meeting-sheet")).textContent).toBe(said);
       expect(container.querySelectorAll('[data-testid="meeting-line-save"]')).toHaveLength(1);
+    },
+  );
+
+  // protects=when transcription stops during a live or paused meeting, the line states clearly whether recording continues or is paused and what Try again does, in English and Chinese (#4226); fails_when=the paused state shows the recording line or omits what Try again does
+  test.each([
+    [
+      "en",
+      "recording",
+      "Transcription stopped — still recording. Try again transcribes what was missed.",
+    ],
+    [
+      "en",
+      "paused",
+      "Transcription stopped while recording is paused. Try again transcribes what was missed.",
+    ],
+    ["zh-CN", "recording", "转写已停止，仍在录制。重试会从录音补全漏掉的部分。"],
+    ["zh-CN", "paused", "转写已停止，录制已暂停。重试会从录音补全漏掉的部分。"],
+  ] as const)(
+    "engine stopped says whether recording continues or is paused (%s, %s)",
+    async (language, status, expected) => {
+      actions.language = language;
+      useMeetings.setState({
+        meetings: [
+          meetingOf({
+            id: `engine-${language}-${status}`,
+            status,
+            transcript: {
+              documentId: "transcript",
+              lines: 1,
+              state: "failed",
+              problem: { kind: "engine", message: "process exited" },
+              partials: [],
+            },
+          } as unknown as Partial<Meeting>),
+        ],
+      });
+      await show();
+      await click("meeting-foot-transcript");
+      const sheet = find("meeting-sheet");
+      expect(sheet.textContent).toContain(expected);
+      expect(sheet.textContent).toContain(translate(language, "meetings.transcript.retry"));
     },
   );
 });

@@ -1,4 +1,12 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useViewerHandle } from "../commands/handles";
 import type { PartRow } from "./transcriptTurnRows";
 
@@ -99,10 +107,13 @@ export function useTranscriptFind({
   const [query, setQuery] = useState("");
   const [focusRequest, setFocusRequest] = useState(0);
   const [current, setCurrent] = useState(0);
+  const [navSeq, setNavSeq] = useState(0);
+  const lastScrolled = useRef<number>(-1);
 
   const openFind = useCallback(() => {
     setOpen(true);
     setFocusRequest((count) => count + 1);
+    setNavSeq((count) => count + 1);
   }, []);
 
   const closeFind = useCallback(() => {
@@ -125,6 +136,7 @@ export function useTranscriptFind({
   const onQueryChange = useCallback((next: string) => {
     setQuery(next);
     setCurrent(0);
+    setNavSeq((count) => count + 1);
   }, []);
 
   const step = useCallback(
@@ -134,6 +146,7 @@ export function useTranscriptFind({
         const base = prev < 0 || prev >= matches.length ? 0 : prev;
         return (base + delta + matches.length) % matches.length;
       });
+      setNavSeq((count) => count + 1);
     },
     [matches.length],
   );
@@ -170,17 +183,20 @@ export function useTranscriptFind({
     syncHighlights();
     if (currentLine) {
       (currentLine as HTMLElement).dataset.findCurrent = "true";
-      const scroller = container.current;
-      if (scroller) {
-        onNavigate();
-        const rect = (currentRange ?? (currentLine as HTMLElement)).getBoundingClientRect();
-        const view = scroller.getBoundingClientRect();
-        if (rect.top < view.top + 48 || rect.bottom > view.bottom - 48) {
-          scroller.scrollTop += rect.top - view.top - view.height / 3;
+      if (lastScrolled.current !== navSeq) {
+        lastScrolled.current = navSeq;
+        const scroller = container.current;
+        if (scroller) {
+          onNavigate();
+          const rect = (currentRange ?? (currentLine as HTMLElement)).getBoundingClientRect();
+          const view = scroller.getBoundingClientRect();
+          if (rect.top < view.top + 48 || rect.bottom > view.bottom - 48) {
+            scroller.scrollTop += rect.top - view.top - view.height / 3;
+          }
         }
       }
     }
-  }, [owner, open, matches, bounded, list, container, onNavigate]);
+  }, [owner, open, matches, bounded, navSeq, list, container, onNavigate]);
 
   useEffect(
     () => () => {

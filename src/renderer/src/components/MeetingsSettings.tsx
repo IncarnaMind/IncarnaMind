@@ -12,7 +12,6 @@ import { HelpSettings } from "./meetings/HelpSettings";
 import { MeetingNotesAgentSetting } from "./meetings/MeetingNotesAgentSetting";
 import { MeetingSummarySetting } from "./meetings/MeetingSummarySetting";
 import { downloadSpeechModel, SpeechModelStatus, useSpeechModel } from "./meetings/SpeechModel";
-import { TranscriptionRouteSelect } from "./meetings/TranscriptionRouteSelect";
 import { TranscriptionRouteLine } from "./meetings/TranscriptionSettings";
 import { WordsToKnow } from "./meetings/WordsToKnow";
 import { SkillsSettings } from "./SkillsSettings";
@@ -47,7 +46,6 @@ export function MeetingsSettings() {
   const script = useAppStore((state) => state.settings?.chineseScript);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const openSettings = useAppStore((state) => state.openSettings);
-  const localMode = useAppStore((state) => state.embedding?.localOnly === true);
   const here = useAppStore(transcribesHere);
   const speechModel = useSpeechModel(here);
   const speechNotReady =
@@ -63,7 +61,6 @@ export function MeetingsSettings() {
     speechTarget.current?.focus(),
   );
   const whatId = useId();
-  const routeId = useId();
   const scriptId = useId();
   const keptKey = useAudioKeptKey();
   const services = useTranscriptionServicesRead();
@@ -148,7 +145,6 @@ export function MeetingsSettings() {
             tabIndex={-1}
             data-testid={here ? "meetings-speech-model" : undefined}
             label={t("meetings.settings.route")}
-            htmlFor={routeId}
             detail={
               speechNotReady ? (
                 <SpeechModelStatus read={speechModel} where="settings" />
@@ -158,13 +154,6 @@ export function MeetingsSettings() {
             }
             control={
               <>
-                <TranscriptionRouteSelect
-                  id={routeId}
-                  popUp
-                  localOnly={localMode}
-                  read={services}
-                  onAddKey={() => openSettings("ai", "transcription")}
-                />
                 {here &&
                   speechModel.state === "ready" &&
                   speechModel.data?.state === "not-downloaded" && (
@@ -177,6 +166,14 @@ export function MeetingsSettings() {
                       {t("meetings.model.download")}
                     </button>
                   )}
+                <button
+                  type="button"
+                  data-testid="meetings-route-change"
+                  onClick={() => openSettings("ai", "transcription")}
+                  className={buttonStyle("secondary", "sm")}
+                >
+                  {t("meetings.settings.routeChange")}
+                </button>
               </>
             }
           />

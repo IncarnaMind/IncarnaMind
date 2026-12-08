@@ -1,12 +1,12 @@
 export const messages = {
   "meetings.notesAgent.default": "IncarnaMind model when available",
-  "meetings.notesAgent.detail":
-    "With your own AI, you open the request after the meeting and send it there.",
   "meetings.notesAgent.disconnected": "Disconnected AI",
   "meetings.notesAgent.disconnectedNamed": "{ai} (not connected)",
   "meetings.notesAgent.needsAccess":
     "{agent} needs access to the folders holding both the meeting note and its transcript.",
+  "meetings.notesAgent.noneReady": "None ready",
   "meetings.notesAgent.open": "Prepare notes with {agent}",
+  "meetings.notesAgent.perNote": "Depends on the note",
   "meetings.notesAgent.ready": "Your meeting transcript is ready.",
   "meetings.notesAgent.setting": "AI for meeting notes",
   "meetings.notesAgent.settings": "Settings › AI",

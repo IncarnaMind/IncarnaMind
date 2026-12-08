@@ -189,7 +189,7 @@ const JOB_PICKERS = {
   web: "web-search-switch",
 } as const;
 
-// protects=each job is chosen in Settings › AI, with transcription also editable in place on Settings › Meetings and no other Settings page duplicating any job picker; fails_when=a page keeps or gains an unexpected picker for a job; no_claim=what the pickers offer.
+// protects=each job is chosen in one place: Settings › AI has each job's picker once, and no other Settings page has any; fails_when=a page keeps or gains a second place to choose a job; no_claim=what the pickers offer.
 test("each job is chosen in exactly one place in Settings", async () => {
   const window = await launch();
   await twoKeys(window);
@@ -213,8 +213,7 @@ test("each job is chosen in exactly one place in Settings", async () => {
     const shown = settings.getByTestId(`settings-page-${page}`);
     await expect(shown).toBeVisible();
     for (const picker of Object.values(JOB_PICKERS)) {
-      const expected = page === "meetings" && picker === JOB_PICKERS.transcription ? 1 : 0;
-      await expect(shown.getByTestId(picker), `${picker} on ${page}`).toHaveCount(expected);
+      await expect(shown.getByTestId(picker), `${picker} on ${page}`).toHaveCount(0);
     }
   }
 });

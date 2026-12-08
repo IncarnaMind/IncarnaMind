@@ -544,7 +544,7 @@ const SCREEN_AUDIT_NOTES: Readonly<Record<string, { ref: string; notes: string }
   "Settings › Meetings": {
     ref: "Reference state not seen in facts file (requested from coordinator if needed).",
     notes:
-      "Clear grouped controls at 1100 and 1600px, light and dark. Defect fixed: shortened zh-CN 'meetings.notesAgent.detail' so it no longer orphans a single '送。' character on a second line.",
+      "Clear grouped controls at 1100 and 1600px, light and dark. AI for meeting notes queries the core for what it would actually use (or 'Depends on the note' when per-Note); transcription route stays a single-line status with Change opening Settings › AI.",
   },
   "Upcoming Meeting Brief": {
     ref: "Reference state not seen in facts file (requested from coordinator if needed).",
