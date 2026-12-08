@@ -1,4 +1,4 @@
-import type { ChangeEvent, ClipboardEvent } from "react";
+import { type ChangeEvent, type ClipboardEvent, useRef } from "react";
 import { ADDABLE_FILES_ACCEPT } from "../../../shared/addFilesAction";
 import { useFirstOpen } from "../firstOpen";
 import { useT } from "../i18n";
@@ -12,7 +12,7 @@ import { LinkFolderDialog } from "./LinkFolderDialog";
 import { NewMenu } from "./NewMenu";
 import { NudgeSlot } from "./NudgeSlot";
 import { SidebarAll } from "./SidebarAll";
-import { SidebarConversations } from "./SidebarConversations";
+import { type ConversationsNav, SidebarConversations } from "./SidebarConversations";
 import { SidebarFolders } from "./SidebarFolders";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarHome } from "./SidebarHome";
@@ -35,6 +35,7 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
   const t = useT();
   usePruneSelection();
   const firstOpen = useFirstOpen();
+  const conversationsNav = useRef<ConversationsNav | null>(null);
 
   return (
     <aside
@@ -54,7 +55,9 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
       <div
         data-testid="sidebar-rows"
         onKeyDown={(event) => {
-          if (!event.defaultPrevented) moveThroughRows(event);
+          if (event.defaultPrevented) return;
+          if (conversationsNav.current?.handleKey(event, event.currentTarget)) return;
+          moveThroughRows(event);
         }}
         className="thin-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-2"
       >
@@ -62,7 +65,7 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
         <SidebarSearch />
         <SidebarAll />
         <SidebarFolders />
-        <SidebarConversations />
+        <SidebarConversations navRef={conversationsNav} />
       </div>
       <AddFilesInput />
       <LinkFolderDialog />

@@ -251,6 +251,18 @@ export async function runOwnAiLive(
         command: targetCommand,
         prefixArgs,
         programHome,
+        appHome,
+        agentDirEnv: {
+          XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null,
+          XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+          XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? null,
+          ...(process.platform === "win32"
+            ? {
+                APPDATA: process.env.APPDATA ?? null,
+                LOCALAPPDATA: process.env.LOCALAPPDATA ?? null,
+              }
+            : {}),
+        },
         asksOut,
         metricsOut,
         mode: "note",

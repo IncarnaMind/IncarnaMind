@@ -72,3 +72,27 @@ test("a scalar split across marked text pieces still has no interior boundary", 
   expect(inlineRange(projection, 0, 2)).toEqual({ from: 0, to: 2 });
   expect(inlineRange(projection, 0, 1)).toBeNull();
 });
+
+test("inlineSpan finds exact ranges across citations, wide atoms, and surrogate pairs", () => {
+  const projection = projectInlineText([
+    { kind: "text", text: "Start ", from: 0, to: 6 },
+    { kind: "citation", from: 6, to: 7 },
+    { kind: "atom", shown: "123,456.78%", from: 7, to: 8 },
+    { kind: "text", text: " 😀 middle ", from: 8, to: 19 },
+    { kind: "citation", from: 19, to: 20 },
+    { kind: "atom", shown: "98.7654321%", from: 20, to: 21 },
+    { kind: "text", text: " end.", from: 21, to: 26 },
+  ]);
+  for (let from = 0; from < projection.rawText.length; from++) {
+    for (let to = from + 1; to <= projection.rawText.length; to++) {
+      const start = projection.rawStarts.indexOf(from);
+      const endAt = projection.rawEnds.indexOf(to);
+      const end = endAt + 1;
+      const expected =
+        start >= 0 && endAt >= 0 && end > start && inlineRange(projection, start, end)
+          ? { start, end }
+          : null;
+      expect(inlineSpan(projection, from, to)).toEqual(expected);
+    }
+  }
+});

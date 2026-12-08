@@ -87,6 +87,7 @@ import {
   type CheckRun,
   type ConversationHears,
   type ConversationRun,
+  conversationToolsFor,
   createAskedChecks,
   type RunCall,
   type RunGrant,
@@ -99,11 +100,7 @@ import { createHandOverTurns } from "./handedFiles";
 import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
-import {
-  conversationToolsFor,
-  createConversationLease,
-  prepareCheckTaskOn,
-} from "./preloadCheckTask";
+import { createConversationLease, prepareCheckTaskOn } from "./preloadCheckTask";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import { partBoundFor, resultBoundFor } from "./resultBound";
 import {
@@ -956,6 +953,7 @@ export function createAgents(options: AgentsOptions) {
         createAccess: (id, grant) => createAgentAccess(hostedAccessDeps, id, grant),
         resultBound: (id) => resultBoundFor(findPairing(id)?.client),
         partBound: (id) => partBoundOf(id, true),
+        tools: (id) => conversationToolsFor(findPairing(id)?.client),
         prepareCheckTask: prepareCheckFor,
       },
       pairingId,
@@ -1776,7 +1774,6 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       front: ConversationRun["front"],
       hears: ConversationHears = {},
-      grantOptions: { sealedCheck?: boolean } = {},
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
@@ -1792,7 +1789,7 @@ export function createAgents(options: AgentsOptions) {
       let partDelivery = false;
       const runGrant: ConversationRun = {
         kind: "conversation",
-        tools: conversationToolsFor(grantOptions.sealedCheck),
+        tools: conversationToolsFor(findPairing(pairingId)?.client),
         programVersion: () => version,
         partDeliveryVerified: () => partDelivery,
         front,

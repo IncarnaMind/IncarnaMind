@@ -251,7 +251,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await both(app, window, "background-signed-out", async () => {
       await expect(asked).toHaveText("Claude Code 尚未在这台电脑上登录。");
       await expect(window.getByTestId("checks-asked-sign-in")).toHaveText("登录");
-      await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("再次核对");
+      await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("重新核对");
       await expect(window.getByTestId("check-card")).not.toContainText("设置 AI 模型");
     });
     await nextRun("limit");

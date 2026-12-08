@@ -14494,14 +14494,9 @@ export function createAgentAccess(
             if (activeDelivery.stale) {
               throw notJudged("changed", mind);
             }
-            if (activeDelivery.sheetsKey !== "" && deps.checkSheets) {
-              const live = deps.checkSheets(
-                mind.id,
-                checkReach(pairing),
-                libraryVersionOf(pairing, scopeMindId),
-              );
-              if (!live.ok) throw notJudged(live.reason, mind);
-              if (JSON.stringify(live.value.sheets) !== activeDelivery.sheetsKey) {
+            if (activeDelivery.sheetsKey !== "" && sheetsNow) {
+              if (!sheetsNow.ok) throw notJudged(sheetsNow.reason, mind);
+              if (JSON.stringify(sheetsNow.value.sheets) !== activeDelivery.sheetsKey) {
                 activeDelivery.stale = true;
                 throw notJudged("changed", mind);
               }

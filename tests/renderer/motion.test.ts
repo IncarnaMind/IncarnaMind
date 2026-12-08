@@ -35,9 +35,9 @@ describe("the tokens are DESIGN.md's (Motion, Tokens)", () => {
     });
   });
 
-  test("two fades: fade.quick 120 ms ease-in, fade 200 ms ease-out", () => {
-    expect(fadeQuick).toEqual({ duration: 0.12, ease: "easeIn" });
-    expect(fade).toEqual({ duration: 0.2, ease: "easeOut" });
+  test("two fades: fade.quick 100 ms ease-in, fade 150 ms ease-out", () => {
+    expect(fadeQuick).toEqual({ duration: 0.1, ease: "easeIn" });
+    expect(fade).toEqual({ duration: 0.15, ease: "easeOut" });
   });
 
   test.each([

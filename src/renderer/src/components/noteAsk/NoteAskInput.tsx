@@ -49,6 +49,7 @@ export function NoteAskInput({
   quote,
   onWholeNote,
   working,
+  canStop = working,
   onSend,
   onStop,
   onKeyDown,
@@ -69,6 +70,7 @@ export function NoteAskInput({
   quote: string;
   onWholeNote(): void;
   working: boolean;
+  canStop?: boolean;
   onSend(): void;
   onStop(): void;
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
@@ -174,7 +176,7 @@ export function NoteAskInput({
           onKeyDown={onKeyDown}
           className="note-ask-input-text"
         />
-        {working && trimmedLength === 0 ? (
+        {canStop && trimmedLength === 0 ? (
           <button
             type="button"
             data-testid="note-ask-stop"

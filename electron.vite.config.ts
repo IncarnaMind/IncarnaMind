@@ -132,7 +132,15 @@ const SIGN_IN_ROUTES = { __EXPERIMENTAL_SIGN_IN_ROUTES__: "true" };
 export default defineConfig({
   main: {
     define: { ...SIGN_IN_ROUTES, __BUILD_ID__: JSON.stringify(buildId(__dirname)) },
+    // Minify whitespace and syntax only (preserving identifiers and function names) because
+    // Node's built-in source-map loader cannot read .map files inside Electron's app.asar (#4226).
+    esbuild: {
+      minifyIdentifiers: false,
+      minifySyntax: true,
+      minifyWhitespace: true,
+    },
     build: {
+      minify: "esbuild",
       rollupOptions: {
         input: {
           index: resolve(__dirname, "src/main/index.ts"),
@@ -142,7 +150,13 @@ export default defineConfig({
     },
   },
   preload: {
+    esbuild: {
+      minifyIdentifiers: false,
+      minifySyntax: true,
+      minifyWhitespace: true,
+    },
     build: {
+      minify: "esbuild",
       rollupOptions: {
         input: {
           index: resolve(__dirname, "src/preload/index.ts"),

@@ -211,6 +211,16 @@ export function ChangeCardsLayer({
     }
     const occupied = commentBandsIn(frame, frameTop);
     const next = stackMarginCards(slots, occupied, 8);
+    const heights = new Map(slots.map((slot) => [slot.id, slot.height]));
+    const cardsBottom = next.reduce(
+      (max, item) => Math.max(max, item.top + (heights.get(item.id) ?? 0)),
+      0,
+    );
+    if (cardsBottom > 0) {
+      frame.style.setProperty("--change-cards-height", `${Math.ceil(cardsBottom)}px`);
+    } else {
+      frame.style.removeProperty("--change-cards-height");
+    }
     setPlaced((prev) =>
       prev.length === next.length &&
       prev.every(
@@ -222,14 +232,16 @@ export function ChangeCardsLayer({
   }, [editor]);
 
   useEffect(() => {
+    const frameEl = layerRef.current?.parentElement ?? null;
     if (!beside || !hasAnyCards || cardsKey === "") {
+      frameEl?.style.removeProperty("--change-cards-height");
       setPlaced([]);
       return;
     }
-    let frame = 0;
+    let rafId = 0;
     const later = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measureMargin);
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(measureMargin);
     };
     later();
     const observer = new ResizeObserver(later);
@@ -239,10 +251,11 @@ export function ChangeCardsLayer({
     editor.on("update", later);
     window.addEventListener("resize", later);
     return () => {
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(rafId);
       observer.disconnect();
       if (!editor.isDestroyed) editor.off("update", later);
       window.removeEventListener("resize", later);
+      frameEl?.style.removeProperty("--change-cards-height");
     };
   }, [beside, hasAnyCards, editor, measureMargin, cardsKey]);
 

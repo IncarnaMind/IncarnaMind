@@ -323,7 +323,6 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     front: ConversationRun["front"],
     hears: ConversationHears,
-    grantOptions?: { sealedCheck?: boolean },
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -350,7 +349,6 @@ export interface OwnAiConversationsOptions {
     beginTurn(
       front: ConversationRun["front"],
       hears?: ConversationHears,
-      turnOptions?: { sealedCheck?: boolean },
     ): {
       waitForToolsListed(signal: AbortSignal): Promise<void>;
       setProgramVersion?(version: string | null): void;
@@ -776,6 +774,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const preflightReady = new Set<OwnAiClient>();
   /** Programs that were warmed at least once in this session, even if removed before the next ask. */
   const everWarm = new Set<OwnAiClient>();
+  /** Programs seen installed in this session (e.g. when a Note opened), so removal reports missing. */
+  const everInstalled = new Set<OwnAiClient>();
   const modelsChecked = new Set<OwnAiClient>();
   // The model each conversation's last run named: the User's own setting may name another than the
   // list's first, which is the agent's general default.
@@ -1219,12 +1219,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const fresh = await runner.preflightFresh(client);
         if (fresh) return { installed: true, fresh: true };
         const stillInstalled = await runner.installed(client);
+        if (stillInstalled) everInstalled.add(client);
         dropClientState(client, { replaced: stillInstalled });
         return { installed: stillInstalled, fresh: false };
       }
+      everInstalled.add(client);
       return { installed: true, fresh: true };
     }
     const present = await runner.installed(client);
+    if (present) everInstalled.add(client);
     if (!present && preflightReady.has(client)) {
       dropClientState(client, { replaced: false });
     }
@@ -2540,7 +2543,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           (verifiedInstalled === null && !(await runner.installed(client)))
         ) {
           if (stopped.signal.aborted) return stopPreflight();
-          if (everWarm.has(client) || options.isTickedOnly?.(pairing)) {
+          if (
+            everInstalled.has(client) ||
+            everWarm.has(client) ||
+            options.isTickedOnly?.(pairing)
+          ) {
             const hadQueued = failPreflight("missing");
             return {
               kind: "problem",
@@ -2554,6 +2561,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           failPreflight(null);
           return { kind: "link" };
         }
+        everInstalled.add(client);
         if (stopped.signal.aborted) return stopPreflight();
         explicitModel = resolveExplicitModel(client, model);
         if (!(await options.consented(pairing))) {
@@ -3013,7 +3021,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         null,
         options.noteEmpty?.(mindId) ?? false,
-        { sealedCheck: isSealedCheckClient(client) },
+        isSealedCheckClient(client),
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
@@ -4739,9 +4747,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const grant = warmEntry
       ? {
           launch: warmEntry.lease.launch,
-          ...warmEntry.lease.beginTurn(front, hears, { sealedCheck }),
+          ...warmEntry.lease.beginTurn(front, hears),
         }
-      : options.conversationGrant(pairing.id, front, hears, { sealedCheck });
+      : options.conversationGrant(pairing.id, front, hears);
     // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
     const onStopUnbind = () => {
       void grant.end().catch(() => undefined);
@@ -4830,10 +4838,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         folderParts,
         options.noteEmpty?.(mindId) ?? false,
-        {
-          sealedCheck,
-          ...(preloadedCheckTask !== undefined && { preloadedCheckTask }),
-        },
+        sealedCheck,
+        preloadedCheckTask,
       );
     };
     const runOnce = async (resume: boolean, sid: string) => {

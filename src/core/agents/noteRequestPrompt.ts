@@ -183,7 +183,8 @@ export function promptOf(
   checkAsItLands: boolean,
   folder: AgentNoteFolderParts | null = null,
   empty = false,
-  checkPrompt: { sealedCheck?: boolean; preloadedCheckTask?: string } = {},
+  wholeNoteCheck = true,
+  preloadedCheckTask?: string,
 ): string {
   const where =
     title === ""
@@ -191,11 +192,11 @@ export function promptOf(
       : `In their note “${title}” (mindId: ${mindId})`;
   const english = language === LANGUAGE_NAMES.en;
   const checkLine =
-    checkPrompt.preloadedCheckTask !== undefined
-      ? `IncarnaMind already prepared the check task below (as check_mind_yourself would return). Judge every sentence by its \`how\` rules and pass your results directly to report_check with mindId and task (do not call check_mind_yourself or check_this_note first).\n${checkPrompt.preloadedCheckTask}`
-      : checkPrompt.sealedCheck === false
-        ? "For a request to check the Note, call check_mind_yourself with its mindId and hand back your results with report_check."
-        : "For a request to check the whole Note they are in, call check_this_note before reading the Note or Documents for the check. Follow the order the User asks for if the request also includes edits. If it returns running, call it again before replying. If it returns unavailable, check in the conversation with check_mind_yourself and report_check. Otherwise, report the problem or the final counts from its result. After a background Check, read more only for a follow-up the User also requested.";
+    preloadedCheckTask !== undefined
+      ? `IncarnaMind already prepared the check task below (as check_mind_yourself would return). Judge every sentence by its \`how\` rules and pass your results directly to report_check with mindId and task (do not call check_mind_yourself or check_this_note first).\n${preloadedCheckTask}`
+      : wholeNoteCheck
+        ? "For a request to check the whole Note they are in, call check_this_note before reading the Note or Documents for the check. Follow the order the User asks for if the request also includes edits. If it returns running, call it again before replying. If it returns unavailable, check in the conversation with check_mind_yourself and report_check. Otherwise, report the problem or the final counts from its result. After a background Check, read more only for a follow-up the User also requested."
+        : "For a request to check the whole Note they are in, check in the conversation with check_mind_yourself and report_check. Follow the order the User asks for if the request also includes edits.";
   return [
     `${where}, the User's request: ${request}`,
     checkLine,

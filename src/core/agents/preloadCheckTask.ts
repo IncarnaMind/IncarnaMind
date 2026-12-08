@@ -3,15 +3,10 @@ import type { Logger } from "../adapters";
 import type { AgentLaunch } from "../api";
 import { type AgentAccess, AgentRefusedError } from "./access";
 import type { AgentToolsListOutcome } from "./agentTransport";
-import { CONVERSATION_TOOLS, type ConversationHears, type ConversationRun } from "./askedChecks";
-import type { ServedConnection } from "./mcp";
+import type { ConversationHears, ConversationRun } from "./askedChecks";
+import type { AgentToolName, ServedConnection } from "./mcp";
 import type { ResultBound } from "./resultBound";
 import { createTurnGatedAccess } from "./turnGatedAccess";
-
-export const conversationToolsFor = (sealedCheck?: boolean) =>
-  sealedCheck === false
-    ? CONVERSATION_TOOLS.filter((each) => each !== "check_this_note")
-    : CONVERSATION_TOOLS;
 
 /**
  * Pre-draws `check_mind_yourself` on the turn's own `AgentAccess` so a conversation on a client
@@ -60,6 +55,7 @@ export interface ConversationLeaseDeps {
   createAccess(pairingId: string, grant: ConversationRun): AgentAccess;
   resultBound(pairingId: string): ResultBound;
   partBound(pairingId: string): ResultBound;
+  tools(pairingId: string): readonly AgentToolName[];
   prepareCheckTask(access: AgentAccess, pairingId: string, mindId: string): Promise<string | null>;
 }
 
@@ -112,10 +108,12 @@ export function createConversationLease(
       signal.addEventListener("abort", onAbort, { once: true });
     });
   };
+  const leaseTools = deps.tools(pairingId);
   const gated = createTurnGatedAccess(
     () => (closedLease ? null : activeAccess),
     deps.resultBound(pairingId),
     deps.partBound(pairingId),
+    leaseTools,
   );
   deps.grants.set(key, {
     pairingId,
@@ -128,11 +126,7 @@ export function createConversationLease(
     id,
     launch: deps.launchFor(token, true),
     waitForToolsListed,
-    beginTurn(
-      front: ConversationRun["front"],
-      hears: ConversationHears = {},
-      turnOptions: { sealedCheck?: boolean } = {},
-    ) {
+    beginTurn(front: ConversationRun["front"], hears: ConversationHears = {}) {
       if (closedLease) {
         throw new AgentRefusedError("off", "This session has already closed.");
       }
@@ -145,7 +139,7 @@ export function createConversationLease(
       let version: string | null = null;
       const turnAccess = deps.createAccess(pairingId, {
         kind: "conversation",
-        tools: conversationToolsFor(turnOptions.sealedCheck),
+        tools: deps.tools(pairingId),
         programVersion: () => version,
         front,
         ...hears,

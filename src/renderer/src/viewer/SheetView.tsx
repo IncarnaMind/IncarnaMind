@@ -57,6 +57,7 @@ import {
 } from "./quoteSteps";
 import { citeRangeAction, SheetSelectionMenu } from "./SelectionMenu";
 import { addRangeToNote, askAboutRange, copyRange } from "./selectionActions";
+import { autoFitUnstatedColumns, csvWidths, fullFont } from "./sheetAutoFit";
 import {
   Axis,
   borderCss,
@@ -82,10 +83,8 @@ const OVERSCAN = 12;
 const COLUMN_OVERSCAN = 4;
 /** The most columns drawn. */
 const MAX_COLUMNS = 256;
-/** A CSV's rows, and the bounds of its columns' widths, which are fitted to their values. */
+/** A CSV's default row height. */
 const CSV_ROW_HEIGHT = 24;
-const CSV_MIN_WIDTH = 56;
-const CSV_MAX_WIDTH = 320;
 /** The space a cell keeps between its text and its edges, as Excel does. */
 const CELL_PADDING = 3;
 /** One indent level, in CSS pixels. */
@@ -483,24 +482,6 @@ function wrappedLines(text: string, font: string, width: number): number {
   return Math.max(1, lines);
 }
 
-/** The UI font a CSV's grid is set in (viewer.css), as the canvas takes it. */
-const CSV_FONT = "400 13px system-ui, sans-serif";
-
-/** A CSV's column widths: fitted to the widest value among its first rows. */
-function csvWidths(sheet: Sheet): Map<number, number> {
-  const widest = new Map<number, number>();
-  for (const cell of sheet.cells) {
-    if (cell.row > 500 || cell.column >= MAX_COLUMNS) continue;
-    const width = measure(cell.value, CSV_FONT);
-    widest.set(cell.column, Math.max(widest.get(cell.column) ?? 0, width));
-  }
-  const widths = new Map<number, number>();
-  for (const [column, width] of widest) {
-    widths.set(column, Math.round(Math.min(CSV_MAX_WIDTH, Math.max(CSV_MIN_WIDTH, width + 18))));
-  }
-  return widths;
-}
-
 /** What the grid draws for a sheet: its cells, styles, sizes and merges, worked out once. */
 interface Model {
   cells: Map<number, Cell>;
@@ -530,13 +511,6 @@ interface Merge {
   left: number;
   bottom: number;
   right: number;
-}
-
-/** A style's font, with the workbook's default name and size where it sets none. */
-function fullFont(style: CellStyle | undefined, book: WorkbookLayout | null): FontStyle {
-  const base = book?.defaultFont ?? {};
-  const font = style?.font ?? base;
-  return { ...font, name: font.name ?? base.name, size: font.size ?? base.size ?? 11 };
 }
 
 function buildModel(sheet: Sheet, book: WorkbookLayout | null): Model {
@@ -570,6 +544,20 @@ function buildModel(sheet: Sheet, book: WorkbookLayout | null): Model {
       if (each.hidden) columnSizes.set(column, 0);
       else if (each.width !== undefined) columnSizes.set(column, each.width);
     }
+    autoFitUnstatedColumns({
+      sheet,
+      look,
+      book,
+      cells,
+      columnSizes,
+      merges,
+      maxColumns: MAX_COLUMNS,
+      cellPadding: CELL_PADDING,
+      defaultPoints: points,
+      cellIndex,
+      canvasFont,
+      measure,
+    });
     // Rows the file gives no height grow, as Excel's do, to a larger font or wrapped text.
     const grown = new Map<number, number>();
     for (const [at, index] of look.styles) {
@@ -595,7 +583,8 @@ function buildModel(sheet: Sheet, book: WorkbookLayout | null): Model {
       else if (each.height !== undefined) rowSizes.set(row, each.height);
     }
   } else {
-    for (const [column, width] of csvWidths(sheet)) columnSizes.set(column, width);
+    for (const [column, width] of csvWidths(sheet, MAX_COLUMNS, measure))
+      columnSizes.set(column, width);
   }
   const frozen = look?.frozen ?? { rows: 0, columns: 0 };
   return {
