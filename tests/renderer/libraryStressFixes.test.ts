@@ -7,7 +7,7 @@ import {
   listColumnsClass,
   placeSegments,
 } from "../../src/renderer/src/components/all/itemWords";
-import { POINTER_INSET_PX } from "../../src/renderer/src/components/usePopoverMenu";
+import { openMenuFromRightClick } from "../../src/renderer/src/components/usePopoverMenu";
 import {
   AUTO_FIT_MAX_WIDTH,
   autoFitUnstatedColumns,
@@ -18,8 +18,43 @@ import { messages as zhAll } from "../../src/shared/i18n/zh-CN/all";
 import { documentOf } from "../helpers/storeDocuments";
 
 describe("Library stress pass defect regressions (#4226)", () => {
-  test("right-click menu pointer inset clears the 8 px rounded corner", () => {
-    expect(POINTER_INSET_PX).toBeGreaterThanOrEqual(8);
+  test("openMenuFromRightClick waits for pointerup when right button is still held, even with a point", async () => {
+    const listeners = new Map<string, () => void>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      addEventListener(type: string, fn: () => void) {
+        listeners.set(type, fn);
+      },
+    };
+    try {
+      let clicks = 0;
+      const dataset: Record<string, string> = {};
+      const button = {
+        isConnected: true,
+        popoverTargetElement: null,
+        dataset,
+        click() {
+          clicks++;
+        },
+      } as unknown as HTMLButtonElement;
+
+      // With right mouse button still held (buttons=2), must NOT click before pointerup.
+      openMenuFromRightClick(button, 2, { x: 120, y: 240 });
+      expect(clicks).toBe(0);
+      expect(listeners.has("pointerup")).toBe(true);
+
+      listeners.get("pointerup")?.();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(clicks).toBe(1);
+      expect(dataset.menuAt).toBe("120,240,240");
+
+      // With buttons=0 (keyboard or Linux/Windows mouseup-contextmenu), clicks synchronously.
+      openMenuFromRightClick(button, 0, { x: 50, y: 60, above: 40 });
+      expect(clicks).toBe(2);
+      expect(dataset.menuAt).toBe("50,60,40");
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
   });
 
   test("All page Chinese strings and Added/Changed labels stay consistent", () => {

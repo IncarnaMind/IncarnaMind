@@ -617,11 +617,8 @@ test("a right-click opens the menu at the pointer, the ⋯ at its button, and th
     await motionSettled(window);
     const box = await menu.boundingBox();
     if (!box) throw new Error("The menu isn't laid out.");
-    // Placed so the pointer sits cleanly inside the menu past its 8 px rounded corner (#4226).
-    expect(point.x - box.x).toBeGreaterThanOrEqual(8);
-    expect(point.x - box.x).toBeLessThanOrEqual(16);
-    expect(point.y - box.y).toBeGreaterThanOrEqual(8);
-    expect(point.y - box.y).toBeLessThanOrEqual(16);
+    expect(Math.abs(point.x - box.x)).toBeLessThan(4);
+    expect(Math.abs(point.y - box.y)).toBeLessThan(4);
   };
 
   // Must stay open after release for short (0 ms, 80 ms) and long (250 ms) right-click holds (#4226).

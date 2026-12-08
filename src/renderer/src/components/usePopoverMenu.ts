@@ -17,8 +17,6 @@ import { useFocusReturn } from "./useFocusReturn";
 
 const GAP_PX = 4;
 const EDGE_PX = 8;
-/** Pointer right-click menus place the pointer at least this far inside so it clears the 8 px rounded corner and never light-dismisses on release (#4226). */
-export const POINTER_INSET_PX = 10;
 /** The top band's height, which a menu over the window buttons stays below. */
 const BAND_PX = 44;
 /** Less room than this beside a row, and a scrolling menu would show too little to use. */
@@ -79,7 +77,6 @@ function place(
 ): Box | null {
   const point = pointOf(button);
   const atPoint = point !== null;
-  const atPointer = point !== null && point.above === point.y;
   const box = point
     ? new DOMRect(point.x, point.above, 0, point.y - point.above)
     : button?.getBoundingClientRect();
@@ -98,16 +95,8 @@ function place(
     : align === "end" && !atPoint
       ? { left: box.right - width, top: box.top, bottom: box.bottom }
       : box;
-  // At the pointer, overlap by POINTER_INSET_PX (> 8 px corner radius) so the pointerup of the
-  // opening right-click always hit-tests inside the popover, even after a 250 ms hold (#4226).
-  const gap = atPointer ? -POINTER_INSET_PX : atPoint ? 0 : GAP_PX;
-  const minLeft = atPointer
-    ? Math.min(EDGE_PX, Math.max(0, anchor.left - POINTER_INSET_PX))
-    : EDGE_PX;
-  const left = Math.max(
-    minLeft,
-    Math.min(anchor.left - (atPointer ? POINTER_INSET_PX : 0), window.innerWidth - width - EDGE_PX),
-  );
+  const gap = atPoint ? 0 : GAP_PX;
+  const left = Math.max(EDGE_PX, Math.min(anchor.left, window.innerWidth - width - EDGE_PX));
   const below = anchor.bottom + gap;
   // The window buttons are covered by a menu that reaches them, so it stays under the band (#1517).
   const buttons = windowButtonsReach();
@@ -282,10 +271,10 @@ function clearAutofocus(menu: HTMLElement | null): void {
 
 /**
  * Opens a menu from its ⋯ button for a right-click, so the right-click menu
- * and the ⋯ menu are one. With `at` it opens at once at that point, and, if it doesn't fit below,
- * above `at.above` (the top of the row a key opened it on, so it doesn't cover the row). Without, it opens under the button: at once, or, with
- * a mouse button still held (`buttons`), once it is let go, as letting go
- * outside the menu would close it.
+ * and the ⋯ menu are one. With `at` it opens at that point, and, if it doesn't fit below,
+ * above `at.above` (the top of the row a key opened it on, so it doesn't cover the row);
+ * without, under the button. When a mouse button is still held (`buttons`), opening waits
+ * until it is let go, as a release outside the menu's rounded corner would light-dismiss it.
  */
 export function openMenuFromRightClick(
   button: HTMLButtonElement,
@@ -294,21 +283,15 @@ export function openMenuFromRightClick(
 ): void {
   // The popover itself, not aria-expanded, which lags a render behind a menu that was just dismissed.
   const expanded = button.popoverTargetElement?.matches(":popover-open") ?? false;
-  if (at) {
-    if (expanded) return;
-    // Where the menu opens instead of under the button; cleared when it closes.
-    button.dataset.menuAt = `${at.x},${at.y},${at.above ?? at.y}`;
-    button.click();
-    return;
-  }
   if (expanded) return;
-  if (buttons === 0) button.click();
-  else {
-    const open = () => {
-      if (button.isConnected) button.click();
-    };
-    window.addEventListener("pointerup", () => setTimeout(open), { once: true });
-  }
+  const open = () => {
+    if (!button.isConnected) return;
+    // Where the menu opens instead of under the button; cleared when it closes.
+    if (at) button.dataset.menuAt = `${at.x},${at.y},${at.above ?? at.y}`;
+    button.click();
+  };
+  if (buttons === 0) open();
+  else window.addEventListener("pointerup", () => setTimeout(open), { once: true });
 }
 
 /**
