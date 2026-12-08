@@ -129,6 +129,7 @@ export const messages = {
   "ownAsk.mode.dangerFullAccess": "{agent} 设为完全访问，所以在这里它不问你就会操作。",
   "ownAsk.mode.guardian_subagent": "{agent} 设为由它的审核者决定，所以在这里它不问你就会操作。",
   "ownAsk.mode.never": "{agent} 设为从不询问，所以在这里它不问你就会操作。",
+  "ownAsk.mode.on": "{agent} 设为不询问就允许操作，所以在这里它不问你就会操作。",
   "ownAsk.mode.smart_approve": "{agent} 设为自动批准操作，所以在这里它不问你就会操作。",
   "ownAsk.mode.yolo": "{agent} 设为跳过所有询问，所以在这里它不问你就会操作。",
   "ownAsk.newFile.one": "新文件 · {count} 行",

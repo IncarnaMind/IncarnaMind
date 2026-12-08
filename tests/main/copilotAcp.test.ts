@@ -32,8 +32,9 @@ import {
   probeCopilotCliAcp,
 } from "../../src/main/copilotCli";
 import { createOwnAi } from "../../src/main/ownAi";
-import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { agentSteering, copilotHomeOf, type Places } from "../../src/main/ownPlaces";
 import { failureProblemText } from "../../src/renderer/src/components/noteAsk/noteAskProblemText";
+import { isUnaskingMode } from "../../src/renderer/src/components/noteAsk/ownAskModes";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
@@ -173,7 +174,7 @@ describe("GitHub Copilot CLI detection, version floor, and ACP v1 probe", () => 
       assistedApproval: string;
       autoUpdate: string;
     };
-    expect(probeEnv.argv).toEqual(["--acp"]);
+    expect(probeEnv.argv).toEqual(["--acp", "--sync-session=off"]);
     expect(probeEnv.copilotHome).toBe(join(probeEnv.home, ".copilot"));
     expect(probeEnv.assistedApproval).toBe("");
     expect(probeEnv.autoUpdate).toBe("false");
@@ -410,6 +411,7 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     };
     expect(recorded.argv).toEqual([
       "--acp",
+      "--sync-session=off",
       "--disable-mcp-server",
       "incarnamind",
       `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`,
@@ -1226,6 +1228,29 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(shown.map((c) => c.step)).toEqual(["g-steer", "g-q"]);
     expect(shown[0]?.action.steers).toBe("copilot-cli");
     expect(shown[1]?.action).toMatchObject({ kind: "other", question: true });
+  });
+
+  it("translates Copilot's unasking 'on' mode in both languages and flags custom COPILOT_HOME steering", () => {
+    expect(isUnaskingMode("on", "copilot-cli")).toBe(true);
+    expect(isUnaskingMode("on", "claude-code")).toBe(false);
+    expect(translate("en", "ownAsk.mode.on", { agent: "GitHub Copilot CLI" })).toContain(
+      "GitHub Copilot CLI",
+    );
+    expect(translate("zh-CN", "ownAsk.mode.on", { agent: "GitHub Copilot CLI" })).toContain(
+      "GitHub Copilot CLI",
+    );
+
+    const customHome = "/tmp/copilot-custom";
+    expect(copilotHomeOf({ COPILOT_HOME: customHome, HOME: "/Users/alice" })).toBe(customHome);
+    const steering = agentSteering({
+      home: "/Users/alice",
+      folders: ["/tmp/work"],
+      copilotHome: customHome,
+    });
+    expect(steering.mark(`${customHome}/config.json`, "/tmp/work")).toEqual({
+      steers: "copilot-cli",
+    });
+    expect(steering.names(`COPILOT_HOME=/tmp/other touch x`)).toBe("copilot-cli");
   });
 });
 

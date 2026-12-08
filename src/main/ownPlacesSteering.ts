@@ -194,6 +194,7 @@ export const steeringLists = (
       named: new RegExp(
         [
           String.raw`copilot-instructions\.md|\.copilot(?:$|[^\w.-])`,
+          "COPILOT_HOME",
           String.raw`\bcopilot\s+(?:mcp|config|login|plugin|skill|instruction)\b`,
           asPattern(copilotHome),
         ].join("|"),

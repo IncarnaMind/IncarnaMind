@@ -47,8 +47,15 @@ export function classifyCopilotCliError(error: unknown): OwnAiFailure {
 async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
   return {
     kind: "ready",
-    // Disable standing `incarnamind` and allow only our per-session server per run (#4049).
-    args: ["--acp", "--disable-mcp-server", SERVER_KEY, `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`],
+    // Disable standing `incarnamind`, disable cloud session history sync, and allow only our
+    // per-session server per run (#4049).
+    args: [
+      "--acp",
+      "--sync-session=off",
+      "--disable-mcp-server",
+      SERVER_KEY,
+      `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`,
+    ],
     // Override any inherited `COPILOT_ALLOW_ALL` so "Asks first" starts asking (the mode picker
     // can still switch `allow_all` to `on` when the User picks "On its own"), and clear
     // `COPILOT_ASSISTED_APPROVAL` because `copilot --acp` refuses to start while it is set.

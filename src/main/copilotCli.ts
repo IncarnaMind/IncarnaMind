@@ -103,7 +103,7 @@ export async function probeCopilotCliAcp(
     return await probeAcp({
       agent: "GitHub Copilot CLI",
       path,
-      args: ["--acp"],
+      args: ["--acp", "--sync-session=off"],
       cwd: probeHome,
       env: {
         ...isolatedHomeEnv(probeHome, probeTmp),

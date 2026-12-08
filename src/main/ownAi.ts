@@ -125,6 +125,7 @@ import {
 import { waitOf, workingTime } from "./ownAiWorkingTime";
 import {
   codexHomeOf,
+  copilotHomeOf,
   expandHome,
   kimiHomeOf,
   opencodeConfigFileOf,
@@ -2253,6 +2254,7 @@ export function createOwnAi({
             opencodeConfigFile: opencodeConfigFileOf(environment),
             opencodeDb: opencodeDbOf(environment),
             kimiHome: kimiHomeOf(environment),
+            copilotHome: copilotHomeOf(environment),
           };
           shorten = shortenPlaces(places);
         }
