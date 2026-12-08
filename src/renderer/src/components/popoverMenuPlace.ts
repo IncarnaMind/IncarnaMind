@@ -183,7 +183,7 @@ export function openMenuFromRightClick(
       try {
         popover.setPointerCapture(heldRightPointer);
       } catch {
-        // Synthetic contextmenu events carry no active pointer to capture.
+        // Synthetic right-click events carry no active pointer to capture.
       }
     }
     return;
