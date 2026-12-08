@@ -666,6 +666,8 @@ async function runFullJourney(
         height,
         captureBothWidths,
       );
+      // Move the pointer off the left-margin mark to the top-right before dismissing so the drag path can't hover-reopen the card.
+      await window.mouse.move(width - 20, 16);
       await window.keyboard.press("Escape");
       await expect(card).toHaveCount(0);
 
@@ -675,6 +677,7 @@ async function runFullJourney(
         .locator("p")
         .filter({ hasText: corpus.wrongFigure })
         .first();
+      await wrongParagraph.scrollIntoViewIfNeeded();
       await slideSelect(window, wrongParagraph, corpus.wrongFigure);
       press();
       await window.keyboard.insertText(corpus.rightFigure);
