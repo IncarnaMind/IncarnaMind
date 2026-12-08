@@ -242,7 +242,7 @@ export function shownItems(items: readonly AllItem[], query: AllQuery): AllItem[
   );
 }
 
-/** When the item was opened last on this computer, else when it changed: what "last opened" sorts by. */
+/** When the item was opened last on this computer, else when it changed: one rule for the cell and the sort (#4226). */
 export const openedOrChanged = (item: AllItem, opened: ReadonlyMap<string, string>): string =>
   opened.get(item.key) ?? item.changedAt;
 
