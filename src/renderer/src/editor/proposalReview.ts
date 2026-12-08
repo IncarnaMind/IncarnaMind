@@ -47,6 +47,7 @@ import {
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { iconMarkup } from "../components/icons";
+import { hasCardMarksPlugin } from "./changeStepperState";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -747,11 +748,14 @@ function decorationsFor(
   state: EditorState,
   proposals: readonly PendingProposal[],
   applied: readonly PendingProposal[],
+  current: string | null,
   target: { from: number; to: number } | null,
   t: Translate,
 ): DecorationSet {
   const { doc } = state;
   const made = madeAgain(state);
+  // ChangeCardMarks is the single owner of `.proposal-current` when mounted (#4243).
+  const active = hasCardMarksPlugin(state.plugins) ? null : current;
   const decorations: Decoration[] = [];
   for (const range of applied.flatMap((proposal) => proposal.ranges)) {
     decorations.push(
@@ -770,20 +774,18 @@ function decorationsFor(
         const theirs = proposal.theirs ? " proposal-theirs" : "";
         // A picture or chart taken out says so on its frame, not by a line across it (#3429).
         const visual = VISUAL_NODES.has(doc.nodeAt(range.from)?.type.name ?? "");
+        const mark = proposal.id === active ? " proposal-current" : "";
         decorations.push(
           Decoration.node(range.from, range.to, {
-            class: `proposal-node proposal-node--${range.node}${theirs}${stale}`,
+            class: `proposal-node proposal-node--${range.node}${theirs}${stale}${mark}`,
             "data-proposal-id": proposal.id,
             ...(range.node === "delete" &&
               visual && { "data-removed": t("proposal.removedBlock") }),
           }),
         );
-      } else if (stale) {
-        decorations.push(
-          Decoration.inline(range.from, range.to, {
-            class: stale.trim(),
-          }),
-        );
+      } else if (proposal.id === active || stale) {
+        const cls = `${proposal.id === active ? "proposal-current" : ""}${stale}`.trim();
+        decorations.push(Decoration.inline(range.from, range.to, { class: cls }));
       }
     }
     if (proposal.outOfDate) {
@@ -849,10 +851,17 @@ export const ProposalReview = Extension.create<{
               applied: [],
               hovered: null,
               target: null,
-              decorations: decorationsFor(state, proposals, [], null, t),
+              decorations: decorationsFor(
+                state,
+                proposals,
+                [],
+                proposalsAt(proposals, state.selection)[0]?.id ?? null,
+                null,
+                t,
+              ),
             };
           },
-          apply(tr, value, _oldState, state): ReviewState {
+          apply(tr, value, oldState, state): ReviewState {
             const meta = tr.getMeta(proposalReviewKey) as Meta | undefined;
             let { proposals, applying, applied, hovered, target, known } = value;
             const found =
@@ -886,11 +895,13 @@ export const ProposalReview = Extension.create<{
             else if (tr.selectionSet) hovered = null;
             if (meta && "target" in meta) target = meta.target;
             if (hovered && !proposals.some((each) => each.id === hovered)) hovered = null;
+            const current = proposalsAt(proposals, state.selection)[0]?.id ?? null;
             const unchanged =
               !(meta && "relabel" in meta) &&
               proposals === value.proposals &&
               applied === value.applied &&
-              target === value.target;
+              target === value.target &&
+              current === (proposalsAt(value.proposals, oldState.selection)[0]?.id ?? null);
             return {
               proposals,
               applying,
@@ -900,7 +911,7 @@ export const ProposalReview = Extension.create<{
               target,
               decorations: unchanged
                 ? value.decorations.map(tr.mapping, tr.doc)
-                : decorationsFor(state, proposals, applied, target, t),
+                : decorationsFor(state, proposals, applied, current, target, t),
             };
           },
         },

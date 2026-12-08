@@ -24,6 +24,7 @@ import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
 import {
   setSelectedCardIds,
+  setShortcutTargetIds,
   setSteppedCardIds,
   shortcutProposalIdsIn,
 } from "./changeCardDecorations";
@@ -502,6 +503,7 @@ function WaitingChangesFootBar({
     if (restoredCard && !editor.isDestroyed) {
       clearHovered(editor);
       focusProposal(editor, restoredCard);
+      setShortcutTargetIds(editor, restoredCard.ids);
       if (!narrow) setSelectedCardIds(editor, restoredCard.ids);
     }
   }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);

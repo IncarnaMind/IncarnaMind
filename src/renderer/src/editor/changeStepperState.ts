@@ -5,6 +5,9 @@
  * - Restoring a previously seen change via Undo returns current to that undone change.
  */
 
+export const hasCardMarksPlugin = (plugins: readonly object[]): boolean =>
+  plugins.some((plugin) => String(Reflect.get(plugin, "key")).startsWith("changeCardMarks"));
+
 export interface CardSnapshot {
   id: string;
   ids: readonly string[];
