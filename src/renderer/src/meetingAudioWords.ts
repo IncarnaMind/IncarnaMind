@@ -22,7 +22,7 @@ type AudioStay =
   | { kind: "untilDeleted" }
   | { kind: "dayAfter" }
   | { kind: "today" | "tomorrow"; time: string; passed: boolean }
-  | { kind: "later"; dateTime: string };
+  | { kind: "later"; dateTime: string; passed: boolean };
 
 /** Every time comes from ../../shared/dates. */
 function audioStay(meeting: Meeting, language: Language, options: DateOptions = {}): AudioStay {
@@ -44,7 +44,7 @@ function audioStay(meeting: Meeting, language: Language, options: DateOptions = 
     case 1:
       return { kind: "tomorrow", time, passed };
     default:
-      return { kind: "later", dateTime: formatDateTime(audio.expiresAt, language, dates) };
+      return { kind: "later", dateTime: formatDateTime(audio.expiresAt, language, dates), passed };
   }
 }
 
@@ -97,14 +97,20 @@ export function stoppedBeforeEndSaid(
   switch (stay.kind) {
     case "untilDeleted":
       return t("meetings.transcript.stoppedBeforeEnd");
+    case "dayAfter":
+      return t("meetings.transcript.stoppedBeforeEndDayAfter");
     case "today":
     case "tomorrow":
-      if (stay.passed) return t("meetings.transcript.engineStopped");
+      if (stay.passed) return t("meetings.transcript.engineStoppedEnded");
       return stay.kind === "today"
         ? t("meetings.transcript.stoppedBeforeEndToday", { time: stay.time })
         : t("meetings.transcript.stoppedBeforeEndTomorrow", { time: stay.time });
-    default:
-      return t("meetings.transcript.engineStopped");
+    case "later":
+      if (stay.passed) return t("meetings.transcript.engineStoppedEnded");
+      return t("meetings.transcript.stoppedBeforeEndUntil", { time: stay.dateTime });
+    case "deleted":
+    case "none":
+      return t("meetings.transcript.engineStoppedNoAudio");
   }
 }
 

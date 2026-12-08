@@ -12,7 +12,10 @@
  * request's tool name, call id, title or kind.
  */
 import type { OwnAiEnd } from "../core/adapters";
+import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { type AcpModeOptionTarget, type AcpModeSelector, parseAcpModeSelector } from "./acpConfig";
+import { offeredOptionsOfAcp } from "./acpOfferedOptions";
+import { isQuestionAcpCall } from "./acpToolNames";
 import { object } from "./agentCommand";
 
 export type { AcpModeSelector };
@@ -94,12 +97,6 @@ export interface AcpModeController {
 }
 
 const DEFAULT_PLAN_MODES: ReadonlySet<string> = new Set(["plan"]);
-const STANDARD_OPTION_KINDS: ReadonlySet<string> = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-]);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** Normalizes a conversation mode choice (`"auto"` -> `"acts"`, anything else -> `"ask"`). */
@@ -208,22 +205,11 @@ export function createAcpPermissionState(
   };
 }
 
-/** Whether an incoming permission request is actually a question for the User (never auto-answered). */
-function isQuestionPermission(
-  params: Record<string, unknown>,
-  mergedToolCall?: Record<string, unknown>,
-): boolean {
-  const toolCall = mergedToolCall ?? object(params.toolCall);
-  if (text(toolCall.toolCallId).startsWith("interaction_")) return true;
-  if (text(toolCall.kind).toLowerCase() === "question") return true;
-  if (text(params.kind).toLowerCase() === "question") return true;
-  return false;
-}
-
 /**
  * Decides how IncarnaMind answers an incoming ACP `session/request_permission`:
  * 1. Nobody can answer (Stop, steer, teardown, loading, not ready, wrong session) -> `cancelled`.
- * 2. Question asks (`interaction_*` ids, kind `question`) -> always a User card.
+ * 2. Steering writes/commands or question asks (`interaction_*` ids, kind `question`, `ask_user`,
+ *    `ask_user_question`) -> always a User card.
  * 3. Confirmed Acts mode (not plan) with standard options and `allow_once` -> `allow_once`.
  * 4. Otherwise (Asks first, disagreeing state, plan mode, or non-standard options) -> User card or refusal.
  */
@@ -231,25 +217,26 @@ export function decideAcpPermission(input: {
   canAnswer: boolean;
   state: AcpPermissionState;
   params: Record<string, unknown>;
+  /** Writes or commands targeting an AI's own instructions/settings always show a card. */
+  steers?: boolean;
   toolCall?: Record<string, unknown>;
 }): AcpPermissionDecision {
   if (!input.canAnswer) {
     return { kind: "respond", response: { outcome: { outcome: "cancelled" } } };
   }
-  if (isQuestionPermission(input.params, input.toolCall)) {
+  if (
+    input.steers ||
+    isQuestionAcpCall(input.toolCall ?? object(input.params.toolCall), text(input.params.kind))
+  ) {
     return { kind: "card" };
   }
   if (input.state.isFullAccessConfirmed()) {
-    const options = Array.isArray(input.params.options) ? input.params.options.map(object) : [];
-    const allStandard =
-      options.length > 0 && options.every((each) => STANDARD_OPTION_KINDS.has(text(each.kind)));
-    const allow = allStandard
-      ? options.find((each) => each.kind === "allow_once" && text(each.optionId) !== "")
-      : undefined;
+    const offered = offeredOptionsOfAcp(input.params);
+    const allow = offered ? plainAllowOnceOption(offered) : undefined;
     if (allow) {
       return {
         kind: "respond",
-        response: { outcome: { outcome: "selected", optionId: text(allow.optionId) } },
+        response: { outcome: { outcome: "selected", optionId: allow.id } },
       };
     }
   }

@@ -132,7 +132,7 @@ describe("A hit inside a meeting's Transcript", () => {
         kind: "passage",
         documentId: transcript.id,
         mindId: weekly.id,
-        name: "Weekly call · Transcript, 00:07",
+        name: "Weekly call · Transcript, 0:07",
         meta: "",
       }),
     ]);
@@ -202,9 +202,9 @@ describe("A meeting in a Search scope", () => {
         name,
         meeting,
       })),
-    ).toEqual([{ id: transcript.id, name: "Weekly call · Transcript, 00:01", meeting: true }]);
+    ).toEqual([{ id: transcript.id, name: "Weekly call · Transcript, 0:01", meeting: true }]);
     expect(meetingChoices({ ...library(true), t: zh }, none, found, [])[0]?.name).toBe(
-      "Weekly call · 转写稿 00:01",
+      "Weekly call · 转写稿 0:01",
     );
     // Not twice: once offered by its name, or once in the scope, and never without its Note.
     const byName = scopeChoices(library(true), none, "weekly");

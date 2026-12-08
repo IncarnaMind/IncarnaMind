@@ -89,7 +89,14 @@ export function TranscriptLines({
       };
     } else if (problem.kind === "engine") {
       line = {
-        text: meeting.status === "stopped" ? stoppedSaid : t("meetings.transcript.engineStopped"),
+        text:
+          meeting.status === "stopped"
+            ? stoppedSaid
+            : t(
+                meeting.status === "paused"
+                  ? "meetings.transcript.engineStoppedPaused"
+                  : "meetings.transcript.engineStopped",
+              ),
         action: retry("meetings.transcript.retry"),
         role: "alert",
       };

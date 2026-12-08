@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -15,7 +16,12 @@ import { useT } from "../../i18n";
 import { focusedGroupOf, groupOfTab } from "../../layoutSlice";
 import { onMiddleClick } from "../../middleClick";
 import { useAppStore } from "../../store";
-import { focusShownContent, focusTab, forgetContentFocus } from "../../tabFocus";
+import {
+  flushPendingTabFocus,
+  focusShownContent,
+  focusTab,
+  forgetContentFocus,
+} from "../../tabFocus";
 import { tabLabelEm } from "../../tabLabel";
 import { InlineName } from "../InlineName";
 import { CloseLineIcon, PinLineIcon, PlusLineIcon } from "../icons";
@@ -62,6 +68,9 @@ export function TabStrip({
   const tabs = merged && layout ? layout.groups.flatMap((each) => each.tabs) : group.tabs;
   const shownId = group.activeTabId;
   const tabIds = tabs.map((tab) => tab.id).join();
+  useLayoutEffect(() => {
+    if (tabIds) flushPendingTabFocus();
+  }, [tabIds]);
   const overflow = useOverflow(list, tabIds);
   const shown = group.tabs.find((tab) => tab.id === shownId);
   const last = merged || index === (layout?.groups.length ?? 1) - 1;

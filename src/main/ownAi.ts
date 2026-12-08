@@ -131,6 +131,7 @@ import {
 } from "./ownPlaces";
 import { findQwen, inspectQwenManagedSettings, qwenStatus, qwenVersion } from "./qwen";
 import {
+  clearRecordedQwenProjectRules,
   QWEN_ACP_PROGRAM,
   QWEN_SERVER,
   runQwenConversation,
@@ -1584,6 +1585,7 @@ export function createOwnAi({
       const folder = folderOf(key);
       // A move already putting its files in place ends first; none puts any after (#3985).
       deleted.add(key);
+      clearRecordedQwenProjectRules(folder);
       await closeWarmPools(undefined, key);
       await mover?.settled();
       let ok = true;

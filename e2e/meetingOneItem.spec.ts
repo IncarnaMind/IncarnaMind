@@ -122,7 +122,7 @@ test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Not
       .locator('[data-testid="palette-group"][data-group="documentText"]'),
   ).toHaveCount(0);
   await expect(hits.first()).toContainText(
-    new RegExp(`^${escaped(title)} · Transcript, \\d{2}:\\d{2}`),
+    new RegExp(`^${escaped(title)} · Transcript, \\d+:\\d{2}`),
   );
   await shot(window, "one-item-palette-en");
   await setWindowSize(app, window, 900, 700);
@@ -183,12 +183,12 @@ test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Not
   await window.keyboard.press("ControlOrMeta+j");
   await window.keyboard.type("@eighteenth");
   await expect(window.getByTestId("scope-picker")).toContainText(
-    new RegExp(`${escaped(title)} · Transcript, \\d{2}:\\d{2}`),
+    new RegExp(`${escaped(title)} · Transcript, \\d+:\\d{2}`),
   );
   // A meeting is its Note's choice: under the sidebar's Notes group, never Documents (#2579).
   await expect(
     window.getByTestId("scope-picker").getByRole("group", { name: "Notes" }),
-  ).toContainText(new RegExp(`${escaped(title)} · Transcript, \\d{2}:\\d{2}`));
+  ).toContainText(new RegExp(`${escaped(title)} · Transcript, \\d+:\\d{2}`));
   await shot(window, "one-item-at-picker-en");
   await setWindowSize(app, window, 900, 700);
   await shot(window, "one-item-at-picker-narrow-en");
@@ -200,7 +200,7 @@ test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Not
   await setLanguage(window, "zh-CN");
   await window.keyboard.press("ControlOrMeta+k");
   await window.getByTestId("palette-search").fill("eighteenth");
-  await expect(hits.first()).toContainText(new RegExp(`^${escaped(title)} · 转写稿 \\d{2}:\\d{2}`));
+  await expect(hits.first()).toContainText(new RegExp(`^${escaped(title)} · 转写稿 \\d+:\\d{2}`));
   await shot(window, "one-item-palette-zh");
   await setWindowSize(app, window, 900, 700);
   await shot(window, "one-item-palette-narrow-zh");

@@ -105,6 +105,7 @@ import {
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { instructionsOf, type OwnAiLiveMeeting, promptOf } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
@@ -3051,6 +3052,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Its answers are the AI's own.
     const questionOf = ({ id, asked }: { id: string; asked: OwnAiAsk }): NoteQuestion => {
       const forRequest = asked.forRequest ?? [];
+      if (asked.options && asked.options.length > 0) {
+        return {
+          id,
+          action: asked.action,
+          answers: asked.options.map((each) => optionAnswerOf(each.id)),
+          options: asked.options,
+          suggested: [],
+          forRequest: [],
+        };
+      }
       return {
         id,
         action: asked.action,
@@ -4136,12 +4147,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               of.waitedMs += Math.max(0, Date.parse(options.now()) - of.askingSince);
               of.askingSince = null;
             }
-            step.by = answer;
-            if (answer === "deny") {
+            const recorded = recordedNoteAnswer(answer, asked.options);
+            step.by = recorded;
+            if (recorded === "deny") {
               delete step.going;
               if (current === of && !keepsDoing(of)) of.doing = remainingDoing(of);
             }
-            settle(id, answer);
+            settle(id, recorded);
             heard();
             tellWorking();
             resolve(answer);
@@ -5005,7 +5017,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const finalEnd = end ?? { kind: "failed" as const, reason: "other" as const };
     // A message sent into the run that its AI never took isn't refused once the reply ends or the
     // User stops it: the next run begins with it (#3765). Failed or held back, it stays never sent.
-    const next = carried(!lost && (finalEnd.kind === "finished" || stop.signal.aborted));
+    const next = carried(
+      !lost &&
+        (finalEnd.kind === "finished" ||
+          stop.signal.aborted ||
+          (finalEnd.kind === "failed" && finalEnd.handOnQueued === true && !signal.aborted)),
+    );
     // What its AI never took is kept as such before the last end is told: every window reads the
     // conversation again on that.
     const neverTaken = unsent();

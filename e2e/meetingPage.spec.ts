@@ -91,7 +91,7 @@ const WORDS = {
     transcript: "转写稿",
     show: /^显示转写稿（.+）$/,
     hide: /^隐藏转写稿（.+）$/,
-    tell: "告诉所有人你正在录音。",
+    tell: "告诉所有人你正在录制。",
     besideTip: "在右侧一栏中打开转写稿",
     soon: "第一句话转写后即可显示转写稿",
     showNotes: "显示笔记",
@@ -466,11 +466,18 @@ for (const language of ["en", "zh-CN"] as const) {
     expect((await partials.getByTestId("transcript-speaker").allInnerTexts()).sort()).toEqual(
       [...words.speakers].sort(),
     );
-    const speakerColor = await partials
-      .getByTestId("transcript-speaker")
+    const partialText = partials.locator(".transcript-text").first();
+    const metaColor = await partials
+      .locator(".transcript-time")
       .first()
-      .evaluate((speaker) => getComputedStyle(speaker).color);
-    await expect(partials.locator(".transcript-text").first()).toHaveCSS("color", speakerColor);
+      .evaluate((time) => getComputedStyle(time).color);
+    const bodyColor = await transcript.evaluate((el) => getComputedStyle(el).color);
+    await expect(partialText).toHaveCSS("font-style", "italic");
+    await expect(partialText).toHaveCSS("color", metaColor);
+    expect(metaColor).not.toBe(bodyColor);
+    expect(await partialText.evaluate((el) => getComputedStyle(el, "::after").content)).toContain(
+      "…",
+    );
     for (const said of await partials.locator(".transcript-text").allInnerTexts()) {
       expect(
         [...FAKE_LINES, ...FAKE_THEIR_LINES].some((line) => line.startsWith(said.trim())),

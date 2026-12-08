@@ -61,8 +61,13 @@ export function LevelBars({ meeting, onStop }: { meeting: Meeting; onStop?: () =
   const bars = (
     <span aria-hidden="true" data-testid="level-bars" data-motion={mode} className="level-bars">
       {heights.map((height, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the bars are fixed places, not items.
-        <span key={index} data-testid="level-bar" className="level-bar" style={{ height }} />
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: the bars are fixed places, not items.
+          key={index}
+          data-testid="level-bar"
+          className="level-bar"
+          style={{ transform: `scaleY(${(height / HIGHEST_PX).toFixed(3)})` }}
+        />
       ))}
     </span>
   );

@@ -1,0 +1,1339 @@
+import { execFile } from "node:child_process";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { expect, test } from "@playwright/test";
+import type { SystemCalendarEvent } from "../../../src/core/adapters";
+import type { CoreBridge } from "../../../src/core/api";
+import { listParts, meetingFolder } from "../../../src/core/meetings/audioFiles";
+import { translate } from "../../../src/shared/i18n";
+import { openFromAllByKey } from "../../all";
+import {
+  coreOf,
+  dismissChatSetup,
+  launchApp,
+  openMeetingSheet,
+  openTranscriptBeside,
+  pointAndClick,
+  recordMeeting,
+  setLanguage,
+  setWindowSize,
+  stopMeeting,
+} from "../../app";
+import {
+  compareScriptedTranscriptExact,
+  compareTranscriptToScript,
+  renderTurns,
+  SAMPLE_RATE,
+  SHORT_EN_TURNS,
+  SHORT_ZH_TURNS,
+} from "./audio";
+import {
+  AUDIO_CACHE_DIR,
+  closeMeetingApp,
+  configureLocalMeetings,
+  createStressFolder,
+  findCloudTranscriptionLogLines,
+  findTranscriberProcess,
+  installScriptedCapture,
+  launchMeetingApp,
+  playTurnRealtime,
+  REPO_ROOT,
+  readSavedVtt,
+  removeStressFolder,
+  sampleAppMetrics,
+  seedSpeechModels,
+  waitForMeetingSaved,
+} from "./harness";
+
+const execFileAsync = promisify(execFile);
+const METRICS_DIR = join(REPO_ROOT, "eval/results/stress-meetings-metrics");
+
+function at<T>(items: readonly T[], index: number): T {
+  const value = items[index];
+  if (value === undefined) throw new Error(`Missing item at index ${index}`);
+  return value;
+}
+
+async function recordMetrics(name: string, payload: unknown): Promise<void> {
+  await mkdir(METRICS_DIR, { recursive: true });
+  await writeFile(join(METRICS_DIR, `${name}.json`), `${JSON.stringify(payload, null, 2)}\n`);
+}
+
+function toneSamples(durationMs: number, hertz: number, level: number): Int16Array {
+  const count = Math.round((durationMs * SAMPLE_RATE) / 1000);
+  const out = new Int16Array(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = Math.round(Math.sin((2 * Math.PI * hertz * i) / SAMPLE_RATE) * level);
+  }
+  return out;
+}
+
+test("M1-scripted: scripted stand-in recogniser exact line-by-line check (text, side, order, nothing missing or doubled)", async () => {
+  test.setTimeout(3 * 60_000);
+  const dataDir = await createStressFolder("m1-scripted-exact");
+  const meLines = [
+    "Rotterdam solar roof reduced electricity usage by twenty-two percent.",
+    "We agreed to keep the leverage cap at three point two five.",
+    "Send the signed compliance certificate before Friday afternoon.",
+  ];
+  const theirLines = [
+    "Third quarter revenue reached forty-eight point two million dollars.",
+    "Operating margin improved to eighteen point four percent this quarter.",
+    "Confirmed, legal will review the addendum tomorrow morning.",
+  ];
+  // 8 deterministic alternating bursts: the 6 unique lines, then the first line of each cycle again.
+  const expectedAll = [
+    { side: "me" as const, text: at(meLines, 0) },
+    { side: "them" as const, text: at(theirLines, 0) },
+    { side: "me" as const, text: at(meLines, 1) },
+    { side: "them" as const, text: at(theirLines, 1) },
+    { side: "me" as const, text: at(meLines, 2) },
+    { side: "them" as const, text: at(theirLines, 2) },
+    { side: "me" as const, text: at(meLines, 0) },
+    { side: "them" as const, text: at(theirLines, 0) },
+  ];
+  const { app, window } = await launchApp(dataDir, {
+    transcriber: { lines: meLines, theirLines },
+  });
+  try {
+    await setWindowSize(app, window, 1100, 760);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await installScriptedCapture(app);
+    await recordMeeting(window);
+    const meetingId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+    });
+    const sheet = await openMeetingSheet(window);
+    const meBurst = toneSamples(600, 440, 6000);
+    const themBurst = toneSamples(600, 660, 3000);
+    for (const turn of expectedAll) {
+      await playTurnRealtime(app, {
+        side: turn.side,
+        voice: "tone",
+        text: turn.text,
+        samples: turn.side === "me" ? meBurst : themBurst,
+        durationMs: 600,
+        pauseAfterMs: 700,
+      });
+    }
+    await expect
+      .poll(async () => sheet.getByTestId("transcript-line").count(), { timeout: 30_000 })
+      .toBe(expectedAll.length);
+    await stopMeeting(window);
+    await waitForMeetingSaved(window, meetingId);
+
+    const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const exact = compareScriptedTranscriptExact(expectedAll, cues, rawNonMonotonicCount);
+    expect(rawNonMonotonicCount).toBe(0);
+    expect(cues).toHaveLength(expectedAll.length);
+    expect(exact).toMatchObject({
+      exact: true,
+      missing: [],
+      extra: [],
+      mismatches: [],
+      rawNonMonotonicCount: 0,
+    });
+    await recordMetrics("m1-scripted-exact", {
+      expectedCues: expectedAll.length,
+      totalCues: cues.length,
+      rawNonMonotonicCount,
+      exact,
+    });
+  } finally {
+    await closeMeetingApp(app, dataDir);
+  }
+});
+
+test("M1 + M14: short everyday meeting (both sides, en & zh-CN, 1100 & 1600) with local-only transcription and script comparison", async () => {
+  test.setTimeout(10 * 60_000);
+  const results: Record<string, unknown> = {};
+
+  for (const config of [
+    { lang: "en" as const, width: 1600, height: 900, turns: SHORT_EN_TURNS },
+    { lang: "zh-CN" as const, width: 1100, height: 760, turns: SHORT_ZH_TURNS },
+  ]) {
+    const dataDir = await createStressFolder(`m1-${config.lang}`);
+    const rendered = await renderTurns(AUDIO_CACHE_DIR, config.turns);
+    await seedSpeechModels(dataDir);
+    const { app, window } = await launchMeetingApp(dataDir);
+    try {
+      await setWindowSize(app, window, config.width, config.height);
+      await dismissChatSetup(window);
+      await configureLocalMeetings(window);
+      if (config.lang !== "en") await setLanguage(window, config.lang);
+      await installScriptedCapture(app);
+
+      const t0 = Date.now();
+      await recordMeeting(window);
+      const meetingId = await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+      });
+      expect(meetingId).toBeTruthy();
+
+      const sheet = await openMeetingSheet(window);
+      const lineLoc = sheet.getByTestId("transcript-line");
+      let firstVisibleMs = -1;
+      const playTask = (async () => {
+        for (const turn of rendered) {
+          await playTurnRealtime(app, turn);
+        }
+      })();
+      await expect
+        .poll(
+          async () => {
+            const count = await lineLoc.count();
+            if (count > 0 && firstVisibleMs < 0) firstVisibleMs = Date.now() - t0;
+            return count;
+          },
+          { timeout: 120_000 },
+        )
+        .toBeGreaterThan(0);
+      await playTask;
+      // Allow trailing silence for final VAD endpoint.
+      await new Promise((r) => setTimeout(r, 4000));
+      const beforeStopMem = await sampleAppMetrics(
+        app,
+        window,
+        dataDir,
+        meetingId,
+        Math.round((Date.now() - t0) / 1000),
+      );
+      await stopMeeting(window);
+      const saved = await waitForMeetingSaved(window, meetingId);
+      const totalMs = Date.now() - t0;
+
+      const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(rendered, cues, rawNonMonotonicCount);
+      const cloudLines = await findCloudTranscriptionLogLines(dataDir);
+
+      results[`${config.lang}-${config.width}`] = {
+        firstVisibleMs,
+        totalMs,
+        recordedMs: saved.recordedMs,
+        transcriptState: saved.transcript?.state,
+        cues: cues.length,
+        gaps,
+        comparison,
+        memory: beforeStopMem,
+        cloudLines,
+        sampleLines: cues.map((c) => `[${c.startMs}-${c.endMs}] ${c.speaker}: ${c.text}`),
+      };
+
+      expect(cloudLines).toEqual([]);
+      expect(comparison.meCueCount).toBeGreaterThan(0);
+      expect(comparison.themCueCount).toBeGreaterThan(0);
+      expect(comparison.nonMonotonicCount).toBe(0);
+      expect(comparison.wrongSideCues).toEqual([]);
+      expect(comparison.doubledCues).toEqual([]);
+      expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
+    } finally {
+      await closeMeetingApp(app, dataDir);
+    }
+  }
+  await recordMetrics("m1-m14-everyday", results);
+});
+
+test("M4: pause and resume microphone 5 times mid-recording (en), zero Me leak during mute, Them uninterrupted", async () => {
+  test.setTimeout(8 * 60_000);
+  const dataDir = await createStressFolder("m4-mic-pause");
+  await seedSpeechModels(dataDir);
+  const { app, window } = await launchMeetingApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1100, 760);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await installScriptedCapture(app);
+
+    const mutedSecretTurns = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Confidential private whisper avocado pineapple umbrella during mute.",
+        pauseAfterMs: 600,
+        keywords: ["avocado", "pineapple", "umbrella"],
+      },
+    ]);
+    const themTurns = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "The external speaker keeps explaining the quarterly shipping schedule clearly.",
+        pauseAfterMs: 600,
+        keywords: ["shipping", "schedule"],
+      },
+    ]);
+    const unmutedMeTurns = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "I am back on the microphone now and confirm the budget figures.",
+        pauseAfterMs: 800,
+        keywords: ["microphone", "budget"],
+      },
+    ]);
+
+    const t0 = Date.now();
+    await recordMeeting(window);
+    const meetingId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+    });
+    const sheet = await openMeetingSheet(window);
+    const micBtn = sheet.getByTestId("meeting-sheet-mic");
+
+    // Initial unmuted speech on both sides
+    await playTurnRealtime(app, at(unmutedMeTurns, 0));
+    await playTurnRealtime(app, at(themTurns, 0));
+
+    let firstToggleMs = -1;
+    // Pause and resume 5 times, playing secret Me speech + live Them speech during each pause
+    for (let cycle = 1; cycle <= 5; cycle++) {
+      const tClick = Date.now();
+      await pointAndClick(window, micBtn);
+      await expect(micBtn).toHaveAttribute("aria-pressed", "true");
+      if (firstToggleMs < 0) firstToggleMs = Date.now() - tClick;
+
+      // Play secret speech on mic (must NOT be recorded/transcribed) AND Them speech (must be recorded)
+      await Promise.all([
+        playTurnRealtime(app, at(mutedSecretTurns, 0)),
+        playTurnRealtime(app, at(themTurns, 0)),
+      ]);
+
+      await pointAndClick(window, micBtn);
+      await expect(micBtn).toHaveAttribute("aria-pressed", "false");
+      if (cycle === 1 || cycle === 5) {
+        await playTurnRealtime(app, at(unmutedMeTurns, 0));
+      } else {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+
+    await new Promise((r) => setTimeout(r, 3500));
+    await stopMeeting(window);
+    const saved = await waitForMeetingSaved(window, meetingId);
+    const { cues, gaps } = await readSavedVtt(dataDir, meetingId);
+    const allText = cues
+      .map((c) => c.text)
+      .join(" ")
+      .toLowerCase();
+    const leaked = ["avocado", "pineapple", "umbrella"].filter((w) => allText.includes(w));
+    const mutedGaps = gaps.filter((g) => g.reason === "muted");
+
+    await recordMetrics("m4-mic-pause", {
+      firstToggleMs,
+      totalMs: Date.now() - t0,
+      recordedMs: saved.recordedMs,
+      cycles: 5,
+      mutedGapsCount: mutedGaps.length,
+      mutedGaps,
+      leakedWords: leaked,
+      meCues: cues.filter((c) => c.speaker === "Me").length,
+      themCues: cues.filter((c) => c.speaker !== "Me").length,
+      cues: cues.map((c) => `[${c.startMs}-${c.endMs}] ${c.speaker}: ${c.text}`),
+    });
+
+    expect(leaked).toEqual([]);
+    expect(mutedGaps.length).toBeGreaterThanOrEqual(5);
+    expect(cues.filter((c) => c.speaker === "Me").length).toBeGreaterThanOrEqual(2);
+    expect(cues.filter((c) => c.speaker !== "Me").length).toBeGreaterThanOrEqual(5);
+  } finally {
+    await closeMeetingApp(app, dataDir);
+  }
+});
+
+test("M5: Transcript sheet while recording — scroll up, follow/jump to live, Mark, search & jump, open beside", async () => {
+  test.setTimeout(8 * 60_000);
+  const dataDir = await createStressFolder("m5-sheet-interaction");
+  await seedSpeechModels(dataDir);
+  const { app, window } = await launchMeetingApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1100, 700);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await installScriptedCapture(app);
+
+    const rendered = await renderTurns(AUDIO_CACHE_DIR, [
+      ...SHORT_EN_TURNS,
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "Now let us review the logistics warehouse expansion across Antwerp and Hamburg.",
+        pauseAfterMs: 800,
+        keywords: ["Antwerp", "Hamburg"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Please check the customs clearance lead time for temperature controlled containers.",
+        pauseAfterMs: 800,
+        keywords: ["customs", "containers"],
+      },
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "Customs clearance averaged fourteen hours last month with zero spoilage incidents.",
+        pauseAfterMs: 800,
+        keywords: ["fourteen", "spoilage"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Let us also verify cold storage standby power generators at all three ports.",
+        pauseAfterMs: 800,
+        keywords: ["generators", "ports"],
+      },
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "All backup diesel generators passed load testing on October ninth without faults.",
+        pauseAfterMs: 800,
+        keywords: ["generators", "October"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Great, next review the port crane scheduling window for weekend arrivals.",
+        pauseAfterMs: 800,
+        keywords: ["crane", "weekend"],
+      },
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "Weekend berth allocations are reserved with priority unloading for perishable cargo.",
+        pauseAfterMs: 800,
+        keywords: ["berth", "perishable"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Excellent. Let us lock the carrier tariff before the end of November.",
+        pauseAfterMs: 1200,
+        keywords: ["tariff", "November"],
+      },
+    ]);
+
+    const t0 = Date.now();
+    await recordMeeting(window);
+    const meetingId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+    });
+    const sheet = await openMeetingSheet(window);
+
+    // Play first 9 turns so the sheet reliably overflows by >150px
+    for (let i = 0; i < 9; i++) {
+      await playTurnRealtime(app, at(rendered, i));
+    }
+    await expect
+      .poll(() => sheet.getByTestId("transcript-line").count(), { timeout: 90_000 })
+      .toBeGreaterThanOrEqual(8);
+
+    // Drop a Mark while recording and assert the timestamped bullet lands in the Note
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-mark"));
+    await expect(window.getByTestId("mind-editor").locator("li p[data-meeting-time]")).toHaveCount(
+      1,
+    );
+
+    // Scroll up inside the Transcript sheet and confirm auto-follow pauses + follow button shows
+    const scroller = sheet.getByTestId("viewer-transcript");
+    const scrollMetrics = await scroller.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollTop: el.scrollTop,
+    }));
+    expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight + 60);
+    await scroller.evaluate((el) => {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    await expect(sheet.getByTestId("transcript-follow")).toBeVisible({ timeout: 5000 });
+    const followShown = true;
+    // Play next turn while scrolled up — scrollTop must NOT jump to bottom
+    await playTurnRealtime(app, at(rendered, 9));
+    await new Promise((r) => setTimeout(r, 2500));
+    const afterIncomingTop = await scroller.evaluate((el) => el.scrollTop);
+    const stayedScrolledUp = afterIncomingTop < 40;
+    // Click Follow / Jump to live
+    await pointAndClick(window, sheet.getByTestId("transcript-follow"));
+    await expect(sheet.getByTestId("transcript-follow")).toBeHidden({ timeout: 5000 });
+
+    // Play remaining turns
+    for (let i = 10; i < rendered.length; i++) {
+      await playTurnRealtime(app, at(rendered, i));
+    }
+
+    // Live in-Transcript Find (⌘F) inside the open Transcript sheet
+    await window.keyboard.press("ControlOrMeta+f");
+    const findBar = sheet.getByTestId("transcript-find-bar");
+    await expect(findBar).toBeVisible();
+    const findField = findBar.getByTestId("transcript-find-field");
+    await expect(findField).toBeFocused();
+    await findField.fill("Rotterdam");
+    await expect(findBar.getByTestId("transcript-find-count")).toContainText("1");
+    await window.keyboard.press("Escape");
+    await expect(findBar).toHaveCount(0);
+
+    // Search via ⌘K for a spoken word while still recording and jump to the Transcript match
+    await new Promise((r) => setTimeout(r, 3000));
+    const searchHits = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return core.searchDocumentText("Rotterdam");
+    });
+    await window.keyboard.press("ControlOrMeta+k");
+    await expect(window.getByTestId("palette-search")).toBeFocused();
+    await window.keyboard.type("Rotterdam");
+    const paletteItem = window.getByTestId("palette-item").first();
+    const paletteFound = await paletteItem
+      .waitFor({ state: "visible", timeout: 8000 })
+      .then(() => true)
+      .catch(() => false);
+    if (paletteFound) {
+      await window.keyboard.press("Enter");
+    } else {
+      await window.keyboard.press("Escape");
+    }
+
+    // Test Open beside while recording
+    if (await sheet.isHidden().catch(() => true)) {
+      await openMeetingSheet(window);
+    }
+    await openTranscriptBeside(window);
+    await expect(
+      window.locator('[data-testid="viewer-transcript"]:not([data-testid="meeting-sheet"] *)'),
+    ).toBeVisible();
+
+    await stopMeeting(window);
+    await waitForMeetingSaved(window, meetingId);
+    const { cues } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(rendered, cues);
+
+    await recordMetrics("m5-sheet-interaction", {
+      totalMs: Date.now() - t0,
+      scrollMetrics,
+      followShown,
+      stayedScrolledUp,
+      liveSearchHitsForRotterdam: searchHits.length,
+      paletteFound,
+      totalCues: cues.length,
+      comparison,
+    });
+
+    expect(followShown).toBe(true);
+    expect(stayedScrolledUp).toBe(true);
+    expect(searchHits.length).toBeGreaterThan(0);
+    expect(paletteFound).toBe(true);
+    expect(cues.length).toBeGreaterThanOrEqual(10);
+    expect(comparison.wrongSideCues).toEqual([]);
+    expect(comparison.doubledCues).toEqual([]);
+    expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
+  } finally {
+    await closeMeetingApp(app, dataDir);
+  }
+});
+
+test("M8: prepare next meeting from an earlier meeting and Folder Documents (en & zh-CN)", async () => {
+  test.setTimeout(5 * 60_000);
+  const results: Record<string, unknown> = {};
+  for (const lang of ["en", "zh-CN"] as const) {
+    const dataDir = await createStressFolder(`m8-brief-${lang}`);
+    const zh = lang === "zh-CN";
+    const title = zh ? "北桥季度评审" : "Northbridge quarterly review";
+    const tomorrow = Date.now() + 180_000;
+    const makeEvent = (id: string, name: string, at: number): SystemCalendarEvent => ({
+      calendarId: "stress-cal",
+      id,
+      externalId: id,
+      occurrence: null,
+      title: name,
+      start: new Date(at).toISOString(),
+      end: new Date(at + 60_000).toISOString(),
+      allDay: false,
+      status: "confirmed",
+      organizer: null,
+      attendees: [{ name: "Lee", email: "lee@northbridge.test", self: false, status: "accepted" }],
+      url: null,
+      notes: "",
+      location: null,
+    });
+    const past = makeEvent("past-call", zh ? "上次条款讨论" : "Initial terms", tomorrow - 600_000);
+    const next = makeEvent("next-call", title, tomorrow);
+    const speech = zh ? "我周五带样品过来。" : "I will bring the samples on Friday.";
+    const docLines = zh
+      ? ["年费为五百四十元。", "付款期限为三十天。"]
+      : ["The annual rate is $540.", "Payment is due within 30 days."];
+    const docFile = join(dataDir, `${title}.txt`);
+    await writeFile(docFile, docLines.join("\n"));
+
+    const { app, window } = await launchMeetingApp(dataDir, {
+      real: [],
+      fakeChat: true,
+      computerSound: "silent",
+      transcriber: { live: true, lines: [speech] },
+      systemCalendar: {
+        access: "allowed",
+        calendars: [{ id: "stress-cal", title: "Work", source: "local", kind: "local" }],
+        events: [past, next],
+      },
+    });
+    try {
+      const t0 = Date.now();
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      if (zh) await setLanguage(window, lang);
+      const bridge = await coreOf(window);
+      const meetingId = await bridge.evaluate(
+        async (c, { file, start, end, priorTitle }) => {
+          await c.updateSettings({ device: { meetingNoticeAccepted: true, meetingPanel: false } });
+          await c.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+          await c.addDocuments([file]);
+          await c.connectCalendar("mac");
+          const events = await c.listCalendarEvents({ from: start, to: end });
+          const previous = events.find((e) => e.title === priorTitle);
+          if (!previous) throw new Error("Missing prior event");
+          const note = await c.takeEventNotes(previous.id);
+          const call = await c.createMeeting({ mindId: note.mindId });
+          await c.startMeeting({ meetingId: call.id, systemAudio: false });
+          return call.id;
+        },
+        { file: docFile, start: past.start, end: next.end, priorTitle: past.title },
+      );
+
+      await expect
+        .poll(
+          () =>
+            bridge.evaluate(
+              async (c, id) =>
+                (await c.listMeetings()).find((m) => m.id === id)?.transcript?.lines ?? 0,
+              meetingId,
+            ),
+          { timeout: 30_000 },
+        )
+        .toBeGreaterThan(0);
+      await bridge.evaluate((c, id) => c.stopMeeting(id), meetingId);
+      await expect
+        .poll(
+          () =>
+            bridge.evaluate(
+              async (c) => (await c.listDocuments()).filter((d) => d.status === "ready").length,
+            ),
+          { timeout: 30_000 },
+        )
+        .toBeGreaterThanOrEqual(2);
+
+      await window.getByTestId("sidebar-home").click();
+      const row = window.getByTestId("home-meeting").filter({ hasText: title });
+      await row.getByTestId("home-take-notes").click();
+      await bridge.evaluate(async (c, name) => {
+        const mind = (await c.listMinds()).find((m) => m.title === name);
+        const doc = (await c.listDocuments()).find((d) => d.name === name);
+        if (!mind || !doc) throw new Error("Missing meeting Note or Document");
+        const group = await c.createLibraryGroup({ name: "Brief Folder", description: "" });
+        await c.moveToFolder({ mindIds: [mind.id], documentIds: [doc.id], folderId: group.id });
+      }, title);
+
+      const tBriefStart = Date.now();
+      const eventBar = window.getByTestId("event-bar");
+      await eventBar
+        .getByRole("button", { name: translate(lang, "meetings.brief.title"), exact: true })
+        .click();
+      await eventBar.getByRole("button", { name: zh ? /准备简报/ : /Prepare with/ }).click();
+      const questions = window.getByTestId("meeting-brief-questions");
+      await expect(questions.getByRole("listitem")).toHaveCount(3, { timeout: 30_000 });
+      const briefReadyMs = Date.now() - tBriefStart;
+
+      for (const expectedLine of [...docLines, speech]) {
+        await expect(questions).toContainText(expectedLine);
+      }
+      await window
+        .getByTestId("meeting-brief")
+        .getByRole("button", { name: translate(lang, "meetings.brief.keep"), exact: true })
+        .click();
+      await expect(window.getByTestId("mind-editor")).toContainText(speech);
+      results[lang] = { briefReadyMs, totalMs: Date.now() - t0, passed: true };
+    } finally {
+      await closeMeetingApp(app, dataDir);
+    }
+  }
+  await recordMetrics("m8-prepare-next", results);
+});
+
+test("M9: two meetings in a row (zero cross-talk) and refusing a second while one records", async () => {
+  test.setTimeout(8 * 60_000);
+  const dataDir = await createStressFolder("m9-two-in-a-row");
+  await seedSpeechModels(dataDir);
+  const { app, window } = await launchMeetingApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1600, 900);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await installScriptedCapture(app);
+
+    const call1 = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "First meeting covers the Helsinki harbour expansion budget.",
+        pauseAfterMs: 1200,
+        keywords: ["Helsinki", "harbour"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Understood, Helsinki phase one starts in February.",
+        pauseAfterMs: 1200,
+        keywords: ["Helsinki", "February"],
+      },
+    ]);
+    const call2 = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "Second meeting covers the Kyoto robotics supplier audit.",
+        pauseAfterMs: 1200,
+        keywords: ["Kyoto", "robotics"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Confirmed, Kyoto quality checks finish next Tuesday.",
+        pauseAfterMs: 1200,
+        keywords: ["Kyoto", "Tuesday"],
+      },
+    ]);
+
+    const t0 = Date.now();
+    // Meeting 1
+    await recordMeeting(window);
+    const id1 = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+    });
+    for (const turn of call1) await playTurnRealtime(app, turn);
+
+    // Attempt to start a second meeting while Meeting 1 is recording -> must refuse
+    const refusedMessage = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      try {
+        const m = await core.createMeeting({});
+        await core.startMeeting({ meetingId: m.id });
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+      }
+    });
+    expect(refusedMessage).toBeTruthy();
+
+    await new Promise((r) => setTimeout(r, 3000));
+    await stopMeeting(window);
+    await waitForMeetingSaved(window, id1);
+
+    // Meeting 2 immediately after
+    await recordMeeting(window);
+    const id2 = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+    });
+    expect(id2).toBeTruthy();
+    expect(id2).not.toBe(id1);
+    for (const turn of call2) await playTurnRealtime(app, turn);
+    await new Promise((r) => setTimeout(r, 3500));
+    await stopMeeting(window);
+    await waitForMeetingSaved(window, id2);
+
+    const vtt1 = await readSavedVtt(dataDir, id1);
+    const vtt2 = await readSavedVtt(dataDir, id2);
+    const text1 = vtt1.cues.map((c) => c.text).join(" ");
+    const text2 = vtt2.cues.map((c) => c.text).join(" ");
+
+    await recordMetrics("m9-two-in-a-row", {
+      totalMs: Date.now() - t0,
+      refusedMessage,
+      meeting1: { id: id1, cues: vtt1.cues.length, text: text1 },
+      meeting2: { id: id2, cues: vtt2.cues.length, text: text2 },
+      crossTalk1HasKyoto: /kyoto/i.test(text1),
+      crossTalk2HasHelsinki: /helsinki/i.test(text2),
+    });
+
+    expect(text1).toMatch(/Helsinki/i);
+    expect(text1).not.toMatch(/Kyoto/i);
+    expect(text2).toMatch(/Kyoto/i);
+    expect(text2).not.toMatch(/Helsinki/i);
+  } finally {
+    await closeMeetingApp(app, dataDir);
+  }
+});
+
+test("M10: close Note tab and reopen mid-recording without losing audio or Transcript lines", async () => {
+  test.setTimeout(6 * 60_000);
+  const dataDir = await createStressFolder("m10-close-reopen");
+  await seedSpeechModels(dataDir);
+  const { app, window } = await launchMeetingApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1100, 760);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await installScriptedCapture(app);
+
+    const turns = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "Before closing the tab, Lisbon freight volume rose nine percent.",
+        pauseAfterMs: 1200,
+        keywords: ["Lisbon", "freight"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "While the tab is closed, confirm the Antwerp depot lease renewal.",
+        pauseAfterMs: 1200,
+        keywords: ["Antwerp", "lease"],
+      },
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "After reopening the tab, Zurich insurance coverage is finalized.",
+        pauseAfterMs: 1400,
+        keywords: ["Zurich", "insurance"],
+      },
+    ]);
+
+    const t0 = Date.now();
+    await recordMeeting(window);
+    const { id: meetingId, mindId } = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const m = (await core.listMeetings()).find((each) => each.status === "recording");
+      return { id: m?.id ?? "", mindId: m?.mindId ?? "" };
+    });
+    await playTurnRealtime(app, at(turns, 0));
+
+    // Close the active Note tab mid-recording
+    const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
+    await tab.hover();
+    await pointAndClick(window, tab.getByTestId("tab-close"));
+    await expect(tab).toHaveCount(0);
+
+    // Play speech while tab is closed — recording must keep going!
+    await playTurnRealtime(app, at(turns, 1));
+    const statusWhileClosed = await window.evaluate(async (id) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.id === id)?.status ?? null;
+    }, meetingId);
+    expect(statusWhileClosed).toBe("recording");
+
+    // Reopen the Note from All page
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
+
+    await playTurnRealtime(app, at(turns, 2));
+    await new Promise((r) => setTimeout(r, 3500));
+    await stopMeeting(window);
+    await waitForMeetingSaved(window, meetingId);
+
+    const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
+    await recordMetrics("m10-close-reopen", {
+      totalMs: Date.now() - t0,
+      statusWhileClosed,
+      comparison,
+      cues: cues.map((c) => `[${c.startMs}-${c.endMs}] ${c.speaker}: ${c.text}`),
+    });
+
+    expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.8);
+    expect(comparison.wrongSideCues).toEqual([]);
+  } finally {
+    await closeMeetingApp(app, dataDir);
+  }
+});
+
+test("M11: graceful quit, hard kill (SIGKILL), and transcription utility crash mid-recording", async () => {
+  test.setTimeout(10 * 60_000);
+  const report: Record<string, unknown> = {};
+
+  // Part A: Kill transcription utility process mid-recording -> must auto-restart & fill gap after Stop
+  {
+    const dataDir = await createStressFolder("m11a-utility-kill");
+    await seedSpeechModels(dataDir);
+    const { app, window } = await launchMeetingApp(dataDir);
+    try {
+      await setWindowSize(app, window, 1600, 900);
+      await dismissChatSetup(window);
+      await configureLocalMeetings(window);
+      await installScriptedCapture(app);
+
+      const turns = await renderTurns(AUDIO_CACHE_DIR, [
+        {
+          side: "them",
+          voice: "Daniel",
+          text: "Before the speech process stops, Oslo shipment revenue is twenty million.",
+          pauseAfterMs: 1200,
+          keywords: ["Oslo", "revenue"],
+        },
+        {
+          side: "me",
+          voice: "Samantha",
+          text: "Right during the speech crash, Bergen cold storage stays fully booked.",
+          pauseAfterMs: 1200,
+          keywords: ["Bergen", "storage"],
+        },
+        {
+          side: "them",
+          voice: "Daniel",
+          text: "After automatic recovery, Stockholm delivery targets remain on track.",
+          pauseAfterMs: 1500,
+          keywords: ["Stockholm", "targets"],
+        },
+      ]);
+
+      await recordMeeting(window);
+      const meetingId = await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+      });
+      await playTurnRealtime(app, at(turns, 0));
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (await core.listMeetings()).find((m) => m.id === id)?.transcript?.lines ?? 0;
+            }, meetingId),
+          { timeout: 60_000 },
+        )
+        .toBeGreaterThan(0);
+
+      // Identify the exact transcription utility process via ProcessMetric.name ("IncarnaMind transcription").
+      const transcriberProc = await findTranscriberProcess(app);
+      expect(transcriberProc).not.toBeNull();
+      expect(transcriberProc?.name).toBe("IncarnaMind transcription");
+      if (transcriberProc) process.kill(transcriberProc.pid, "SIGKILL");
+
+      // Speak turn 1 ("Bergen") during the crash/restart window.
+      await playTurnRealtime(app, at(turns, 1));
+
+      // Wait for automatic restart of a NEW "IncarnaMind transcription" PID and live state BEFORE speaking turn 2.
+      let restartedProc: { pid: number; name: string; serviceName: string } | null = null;
+      await expect
+        .poll(
+          async () => {
+            restartedProc = await findTranscriberProcess(app);
+            if (!restartedProc || restartedProc.pid === transcriberProc?.pid) return null;
+            const state = await window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (
+                (await core.listMeetings()).find((m) => m.id === id)?.transcript?.state ?? null
+              );
+            }, meetingId);
+            return state === "live" || state === "behind" ? restartedProc.pid : null;
+          },
+          { timeout: 60_000 },
+        )
+        .not.toBeNull();
+
+      // Speak turn 2 ("Stockholm") after restart and verify it appears LIVE in the Transcript sheet
+      // while STILL recording (proving live crash recovery independently of Stop's post-call catch-up).
+      const sheet = await openMeetingSheet(window);
+      await playTurnRealtime(app, at(turns, 2));
+      await expect
+        .poll(
+          async () => {
+            const lines = await sheet.getByTestId("transcript-line").allInnerTexts();
+            const meeting = await window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (await core.listMeetings()).find((m) => m.id === id) ?? null;
+            }, meetingId);
+            return {
+              hasStockholm: lines.some((text) => /stockholm|delivery|targets/i.test(text)),
+              lines,
+              transcriptState: meeting?.transcript?.state ?? null,
+              transcriptLines: meeting?.transcript?.lines ?? 0,
+              problem: meeting?.transcript?.problem ?? null,
+            };
+          },
+          { timeout: 30_000 },
+        )
+        .toMatchObject({ hasStockholm: true });
+      const stillRecordingBeforeStop = await window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.id === id)?.status ?? null;
+      }, meetingId);
+      expect(stillRecordingBeforeStop).toBe("recording");
+
+      await stopMeeting(window);
+      const saved = await waitForMeetingSaved(window, meetingId);
+      const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
+      report.utilityCrash = {
+        killedPid: transcriberProc?.pid ?? null,
+        killedName: transcriberProc?.name ?? null,
+        restartedPid: (restartedProc as { pid: number } | null)?.pid ?? null,
+        recoveredLiveBeforeStop: stillRecordingBeforeStop === "recording",
+        savedState: saved.transcript?.state,
+        gaps,
+        comparison,
+        cues: cues.map((c) => `[${c.startMs}-${c.endMs}] ${c.speaker}: ${c.text}`),
+      };
+      expect(comparison.nonMonotonicCount).toBe(0);
+      expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.65);
+    } finally {
+      await closeMeetingApp(app, dataDir);
+    }
+  }
+
+  // Part B: Hard SIGKILL of main Electron process mid-recording (>12s so >=1 WAV part is on disk)
+  {
+    const dataDir = await createStressFolder("m11b-sigkill-main");
+    await seedSpeechModels(dataDir);
+    const first = await launchMeetingApp(dataDir);
+    let meetingId = "";
+    const turns = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "First stretch before kill covers the Dublin warehouse lease terms and quarterly pricing.",
+        pauseAfterMs: 1200,
+        keywords: ["Dublin", "warehouse"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "Confirming Dublin pallet rates stay fixed through December thirty first.",
+        pauseAfterMs: 1200,
+        keywords: ["Dublin", "December"],
+      },
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "After relaunch and resume, Munich customs clearance is approved.",
+        pauseAfterMs: 1500,
+        keywords: ["Munich", "customs"],
+      },
+    ]);
+    try {
+      await setWindowSize(first.app, first.window, 1600, 900);
+      await dismissChatSetup(first.window);
+      await configureLocalMeetings(first.window);
+      await installScriptedCapture(first.app);
+
+      await recordMeeting(first.window);
+      meetingId = await first.window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+      });
+      await playTurnRealtime(first.app, at(turns, 0));
+      await playTurnRealtime(first.app, at(turns, 1));
+      // Wait until at least one 10s part is written to disk
+      await expect
+        .poll(() => listParts(meetingFolder(dataDir, meetingId)).length, { timeout: 30_000 })
+        .toBeGreaterThanOrEqual(2);
+      // Plant a simulated half-written .writing file to verify recovery cleans it
+      await writeFile(
+        join(meetingFolder(dataDir, meetingId), "microphone-0000090000.wav.writing"),
+        Buffer.alloc(1024),
+      );
+
+      // SIGKILL our own main Electron process!
+      const mainPid = first.app.process().pid;
+      expect(mainPid).toBeTruthy();
+      if (mainPid) process.kill(mainPid, "SIGKILL");
+      await new Promise((r) => setTimeout(r, 1500));
+    } catch {
+      // Expected disconnect on SIGKILL
+    }
+
+    // Relaunch on the same dataDir -> must recover paused/interrupted, clean .writing, keep parts & lines
+    const second = await launchMeetingApp(dataDir);
+    try {
+      await setWindowSize(second.app, second.window, 1600, 900);
+      await installScriptedCapture(second.app);
+      const recovered = await second.window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.id === id) ?? null;
+      }, meetingId);
+      const remainingFiles = await readdir(meetingFolder(dataDir, meetingId)).catch(() => []);
+      const leftoverWriting = remainingFiles.filter((f) => f.endsWith(".writing"));
+
+      // Resume recording, speak turn 3, stop, and check saved Transcript
+      await second.window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await core.resumeMeeting(id);
+      }, meetingId);
+      await playTurnRealtime(second.app, at(turns, 2));
+      await new Promise((r) => setTimeout(r, 3500));
+      await second.window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await core.stopMeeting(id);
+      }, meetingId);
+      const finalMeeting = await waitForMeetingSaved(second.window, meetingId);
+      const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
+
+      report.hardKillRecovery = {
+        recoveredStatus: recovered?.status,
+        recoveredPausedBy: recovered?.pausedBy,
+        leftoverWriting,
+        keptPartsBeforeResume: remainingFiles.filter((f) => f.endsWith(".wav")).length,
+        finalStatus: finalMeeting.status,
+        finalRecordedMs: finalMeeting.recordedMs,
+        gaps,
+        comparison,
+        cues: cues.map((c) => `[${c.startMs}-${c.endMs}] ${c.speaker}: ${c.text}`),
+      };
+
+      expect(recovered?.status).toBe("paused");
+      expect(recovered?.pausedBy).toBe("interrupted");
+      expect(leftoverWriting).toEqual([]);
+      expect(gaps.some((g) => g.reason === "interrupted")).toBe(true);
+      expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.65);
+    } finally {
+      await closeMeetingApp(second.app, dataDir);
+    }
+  }
+
+  // Part C: Graceful quit mid-recording -> relaunch -> recover & finish
+  {
+    const dataDir = await createStressFolder("m11c-graceful-quit");
+    await seedSpeechModels(dataDir);
+    const first = await launchMeetingApp(dataDir);
+    let meetingId = "";
+    const turns = await renderTurns(AUDIO_CACHE_DIR, SHORT_EN_TURNS.slice(0, 2));
+    try {
+      await setWindowSize(first.app, first.window, 1600, 900);
+      await dismissChatSetup(first.window);
+      await configureLocalMeetings(first.window);
+      await installScriptedCapture(first.app);
+      await recordMeeting(first.window);
+      meetingId = await first.window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+      });
+      await playTurnRealtime(first.app, at(turns, 0));
+      await playTurnRealtime(first.app, at(turns, 1));
+      await first.app.close();
+    } catch {
+      await first.app.close().catch(() => undefined);
+    }
+
+    const second = await launchMeetingApp(dataDir);
+    try {
+      const recovered = await second.window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.id === id) ?? null;
+      }, meetingId);
+      await second.window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await core.stopMeeting(id);
+      }, meetingId);
+      const saved = await waitForMeetingSaved(second.window, meetingId);
+      const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
+      report.gracefulQuit = {
+        recoveredStatus: recovered?.status,
+        recoveredPausedBy: recovered?.pausedBy,
+        savedState: saved.transcript?.state,
+        cues: cues.length,
+        comparison,
+        text: cues.map((c) => c.text),
+      };
+      expect(recovered?.status).toBe("paused");
+      expect(cues.length).toBeGreaterThan(0);
+      expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
+      expect(comparison.wrongSideCues).toEqual([]);
+    } finally {
+      await closeMeetingApp(second.app, dataDir);
+    }
+  }
+
+  await recordMetrics("m11-interruptions", report);
+});
+
+test("M12: disk nearly full mid-recording (real ENOSPC on mounted small volume)", async () => {
+  test.skip(process.platform !== "darwin", "Small mounted disk image uses macOS hdiutil");
+  test.setTimeout(5 * 60_000);
+  const workDir = await createStressFolder("m12-disk-full");
+  const dataDir = join(workDir, "data");
+  const dmgPath = join(workDir, "tiny.dmg");
+  const mountPoint = join(dataDir, "meetings");
+  await mkdir(mountPoint, { recursive: true });
+  let mounted = false;
+  try {
+    await execFileAsync("hdiutil", [
+      "create",
+      "-size",
+      "4m",
+      "-fs",
+      "HFS+",
+      "-volname",
+      "IMStressDisk",
+      "-type",
+      "UDIF",
+      "-ov",
+      dmgPath,
+    ]);
+    await execFileAsync("hdiutil", ["attach", "-nobrowse", "-mountpoint", mountPoint, dmgPath]);
+    mounted = true;
+
+    // Fill the 4 MiB volume leaving ~380 KB free (enough for 1 part, then ENOSPC on the 2nd!)
+    const fillerPath = join(mountPoint, ".stress-filler");
+    await writeFile(fillerPath, Buffer.alloc(3_500_000));
+
+    await seedSpeechModels(dataDir);
+    const { app, window } = await launchMeetingApp(dataDir);
+    try {
+      await setWindowSize(app, window, 1100, 760);
+      await dismissChatSetup(window);
+      await configureLocalMeetings(window);
+      await installScriptedCapture(app);
+
+      const turns = await renderTurns(AUDIO_CACHE_DIR, SHORT_EN_TURNS.slice(0, 3));
+      await recordMeeting(window);
+      const meetingId = await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+      });
+
+      // Play >12s of audio so 10s WAV writes fire and hit ENOSPC
+      for (const turn of turns) await playTurnRealtime(app, turn);
+
+      // Verify core reports saveError === "full" AND UI shows disk-full notice without crashing
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (await core.listMeetings()).find((m) => m.id === id)?.saveError ?? null;
+            }, meetingId),
+          { timeout: 30_000 },
+        )
+        .toBe("full");
+
+      const sheet = await openMeetingSheet(window);
+      const expectedFullLine = translate("en", "meetings.line.saveFailed.full");
+      await expect(sheet.getByTestId("meeting-line-save")).toHaveText(expectedFullLine);
+
+      // Free space by removing filler, play two turns -> saveError must clear!
+      await rm(fillerPath, { force: true });
+      await playTurnRealtime(app, at(turns, 0));
+      await playTurnRealtime(app, at(turns, 1));
+
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (await core.listMeetings()).find((m) => m.id === id)?.saveError ?? null;
+            }, meetingId),
+          { timeout: 30_000 },
+        )
+        .toBeNull();
+
+      await stopMeeting(window);
+      const saved = await waitForMeetingSaved(window, meetingId);
+      const { cues, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+      const partsOnDisk = listParts(meetingFolder(dataDir, meetingId)).length;
+      const playedTurns = [...turns, at(turns, 0), at(turns, 1)];
+      const comparison = compareTranscriptToScript(playedTurns, cues, rawNonMonotonicCount);
+
+      await recordMetrics("m12-disk-full", {
+        hitEnospc: true,
+        expectedFullLineShown: true,
+        recoveredAfterFreeingSpace: true,
+        savedState: saved.transcript?.state,
+        cues: cues.length,
+        partsOnDisk,
+        comparison,
+      });
+
+      expect(saved.transcript?.state).toBe("saved");
+      expect(saved.saveError ?? null).toBeNull();
+      expect(cues.length).toBeGreaterThanOrEqual(2);
+      expect(partsOnDisk).toBeGreaterThanOrEqual(2);
+      expect(comparison.nonMonotonicCount).toBe(0);
+      expect(comparison.wrongSideCues).toEqual([]);
+      expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
+    } finally {
+      await app.close().catch(() => undefined);
+    }
+  } finally {
+    if (mounted) {
+      await execFileAsync("hdiutil", ["detach", "-force", mountPoint]).catch(() => undefined);
+    }
+    await removeStressFolder(workDir);
+  }
+});
+
+test("M13: system sleep and wake mid-recording (powerMonitor suspend/resume)", async () => {
+  test.setTimeout(6 * 60_000);
+  const dataDir = await createStressFolder("m13-sleep-wake");
+  await seedSpeechModels(dataDir);
+  const { app, window } = await launchMeetingApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1600, 900);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await installScriptedCapture(app);
+
+    const turns = await renderTurns(AUDIO_CACHE_DIR, [
+      {
+        side: "them",
+        voice: "Daniel",
+        text: "Before sleep, our London distribution center opened on schedule.",
+        pauseAfterMs: 1200,
+        keywords: ["London", "distribution"],
+      },
+      {
+        side: "me",
+        voice: "Samantha",
+        text: "After waking up, our Berlin inventory counts are verified.",
+        pauseAfterMs: 1400,
+        keywords: ["Berlin", "inventory"],
+      },
+    ]);
+
+    await recordMeeting(window);
+    const meetingId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings()).find((m) => m.status === "recording")?.id ?? "";
+    });
+    await playTurnRealtime(app, at(turns, 0));
+    await new Promise((r) => setTimeout(r, 1500));
+
+    // Simulate OS suspend
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit("suspend");
+    });
+    await new Promise((r) => setTimeout(r, 4000));
+
+    // Simulate OS wake
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.emit("resume");
+    });
+    await new Promise((r) => setTimeout(r, 1000));
+
+    await playTurnRealtime(app, at(turns, 1));
+    await new Promise((r) => setTimeout(r, 3500));
+    await stopMeeting(window);
+    const saved = await waitForMeetingSaved(window, meetingId);
+    const { cues, gaps, rawNonMonotonicCount } = await readSavedVtt(dataDir, meetingId);
+    const comparison = compareTranscriptToScript(turns, cues, rawNonMonotonicCount);
+
+    await recordMetrics("m13-sleep-wake", {
+      recordedMs: saved.recordedMs,
+      meetingGaps: saved.gaps,
+      vttGaps: gaps,
+      comparison,
+      cues: cues.map((c) => `[${c.startMs}-${c.endMs}] ${c.speaker}: ${c.text}`),
+    });
+
+    expect(saved.gaps.some((g) => g.reason === "sleep")).toBe(true);
+    expect(gaps.some((g) => g.reason === "sleep")).toBe(true);
+    expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.75);
+    expect(comparison.nonMonotonicCount).toBe(0);
+  } finally {
+    await closeMeetingApp(app, dataDir);
+  }
+});

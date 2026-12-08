@@ -8,7 +8,7 @@ import { stubEditorDom } from "../helpers/editorDom";
  */
 
 stubEditorDom();
-const { focusShownContent, focusTab, takeContentFocus } = await import(
+const { flushPendingTabFocus, focusShownContent, focusTab, takeContentFocus } = await import(
   "../../src/renderer/src/tabFocus"
 );
 
@@ -96,5 +96,24 @@ describe("the focus asked of a Note's tab", () => {
     const taken = vi.fn();
     takeContentFocus("tab-1", taken)();
     expect(taken).not.toHaveBeenCalled();
+  });
+
+  // protects=focusTab leaves an editor synchronously and flushPendingTabFocus restores the tab if DOM reordering blurred it to body before the next frame (#4236); fails_when=focus stays in the editor until requestAnimationFrame so an immediate Cmd+Z hits editor undo instead of tab-move undo.
+  test("focusTab leaves an editor at once and re-focuses after a strip reorder", () => {
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    const editor = document.createElement("div");
+    const tab = document.createElement("div");
+    tab.dataset.tabId = "moved";
+    document.body.append(editor, tab);
+    tab.focus = () => focusOn(tab);
+
+    focusOn(editor);
+    focusTab("moved");
+    expect(document.activeElement).toBe(tab);
+
+    // Simulates Chromium blurring a focused node during React's insertBefore reorder.
+    focusOn(document.body);
+    flushPendingTabFocus();
+    expect(document.activeElement).toBe(tab);
   });
 });

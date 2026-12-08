@@ -20,11 +20,12 @@ import {
 } from "./app";
 
 /*
- * Motion (DESIGN.md, Motion; src/renderer/src/motion.ts): a menu grows from
- * its button and shrinks back toward it, the Citation card from its check;
- * Reduced only fades, Off is instant, and nothing waits for an animation.
- * Where a test looks, or acts, during one, the animations run slowed down, so
- * it never races them; then it waits for them to settle, not for a time.
+ * Motion (DESIGN.md, Motion; src/renderer/src/motion.ts): a menu appears at
+ * once and fades out in place, while non-menu popovers such as the Citation
+ * card grow from what opened them and shrink back toward it; Reduced only
+ * fades, Off is instant, and nothing waits for an animation. Where a test
+ * looks, or acts, during one, the animations run slowed down, so it never
+ * races them; then it waits for them to settle, not for a time.
  */
 
 let dataDir: string;
@@ -61,7 +62,7 @@ async function start(
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`with motion on, a menu grows from its button and shrinks back toward it (${language})`, async () => {
+  test(`with motion on, a menu appears at once and fades out in place (${language})`, async () => {
     const { window } = await start({ width: language === "en" ? 1100 : 900 });
     await chooseLanguage(window, language);
     await expect(window.locator("html")).toHaveAttribute("data-motion", "on");
@@ -72,41 +73,32 @@ for (const language of ["en", "zh-CN"] as const) {
     if (!from) throw new Error("The + button isn't on screen.");
 
     await button.click();
-    // Opening: under the button, smaller and faint, growing from its top edge at the button's middle.
+    // Opening: under the button at full opacity and scale with no enter animation (DESIGN.md, Motion).
     const opening = await motionLook(menu);
-    expect(opening.opacity).toBeLessThan(1);
-    expect(opening.scale).toBeLessThan(1);
-    expect(opening.scale).toBeGreaterThanOrEqual(0.96);
-    expect(opening.y).toBeLessThanOrEqual(0);
-    expect(opening.originY).toBe(0);
-    expect(Math.abs(opening.left + opening.originX - (from.x + from.width / 2))).toBeLessThan(1.5);
+    expect(opening).toMatchObject({ opacity: 1, scale: 1, y: 0 });
+    expect(await motionRunning(window)).toBe(0);
     expect(opening.top).toBeGreaterThanOrEqual(from.y + from.height);
     await expect(menu.getByRole("menuitem").first()).toHaveText(
       language === "en" ? /New note/ : /新建笔记/,
     );
 
-    await motionSettled(window);
-    expect(await motionLook(menu)).toMatchObject({ opacity: 1, scale: 1, y: 0 });
-
-    // Closed: gone at once; a copy that nothing can click goes back toward the button as it fades,
-    // from the button's side.
+    // Closed: gone at once; a still copy fades out in place without shrinking or moving.
     await window.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await expect
       .poll(async () => {
         const [copy] = await leavingCopies(window);
-        return copy ? copy.opacity < 1 && scaleOf(copy.transform) < 1 : false;
+        return copy ? copy.opacity < 1 && scaleOf(copy.transform) === 1 : false;
       })
       .toBe(true);
     const [leaving] = await leavingCopies(window);
-    expect(leaving?.origin).toMatch(/ 0px$/);
     expect(leaving?.box.top).toBeGreaterThanOrEqual(from.y + from.height);
     await motionSettled(window);
     expect(await leavingCopies(window)).toEqual([]);
   });
 }
 
-test("a click on an item while its menu is still opening acts on it", async () => {
+test("a click on an item acts immediately after the menu opens", async () => {
   const { window } = await start();
   await setMotionSpeed(window, 0.1);
   const before = await window.evaluate(
@@ -116,7 +108,6 @@ test("a click on an item while its menu is still opening acts on it", async () =
 
   await window.getByTestId("plus-menu").click();
   await window.evaluate(() => {
-    // How far the menu had come in when the pointer pressed on its item.
     document.addEventListener(
       "pointerdown",
       () => {
@@ -131,13 +122,12 @@ test("a click on an item while its menu is still opening acts on it", async () =
   await clickNow(window, window.getByTestId("plus-new-mind"));
 
   const pressedAt = await window.evaluate(() => (globalThis as { pressedAt?: number }).pressedAt);
-  expect(pressedAt).toBeGreaterThanOrEqual(0);
-  expect(pressedAt).toBeLessThan(1);
+  expect(pressedAt).toBe(1);
   await expectNoteCount(window, before + 1);
   await expect(window.getByTestId("plus-menu-items")).toBeHidden();
 });
 
-test("Reduced, chosen in Settings, fades a menu without moving it; Off shows and hides it at once", async () => {
+test("Reduced, chosen in Settings, keeps menu appear-at-once and fade-out; Off shows and hides it at once", async () => {
   const { window } = await start();
   const settings = await openSettings(window, "general");
   const motion = settings.getByTestId("motion-settings");
@@ -153,16 +143,14 @@ test("Reduced, chosen in Settings, fades a menu without moving it; Off shows and
   await expect(window.locator("html")).toHaveAttribute("data-motion", "reduced");
   await expect(motion).not.toContainText("Until you choose");
   await closeSettings(window);
+  await motionSettled(window);
 
   await setMotionSpeed(window, 0.2);
   const button = window.getByTestId("plus-menu");
   const menu = window.getByTestId("plus-menu-items");
   await button.click();
-  const opening = await motionLook(menu);
-  expect(opening.opacity).toBeLessThan(1);
-  expect(opening).toMatchObject({ scale: 1, y: 0 });
-  await motionSettled(window);
-  expect((await motionLook(menu)).opacity).toBe(1);
+  expect(await motionLook(menu)).toMatchObject({ opacity: 1, scale: 1, y: 0 });
+  expect(await motionRunning(window)).toBe(0);
   await window.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect

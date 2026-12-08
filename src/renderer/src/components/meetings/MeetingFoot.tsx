@@ -4,17 +4,9 @@ import { create } from "zustand";
 import type { Meeting } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { shortcutLabel } from "../../commands/keymap";
-import { commands } from "../../commands/registry";
 import { useT } from "../../i18n";
 import { currentTabOf } from "../../layoutSlice";
-import {
-  isLive,
-  isWaitingForPermission,
-  useMeetingOf,
-  useMeetings,
-  useMeetingTime,
-} from "../../meetings";
-import { clockTime } from "../../meetingTime";
+import { isLive, isWaitingForPermission, useMeetingOf, useMeetings } from "../../meetings";
 import {
   focusTaken,
   showMeetingNoteView,
@@ -26,42 +18,36 @@ import { useRequests } from "../../requests";
 import { useAppStore, type ViewerTarget } from "../../store";
 import { openTranscriptBeside } from "../../transcripts";
 import { TranscriptHeadLine } from "../../viewer/TranscriptHeadLine";
-import { MeetingTranscriptView, type SpeakerReviewOpener } from "../../viewer/TranscriptView";
+import {
+  MeetingTranscriptView,
+  type SheetTranscriptActions,
+  type SpeakerReviewOpener,
+} from "../../viewer/TranscriptView";
 import { type ViewerFrame, ViewerFrameContext } from "../../viewer/ViewerHeader";
 import { useNotesAsked, writeMeetingNotes } from "../../writeMeetingNotes";
 import { CallEndingLine } from "../CallEndingLine";
 import { CaptureDetails, CaptureDetailsToggle, CaptureProblem } from "../CaptureDetails";
 import {
-  BookmarkLineIcon,
   ChevronDownLineIcon,
-  MoreLineIcon,
   OpenBesideLineIcon,
-  PauseLineIcon,
   ResumeLineIcon,
-  ScreenLineIcon,
-  SettingsLineIcon,
+  SearchLineIcon,
   StopLineIcon,
 } from "../icons";
-import { CallHelpToggle, MeetingLines } from "../MeetingBar";
+import { MeetingLines } from "../MeetingBar";
 import { MeetingAudioLine, raiseMeetingDetails } from "../MeetingInMind";
-import { MenuItemParts } from "../MenuItemParts";
 import { ProblemLine } from "../ProblemLine";
 import { SharedScreenLine } from "../SharedScreenLine";
 import { TipPopover } from "../TipPopover";
 import { TranscriptLines } from "../TranscriptLines";
 import { useTabPlace } from "../tabs/tabItems";
-import { buttonStyle, menuFrameClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
-import { usePopoverMenu } from "../usePopoverMenu";
+import { buttonStyle } from "../ui";
 import { useTip } from "../useTip";
 import { CaptureLine } from "./CaptureLine";
 import { LevelBars, levelName } from "./LevelBars";
 import { MeetingAgentUnavailable } from "./MeetingAgentNotes";
-import {
-  applyMeetingWriteupTemplate,
-  canChooseMeetingTemplate,
-  MeetingTemplateRows,
-} from "./MeetingTemplatePicker";
-import { MicrophoneButton } from "./MicrophoneButton";
+import { SheetFoot, SheetMore, SheetTime } from "./MeetingSheetFoot";
+import { canChooseMeetingTemplate } from "./MeetingTemplatePicker";
 
 /**
  * The sheet's own state beside the tab's view (the Transcript is the view the sheet shows): the
@@ -466,6 +452,8 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
   const sheet = useRef<HTMLElement>(null);
   const [added, setAdded] = useState<MessageKey | null>(null);
   const [review, setReview] = useState<SpeakerReviewOpener | null>(null);
+  const [sheetActions, setSheetActions] = useState<SheetTranscriptActions | null>(null);
+  const [micPausedInView, setMicPausedInView] = useState(false);
   // ⌘K's Show the Transcript and ⌥⌘→ take the User to it, as they took them to the old view.
   const focusAsked = useMeetingViewFocus(tabId, "transcript");
   useEffect(() => {
@@ -509,6 +497,18 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
               </span>
             )}
             <div className="ml-auto flex items-center gap-1">
+              {sheetActions && (
+                <button
+                  type="button"
+                  data-testid="meeting-sheet-find"
+                  aria-label={t("viewer.find.label")}
+                  title={t("viewer.find.label")}
+                  onClick={() => sheetActions.openFind()}
+                  className="meeting-sheet-icon"
+                >
+                  <SearchLineIcon />
+                </button>
+              )}
               <CaptureDetailsToggle meeting={meeting} />
               <button
                 type="button"
@@ -553,7 +553,7 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
           {/* What the control says over itself while the sheet is down, the sheet says while up. */}
           {live ? (
             <div data-testid="meeting-sheet-lines" className="meeting-sheet-lines empty:hidden">
-              <MeetingLines meeting={meeting} />
+              <MeetingLines meeting={meeting} hideMicPaused={micPausedInView} />
               <TranscriptLines meeting={meeting} />
               <CaptureProblem meeting={meeting} className="meeting-line" />
             </div>
@@ -576,11 +576,13 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
                 bare
                 onAdded={setAdded}
                 onReview={setReview}
+                onSheetActions={setSheetActions}
+                onMicPausedVisible={setMicPausedInView}
               />
             </ViewerFrameContext.Provider>
           </div>
           {live ? (
-            <SheetFoot meeting={meeting} />
+            <SheetFoot meeting={meeting} onCopy={sheetActions?.copyTranscript ?? null} />
           ) : (
             <footer data-testid="meeting-sheet-foot" className="meeting-sheet-foot">
               <button
@@ -605,11 +607,12 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
                   <span>{t("meetings.review.open")}</span>
                 </button>
               )}
-              {canChooseMeetingTemplate(meeting) && (
+              {(canChooseMeetingTemplate(meeting) || sheetActions?.copyTranscript) && (
                 <>
                   <span className="ml-auto" />
                   <SheetMore
                     meeting={meeting}
+                    onCopy={sheetActions?.copyTranscript ?? null}
                     onRefill={() => showMeetingNoteView(tabId, mindId, "notes", { focus: true })}
                   />
                 </>
@@ -619,152 +622,5 @@ export function MeetingSheet({ mindId }: { mindId: string }) {
         </section>
       </div>
     </div>
-  );
-}
-
-/**
- * The time recorded, in the sheet's head while it records: the control holds no time (#3762).
- * While the system's prompt is open nothing is recorded yet, and it says so instead.
- */
-function SheetTime({ meeting }: { meeting: Meeting }) {
-  const t = useT();
-  const time = clockTime(useMeetingTime(meeting));
-  const waiting = isWaitingForPermission(meeting);
-  return (
-    <span data-testid="meeting-sheet-time" className="meeting-sheet-meta">
-      <span
-        aria-hidden="true"
-        data-status={waiting ? "waiting" : meeting.status}
-        className="recording-dot"
-      />
-      {waiting ? (
-        <span data-testid="meeting-sheet-waiting">{t("meetings.bar.waiting")}</span>
-      ) : (
-        <span role="timer">{time}</span>
-      )}
-    </span>
-  );
-}
-
-function SheetFoot({ meeting }: { meeting: Meeting }) {
-  const t = useT();
-  const { pause, resume, chooseScreen } = useMeetings.getState();
-  const recording = meeting.status === "recording";
-  const shortcut = shortcutLabel("meeting.pauseResume");
-  const markShortcut = shortcutLabel("meeting.mark");
-  return (
-    <footer data-testid="meeting-sheet-foot" data-live="" className="meeting-sheet-foot">
-      <MicrophoneButton
-        meeting={meeting}
-        testId="meeting-sheet-mic"
-        className="meeting-button meeting-button--words"
-        worded
-      />
-      <button
-        type="button"
-        data-testid={recording ? "meeting-sheet-pause" : "meeting-sheet-resume"}
-        aria-label={t(recording ? "meetings.bar.pause" : "meetings.bar.resume", { shortcut })}
-        title={t(recording ? "meetings.bar.pause" : "meetings.bar.resume", { shortcut })}
-        onClick={() => void (recording ? pause(meeting.id) : resume(meeting.id))}
-        className="meeting-button meeting-button--words"
-      >
-        {recording ? <PauseLineIcon /> : <ResumeLineIcon />}
-        <span className="meeting-button-word">
-          {t(recording ? "meetings.foot.pause" : "meetings.foot.resume")}
-        </span>
-      </button>
-      <button
-        type="button"
-        data-testid="meeting-sheet-mark"
-        disabled={!recording}
-        aria-label={t("meetings.mark.title", { shortcut: markShortcut })}
-        title={t("meetings.mark.title", { shortcut: markShortcut })}
-        onClick={() => void commands.run("meeting.mark")}
-        className="meeting-button meeting-button--words"
-      >
-        <BookmarkLineIcon />
-        <span className="meeting-button-word">{t("meetings.mark")}</span>
-      </button>
-      <button
-        type="button"
-        data-testid="meeting-sheet-screen"
-        disabled={!recording}
-        aria-label={t("meetings.screen.offer")}
-        title={t("meetings.screen.offer")}
-        onClick={() => void chooseScreen(meeting.id)}
-        className="meeting-button meeting-button--words"
-      >
-        <ScreenLineIcon />
-        <span className="meeting-button-word">{t("meetings.foot.screen")}</span>
-      </button>
-      <CallHelpToggle />
-      <span className="ml-auto" />
-      <SheetMore meeting={meeting} />
-    </footer>
-  );
-}
-
-/**
- * The template and, while it records, Language behind one ⋯ at the foot's end: the sheet is never
- * wider than the text. After Stop the template is the one the notes were filled in with, with Fill
- * in again; `onRefill` shows the notes it fills in anew.
- */
-function SheetMore({ meeting, onRefill }: { meeting: Meeting; onRefill?: () => void }) {
-  const t = useT();
-  const menu = usePopoverMenu({ align: "end", focus: "first" });
-  const live = isLive(meeting);
-  return (
-    <>
-      <button
-        {...menu.buttonProps}
-        type="button"
-        data-testid="meeting-sheet-more"
-        aria-label={t("meetings.bar.more")}
-        title={t("meetings.bar.more")}
-        className="meeting-button meeting-button--icon meeting-sheet-more"
-      >
-        <MoreLineIcon />
-      </button>
-      <div
-        {...menu.menuProps}
-        role="menu"
-        aria-label={t("meetings.bar.more")}
-        className={`${menuFrameClass} w-64 max-w-[calc(100vw-16px)]`}
-      >
-        {menu.open && (
-          <>
-            <p className={menuTitleClass}>{t("meetings.template.chip")}</p>
-            <MeetingTemplateRows
-              meeting={meeting}
-              onChoose={(id) => {
-                menu.close();
-                void applyMeetingWriteupTemplate(meeting.id, id).then((applied) => {
-                  if (applied && !live) onRefill?.();
-                });
-              }}
-            />
-            {live && (
-              <>
-                <hr className={menuRuleClass} />
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    menu.close();
-                    useAppStore.getState().openSettings("meetings");
-                  }}
-                  className={`${menuItemClass} pl-2`}
-                >
-                  <MenuItemParts
-                    icon={SettingsLineIcon}
-                    label={`${t("meetings.foot.languageTip")}…`}
-                  />
-                </button>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </>
   );
 }

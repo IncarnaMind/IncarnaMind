@@ -6,6 +6,7 @@ import type {
   CustomAcpProbeResult,
   CustomAcpSetResult,
 } from "./agents/customAcpTypes";
+import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
 import type {
@@ -41,6 +42,7 @@ import type {
 import type { DecisionHost } from "./providers/catalog/decisions";
 import type { VersionsApi, VersionTarget } from "./versions/types";
 
+export type * from "./agents/noteAskOptions";
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
@@ -14231,6 +14233,8 @@ export interface NoteAction {
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
   background?: true;
   unsandboxed?: true;
+  /** For kind `"other"`: the program is asking the User a direct question rather than running a tool. */
+  question?: true;
   /** For a command: what the AI says it does, in its own words, as its own prompt shows them. */
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */
@@ -14271,31 +14275,6 @@ export type NoteSuggested =
   /** Folders as `files` names them, `""` the conversation's own. */
   | { kind: "folders"; kept: NoteKept; folders: string[] }
   | { kind: "other"; kept: NoteKept; text: string };
-
-/**
- * An answer to a question: "deny"; "once"; "suggested", the AI's own "don't ask again", which
- * applies every answer its question suggests, as it gave them; or "request", the AI's own "allow
- * until this request ends" where its question offers one (Codex's "for this session").
- */
-export type NoteAnswer = "deny" | "once" | "suggested" | "request";
-
-/** What the User's own AI asks before it does something with a tool of its own (#3653). */
-export interface NoteQuestion {
-  id: string;
-  action: NoteAction;
-  /**
-   * In the card's order: "deny", "suggested" when it suggests any, "request" when it offers it,
-   * "once".
-   */
-  answers: NoteAnswer[];
-  /** The answers its own question suggests, all applied by "suggested". */
-  suggested: NoteSuggested[];
-  /** What "request" allows until the request ends; empty where it isn't offered. */
-  forRequest: NoteSuggested[];
-}
-
-/** How a step of the AI's own went with its question: as answered, or ended before it was. */
-export type NoteAnswered = NoteAnswer | "stopped" | "closed" | "refused";
 
 /**
  * A Citation in a reply at a Note's foot, as IncarnaMind gave it: its Document's name, its quote,
