@@ -1270,8 +1270,29 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
     const cwd = join(dir, "conv");
     await mkdir(cwd, { recursive: true });
 
-    const withCwd = <T>(value: T): T =>
-      JSON.parse(JSON.stringify(value).replaceAll("<CWD>", cwd)) as T;
+    const withCwd = <T>(value: T): T => {
+      const walk = (node: unknown): unknown => {
+        if (typeof node === "string") {
+          if (!node.includes("<CWD>")) return node;
+          if (node.startsWith("{") && node.endsWith("}")) {
+            try {
+              return JSON.stringify(walk(JSON.parse(node)));
+            } catch {
+              // Fall through to plain string replacement.
+            }
+          }
+          return node.replaceAll("<CWD>", cwd);
+        }
+        if (Array.isArray(node)) return node.map(walk);
+        if (node !== null && typeof node === "object") {
+          return Object.fromEntries(
+            Object.entries(node as Record<string, unknown>).map(([k, v]) => [k, walk(v)]),
+          );
+        }
+        return node;
+      };
+      return walk(value) as T;
+    };
 
     const writePlainArgs = withCwd(kimiAcpWire.writePlain.argsUpdateTemplate);
     const writePlainPerm = withCwd(kimiAcpWire.writePlain.permissionParamsTemplate);

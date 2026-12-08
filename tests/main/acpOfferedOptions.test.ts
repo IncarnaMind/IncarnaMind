@@ -727,6 +727,20 @@ describe("ACP offered permission answers (#4049)", () => {
         params: { options: [qwenTwoAllowOnce[0], qwenTwoAllowOnce[2]] },
       }),
     ).toEqual({ kind: "card" });
+
+    // Malformed lists (e.g. duplicate optionId across reject_once and allow_once) fail closed to card/refusal.
+    expect(
+      decideAcpPermission({
+        canAnswer: true,
+        state,
+        params: {
+          options: [
+            { optionId: "dup", name: "Deny", kind: "reject_once" },
+            { optionId: "dup", name: "Allow", kind: "allow_once" },
+          ],
+        },
+      }),
+    ).toEqual({ kind: "card" });
   });
 
   it("attaches measured lasting scopes per program/tool and surfaces warnings on any option (Item 1)", () => {

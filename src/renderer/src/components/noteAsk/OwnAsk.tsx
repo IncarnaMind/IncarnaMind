@@ -24,8 +24,10 @@ import { noteLineAt, noteScrollerOf } from "./noteAskBox";
 import {
   defaultOfferedAnswer,
   isRejectNoteAnswer,
+  nextRovingAnswer,
   OfferedAskButtons,
   offeredOptionLabel,
+  offeredToolbarTabIndex,
   PlainAskButtons,
 } from "./OfferedAskButtons";
 import {
@@ -2141,14 +2143,10 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         : event.key === "ArrowLeft" || event.key === "ArrowUp"
           ? -1
           : 0;
-    if (step === 0 || drawn.length === 0) return;
-    event.preventDefault();
-    const index = at !== null ? drawn.indexOf(at) : -1;
-    const next =
-      index >= 0
-        ? drawn[(index + step + drawn.length) % drawn.length]
-        : drawn[step > 0 ? 0 : drawn.length - 1];
+    if (step === 0) return;
+    const next = nextRovingAnswer(drawn, at, step);
     if (!next) return;
+    event.preventDefault();
     setAt(next);
     focusInPlace(buttons.current.get(next));
   };
@@ -2568,6 +2566,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         <div
           ref={toolbar}
           role="toolbar"
+          tabIndex={offeredToolbarTabIndex(offered, drawn.length, at, fit.shown, fit.reachable)}
           aria-label={t("ownAsk.answers", { agent })}
           aria-orientation={stacked ? "vertical" : "horizontal"}
           data-split={split || undefined}

@@ -40,6 +40,45 @@ export function defaultOfferedAnswer(options: readonly NoteAskOption[]): NoteAns
   return allowOnce ? optionAnswerOf(allowOnce.id) : null;
 }
 
+/** True when at least one offered button currently owns `tabIndex={0}` in roving focus. */
+export function hasTabbableOfferedButton(
+  options: readonly NoteAskOption[],
+  at: NoteAnswer | null,
+  shown: boolean,
+  reachable: boolean,
+): boolean {
+  if (at === null) return false;
+  return options.some((option) => {
+    if (optionAnswerOf(option.id) !== at) return false;
+    return isRejectOptionKind(option.kind) || (reachable && shown);
+  });
+}
+
+/** Returns `0` when the toolbar itself needs a neutral Tab stop (no offered button owns `tabIndex={0}`). */
+export function offeredToolbarTabIndex(
+  options: readonly NoteAskOption[] | null | undefined,
+  drawnCount: number,
+  at: NoteAnswer | null,
+  shown: boolean,
+  reachable: boolean,
+): 0 | undefined {
+  if (!options || drawnCount === 0) return undefined;
+  return hasTabbableOfferedButton(options, at, shown, reachable) ? undefined : 0;
+}
+
+/** Picks the next answer in `drawn` for an arrow-key `step` (`1` or `-1`). */
+export function nextRovingAnswer(
+  drawn: readonly NoteAnswer[],
+  at: NoteAnswer | null,
+  step: 1 | -1,
+): NoteAnswer | undefined {
+  if (drawn.length === 0) return undefined;
+  const from = at !== null ? drawn.indexOf(at) : -1;
+  return from >= 0
+    ? drawn[(from + step + drawn.length) % drawn.length]
+    : drawn[step > 0 ? 0 : drawn.length - 1];
+}
+
 /** True when `answer` is `"deny"` or a reject offered option (`reject_once` / `reject_always`). */
 export function isRejectNoteAnswer(
   answer: NoteAnswer,
@@ -197,21 +236,20 @@ export function PlainAskButtons({
           : event.key === "ArrowLeft" || event.key === "ArrowUp"
             ? -1
             : 0;
-      if (step === 0 || drawn.length === 0) return;
-      event.preventDefault();
-      const from = at !== null ? drawn.indexOf(at) : -1;
-      const next =
-        from >= 0
-          ? drawn[(from + step + drawn.length) % drawn.length]
-          : drawn[step > 0 ? 0 : drawn.length - 1];
+      if (step === 0) return;
+      const next = nextRovingAnswer(drawn, at, step);
       if (!next) return;
+      event.preventDefault();
       setAt(next);
       buttons.current.get(next)?.focus({ preventScroll: true });
     };
+    const needsToolbarTabStop =
+      drawn.length > 0 && !hasTabbableOfferedButton(options, at, read, read);
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: roving keyboard wrapper inside the toolbar
       <div
         className="contents"
+        tabIndex={needsToolbarTabStop ? 0 : undefined}
         onKeyDown={move}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAt(defaultAt);

@@ -14,6 +14,7 @@
 import type { OwnAiEnd } from "../core/adapters";
 import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { type AcpModeOptionTarget, type AcpModeSelector, parseAcpModeSelector } from "./acpConfig";
+import { offeredOptionsOfAcp } from "./acpOfferedOptions";
 import { isQuestionAcpCall } from "./acpToolNames";
 import { object } from "./agentCommand";
 
@@ -96,12 +97,6 @@ export interface AcpModeController {
 }
 
 const DEFAULT_PLAN_MODES: ReadonlySet<string> = new Set(["plan"]);
-const STANDARD_OPTION_KINDS: ReadonlySet<string> = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-]);
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** Normalizes a conversation mode choice (`"auto"` -> `"acts"`, anything else -> `"ask"`). */
@@ -236,18 +231,8 @@ export function decideAcpPermission(input: {
     return { kind: "card" };
   }
   if (input.state.isFullAccessConfirmed()) {
-    const options = Array.isArray(input.params.options) ? input.params.options.map(object) : [];
-    const allStandard =
-      options.length > 0 && options.every((each) => STANDARD_OPTION_KINDS.has(text(each.kind)));
-    const allow = allStandard
-      ? plainAllowOnceOption(
-          options.map((each) => ({
-            id: text(each.optionId),
-            kind: text(each.kind),
-            name: text(each.name),
-          })),
-        )
-      : undefined;
+    const offered = offeredOptionsOfAcp(input.params);
+    const allow = offered ? plainAllowOnceOption(offered) : undefined;
     if (allow) {
       return {
         kind: "respond",
