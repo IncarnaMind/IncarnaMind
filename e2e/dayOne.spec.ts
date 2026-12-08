@@ -44,7 +44,7 @@ const WORDS = {
     exampleNote: "Draft: credit committee paper",
   },
   "zh-CN": {
-    added: "我添加的",
+    added: "你添加的",
     tags: "标签",
     notes: "笔记",
     examples: "示例",

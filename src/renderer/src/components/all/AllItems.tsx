@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AllItem, openedOrChanged } from "../../allItems";
+import { useAllView } from "../../allView";
 import { useMindNoteStates } from "../../home";
 import { useT } from "../../i18n";
 import { useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { useWindowed } from "../../useWindowed";
 import { AllCard } from "./AllCard";
-import { AllRow, LIST_COLUMNS } from "./AllRow";
-import { checkWords, placeWords } from "./itemWords";
+import { documentHasStatus } from "./AllParts";
+import { AllRow, listColumnsClass, SEGMENT_SEP } from "./AllRow";
+import { checkWords, placeSegments } from "./itemWords";
 import { useAllCheckStates } from "./useAllCheckStates";
 import { useAllKeys } from "./useAllKeys";
 
@@ -72,7 +74,12 @@ export function AllItems({
   const body = useRef<HTMLDivElement>(null);
   const groups = useAppStore((state) => state.library?.groups) ?? [];
   const folders = useAppStore((state) => state.folders);
+  const documents = useAppStore((state) => state.documents);
+  const activeFolderId = useAllView((state) =>
+    state.folderIds.size === 1 ? ([...state.folderIds][0] ?? null) : null,
+  );
   const disk = useMemo(() => new Map(folders.map((each) => [each.id, each])), [folders]);
+  const docsById = useMemo(() => new Map(documents.map((each) => [each.id, each])), [documents]);
   const lineHeight = grid ? CARD_HEIGHT + GRID_GAP : ROW_HEIGHT;
   const count = shown.length;
   const lines = useCallback((columns: number) => Math.ceil(count / columns), [count]);
@@ -98,6 +105,27 @@ export function AllItems({
   const drawn = shown.slice(view.from * columns, view.to * columns);
   const checkStates = useAllCheckStates(drawn);
   const noteStates = useMindNoteStates(useSettledMinds(drawn));
+  // Decided from the whole list so scrolling never shifts Name or Folder (#4226).
+  const anyCheckMark = useMemo(
+    () =>
+      shown.some((item) => {
+        if (!item.added) return true;
+        if (item.kind === "meeting") return true;
+        if (item.ref.kind === "document" && documentHasStatus(docsById.get(item.ref.id)))
+          return true;
+        return false;
+      }),
+    [shown, docsById],
+  );
+  const showFolderColumn = useMemo(
+    () =>
+      activeFolderId === null ||
+      shown.some(
+        (item) => placeSegments(item, groups, disk, t, activeFolderId).segments.length > 0,
+      ),
+    [activeFolderId, shown, groups, disk, t],
+  );
+  const columnsClass = listColumnsClass(showFolderColumn, anyCheckMark);
   const props = (item: AllItem) => {
     const writer = item.ref.kind === "mind" ? (noteStates.get(item.ref.id)?.writer ?? null) : null;
     const shownItem = item.madeBy === null && writer !== null ? { ...item, madeBy: writer } : item;
@@ -152,25 +180,39 @@ export function AllItems({
         <div role="grid" aria-multiselectable="true" aria-label={t("all.title")}>
           <div
             aria-hidden="true"
-            className={`sticky top-0 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${LIST_COLUMNS}`}
+            className={`sticky top-0 z-10 h-8 border-b border-rule bg-sheet px-1.5 text-small text-ink-meta ${columnsClass}`}
           >
             <span />
             <span>{t("all.column.name")}</span>
-            <span className="@max-[640px]/all:hidden">{t("all.column.folder")}</span>
+            {showFolderColumn && (
+              <span className="@max-[640px]/all:hidden">{t("all.column.folder")}</span>
+            )}
             <span>{t("all.column.check")}</span>
             <span className="text-right">{t("all.column.opened")}</span>
             <span />
           </div>
           <div className="relative" style={{ height: total * ROW_HEIGHT }}>
-            {drawn.map((item, offset) => (
-              <div
-                key={item.key}
-                className="absolute inset-x-0"
-                style={{ top: (view.from + offset) * ROW_HEIGHT }}
-              >
-                <AllRow {...props(item)} folder={placeWords(item, groups, disk, t)} />
-              </div>
-            ))}
+            {drawn.map((item, offset) => {
+              const place = showFolderColumn
+                ? placeSegments(item, groups, disk, t, activeFolderId)
+                : { segments: [], full: "" };
+              return (
+                <div
+                  key={item.key}
+                  className="absolute inset-x-0"
+                  style={{ top: (view.from + offset) * ROW_HEIGHT }}
+                >
+                  <AllRow
+                    {...props(item)}
+                    wasOpened={opened.has(item.key)}
+                    folderJoined={place.segments.join(SEGMENT_SEP)}
+                    folderFull={place.full}
+                    showFolder={showFolderColumn}
+                    columnsClass={columnsClass}
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

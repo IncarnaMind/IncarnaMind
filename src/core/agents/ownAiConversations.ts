@@ -3827,6 +3827,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (mode !== step.mode) {
           mode = step.mode;
           modeNew =
+            mode === "asks-next-request" ||
             db.get<{ found: number }>(
               `SELECT 1 AS found FROM own_ai_turns
                WHERE conversation_id = ? AND id != ? AND mode = ? AND deleted_at IS NULL LIMIT 1`,
@@ -6229,6 +6230,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...pending.map((each) => each.ended),
       ]);
       await closeWarmLeases({ pairingId });
+    },
+
+    /** Drops chosen, pending, and remembered mode picks for a pairing (e.g. custom program changed). */
+    resetPairingModes(pairingId: string): void {
+      lastOwnMode.delete(pairingId);
+      pendingModes.delete(pairingId);
+      const rows = db.all<{ id: string; mind_id: string }>(
+        "SELECT id, mind_id FROM own_ai_conversations WHERE pairing_id = ?",
+        [pairingId],
+      );
+      for (const row of rows) {
+        chosenModes.delete(row.id);
+        ownModes.delete(row.id);
+        modeBefore.delete(row.id);
+        refusedModes.delete(row.id);
+        options.moded(row.id, row.mind_id);
+      }
+      options.moded(null, "");
     },
 
     /** Deletes a connection's conversations: it was removed, or its consent taken back. */

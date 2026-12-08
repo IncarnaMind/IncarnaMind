@@ -324,6 +324,7 @@
    * A Transcript is native sheet UI, so its rows and highlights follow the theme. */
   .viewer-page {
     @apply bg-sheet;
+    isolation: isolate;
     box-shadow:
       0 0 0 1px var(--color-rule),
       0 1px 2px var(--color-shadow-soft);
@@ -972,13 +973,15 @@
 
   /*
    * Holds a PDF page's text layer, with the scale the layer was made at (`--scale-factor`, set
-   * with it). The layer sizes itself from these, as in pdf.js's own viewer.
+   * with it). Blending on the wrapper keeps the quote wash multiplied over the page canvas even
+   * while `transform: scale(...)` temporarily isolates the wrapper during a resize or zoom (#4226).
    */
   .pdf-page-text {
     --user-unit: 1;
     --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
     --scale-round-x: 1px;
     --scale-round-y: 1px;
+    mix-blend-mode: multiply;
   }
 }
 

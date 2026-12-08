@@ -35,7 +35,7 @@ export const ASKS_NOTHING: ReadonlySet<string> = new Set([
 
 /** Modes that skip file-edit asks only for a specific program, never globally (#4049). */
 const PROGRAM_UNASKING_MODES: Readonly<Record<string, ReadonlySet<string>>> = {
-  antigravity: new Set(["accept-edits"]),
+  antigravity: new Set(["accept-edits", "asks-next-request"]),
 };
 
 /** Whether `mode` skips asks (globally, or for `client` specifically). */

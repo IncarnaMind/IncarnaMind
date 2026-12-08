@@ -1530,11 +1530,9 @@ export function createOwnAi({
   };
 
   const runner: OwnAiRunner = {
-    choosesModes: (client) => client === "claude-code" || acpModes[client] !== undefined,
-    offeredModes: (client) =>
-      client === "claude-code" || (acpModes[client]?.actsModes.size ?? 0) > 0
-        ? NOTE_MODES
-        : ["default"],
+    choosesModes: (client) =>
+      client === "claude-code" || client === "custom-acp" || acpModes[client] !== undefined,
+    offeredModes: () => NOTE_MODES,
 
     invalidatePreflight: invalidateClient,
 
