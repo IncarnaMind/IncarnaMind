@@ -324,26 +324,16 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
     await first.app.close();
   }
 
-  // Reopen the app: at narrow width the restored applied change stays quiet until clicked,
-  // and in wide mode it still stays marked in the margin with Undo until undone or kept.
+  // Reopen the app: the applied change STILL stays marked with Undo until undone or kept.
   const second = await launchApp(dataDir, launchOpts);
   try {
-    await setWindowSize(second.app, second.window, 900, 820);
+    await setWindowSize(second.app, second.window, 1440, 900);
     const editor = second.window.getByTestId("mind-editor");
     await expect(editor.locator(":scope > p").first()).toHaveText(
       "Tides rise TWICE a day along the pier.",
       { timeout: 20_000 },
     );
     await expect(editor.locator(".applied-change-block")).toHaveCount(1);
-    await settle(second.window);
-    await expect(second.window.getByTestId("applied-change-narrow")).toHaveCount(0);
-
-    // Clicking the marked applied text opens the narrow Applied dock explicitly.
-    await pointAndClick(second.window, editor.locator(".applied-change-block").first());
-    await expect(second.window.getByTestId("applied-change-narrow")).toBeVisible();
-
-    await setWindowSize(second.app, second.window, 1440, 900);
-    await settle(second.window);
     const appliedCard = second.window.getByTestId("applied-change-card");
     await expect(appliedCard).toBeVisible();
 

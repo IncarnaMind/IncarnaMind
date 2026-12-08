@@ -66,7 +66,7 @@ const TEXT = {
   },
 } as const;
 
-const PDF_PAGE_FACT = 147;
+const PDF_PAGE_FACT = 148;
 const PDF_PAGE_CAPITAL = 238;
 const PDF_PAGES = 300;
 const WORD_SECTIONS = 45;
@@ -80,7 +80,7 @@ function buildOperationsPdf(language: JourneyLanguage): Uint8Array {
         pages.push({
           lines: [
             `Harbour Operations Manual 2026 — Page ${page}`,
-            "Section 14.7 — Kestrel Bay Morning Crossings",
+            "Section 14.8 — Kestrel Bay Morning Crossings",
             copy.pdfFactQuote,
             "It departed late on 68% of weekday mornings due to single-ramp van loading.",
             "Weekday freight vans arrive between 07:05 and 07:25 and share the sole ramp.",
@@ -109,7 +109,7 @@ function buildOperationsPdf(language: JourneyLanguage): Uint8Array {
       pages.push({
         chineseLines: [
           `2026海港运营手册 第${page}页`,
-          "第14.7节 隼湾早班渡轮运行评估",
+          "第14.8节 隼湾早班渡轮运行评估",
           copy.pdfFactQuote,
           "因单坡道货车排队，68%的工作日早班延误发船。",
           "货运厢车在07:05至07:25集中进港并共用唯一坡道。",

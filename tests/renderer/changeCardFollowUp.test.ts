@@ -216,9 +216,6 @@ describe("Change Card follow-up conversation targeting (#4196 Thread 6)", () => 
     expect(shouldShowNarrowApplied(true, 1, true, false)).toBe(false);
     expect(shouldShowNarrowApplied(false, 1, true, true)).toBe(false);
     expect(shouldShowNarrowApplied(false, 1, false, false)).toBe(false);
-    // An applied change restored from disk on restart never auto-pops a narrow dock over a collapsed Ask bar.
-    expect(shouldShowNarrowApplied(false, 0, true, false, true)).toBe(false);
-    expect(shouldShowNarrowApplied(false, 1, true, false, true)).toBe(false);
   });
 
   test("narrow card and follow-up subtrees are keyed by mindId and cardId so drafts never leak across cards (#4196 ChangeCardsLayer.tsx:381)", () => {

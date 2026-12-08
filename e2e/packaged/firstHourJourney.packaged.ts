@@ -78,6 +78,8 @@ const COPY = {
     expectedCommentSnippet: "Ardmore Point",
     expectedDocxCommentLabel: "1 check comment",
     expectedMeetingText: "Meeting Summary",
+    meetingPolishPrompt: "Add a one-line closing about Friday follow-up dates.",
+    expectedPolishText: "Action owners will confirm follow-up dates by Friday afternoon.",
     settingsButton: "Settings",
   },
   "zh-CN": {
@@ -94,6 +96,8 @@ const COPY = {
     expectedCommentSnippet: "阿德莫尔角",
     expectedDocxCommentLabel: "1 条核对批注",
     expectedMeetingText: "会议纪要",
+    meetingPolishPrompt: "请补一句关于周五前确认跟进日期的结语。",
+    expectedPolishText: "各项行动负责人将在周五下午前确认跟进日期。",
     settingsButton: "设置",
   },
 } as const;
@@ -509,11 +513,43 @@ async function runFullJourney(
       .getByTestId("viewer")
       .locator(`[data-page-number="${corpus.pdfPageFact}"] [data-quote-highlight]`);
     await expect(highlight.first()).toBeInViewport({ timeout: 30_000 });
+
+    // Also verify a multi-page Citation range (pages 146-148, quote on 148) lands on 148
+    // rather than stalling on 146 with no highlight drawn.
+    const pdfTab = window.getByTestId("document-tab").first();
+    await pointAndClick(window, pdfTab.getByTestId("tab-close"));
+    await expect(window.getByTestId("viewer")).toHaveCount(0);
+    const pdfDocumentId = await window.evaluate(async (name) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const docs = await bridge.listDocuments();
+      return docs.find((each) => each.name === name)?.id ?? "";
+    }, corpus.pdfName);
+    expect(pdfDocumentId).not.toBe("");
+    await window.evaluate(
+      async ({ documentId, pageFrom, pageTo, quote }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.changeLayout("main", {
+          type: "open",
+          item: { kind: "document", documentId },
+          place: { pageFrom, pageTo, quote },
+        });
+      },
+      {
+        documentId: pdfDocumentId,
+        pageFrom: corpus.pdfPageFact - 2,
+        pageTo: corpus.pdfPageFact,
+        quote: corpus.pdfFactQuote,
+      },
+    );
+    await expect(window.getByTestId("pdf-page-number")).toHaveValue(String(corpus.pdfPageFact), {
+      timeout: 30_000,
+    });
+    await expect(highlight.first()).toBeInViewport({ timeout: 30_000 });
     await captureStill(
       app,
       window,
       runTag,
-      "04b-citation-page-147",
+      "04b-citation-page-148",
       width,
       height,
       captureBothWidths,
@@ -888,7 +924,9 @@ async function runFullJourney(
       { timeout: 30_000 },
     );
 
-    // Switch mode to check-meeting and ensure Check runs/completes on the filled meeting Note.
+    // Switch mode to check-meeting, press Check unconditionally, and assert the check run executed.
+    const meetingCheckedStamp = `${modeFile}.meeting-checked`;
+    await rm(meetingCheckedStamp, { force: true });
     await writeFile(modeFile, "check-meeting");
     const focusedGroup = window.locator('[data-testid="tab-group"][data-focused]');
     const checkBtn = noteCheck(focusedGroup);
@@ -896,9 +934,17 @@ async function runFullJourney(
     if (currentState === "check") {
       await pointAndClick(window, checkBtn);
       press();
+    } else {
+      const checkPopover = await checkCard(window, focusedGroup);
+      press();
+      const again = checkPopover.getByTestId("check-card-again");
+      await expect(again).toBeVisible();
+      await pointAndClick(window, again);
+      press();
     }
     await expect(focusedGroup.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
-    await expect(checkBtn).toHaveAttribute("data-state", /checked|look/, { timeout: 60_000 });
+    await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+    expect(existsSync(meetingCheckedStamp)).toBe(true);
     await captureStill(
       app,
       window,
@@ -908,12 +954,44 @@ async function runFullJourney(
       height,
       captureBothWidths,
     );
+
+    // Apply a clean plain-text AI edit so Step 10 can verify the applied card and working Undo survive restart.
+    await writeFile(modeFile, "meeting-polish");
+    const meetingAsk = window.locator(
+      '[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]',
+    );
+    await pointAndClick(window, meetingAsk);
+    press();
+    await window.keyboard.type(copy.meetingPolishPrompt);
+    await window.keyboard.press("Enter");
+    press();
+    const polishAcceptAll = window.getByTestId("proposals-accept-all");
+    const polishAccept = window.getByTestId("change-accept").first();
+    const polishCard = window.getByTestId("change-card").first();
+    await expect(polishAcceptAll.or(polishAccept).or(polishCard).first()).toBeVisible({
+      timeout: 60_000,
+    });
+    if (await polishAcceptAll.isVisible()) {
+      await pointAndClick(window, polishAcceptAll);
+      press();
+    } else if (await polishAccept.isVisible()) {
+      await pointAndClick(window, polishAccept);
+      press();
+    } else {
+      await pointAndClick(window, polishCard);
+      press();
+      await expect(polishAccept).toBeVisible();
+      await pointAndClick(window, polishAccept);
+      press();
+    }
+    await expect(meetingEditor).toContainText(copy.expectedPolishText, { timeout: 30_000 });
+    await expect(window.getByTestId("applied-card-undo")).toBeVisible({ timeout: 15_000 });
   });
 
-  // Step 10: Quit, start again, verify persistence, and find the Note from Home, All, and ⌘K.
+  // Step 10: Quit, start again, verify persistence and Undo of applied change, and find Note from Home, All, and ⌘K.
   await recordStep(
     10,
-    "Quit, restart, verify state, find Note from Home, All, and ⌘K",
+    "Quit, restart, verify state, undo applied change, find Note from Home, All, and ⌘K",
     async (press) => {
       await app.close();
       activeApp = undefined;
@@ -926,19 +1004,20 @@ async function runFullJourney(
       await expect(window.getByTestId("first-run-setup")).toHaveCount(0);
       await expect(window.getByTestId("plus-menu")).toBeVisible({ timeout: 30_000 });
       await waitForDocumentsReady(window, [corpus.pdfName, corpus.docxName, corpus.xlsxName]);
-      // Wait for the restored Meeting Note to finish loading before asserting that restart
-      // shows what was on screen before quit (no Applied card popping over the collapsed Ask bar).
+      // Wait for the restored Meeting Note and assert the applied change is still there with a working Undo.
       const restoredEditor = frontMind(window).getByTestId("mind-editor");
       await expect(restoredEditor).toContainText(copy.expectedMeetingText, { timeout: 30_000 });
-      await window.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      );
-      await expect(window.getByTestId("applied-change-narrow")).toHaveCount(0);
-      await expect(window.getByTestId("applied-change-card")).toHaveCount(0);
+      await expect(restoredEditor).toContainText(copy.expectedPolishText, { timeout: 30_000 });
+      const appliedCard = window.getByTestId("applied-change-card");
+      await expect(appliedCard).toBeVisible({ timeout: 15_000 });
+      const appliedUndo = appliedCard.getByTestId("applied-card-undo");
+      await expect(appliedUndo).toBeVisible({ timeout: 15_000 });
       await captureStill(app, window, runTag, "10a-restarted", width, height, captureBothWidths);
+      await pointAndClick(window, appliedUndo);
+      press();
+      await expect(restoredEditor).not.toContainText(copy.expectedPolishText, { timeout: 15_000 });
+      await expect(restoredEditor).toContainText(copy.expectedMeetingText);
+      await expect(appliedCard).toHaveCount(0);
 
       const openHomeFromSidebar = async () => {
         const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');

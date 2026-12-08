@@ -40,7 +40,7 @@ import { placePdfNoteMarks } from "./annotationMarks";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileCheckMarks } from "./FileCheckMarks";
 import { LockedPdf } from "./LockedPdf";
-import { PdfNarrowTools, PdfZoomControls } from "./narrowToolsMenu";
+import { hasPdfNarrowTools, PdfNarrowTools, PdfZoomControls } from "./narrowToolsMenu";
 import { loadOutline, type OutlineItem } from "./outline";
 import { PageNumberInput } from "./PageNumberInput";
 import { PdfFindBar } from "./PdfFindBar";
@@ -1147,19 +1147,22 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     <QuoteStepContext.Provider value={step}>
       <ViewerHeader
         placeGone={placeGone}
-        moreTools={(close, width, hasCheck) => (
-          <PdfNarrowTools
-            width={width}
-            hasCheck={hasCheck}
-            onFind={() => (findOpen ? closeFind() : openFind())}
-            onZoomIn={() => zoomStep(1)}
-            onZoomOut={() => zoomStep(-1)}
-            onFitWidth={fitToWidth}
-            canZoomIn={zoomPercent < MAX_ZOOM * 100}
-            canZoomOut={zoomPercent > MIN_ZOOM * 100}
-            close={close}
-          />
-        )}
+        moreTools={(close, width, hasCheck, preview) =>
+          hasPdfNarrowTools(width, hasCheck, preview) ? (
+            <PdfNarrowTools
+              width={width}
+              hasCheck={hasCheck}
+              preview={preview}
+              onFind={() => (findOpen ? closeFind() : openFind())}
+              onZoomIn={() => zoomStep(1)}
+              onZoomOut={() => zoomStep(-1)}
+              onFitWidth={fitToWidth}
+              canZoomIn={zoomPercent < MAX_ZOOM * 100}
+              canZoomOut={zoomPercent > MIN_ZOOM * 100}
+              close={close}
+            />
+          ) : null
+        }
         leading={
           hasOutline && (
             <OutlineToggle
@@ -1173,7 +1176,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         }
       >
         <PageNavigation current={currentPage} count={pageCount} onGo={goToPageAsked} />
-        <HeaderDivider />
+        <HeaderDivider className="viewer-zoom-tool" />
         <PdfZoomControls
           percent={zoomPercent}
           fitWidth={zoom.fit}

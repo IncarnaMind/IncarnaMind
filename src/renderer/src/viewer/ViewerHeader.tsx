@@ -38,7 +38,7 @@ import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
 import { checksFile, FileCheckButton } from "./FileCheckButton";
-import { NarrowHeaderTools } from "./narrowToolsMenu";
+import { hasNarrowHeaderTools, NarrowHeaderTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
@@ -63,8 +63,13 @@ export const ViewerFrameContext = createContext<ViewerFrame>({
 });
 
 /** A thin vertical rule between groups of the header's controls. */
-export function HeaderDivider() {
-  return <span aria-hidden="true" className="viewer-divider" />;
+export function HeaderDivider({ className }: { className?: string } = {}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={className ? `viewer-divider ${className}` : "viewer-divider"}
+    />
+  );
 }
 
 interface ViewerHeaderProps {
@@ -88,7 +93,7 @@ interface ViewerHeaderProps {
    */
   placeGone?: boolean;
   /** View-specific tools moved into the `⋯` menu when the toolbar is too narrow to show them. */
-  moreTools?: (close: () => void, width: number, hasCheck: boolean) => ReactNode;
+  moreTools?: (close: () => void, width: number, hasCheck: boolean, preview: boolean) => ReactNode;
 }
 
 const HeaderControls = createContext<((props: ViewerHeaderProps | null) => void) | null>(null);
@@ -236,7 +241,7 @@ function Toolbar({
         ref={header}
         className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
           hasCheck ? " viewer-header--check" : ""
-        }${listInPlace ? " viewer-header--list-only" : ""}`}
+        }${preview ? " viewer-header--preview" : ""}${listInPlace ? " viewer-header--list-only" : ""}`}
       >
         {leading}
         {document && (
@@ -366,26 +371,45 @@ ${sourceOf(document)}`
               "document.moveTo": () =>
                 moveFromMenu(header.current, { kind: "document", id: document.id }),
             }}
-            more={(close) => {
-              const width = header.current?.clientWidth ?? Number.POSITIVE_INFINITY;
+            first={(close) => {
+              const width =
+                header.current?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY;
+              const sharedFolded = hasNarrowHeaderTools(
+                width,
+                hasCheck,
+                preview,
+                Boolean(areaMode),
+              );
+              const extra = !listInPlace
+                ? (moreTools?.(close, width, hasCheck, preview) ?? null)
+                : null;
+              if (!sharedFolded && extra === null) return null;
               return (
                 <>
-                  <NarrowHeaderTools
-                    width={width}
-                    hasCheck={hasCheck}
-                    preview={preview}
-                    keep={keep}
-                    areaActive={areaMode?.active}
-                    onToggleArea={areaMode ? () => areaMode.setActive(!areaMode.active) : undefined}
-                    close={close}
-                  />
-                  {!listInPlace && moreTools?.(close, width, hasCheck)}
-                  {tabId && (
-                    <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
+                  {sharedFolded && (
+                    <NarrowHeaderTools
+                      width={width}
+                      hasCheck={hasCheck}
+                      preview={preview}
+                      keep={keep}
+                      areaActive={areaMode?.active}
+                      onToggleArea={
+                        areaMode ? () => areaMode.setActive(!areaMode.active) : undefined
+                      }
+                      close={close}
+                    />
                   )}
+                  {extra}
                 </>
               );
             }}
+            more={
+              tabId
+                ? (close) => (
+                    <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
+                  )
+                : undefined
+            }
             className="viewer-icon-button"
           />
         )}

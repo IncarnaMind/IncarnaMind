@@ -17331,7 +17331,7 @@ export interface CoreApi extends VersionsApi {
    * Note when `mindId` is null), ordered the same way as `askInNote` (switched-on programs first,
    * unticked programs excluded).
    */
-  listNoteAgents(mindId: string | null): Promise<AgentPairing[]>;
+  listNoteAgents(mindId: string | null, documentId?: string): Promise<AgentPairing[]>;
   /** With no Organize model, the connected agents that can read the whole target the User chose. */
   agentsForOrganize(target: OrganizeTarget): Promise<OrganizeAgents>;
   /**

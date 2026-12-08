@@ -6,9 +6,9 @@ import {
   NOT_IN_A_FOLDER_ID,
 } from "../../../../core/api";
 import { foldersReached } from "../../agentFolders";
-import { useNoModel, useReadAgentsToAsk } from "../../askYourAi";
+import { useAgentsToAskRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
-import { useConnectedAiRead, useNoAiForNote, useOwnAiOnly, useOwnAiPillAt } from "../../ownAiPanel";
+import { useNoAiForNote, useOwnAiOnly, useOwnAiPillAt } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { noAiFor } from "../ExampleLine";
 import { ProblemLine } from "../ProblemLine";
@@ -41,8 +41,8 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const only = useOwnAiOnly();
   const noModel = useNoModel();
   useReadAgentsToAsk(null);
-  const connected = useConnectedAiRead(null);
-  const agents = useConnectedAiRead(mindId);
+  const connected = useAgentsToAskRead(null);
+  const agents = useAgentsToAskRead(mindId);
   const folderId = useAppStore(
     (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
   );

@@ -2,7 +2,9 @@ import { type KeyboardEvent, useState } from "react";
 import { type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
 import {
   askFirstAgent,
+  noteAgentsNow,
   ownAiRunsHereNow,
+  useAgentsToAskRead,
   useNoModel,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
@@ -13,7 +15,7 @@ import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
 import { useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
-import { runsInBackground, useConnectedAiRead } from "../../ownAiPanel";
+import { runsInBackground } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskArrowIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
@@ -50,7 +52,7 @@ async function discardNote(mindId: string): Promise<void> {
 export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean }) {
   const t = useT();
   useReadAgentsToAsk(null);
-  const agents = useConnectedAiRead(null);
+  const agents = useAgentsToAskRead(null);
   const noModel = useNoModel();
   const runsHere = useOwnAiRunsHere();
   const pickDocuments = useAppStore((state) => state.pickDocuments);
@@ -76,7 +78,10 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     let mindId: string | null = null;
     try {
       mindId = (await core.createMind()).id;
-      const went = runsInBackground(agent, ownAiRunsHereNow())
+      const runsInNote =
+        noteAgentsNow(null).some((each) => each.id === agent.id) ||
+        runsInBackground(agent, ownAiRunsHereNow());
+      const went = runsInNote
         ? await askInNote(
             mindId,
             { words: typed, quote: "", selection: null, caret: "" },
@@ -212,7 +217,7 @@ function ConnectLine({ testId }: { testId: string }) {
 /** Home's foot once it has Notes, with no AI app connected and no model: the line to connect one. */
 export function HomeFootConnect() {
   useReadAgentsToAsk(null);
-  const agents = useConnectedAiRead(null);
+  const agents = useAgentsToAskRead(null);
   const noModel = useNoModel();
   if (agents === null || agents.length > 0 || !noModel) return null;
   return (

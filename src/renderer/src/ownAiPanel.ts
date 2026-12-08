@@ -5,7 +5,7 @@
  * exception is a Conversation they already have, opened to be read: the panel shows it until they
  * fold it. Folded for their AI, it opens as it was once a model is set up.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { create } from "zustand";
 import type { AgentPairing } from "../../core/api";
 import {
@@ -225,26 +225,4 @@ export function useNoAiConnected(): boolean {
     agents.length === 0 &&
     noteAgents.length === 0
   );
-}
-
-/**
- * Combines hosted in-app AI pairings (e.g. turned on from Settings › AI) with external MCP
- * pairings, hosted first and deduplicated by id; null until both reads have settled.
- */
-export function mergeConnectedAgents(
-  external: readonly AgentPairing[] | null,
-  hosted: readonly AgentPairing[] | null,
-): readonly AgentPairing[] | null {
-  if (external === null || hosted === null) return null;
-  if (hosted.length === 0) return external;
-  if (external.length === 0) return hosted;
-  const seen = new Set(hosted.map((each) => each.id));
-  return [...hosted, ...external.filter((each) => !seen.has(each.id))];
-}
-
-/** Every AI app connected for `mindId` (or at all when null), both hosted in-app and external. */
-export function useConnectedAiRead(mindId: string | null): readonly AgentPairing[] | null {
-  const external = useAgentsToAskRead(mindId);
-  const hosted = useNoteAgentsRead(mindId);
-  return useMemo(() => mergeConnectedAgents(external, hosted), [external, hosted]);
 }

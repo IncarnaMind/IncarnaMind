@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { AgentPairing } from "../../src/core/api";
-import type * as OwnAiPanel from "../../src/renderer/src/ownAiPanel";
+import type * as AskYourAi from "../../src/renderer/src/askYourAi";
 
-let ownAiPanel: typeof OwnAiPanel;
+let askYourAi: typeof AskYourAi;
 
 beforeAll(async () => {
   const bridge = new Proxy({}, { get: () => () => () => undefined });
@@ -10,7 +10,7 @@ beforeAll(async () => {
     incarnamind: bridge,
     incarnamindFiles: bridge,
   };
-  ownAiPanel = await import("../../src/renderer/src/ownAiPanel");
+  askYourAi = await import("../../src/renderer/src/askYourAi");
 });
 
 function pairing(id: string, client: string): AgentPairing {
@@ -26,22 +26,20 @@ function pairing(id: string, client: string): AgentPairing {
 }
 
 describe("mergeConnectedAgents", () => {
-  it("stays null until both hosted and external reads have settled", () => {
-    const hosted = [pairing("hosted-1", "claude-code")];
-    expect(ownAiPanel.mergeConnectedAgents(null, null)).toBeNull();
-    expect(ownAiPanel.mergeConnectedAgents([], null)).toBeNull();
-    expect(ownAiPanel.mergeConnectedAgents(null, hosted)).toBeNull();
-  });
-
   it("includes hosted-only pairings turned on from Settings › AI when no external MCP pairing exists", () => {
     const hosted = [pairing("hosted-1", "claude-code")];
-    expect(ownAiPanel.mergeConnectedAgents([], hosted)).toEqual(hosted);
+    expect(askYourAi.mergeConnectedAgents([], hosted)).toEqual(hosted);
+  });
+
+  it("keeps external pairings when no hosted pairing exists", () => {
+    const external = [pairing("ext-1", "cursor")];
+    expect(askYourAi.mergeConnectedAgents(external, [])).toEqual(external);
   });
 
   it("puts hosted pairings first and deduplicates shared pairing ids", () => {
     const shared = pairing("p-1", "claude-code");
     const externalOnly = pairing("p-2", "cursor");
-    expect(ownAiPanel.mergeConnectedAgents([shared, externalOnly], [shared])).toEqual([
+    expect(askYourAi.mergeConnectedAgents([shared, externalOnly], [shared])).toEqual([
       shared,
       externalOnly,
     ]);

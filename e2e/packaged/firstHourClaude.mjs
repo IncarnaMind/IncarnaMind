@@ -1,6 +1,6 @@
 // Scripted stand-in for `claude` on PATH during the packaged first-hour journey spec.
 // Speaks Claude Code's stream protocol and reaches IncarnaMind only through its MCP config.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -59,7 +59,7 @@ function twoPageSummaryMarkdown(chinese, citeFact, citeCapital) {
       "南泊位改造工程总造价为240万英镑，于2026年10月完工。",
       "阿德莫尔角第三座客运航站楼已获得全部规划许可。",
       "## 运营瓶颈分析",
-      `根据2026海港运营手册第147页记录，工作日货运厢车在07:05至07:25集中进港，与步行乘客共用唯一液压坡道，导致早高峰延误持续累积。${c1}`,
+      `根据2026海港运营手册第148页记录，工作日货运厢车在07:05至07:25集中进港，与步行乘客共用唯一液压坡道，导致早高峰延误持续累积。${c1}`,
       "北码头独立审计报告核验了日常系泊设备、岸电控制柜与登船通道维护台账，显示常规安全巡检执行到位，但单坡道装卸组织仍是准点率的最大短板。",
       "在客流高峰窗口内，07:40班次的延误会直接传导至岸上接驳班车与早班通勤列车，而09:15班次的准点表现明显更稳健，说明瓶颈主要集中在首班货客混装时段。",
       "## 资本支出与预算对照",
@@ -78,7 +78,7 @@ function twoPageSummaryMarkdown(chinese, citeFact, citeCapital) {
     "The south berth upgrade cost £2.4 million and was completed in October 2026.",
     "A third passenger terminal at Ardmore Point has already received full planning permission.",
     "## Operational Bottleneck Analysis",
-    `Page 147 of the Harbour Operations Manual confirms that weekday freight vans arrive between 07:05 and 07:25 and share the sole hydraulic ramp with foot passengers, creating recurring departure delays.${c1}`,
+    `Page 148 of the Harbour Operations Manual confirms that weekday freight vans arrive between 07:05 and 07:25 and share the sole hydraulic ramp with foot passengers, creating recurring departure delays.${c1}`,
     "The North Pier Independent Audit Report reviewed berth masonry, mooring bollards, electrical shore power cabinets, and gangway safety rails across forty-five inspection appendices, finding routine maintenance compliant while single-ramp marshalling remains the primary punctuality constraint.",
     "During peak weekday sailings, delays on the 07:40 departure cascade directly into connecting rail transfers, whereas the 09:15 sailing shows far lower delay rates, isolating the bottleneck to early mixed freight-and-passenger boarding.",
     "## Capital Expenditure and Budget Review",
@@ -160,14 +160,14 @@ async function handleUserMessage(message) {
 
   const findFactPassages = async (isZh) => {
     const factSearch = await use("search", {
-      query: isZh ? "第14.7节 隼湾 412" : "Section 14.7 Kestrel Bay 412",
+      query: isZh ? "第14.8节 隼湾 412" : "Section 14.8 Kestrel Bay 412",
     });
     const capSearch = await use("search", {
       query: isZh ? "第23.8节 南泊位 310万英镑" : "Section 23.8 south berth 3.1 million",
     });
     const factPassages = factSearch?.passages ?? [];
     const capPassages = capSearch?.passages ?? [];
-    const factNeedle = isZh ? "第14.7节" : "Section 14.7";
+    const factNeedle = isZh ? "第14.8节" : "Section 14.8";
     const capNeedle = isZh ? "第23.8节" : "Section 23.8";
     const factPassage =
       factPassages.find((p) => String(p.text ?? "").includes(factNeedle)) ??
@@ -270,6 +270,24 @@ async function handleUserMessage(message) {
     return;
   }
 
+  if (inNote && mode.startsWith("meeting-polish")) {
+    const read = await use("read_mind", { mindId, named: true });
+    const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((m) => Number(m[1]));
+    const target = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    const closing = chinese
+      ? "各项行动负责人将在周五下午前确认跟进日期。"
+      : "Action owners will confirm follow-up dates by Friday afternoon.";
+    await use("propose_changes", {
+      mindId,
+      version: read?.version,
+      changes: [{ paragraph: target, text: closing }],
+    });
+    await finish(
+      chinese ? "已补充行动跟进结语。" : "I added the follow-up closing line to your meeting note.",
+    );
+    return;
+  }
+
   // Default: sealed Check (for Note check, re-check, Word report file check, and Meeting note check).
   const given = await use("check_mind_yourself", { mindId });
   const firstBatchText = (given?.sentences ?? []).map((s) => s.text).join(" ");
@@ -340,8 +358,8 @@ async function handleUserMessage(message) {
           verdict: "supported",
           ...(citeFact && { cites: [citeFact] }),
           explanation: noteZh
-            ? "2026海港运营手册第147页确认了早班客流与延误比例。"
-            : "Confirmed by Section 14.7 (p. 147) of the Harbour Operations Manual.",
+            ? "2026海港运营手册第148页确认了早班客流与延误比例。"
+            : "Confirmed by Section 14.8 (p. 148) of the Harbour Operations Manual.",
         };
       }
       return {
@@ -356,6 +374,9 @@ async function handleUserMessage(message) {
     batch = await use("report_check", { mindId, task: batch.task, results });
   } while (batch?.task && (batch.sentences ?? []).length > 0);
 
+  if (isMeetingCheck && modeFile) {
+    writeFileSync(`${modeFile}.meeting-checked`, "checked\n");
+  }
   await finish("Checked.");
 }
 
