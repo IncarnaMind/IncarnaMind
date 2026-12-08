@@ -76,3 +76,14 @@ export const findable = {
   /** Changes whenever any kind's objects may have. */
   version: () => version,
 };
+
+/**
+ * Whether async search results from `previousQuery` may stay shown while `nextQuery` loads:
+ * yes while extending or trimming the same query, no after switching to an unrelated one.
+ */
+export function keepsPreviousFound(previousQuery: string, nextQuery: string): boolean {
+  const prev = previousQuery.trim().toLowerCase();
+  const next = nextQuery.trim().toLowerCase();
+  if (prev === "" || next === "") return false;
+  return next.startsWith(prev) || prev.startsWith(next);
+}

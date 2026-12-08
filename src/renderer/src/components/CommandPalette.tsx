@@ -18,7 +18,7 @@ import { mindInFront } from "../commands/targets";
 import { conversationById, conversationLabel, useConversations } from "../conversations";
 import { core } from "../core";
 import { errorMessage } from "../errors";
-import { findable } from "../finding";
+import { findable, keepsPreviousFound } from "../finding";
 import "../findingKinds";
 import { useLanguage, useT } from "../i18n";
 import { prepareName } from "../matcher";
@@ -106,7 +106,7 @@ function useFound<T>(
       clearTimeout(timer);
     };
   }, [searching, text]);
-  return searching ? found : null;
+  return searching && found && keepsPreviousFound(found.query, text) ? found : null;
 }
 
 /** Folds every name in idle time once ⌘K opens, so the first key typed waits for none. */
