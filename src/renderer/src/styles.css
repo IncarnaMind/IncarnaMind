@@ -2850,8 +2850,8 @@
     min-width: 0;
   }
   /* Hide the empty Note hint while the Transcript sheet covers it so no letter tip peeks above the sheet. */
-  :has(> .meeting-sheet-place [data-testid="meeting-sheet"]) [data-testid="end-hint"],
-  :has(> .meeting-sheet-place [data-testid="meeting-sheet"]) .ProseMirror .is-editor-empty::before {
+  .mind-tab-sheet[data-meeting-sheet-open] [data-testid="end-hint"],
+  .mind-tab-sheet[data-meeting-sheet-open] .ProseMirror .is-editor-empty::before {
     visibility: hidden;
   }
   .meeting-sheet-place {

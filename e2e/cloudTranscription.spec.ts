@@ -286,7 +286,7 @@ test("Settings › Meetings' line describes the route chosen in Settings › AI:
       await bridge.setTranscriptionKey({ route: "soniox", apiKey: "soniox-test-key" });
     });
     settings = await openSettings(window, "ai");
-    const route = settings.getByTestId("meetings-route");
+    const route = settings.getByTestId("settings-page-ai").getByTestId("meetings-route");
     await expect(route.locator(OFFERED)).toHaveText(["Soniox", "On this computer"]);
     await expect(route).toHaveValue("local");
     line = (await showSettingsPage(window, "meetings")).getByTestId("meetings-route-line");
@@ -299,9 +299,14 @@ test("Settings › Meetings' line describes the route chosen in Settings › AI:
     // Choosing the cloud service shows where the audio goes, and back is this computer's line.
     const choose = async (value: string) => {
       await (await showSettingsPage(window, "ai"))
+        .getByTestId("settings-page-ai")
         .getByTestId("meetings-route")
         .selectOption(value);
-      return (await showSettingsPage(window, "meetings")).getByTestId("meetings-route-line");
+      const meetingsPage = (await showSettingsPage(window, "meetings")).getByTestId(
+        "settings-page-meetings",
+      );
+      await expect(meetingsPage.getByTestId("meetings-route")).toHaveValue(value);
+      return meetingsPage.getByTestId("meetings-route-line");
     };
     line = await choose("soniox");
     await expect(line).toContainText(

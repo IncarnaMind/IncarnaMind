@@ -35,7 +35,12 @@ import { MakeSkillCard } from "../MakeSkillCard";
 import { MeetingInMind } from "../MeetingInMind";
 import { MindEditor } from "../MindEditor";
 import { EventBar } from "../meetings/EventBar";
-import { MeetingFoot, MeetingSheet, useMeetingFootShown } from "../meetings/MeetingFoot";
+import {
+  MeetingFoot,
+  MeetingSheet,
+  useMeetingFootShown,
+  useSheetOpen,
+} from "../meetings/MeetingFoot";
 import { ChatReadinessNotice } from "../providers/ChatReadinessNotice";
 import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
@@ -78,6 +83,7 @@ export function MindTab({ mindId }: { mindId: string }) {
   const writing = useWritingProperties(mindId);
   const ownAiOnly = useOwnAiOnly();
   const meetingFoot = useMeetingFootShown(mindId);
+  const meetingSheetOpen = useSheetOpen(tabId, mindId);
   // The page fades out above the Ask pill a quiet assistant floats over it. Above the way to ask at
   // the Note's own foot, the foot fades it, and only while something stands there (styles.css). A
   // call's control at the foot puts the pill away (AskPill).
@@ -145,7 +151,10 @@ export function MindTab({ mindId }: { mindId: string }) {
         >
           {askUndo && <style>{`${saidInConversation(askTurnId)}{display:none}`}</style>}
           {/* The page's own corners and foot stand above the input at its foot (#3627). */}
-          <div className="mind-tab-sheet relative flex min-h-0 flex-grow flex-col">
+          <div
+            data-meeting-sheet-open={meetingFoot && meetingSheetOpen ? "" : undefined}
+            className="mind-tab-sheet relative flex min-h-0 flex-grow flex-col"
+          >
             {/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target, in the capture phase because the note's own handlers accept every drag over the text; "Import a Word file…" does it without dragging. */}
             <div
               ref={setScroller}
