@@ -52,6 +52,9 @@ export const messages = {
     "未添加：共享给此智能体的文件夹中没有段落“{passageId}”。请原样填写 search 或 read_passages 返回的 passageId。",
   "agents.propose.citationUnknownToken":
     "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
+  "agents.propose.doneApplied": "修改已写入笔记。如果没有其他要求，用简短一句话回复，或无需多写。",
+  "agents.propose.doneWaiting":
+    "修改已在笔记中等待用户确认。如果没有其他要求，用简短一句话回复，或无需多写。",
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.figureHandle":

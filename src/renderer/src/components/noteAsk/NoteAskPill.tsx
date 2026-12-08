@@ -205,19 +205,23 @@ export function NoteAskPill({
     );
   }
   if (working) {
+    const landed = !ask.quiet && ask.doing?.kind === "landed" ? ask.doing.what : undefined;
     return (
       <div
         data-testid="note-ask-pill"
         data-state="working"
+        data-landed={landed}
         role="status"
         aria-live="polite"
         className="note-ask-pill"
       >
-        <span aria-hidden="true" className="note-ask-dots">
-          <span />
-          <span />
-          <span />
-        </span>
+        {!landed && (
+          <span aria-hidden="true" className="note-ask-dots">
+            <span />
+            <span />
+            <span />
+          </span>
+        )}
         {!ask.quiet &&
         ask.doing?.kind === "call" &&
         ask.doing.tool === "read_passages" &&

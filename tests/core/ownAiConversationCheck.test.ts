@@ -3576,7 +3576,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       await afterLastReport.at;
       await expect
         .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({ kind: "thinking" });
+        .toEqual({ kind: "landed", what: "checked" });
       release.open();
       await ended(1);
       const reportCheckDoings = turns

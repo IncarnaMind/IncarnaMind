@@ -14473,32 +14473,9 @@ export interface NoteModels {
  * names (a Note's or Document's title) and how many of that Tool's calls it has made so far; the
  * AI's own words to the User, as it writes them; thinking; or condensing its conversation so far.
  */
-export type NoteDoing =
-  | {
-      kind: "call";
-      tool: AgentToolName;
-      summary: string;
-      count: number;
-      documentIds?: readonly string[];
-      readBatch?: NoteReadBatch;
-    }
-  /** A step with a tool of its own (#3653). */
-  | { kind: "own"; action: NoteAction }
-  | { kind: "said"; text: string }
-  /** `summary`: what the AI said of its thinking so far, where its agent gives it (#3677). */
-  | { kind: "thinking"; summary?: string }
-  /** The paragraph a change or a new Note is at, as the AI writes it (#3677). */
-  | { kind: "writing"; tool: AgentToolName; text: string }
-  /** The Document of the quote the AI is writing, by its name (#3677). */
-  | { kind: "quoting"; document: string }
-  /** Checking a Note's sentences, counting across hand-overs (#4057). */
-  | { kind: "checking"; done: number; total: number }
-  | { kind: "compacting" }
-  /**
-   * It answered with `reply`, and waits on work it put in the background (#3903): `command`, that
-   * work is a command it started so.
-   */
-  | { kind: "background"; reply: string; command: boolean };
+import type { NoteDoing } from "./noteDoingTypes";
+
+export type { NoteDoing };
 
 /** Incremental change delta parsed from a streamed `propose_changes` call (#4046). */
 export interface OwnAiDraftChangeDelta {

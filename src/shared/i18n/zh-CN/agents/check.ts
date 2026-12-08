@@ -14,7 +14,7 @@ export const messages = {
   "agents.check.againUntracked":
     "IncarnaMind 没有记录这次重新核对每个句子时已判断了哪些句子，因此不能说这次核对已完成。请把 again 设为 true 调用 check_mind_yourself 继续：它会重新给出每个句子。",
   "agents.check.allGiven":
-    "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。回复一句简短的话即可。",
+    "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。除非用户要求更详细的说明，否则回复一句简短的话即可。",
   "agents.check.alreadyReported": "第 {sentences} 句已在这次核对中交回过结果。",
   "agents.check.alreadyReported.one": "第 {sentences} 句已在这次核对中交回过结果。",
   "agents.check.beyondReach":
@@ -46,13 +46,13 @@ export const messages = {
   "agents.check.conversationOnly": "请在这篇笔记的对话中启动核对。",
   "agents.check.conversationUnavailable": "已连接的 AI 都无法在后台运行这次核对。",
   "agents.check.counted":
-    "这次核对已完成：counts 是笔记页面现在统计的结果。请把这些数字告诉用户，不要自己另行计数。",
+    "这次核对已完成，标记已显示在笔记中：counts 是笔记页面现在统计的结果。请告知用户这些数字（不要自己另行计数）以及需要留意的句子；除非用户要求更详细的说明，否则用简短一句话回复即可。",
   "agents.check.countedStands":
     "这次核对的每个结果都有效，之前各页的与最后一页的一样：每个结果都是基于 IncarnaMind 给出的句子判断的，即使这些句子可能已不在你的上下文中。请就整篇笔记回复用户。",
   "agents.check.countedUnseen.one":
-    "这次核对已完成：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请把这些数字告诉用户，并说明页面上会显示这一句的结果，不要自己另行计数。",
+    "这次核对已完成，标记已显示在笔记中：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请告知用户这些数字（不要自己另行计数），并说明页面上会显示这一句的结果；除非用户要求更详细的说明，否则用简短一句话回复即可。",
   "agents.check.countedUnseen.other":
-    "这次核对已完成：counts 是你能看到的笔记结果。其中 {count} 个句子由用户用你无法读取的文档核对过：counts 把它们计为未核对，但用户的页面会显示它们的结果。请把这些数字告诉用户，并说明页面上会显示这些句子的结果，不要自己另行计数。",
+    "这次核对已完成，标记已显示在笔记中：counts 是你能看到的笔记结果。其中 {count} 个句子由用户用你无法读取的文档核对过：counts 把它们计为未核对，但用户的页面会显示它们的结果。请告知用户这些数字（不要自己另行计数），并说明页面上会显示这些句子的结果；除非用户要求更详细的说明，否则用简短一句话回复即可。",
   "agents.check.editedInConversation":
     "第 {sentences} 句或相关上下文在提交结果前有改动，原结果未保留。",
   "agents.check.editedInConversation.one":
@@ -119,6 +119,7 @@ export const messages = {
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
+  "agents.check.noSentences": "这篇笔记里没有需要核对的句子，请直接告知用户。",
   "agents.check.notInTask":
     "这次交回的结果都没有保留：task {task} 没有给出第 {sentences} 句。句子的编号在整次核对中各不相同：每句请用给出它的 task 交回（{tasks}）。",
   "agents.check.notReady":
@@ -132,6 +133,7 @@ export const messages = {
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.offLatestPage.one":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
+  "agents.check.offerTaken": "这些句子正在由其他运行核对或已核对完成，无需再交回结果。",
   "agents.check.readSheetPartsFirst":
     "提交判断前请先读完工作簿的其余部分：请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完后再调用 report_check。",
   "agents.check.reading": "用来核对这篇笔记的文档仍在读取中，请过一分钟再试。",

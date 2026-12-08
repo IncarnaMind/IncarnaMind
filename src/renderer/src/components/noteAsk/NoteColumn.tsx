@@ -54,7 +54,7 @@ import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskP
 import { ReadLabel } from "./NoteReadLabel";
 import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { isUnaskingMode } from "./ownAskModes";
-import { AGENT_DOING, AGENT_STARTED, backgroundWords, doingOf } from "./ownAskWords";
+import { doingOf } from "./ownAskWords";
 import { ReadingLine } from "./ReadingLine";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
@@ -1080,50 +1080,18 @@ function LiveSteps({
         </span>
       );
     }
-    if (doing?.kind === "background") {
-      return <span className="note-column-live-text">{backgroundWords(t, doing)}</span>;
-    }
     if (doing?.kind === "own" && doing.action.kind === "command") {
       return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
     }
     if (doing?.kind === "own" && doing.action.kind !== "other") {
       return <OwnStepText action={doing.action} going className="note-column-live-text" />;
     }
-    if (doing?.kind === "call") {
-      const started = AGENT_STARTED[doing.tool];
-      const text =
-        doing.summary === "" && started
-          ? t(started)
-          : t(AGENT_DOING[doing.tool], { summary: doing.summary, agent });
-      return <span className="note-column-live-text">{text}</span>;
-    }
-    if (doing?.kind === "writing") {
-      const started = AGENT_STARTED[doing.tool];
-      const text = started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent });
-      return <span className="note-column-live-text">{text}</span>;
-    }
-    if (doing?.kind === "quoting") {
+    if (doing !== null) {
       return (
         <span className="note-column-live-text">
-          {t("noteAsk.doing.cite.from", { document: doing.document })}
+          {doingOf({ doing, quiet: false, agent, documentsFound: 0 }, t)}
         </span>
       );
-    }
-    if (doing?.kind === "checking") {
-      return (
-        <span className="note-column-live-text">
-          {t("badge.checking", { done: doing.done, total: doing.total })}
-        </span>
-      );
-    }
-    if (doing?.kind === "said") {
-      return <span className="note-column-live-text">{t("noteAsk.doing.reply")}</span>;
-    }
-    if (doing?.kind === "compacting") {
-      return <span className="note-column-live-text">{t("noteAsk.pill.compacting")}</span>;
-    }
-    if (doing?.kind === "thinking") {
-      return <span className="note-column-live-text">{t("noteAsk.pill.thinking")}</span>;
     }
     if (last?.kind === "own" && last.going && last.action.kind === "command") {
       return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
@@ -1134,15 +1102,18 @@ function LiveSteps({
     return <span className="note-column-live-text">{t("noteAsk.pill.working")}</span>;
   };
 
+  const landed = !question && doing?.kind === "landed" ? doing.what : undefined;
   const lineInner = question ? (
     <WaitingLine seconds={timeText} announce={announce} />
   ) : (
     <>
-      <span aria-hidden="true" className="note-ask-dots">
-        <span />
-        <span />
-        <span />
-      </span>
+      {!landed && (
+        <span aria-hidden="true" className="note-ask-dots">
+          <span />
+          <span />
+          <span />
+        </span>
+      )}
       {liveStepLabel()}
       {timeText && (
         <span data-testid="note-column-live-time" className="note-ask-pill-time">
@@ -1153,7 +1124,7 @@ function LiveSteps({
   );
 
   return (
-    <div data-testid="note-column-live" className="note-column-steps">
+    <div data-testid="note-column-live" data-landed={landed} className="note-column-steps">
       {canOpen ? (
         <button
           type="button"

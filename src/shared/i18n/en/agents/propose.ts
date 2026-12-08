@@ -55,6 +55,10 @@ export const messages = {
     "Not attached: there is no passage “{passageId}” in the Folders shared with this agent. Give the passageId exactly as search or read_passages returned it.",
   "agents.propose.citationUnknownToken":
     "Not attached: unknown citation token — it was not issued in this session or is outside your shared folders. Read the passage with cited: true and use its sentence handle, or call cite.",
+  "agents.propose.doneApplied":
+    "The changes are in the note. If nothing else was asked, reply in one short line or nothing at all.",
+  "agents.propose.doneWaiting":
+    "The changes are waiting on the note for the User to accept. If nothing else was asked, reply in one short line or nothing at all.",
   "agents.propose.emptyTab":
     "In {name}, a tab holds nothing: write what it holds after its ```tab block, so the User sees it to decide on.",
   "agents.propose.figureHandle":

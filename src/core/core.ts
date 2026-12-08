@@ -8358,6 +8358,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
+    ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
@@ -8365,8 +8366,7 @@ export function createCore(adapters: CoreAdapters): Core {
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
     isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
     isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
-    conversationGrant: (pairingId, front, hears) =>
-      agents.conversationGrant(pairingId, front, hears),
+    conversationGrant: agents.conversationGrant,
     conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens, stored, mindId) =>
@@ -8501,10 +8501,10 @@ export function createCore(adapters: CoreAdapters): Core {
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,
     checkInProgress: ownAiChecks.checkInProgress,
-    acquireShare: (mindId, numbering) => noteCheckShares.acquire(mindId, numbering),
-    checkProgress: (mindId, share) => checks.progressOutside(mindId, share),
-    finalizeUnkept: (mindId, share, runPrefix) =>
-      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
+    acquireShare: noteCheckShares.acquire,
+    peekShare: noteCheckShares.peek,
+    checkProgress: checks.progressOutside,
+    finalizeUnkept: checks.finalizeUnkeptOutside,
     newId: () => crypto.randomUUID(),
     now,
     usageEnabled: () => usageData.isSending(),

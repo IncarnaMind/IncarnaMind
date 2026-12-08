@@ -853,6 +853,7 @@ export function createAgentServer(
         next: z.string().nullable(),
         why: z.string().optional().describe("Why it waits for the User."),
         unreadDocuments: z.string().optional(),
+        done: z.string().optional(),
       }),
       // Changes apply at once (with Undo and a Checkpoint), or wait for the User when held (>50% of
       // their text) or targeting another User Note from a Note's conversation.
