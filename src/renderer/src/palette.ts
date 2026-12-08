@@ -609,18 +609,21 @@ export function askGroup(text: string, conversation: string, t: Translate): Pale
 /**
  * The row Enter acts on: the one chosen with the arrows or the pointer, else the
  * first that isn't the Ask row. While the words inside are still being searched
- * for, the Ask row isn't the fallback: more may be found, and a row lit
- * for a moment would lose the highlight to it.
+ * for, neither rows from an earlier query nor the Ask row are chosen as the
+ * target: Enter must not open a stale hit while results for the current query
+ * are still coming.
  */
 export function activeOf(
   items: readonly PaletteItem[],
   chosen: string | null,
   searching: boolean,
+  isStale?: (item: PaletteItem) => boolean,
 ): PaletteItem | undefined {
+  const fresh = (item: PaletteItem) => !isStale?.(item);
   return (
-    items.find((item) => item.key === chosen) ??
-    items.find((item) => item.kind !== "ask") ??
-    (searching ? undefined : items[0])
+    items.find((item) => item.key === chosen && fresh(item)) ??
+    items.find((item) => item.kind !== "ask" && fresh(item)) ??
+    (searching ? undefined : items.find(fresh))
   );
 }
 
