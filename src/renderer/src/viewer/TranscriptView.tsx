@@ -855,7 +855,7 @@ function TranscriptContent({
           data-testid="viewer-transcript"
           data-quote-tone={quoteTone(target.citation)}
           onScroll={onScroll}
-          className="viewer-backdrop viewer-text-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
+          className="viewer-backdrop viewer-text-backdrop transcript-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
         >
           <article
             data-player={playerOpen || undefined}
