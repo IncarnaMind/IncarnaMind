@@ -115,10 +115,12 @@ export function MindTab({ mindId }: { mindId: string }) {
   // Keep `.ask-pill-fade`'s state synced from `.note-ask-foot` without a `:has()` on `.mind-tab-sheet` (#4240).
   useLayoutEffect(() => {
     if (!foot || !fade) return;
+    const hasChild = (parent: Element | null, cls: string) =>
+      parent ? Array.from(parent.children).some((el) => el.classList.contains(cls)) : false;
     const sync = () => {
-      const next = foot.querySelector(".note-ask")
+      const next = hasChild(ask, "note-ask")
         ? "input"
-        : foot.querySelector(".note-foot-ask")
+        : hasChild(foot, "note-foot-ask")
           ? "foot"
           : "";
       if (next) {
@@ -130,9 +132,10 @@ export function MindTab({ mindId }: { mindId: string }) {
     sync();
     if (typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver(sync);
-    observer.observe(foot, { childList: true, subtree: true });
+    observer.observe(foot, { childList: true });
+    if (ask) observer.observe(ask, { childList: true });
     return () => observer.disconnect();
-  }, [foot, fade]);
+  }, [foot, ask, fade]);
   if (!mind) return null;
 
   return (
