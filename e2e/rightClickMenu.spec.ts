@@ -1,7 +1,10 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { openAll } from "./all";
 import {
+  addDocuments,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -13,9 +16,11 @@ import {
  * Right-click menus (#4236):
  * - Stay open on release for holds of 0, 80, 250 and 1000 ms across Home Note cards, All rows
  *   and words in the editor.
- * - Stay open after a right-click followed by a drag outside the menu before release.
+ * - Stay open after a right-click followed by a drag outside the menu before release, release
+ *   pointer capture on pointerup, and let the very next left click reach its own target.
  * - Never place a menu item under the pointer (including when flipped above the pointer in the
- *   lower third of a short window), so a plain click at the same spot afterwards activates nothing.
+ *   lower third of a short window, flipped left 20 px from the right edge, or scrolled in a
+ *   520 px high window), so a plain click at the same spot afterwards activates nothing.
  * - A second right-click elsewhere while a menu is open moves/opens the menu at the new spot and
  *   stays open on release.
  */
@@ -146,13 +151,38 @@ test("right-click menu stays open on release for 0, 80, 250 and 1000 ms holds on
     await expect(rowMenu).toBeHidden();
   }
 
-  // Right-click + drag outside before release on All row: menu must stay open.
+  // Right-click + drag outside before release on All row: menu must stay open, pointer capture
+  // must be released once the button goes up, and the very next left click must reach its target.
+  await window.evaluate(() => {
+    (globalThis as { lastRightPointerId?: number | null }).lastRightPointerId = null;
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event.button === 2) {
+          (globalThis as { lastRightPointerId?: number | null }).lastRightPointerId =
+            event.pointerId;
+        }
+      },
+      { capture: true, once: true },
+    );
+  });
   await rightHold(window, rowPt.x, rowPt.y, 120, { dx: -80, dy: 40 });
   await expect(rowMenu).toBeVisible();
-  await window.keyboard.press("Escape");
+  const capturedAfterRelease = await window.evaluate(() => {
+    const pointerId = (globalThis as { lastRightPointerId?: number | null }).lastRightPointerId;
+    if (pointerId == null) return ["missing-pointer-id"];
+    return Array.from(document.querySelectorAll("*"))
+      .filter((el) => el.hasPointerCapture(pointerId))
+      .map((el) => el.getAttribute("data-testid") ?? el.tagName);
+  });
+  expect(capturedAfterRelease).toEqual([]);
+  const homeButton = window.getByTestId("sidebar-home");
+  await homeButton.click();
   await expect(rowMenu).toBeHidden();
+  await expect(homeButton).toHaveAttribute("aria-current", "page");
 
   // 3. Word in the editor
+  await openAll(window);
   await allRow.getByTestId("all-open").click();
   await writeTwoParagraphs(window);
   const firstPara = window
@@ -304,5 +334,139 @@ test("a second right-click elsewhere while a menu is open opens the new menu at 
   const plusMenu = window.getByTestId("plus-menu-items");
   await expect(plusMenu).toBeVisible();
   expect(await plusMenu.getAttribute("data-menu-corner")).toBeNull();
+  await window.keyboard.press("Escape");
+});
+
+test("right-click 20 px from the right window edge flips left, keeps the pointer in padding and squares the top-right corner", async () => {
+  const launched = await launchApp(dataDir);
+  app = launched.app;
+  const { window } = launched;
+  await setWindowSize(app, window, 1100, 760);
+  await dismissChatSetup(window);
+
+  const docPath = join(dataDir, "EdgeDoc.txt");
+  await writeFile(docPath, "Edge document content for right-edge context menu.\n", "utf8");
+  await addDocuments(window, [docPath]);
+  await openAll(window);
+  const docRow = window.locator('[data-testid="all-page"] [data-item]').filter({
+    hasText: "EdgeDoc",
+  });
+  await expect(docRow).toBeVisible();
+  await docRow.getByTestId("all-open").click();
+
+  const header = window.getByTestId("viewer-header");
+  await expect(header).toBeVisible();
+  const innerWidth = await window.evaluate(() => globalThis.innerWidth);
+  const headerBox = await header.boundingBox();
+  expect(headerBox).not.toBeNull();
+  if (!headerBox) return;
+
+  const x = innerWidth - 20;
+  const y = Math.round(headerBox.y + headerBox.height / 2);
+  expect(x).toBeGreaterThanOrEqual(headerBox.x);
+  expect(x).toBeLessThanOrEqual(headerBox.x + headerBox.width);
+
+  const docsBefore = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments())
+        .length,
+  );
+  const tabsBefore = await window.getByRole("tab").count();
+
+  const menu = header.getByTestId("document-file-actions");
+  await rightHold(window, x, y, 250);
+  const corner = await expectPaddingNotItemAt(menu, x, y);
+  expect(corner).toBe("top-right");
+
+  const radii = await menu.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return {
+      topRight: style.borderTopRightRadius,
+      topLeft: style.borderTopLeftRadius,
+    };
+  });
+  expect(radii.topRight).toBe("0px");
+  expect(radii.topLeft).not.toBe("0px");
+
+  const menuBox = await menu.boundingBox();
+  expect(menuBox).not.toBeNull();
+  if (menuBox) {
+    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(x + 3);
+    expect(menuBox.x).toBeLessThan(x - 40);
+  }
+
+  // Plain left click at the same spot must activate nothing.
+  await window.mouse.click(x, y);
+  const docsAfter = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments())
+        .length,
+  );
+  expect(docsAfter).toBe(docsBefore);
+  expect(await window.getByRole("tab").count()).toBe(tabsBefore);
+  await window.keyboard.press("Escape");
+});
+
+test("in a 520 px high window, a mid-window right-click menu scrolls instead of placing an item under the pointer", async () => {
+  const launched = await launchApp(dataDir);
+  app = launched.app;
+  const { window } = launched;
+  await setWindowSize(app, window, 1100, 520);
+  await dismissChatSetup(window);
+  await seedNotes(
+    window,
+    Array.from({ length: 14 }, (_, i) => `Short Window Note ${String(i + 1).padStart(2, "0")}`),
+  );
+
+  await openAll(window);
+  await window.getByRole("button", { name: "Show as list" }).click();
+  await expect(window.locator('[data-testid="all-page"] [data-item]').first()).toBeVisible();
+  const target = await window.evaluate(() => {
+    const midY = Math.round(globalThis.innerHeight / 2);
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="all-page"] [data-item]'),
+    );
+    for (const row of rows) {
+      const box = row.getBoundingClientRect();
+      if (box.top <= midY && box.bottom >= midY) {
+        return {
+          key: row.getAttribute("data-item") ?? "",
+          x: Math.round(box.left + 80),
+          y: midY,
+        };
+      }
+    }
+    return null;
+  });
+  expect(target).not.toBeNull();
+  if (!target) return;
+
+  const mindsBefore = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds()).length,
+  );
+  const tabsBefore = await window.getByRole("tab").count();
+
+  const row = window.locator(`[data-testid="all-page"] [data-item="${target.key}"]`);
+  const menu = row.getByTestId("mind-actions");
+  await rightHold(window, target.x, target.y, 250);
+  await expectPaddingNotItemAt(menu, target.x, target.y);
+
+  const metrics = await menu.evaluate((el) => ({
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+    maxHeight: el.style.maxHeight,
+  }));
+  expect(metrics.maxHeight).not.toBe("");
+  expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+
+  // Plain left click at the exact same coordinates must activate nothing.
+  await window.mouse.click(target.x, target.y);
+  const mindsAfter = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds()).length,
+  );
+  expect(mindsAfter).toBe(mindsBefore);
+  expect(await window.getByRole("tab").count()).toBe(tabsBefore);
   await window.keyboard.press("Escape");
 });
