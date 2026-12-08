@@ -212,7 +212,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     expect(toolsListed).not.toContain("check_this_note");
     expect(toolsListed).toContain("report_check");
     expect(runs[0]?.prompt).toContain("IncarnaMind already prepared the check task below");
-    expect(String(reportState.result?.next ?? "")).toContain("Reply in one short line");
+    expect(String(reportState.result?.next ?? "")).toContain("reply in one short line");
     expect(checkDoingSeen.some((d) => d?.kind === "landed" && d.what === "checked")).toBe(true);
     const firstCheckedLanded = checkDoingSeen.findIndex((d) => d?.kind === "landed");
     expect(checkDoingSeen.slice(firstCheckedLanded).every((d) => d?.kind !== "thinking")).toBe(
@@ -335,6 +335,6 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
         },
         (k, p) => translate("zh-CN", k, p),
       ),
-    ).toBe("核对完成");
+    ).toBe("已核对笔记");
   });
 });

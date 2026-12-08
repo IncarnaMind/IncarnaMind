@@ -58,7 +58,7 @@ export const messages = {
   "noteAsk.doing.create_mind.any": "正在写新笔记",
   "noteAsk.doing.hand_over_file": "正在将“{summary}”加入资料库",
   "noteAsk.doing.hand_over_file.any": "正在将文件加入资料库",
-  "noteAsk.doing.landed.checked": "核对完成",
+  "noteAsk.doing.landed.checked": "已核对笔记",
   "noteAsk.doing.landed.written": "已写入笔记",
   "noteAsk.doing.list_minds": "正在查看你的笔记",
   "noteAsk.doing.list_sorting": "正在查看你的资料库",
