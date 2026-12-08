@@ -1,5 +1,6 @@
 import { Editor } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
+import { TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { beforeEach, describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
@@ -7,9 +8,10 @@ import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../
 import {
   ChangeCardMarks,
   changeCardMarksKey,
+  setSteppedCardIds,
 } from "../../src/renderer/src/editor/changeCardDecorations";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { ProposalReview } from "../../src/renderer/src/editor/proposalReview";
+import { ProposalReview, pendingIn } from "../../src/renderer/src/editor/proposalReview";
 import { APPLIED_CHANGE_KEY } from "../../src/shared/appliedChangeRecord";
 
 beforeEach(() => {
@@ -147,5 +149,29 @@ describe("ChangeCardMarks with Yjs updates", () => {
     await Promise.resolve();
     expect(changeCardMarksKey.getState(editor.state)?.decorations.find()).toHaveLength(1);
     expect(editor.getText()).toContain("Existing sentence");
+  });
+
+  test("marks a stepped proposal with proposal-current without touching selection", () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+    const insertTr = editor.state.tr
+      .insertText("Original ")
+      .insert(
+        10,
+        editor.schema.text("revised words", [
+          insertMark.create({ id: "prop-1", request: "req-1" }),
+        ]),
+      );
+    editor.view.dispatch(insertTr.setSelection(TextSelection.create(insertTr.doc, 1)));
+    expect(pendingIn(editor.state)).toHaveLength(1);
+    expect(editor.view.dom.querySelectorAll(".proposal-current")).toHaveLength(0);
+    setSteppedCardIds(editor, ["prop-1"]);
+    expect(editor.view.dom.querySelectorAll(".proposal-current").length).toBeGreaterThan(0);
+    expect(editor.state.selection.from).toBe(1);
+    setSteppedCardIds(editor, []);
+    expect(editor.view.dom.querySelectorAll(".proposal-current")).toHaveLength(0);
   });
 });

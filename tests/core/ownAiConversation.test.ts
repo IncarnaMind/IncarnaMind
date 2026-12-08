@@ -2069,6 +2069,30 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
       kind: "link",
     });
+
+    // When an app-only AI is also connected and no pairing is passed (as Write notes does), an
+    // uninstalled command-line AI still falls back to the link so the app-only AI can be reached.
+    await away.core.connectAgent({
+      name: "Cursor",
+      client: "cursor",
+      folderIds: [away.harbourId],
+    });
+    expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
+      kind: "link",
+    });
+  });
+
+  // protects=a command-line AI that was installed when the Note opened and disappears before its first request reports missing instead of silently falling back to a link; fails_when=a cold missing binary drops to link fallback
+  it("reports missing when a previously installed program disappears before the first turn", async () => {
+    let installed = true;
+    const run = runner(async () => ({ kind: "finished", reply: "" }));
+    const env = await written({ ...run.adapter, installed: async () => installed });
+    expect((await env.core.listNoteAgents(env.mindId)).length).toBe(1);
+    installed = false;
+    expect(await env.core.askInNote({ mindId: env.mindId, words: "shorter" })).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+    });
   });
 
   // protects=while a request runs, every window hears when it started and structured step labels for what it is doing (never raw intermediate prose or thinking), with the Document a reading read (#3918); fails_when=raw prose appears in doing, a call is suppressed by earlier prose, or no Document is named

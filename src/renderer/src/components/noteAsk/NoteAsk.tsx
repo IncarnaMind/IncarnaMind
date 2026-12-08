@@ -49,6 +49,7 @@ import {
   useEditedRequests,
   useNoteAgentName,
   useNoteAskShown,
+  useNoteAsks,
   useNoteColumns,
   useNoteConversations,
   useOtherNoteNotices,
@@ -144,6 +145,19 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
 
   const working = ask?.state === "working";
   const going = isGoing(ask);
+  const followsColumn = place === "column" && columnOpenWindow;
+  // In a Note's foot, Stop targets only a run belonging to this Note, never another Note's run (#4226).
+  const thisNoteRunningAsk = useNoteAsks((state) => {
+    for (const entry of Object.values(state.byConversation)) {
+      if (entry.mindId === mindId && isGoing(entry)) return entry;
+    }
+    const pending =
+      (pairingId ? state.pendingByPairing[pairingId] : undefined) ?? state.pendingByPairing[mindId];
+    return pending !== undefined && pending.mindId === mindId && isGoing(pending)
+      ? pending
+      : undefined;
+  });
+  const canStop = followsColumn ? going : thisNoteRunningAsk !== undefined;
   // Read again as a conversation changes in ways no request's state shows.
   const changed = useNoteColumns((state) => state.changed);
   const turnsCache = useNoteColumns((state) => state.turnsCache);
@@ -332,7 +346,9 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     }
   };
 
-  const stopKey = conversationId ?? mindId;
+  const stopKey = followsColumn
+    ? (conversationId ?? mindId)
+    : (thisNoteRunningAsk?.conversationId ?? (thisNoteRunningAsk ? mindId : null));
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -375,7 +391,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       }
     }
     if (event.key === "Escape") {
-      if (going) void stopInNote(stopKey);
+      if (canStop && stopKey !== null) void stopInNote(stopKey);
       else if (open) setColumnOpen(false);
       else return;
       event.preventDefault();
@@ -529,8 +545,11 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       quote={whole || going ? "" : quote}
       onWholeNote={() => setWhole(true)}
       working={going}
+      canStop={canStop}
       onSend={() => void send()}
-      onStop={() => void stopInNote(stopKey)}
+      onStop={() => {
+        if (stopKey !== null) void stopInNote(stopKey);
+      }}
       onKeyDown={onKeyDown}
       carry={carry}
       otherNote={
