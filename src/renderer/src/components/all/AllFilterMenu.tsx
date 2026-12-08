@@ -100,7 +100,7 @@ export function AllFilterMenu({
         role="menu"
         aria-label={t("all.filterSort")}
         data-testid="all-filter-menu"
-        className={`${menuClass} max-h-[70vh] w-64 overflow-y-auto`}
+        className={`${menuClass} w-64`}
       >
         {menu.open && (
           <>
@@ -121,48 +121,60 @@ export function AllFilterMenu({
               <>
                 <div className={menuRuleClass} />
                 <p className={menuTitleClass}>{t("all.filterSort.folder")}</p>
-                {folders.map((folder) => (
-                  <Choice
-                    key={folder.id}
-                    role="menuitemcheckbox"
-                    testId="all-filter-folder"
-                    value={folder.id}
-                    depth={folder.depth}
-                    checked={view.folderIds.has(folder.id)}
-                    onChoose={() => view.toggleFolder(folder.id)}
-                  >
-                    {folder.boundFolderId ? t("all.linked", { folder: folder.name }) : folder.name}
-                  </Choice>
-                ))}
-                {(hasUnfiled || view.folderIds.has(NO_FOLDER_FILTER)) && (
-                  <Choice
-                    role="menuitemcheckbox"
-                    testId="all-filter-folder"
-                    value={NO_FOLDER_FILTER}
-                    checked={view.folderIds.has(NO_FOLDER_FILTER)}
-                    onChoose={() => view.toggleFolder(NO_FOLDER_FILTER)}
-                  >
-                    {t("library.unsorted")}
-                  </Choice>
-                )}
+                <div
+                  data-testid="all-filter-folders"
+                  className="thin-scrollbar max-h-[min(200px,28vh)] overflow-y-auto"
+                >
+                  {folders.map((folder) => (
+                    <Choice
+                      key={folder.id}
+                      role="menuitemcheckbox"
+                      testId="all-filter-folder"
+                      value={folder.id}
+                      depth={folder.depth}
+                      checked={view.folderIds.has(folder.id)}
+                      onChoose={() => view.toggleFolder(folder.id)}
+                    >
+                      {folder.boundFolderId
+                        ? t("all.linked", { folder: folder.name })
+                        : folder.name}
+                    </Choice>
+                  ))}
+                  {(hasUnfiled || view.folderIds.has(NO_FOLDER_FILTER)) && (
+                    <Choice
+                      role="menuitemcheckbox"
+                      testId="all-filter-folder"
+                      value={NO_FOLDER_FILTER}
+                      checked={view.folderIds.has(NO_FOLDER_FILTER)}
+                      onChoose={() => view.toggleFolder(NO_FOLDER_FILTER)}
+                    >
+                      {t("library.unsorted")}
+                    </Choice>
+                  )}
+                </div>
               </>
             )}
             {kinds.length > 1 && (
               <>
                 <div className={menuRuleClass} />
                 <p className={menuTitleClass}>{t("all.filterSort.format")}</p>
-                {kinds.map((kind) => (
-                  <Choice
-                    key={kind}
-                    role="menuitemcheckbox"
-                    testId="all-filter-kind"
-                    value={kind}
-                    checked={view.kinds.has(kind)}
-                    onChoose={() => view.toggleKind(kind)}
-                  >
-                    {kindWords(kind, false, t)}
-                  </Choice>
-                ))}
+                <div
+                  data-testid="all-filter-kinds"
+                  className="thin-scrollbar max-h-[min(180px,24vh)] overflow-y-auto"
+                >
+                  {kinds.map((kind) => (
+                    <Choice
+                      key={kind}
+                      role="menuitemcheckbox"
+                      testId="all-filter-kind"
+                      value={kind}
+                      checked={view.kinds.has(kind)}
+                      onChoose={() => view.toggleKind(kind)}
+                    >
+                      {kindWords(kind, false, t)}
+                    </Choice>
+                  ))}
+                </div>
               </>
             )}
             {active > 0 && (

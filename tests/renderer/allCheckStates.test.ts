@@ -325,16 +325,10 @@ describe("AllItems Check states, per-kind marks, and loose Folder cells (#4169)"
       expect(markOf("mind:meeting")?.getAttribute("data-kind-tone")).toBe("meeting");
       expect(markOf("mind:unchecked")?.getAttribute("data-kind-tone")).toBe("note");
       expect(markOf("document:pdf")?.getAttribute("data-kind-tone")).toBe("file");
-      for (const fileKind of [
-        "pdf",
-        "text",
-        "markdown",
-        "csv",
-        "image",
-        "web",
-        "html",
-        "rtf",
-      ] as const) {
+      expect(mounted.kindMarkTone("csv")).toBe("workbook");
+      expect(mounted.kindMarkTone("rtf")).toBe("word");
+      expect(mounted.kindMarkTone("transcript")).toBe("meeting");
+      for (const fileKind of ["pdf", "text", "markdown", "image", "web", "html"] as const) {
         expect(mounted.kindMarkTone(fileKind)).toBe("file");
       }
 

@@ -342,7 +342,10 @@ test("a Linked folder of one-file folders is a flat list, in its one Folder", as
   await expect(sidebarFolder(window, "storage")).toBeVisible();
   await expect(window.getByTestId("sidebar-folder")).toHaveCount(1);
   await showAllAs(window, "list");
-  await expect(linkedRows(window).first().getByTestId("all-folder")).toHaveText(
+  // Filtered to storage, the already-named root prefix is omitted in the cell and kept in its tooltip (#4226).
+  await expect(linkedRows(window).first().getByTestId("all-folder")).toHaveText(/^KEY10\d\d$/);
+  await expect(linkedRows(window).first().getByTestId("all-folder")).toHaveAttribute(
+    "title",
     /^storage · linked › KEY10\d\d$/,
   );
   await screenshot(window, "row-flat");
@@ -480,11 +483,20 @@ test("a small library of one-file folders keeps its folders", async () => {
       ),
     )
     .toBe(3);
-  // In All's list each names its folder (#1250, #4169).
+  // In All's list filtered to Reading, each names its subfolder and keeps the full path in its tooltip (#1250, #4169, #4226).
   await openLinkedFolder(window, "Reading");
   await showAllAs(window, "list");
   await expect
     .poll(async () => (await linkedRows(window).getByTestId("all-folder").allTextContents()).sort())
+    .toEqual(["Week 1", "Week 2", "Week 3"]);
+  await expect
+    .poll(async () =>
+      (
+        await linkedRows(window)
+          .getByTestId("all-folder")
+          .evaluateAll((all) => all.map((el) => el.getAttribute("title") ?? ""))
+      ).sort(),
+    )
     .toEqual([
       "Reading · linked › Week 1",
       "Reading · linked › Week 2",
