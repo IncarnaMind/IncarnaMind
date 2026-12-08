@@ -6,7 +6,7 @@
  * nodes, a line break between blocks, so the badge and the highlight agree.
  */
 import { findQuoteInPieces, type TextPiece, type TextRange } from "../../../shared/quoteMatch";
-import { preparePieces } from "../../../shared/quotePieces";
+import { nestPieceSpans, type PieceSpan, preparePieces } from "../../../shared/quotePieces";
 
 const BLOCKS = new Set([
   "P",
@@ -88,11 +88,29 @@ export function quoteNodesIn(
   );
 }
 
-/** The text nodes as the pieces of one text, a line break between blocks. */
+/** Whether a `<br>` element sits between `a` and `b` in document order (pdf.js line breaks, Word Shift+Enter). */
+function hasBreakBetween(a: Node, b: Node): boolean {
+  let current: Node | null = a;
+  while (current && current !== b) {
+    if (current.firstChild && current !== a) current = current.firstChild;
+    else {
+      while (current && !current.nextSibling) current = current.parentNode;
+      current = current?.nextSibling ?? null;
+    }
+    if (!current || current === b) return false;
+    if (current.nodeType === 1 && (current as Element).tagName.toUpperCase() === "BR") return true;
+  }
+  return false;
+}
+
+/** The text nodes as the pieces of one text, a line break between blocks or across `<br>`. */
 export const piecesOf = (nodes: readonly Text[]): TextPiece[] =>
   nodes.map((node, index) => ({
     text: node.data,
-    breakAfter: index + 1 < nodes.length && blockOf(node) !== blockOf(nodes[index + 1] as Node),
+    breakAfter:
+      index + 1 < nodes.length &&
+      (blockOf(node) !== blockOf(nodes[index + 1] as Node) ||
+        hasBreakBetween(node, nodes[index + 1] as Node)),
   }));
 
 /**
@@ -161,10 +179,14 @@ export function markText(
   return marks;
 }
 
+interface PieceWrap extends PieceSpan {
+  style: MarkStyle;
+}
+
 /**
  * Finds and wraps many quotes in `nodes` in one pass: prepares `piecesOf(nodes)` once so the
- * document text is normalised once, skips parts that overlap an earlier quote's mark, and wraps
- * the DOM in reverse offset order so earlier offsets in every text node still hold.
+ * document text is normalised once, prefers unclaimed occurrences when a quote appears more than
+ * once, and nests overlapping or contained claims cleanly so no matched claim loses its mark.
  */
 export function markTexts(
   nodes: readonly Text[],
@@ -174,17 +196,10 @@ export function markTexts(
   const prepared = preparePieces(piecesOf(nodes));
   const results: (HTMLElement[] | null)[] = items.map(() => null);
   const takenByPiece = new Map<number, { start: number; end: number }[]>();
-  const wraps: {
-    item: number;
-    partIndex: number;
-    piece: number;
-    start: number;
-    end: number;
-    style: MarkStyle;
-  }[] = [];
+  const wrapsByPiece = new Map<number, PieceWrap[]>();
 
-  const hasUnclaimed = (ranges: readonly { piece: number; start: number; end: number }[]) =>
-    ranges.some(
+  const hasNoOverlap = (ranges: readonly { piece: number; start: number; end: number }[]) =>
+    ranges.every(
       (part) =>
         !(takenByPiece.get(part.piece) ?? []).some(
           (span) => part.start < span.end && span.start < part.end,
@@ -194,53 +209,76 @@ export function markTexts(
   for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
     const item = items[itemIndex];
     if (!item) continue;
-    const found = prepared.find(item.quote, hasUnclaimed);
+    const found = prepared.find(item.quote, hasNoOverlap);
     if (!found || found.length === 0) continue;
-    let added = false;
     for (let partIndex = 0; partIndex < found.length; partIndex++) {
       const part = found[partIndex];
       if (!part) continue;
       const taken = takenByPiece.get(part.piece) ?? [];
-      if (taken.some((span) => part.start < span.end && span.start < part.end)) continue;
       taken.push({ start: part.start, end: part.end });
       takenByPiece.set(part.piece, taken);
-      wraps.push({
+      const list = wrapsByPiece.get(part.piece) ?? [];
+      list.push({
         item: itemIndex,
         partIndex,
-        piece: part.piece,
         start: part.start,
         end: part.end,
         style: item.style,
       });
-      added = true;
+      wrapsByPiece.set(part.piece, list);
     }
-    if (added) results[itemIndex] = [];
+    results[itemIndex] = [];
   }
 
-  wraps.sort((a, b) => b.piece - a.piece || b.start - a.start);
-  const orderedMarks = new Map<number, { partIndex: number; mark: HTMLElement }[]>();
-  for (const wrap of wraps) {
-    const node = nodes[wrap.piece];
+  const orderedMarks = new Map<number, { partIndex: number; start: number; mark: HTMLElement }[]>();
+  for (const [pieceIndex, rawWraps] of wrapsByPiece) {
+    const node = nodes[pieceIndex];
     const parent = node?.parentNode;
     if (!node || !parent) continue;
     const text = node.data;
-    if (wrap.start < 0 || wrap.end > text.length || wrap.start >= wrap.end) continue;
-    const mark = node.ownerDocument.createElement("mark");
-    mark.className = wrap.style.className;
-    for (const [name, value] of Object.entries(wrap.style.data)) mark.dataset[name] = value;
-    mark.textContent = text.slice(wrap.start, wrap.end);
-    const after =
-      wrap.end < text.length ? node.ownerDocument.createTextNode(text.slice(wrap.end)) : null;
-    node.data = text.slice(0, wrap.start);
-    const next = node.nextSibling;
-    parent.insertBefore(mark, next);
-    if (after) parent.insertBefore(after, next);
-    const list = orderedMarks.get(wrap.item) ?? [];
-    list.push({ partIndex: wrap.partIndex, mark });
-    orderedMarks.set(wrap.item, list);
+    const valid = rawWraps.filter((w) => w.start >= 0 && w.end <= text.length && w.start < w.end);
+    if (valid.length === 0) continue;
+
+    const doc = node.ownerDocument;
+    const spans = valid.length === 1 ? valid : nestPieceSpans(valid);
+    const frag = doc.createDocumentFragment();
+    const stack: { end: number; node: Node }[] = [{ end: text.length, node: frag }];
+    let cursor = 0;
+
+    const closeUpTo = (limit: number) => {
+      while (stack.length > 1 && (stack[stack.length - 1]?.end ?? 0) <= limit) {
+        const top = stack.pop();
+        if (top && cursor < top.end) {
+          top.node.appendChild(doc.createTextNode(text.slice(cursor, top.end)));
+          cursor = top.end;
+        }
+      }
+    };
+
+    for (const span of spans) {
+      closeUpTo(span.start);
+      const current = stack[stack.length - 1];
+      if (current && cursor < span.start) {
+        current.node.appendChild(doc.createTextNode(text.slice(cursor, span.start)));
+        cursor = span.start;
+      }
+      const mark = doc.createElement("mark");
+      mark.className = span.style.className;
+      for (const [name, value] of Object.entries(span.style.data)) mark.dataset[name] = value;
+      current?.node.appendChild(mark);
+      const list = orderedMarks.get(span.item) ?? [];
+      list.push({ partIndex: span.partIndex, start: span.start, mark });
+      orderedMarks.set(span.item, list);
+      stack.push({ end: span.end, node: mark });
+    }
+    closeUpTo(text.length);
+    if (cursor < text.length) frag.appendChild(doc.createTextNode(text.slice(cursor)));
+
+    parent.insertBefore(frag, node);
+    parent.removeChild(node);
   }
   for (const [itemIndex, list] of orderedMarks) {
-    list.sort((a, b) => a.partIndex - b.partIndex);
+    list.sort((a, b) => a.partIndex - b.partIndex || a.start - b.start);
     results[itemIndex] = list.map((entry) => entry.mark);
   }
   return results;
@@ -267,16 +305,21 @@ export function markQuote(
   );
 }
 
-/** Takes the marks `markQuote` made out again, leaving the text as it was. */
-export function unmarkQuote(root: Element): void {
-  for (const mark of root.querySelectorAll("mark[data-quote-highlight]")) {
+/** Unwraps every `<mark>` matching `selector` under `root`, leaving the text as it was. */
+export function unmarkMarks(root: Element, selector: string): void {
+  const parents = new Set<Node>();
+  for (const mark of root.querySelectorAll(selector)) {
     const parent = mark.parentNode;
     if (!parent) continue;
     while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
     parent.removeChild(mark);
-    parent.normalize();
+    parents.add(parent);
   }
+  for (const parent of parents) parent.normalize();
 }
+
+/** Takes the marks `markQuote` made out again, leaving the text as it was. */
+export const unmarkQuote = (root: Element): void => unmarkMarks(root, "mark[data-quote-highlight]");
 
 // A footnote's number, set as a superscript in the text, isn't in the text a quote is checked against.
 export function withoutFootnoteNumbers<T>(body: HTMLElement, read: () => T): T {

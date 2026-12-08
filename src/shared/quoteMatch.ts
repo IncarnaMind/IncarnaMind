@@ -411,7 +411,7 @@ const matches = (unit: string, wanted: string): boolean =>
   unit === wanted || (wanted === FOOTNOTE_MARK_CHAR && DIGIT.test(unit));
 
 /** The index of the last unit of a match of `needle` starting at `first`, or -1. */
-function matchAt(units: Units, needle: string, first: number): number {
+export function matchAt(units: Units, needle: string, first: number): number {
   let at = first;
   let last = -1;
   for (let index = 0; index < needle.length; ) {
