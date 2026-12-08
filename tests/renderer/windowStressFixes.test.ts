@@ -24,13 +24,30 @@ describe("SidebarConversations virtualized keyboard reach", () => {
     expect(caughtUp).toHaveLength(14);
     expect(caughtUp.filter((i) => i === 59)).toHaveLength(1);
   });
+
+  it("keeps a focused row outside the window in ascending DOM order without duplicating it", () => {
+    const indices = drawnConversationIndices(45, 60, 60, [null, 2]);
+    expect(indices).toHaveLength(16);
+    expect(indices[0]).toBe(2);
+    expect(indices[1]).toBe(45);
+    expect(indices.at(-1)).toBe(59);
+
+    const both = drawnConversationIndices(0, 14, 60, [59, 2]);
+    expect(both).toHaveLength(15);
+    expect(both.filter((i) => i === 2)).toHaveLength(1);
+    expect(both.at(-1)).toBe(59);
+  });
 });
 
 describe("CommandPalette keepsPreviousFound", () => {
-  it("keeps previous hits while extending, back-trimming, or front-trimming words", () => {
+  it("keeps previous hits while extending, back-trimming, or front-trimming spaced or unspaced words", () => {
     expect(keepsPreviousFound("ALPHA", "ALPHA-1500")).toBe(true);
     expect(keepsPreviousFound("ALPHA-1500", "alpha")).toBe(true);
+    expect(keepsPreviousFound("ALPHA-1500", "1500")).toBe(true);
     expect(keepsPreviousFound("长三角", "长三角绿色能源")).toBe(true);
+    expect(keepsPreviousFound("长三角绿色能源", "绿色能源")).toBe(true);
+    expect(keepsPreviousFound("绿色能源", "长三角绿色能源")).toBe(true);
+    expect(keepsPreviousFound("长三角绿色能源 报告", "绿色能源")).toBe(true);
     expect(keepsPreviousFound("coastal hydrology", "hydrology")).toBe(true);
     expect(keepsPreviousFound("coastal hydrology", "HYDROLOGY")).toBe(true);
     expect(keepsPreviousFound("coastal river hydrology", "coastal hydrology")).toBe(true);
@@ -39,6 +56,8 @@ describe("CommandPalette keepsPreviousFound", () => {
 
   it("drops stale hits immediately when switching to an unrelated query or empty text", () => {
     expect(keepsPreviousFound("ALPHA-1500", "长三角绿色能源")).toBe(false);
+    expect(keepsPreviousFound("长三角绿色能源", "珠三角")).toBe(false);
+    expect(keepsPreviousFound("documentation", "at")).toBe(false);
     expect(keepsPreviousFound("coastal", "harbour")).toBe(false);
     expect(keepsPreviousFound("coastal hydrology", "coastal harbour")).toBe(false);
     expect(keepsPreviousFound("ALPHA-1500", "ALPHA-1600")).toBe(false);

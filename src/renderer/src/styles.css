@@ -16545,6 +16545,48 @@
   }
 }
 
+.palette-loading-bar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-ink-meta) 18%, transparent);
+  pointer-events: none;
+}
+
+.palette-loading-bar::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-ink-secondary) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: palette-shimmer 2s linear infinite;
+}
+
+@keyframes palette-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+
+:root:not([data-motion="on"]) .palette-loading-bar::after {
+  animation: none;
+  width: 100%;
+  transform: none;
+  opacity: 0.45;
+}
+
 @keyframes margin-check-in {
   from {
     opacity: 0;
