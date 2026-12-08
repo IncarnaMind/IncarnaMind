@@ -142,7 +142,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await writeFile(join(sources, "Tides.txt"), `${CONTROL}\n`);
     const dataDir = await createDataFolder();
     dataDirs.push(dataDir);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

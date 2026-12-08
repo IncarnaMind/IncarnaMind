@@ -2,6 +2,7 @@ import type { Meeting, MeetingFillProblem, ProviderErrorKind } from "../../../co
 import type { MessageKey } from "../../../shared/i18n";
 import { isPartialMeetingFill } from "../../../shared/meetingFill";
 import { useAnswers } from "../answers";
+import { useNoModel } from "../askYourAi";
 import { core } from "../core";
 import { fixAction } from "../fixAction";
 import { useT } from "../i18n";
@@ -122,7 +123,8 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
   const step = useFillStep(meeting.id, editor);
   const problem = useMeetings((state) => state.problems[meeting.id]);
   const provider = useProviderProblem(meeting.fill?.problem);
-  const noAi = useNoAiForNote(meeting.mindId);
+  const noModel = useNoModel();
+  const noAi = useNoAiForNote(meeting.mindId) && noModel;
   if (!meeting.fill) return null;
   // The editor holding the fill on its own Undo is ahead of the core, which follows it.
   const fill =

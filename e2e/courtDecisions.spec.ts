@@ -106,7 +106,11 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -155,7 +159,11 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Harbours.pdf"), HARBOURS);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -181,7 +189,11 @@ for (const language of ["en", "zh-CN"] as const) {
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
     await writeFile(join(sources, "Hallmark Builders v Rio Grande Supply.pdf"), OPINION);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -249,6 +261,7 @@ test.describe("a web page the User saved", () => {
         fakeChat: true,
         home: sources,
         web: port,
+        assistantPanel: true,
       });
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);

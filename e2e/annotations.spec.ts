@@ -102,7 +102,7 @@ async function openMarkdown(
 ) {
   const path = join(sources, name);
   await writeFile(path, text);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   if (language !== "en") await setLanguage(window, language);
@@ -377,7 +377,7 @@ test("a PDF highlight selected across a page break is drawn on both pages", asyn
       { lines: ["of the year, as Table 3 shows."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -440,7 +440,7 @@ test("a PDF's area is highlighted from ⌘K, drawn as a region, listed with its 
       },
     ]),
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
@@ -505,7 +505,7 @@ test("a PDF's own highlights and notes are shown, marked From the file, and a ne
       },
     ]);
   await writeFile(path, pdf("Grocers studied across the eleven chains."));
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -573,7 +573,7 @@ test("a PDF's own highlights and notes are shown, marked From the file, and a ne
 test("a plain-text Document draws its highlight and its comment mark", async () => {
   const path = join(sources, "Notes.txt");
   await writeFile(path, "First line of the note.\nSecond line of it.\n");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -597,7 +597,7 @@ test("a plain-text Document draws its highlight and its comment mark", async () 
 test("a PDF zoom closes a selection's menu with its words", async () => {
   const path = join(sources, "Zoom.pdf");
   await writeFile(path, buildPdf([{ lines: ["The recovery peaks in the second quarter."] }]));
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
