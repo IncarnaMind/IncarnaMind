@@ -525,7 +525,7 @@ test("help during the call: Answer their question cites the price sheet, checked
     .poll(async () => {
       const heights = await meter
         .getByTestId("level-bar")
-        .evaluateAll((bars) => bars.map((each) => (each as HTMLElement).offsetHeight));
+        .evaluateAll((bars) => bars.map((each) => Math.round(each.getBoundingClientRect().height)));
       return (
         heights[0] === heights[4] &&
         heights[1] === heights[3] &&

@@ -12,6 +12,7 @@ export const useMeetingLevels = create<{ levels: Readonly<Record<string, readonl
 );
 
 core.on("meetings.level", ({ meetingId, microphone, system }) => {
+  if (typeof document !== "undefined" && document.hidden) return;
   const latest = useMeetingLevels.getState().levels[meetingId] ?? [];
   useMeetingLevels.setState((state) => ({
     levels: {

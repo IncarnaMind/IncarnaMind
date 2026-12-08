@@ -147,7 +147,7 @@ test("a meeting records from the + menu, after one sheet the first time, turning
   await expect(time.locator(".recording-dot")).toHaveCSS("background-color", "rgb(180, 35, 24)");
   await shot(window, "meeting-sheet-en");
   await setLanguage(window, "zh-CN");
-  await expect(tell).toHaveText("告诉所有人你正在录音。");
+  await expect(tell).toHaveText("告诉所有人你正在录制。");
   expect(await tell.textContent()).not.toMatch(/[。：] /);
   await setLanguage(window, "en");
   // Esc folds it back to the chevron it rose from.
@@ -403,11 +403,14 @@ test("an engine that can't start says so in plain words, never in its JavaScript
 
   // Over the meeting's control, as a card of its own.
   const line = window.locator(".meeting-foot-over").getByTestId("meeting-transcript-line");
-  await expect(line).toHaveText("Transcription stopped. · Try again", { timeout: 30_000 });
+  await expect(line).toHaveText(
+    "Transcription stopped — still recording. Try again transcribes what was missed. · Try again",
+    { timeout: 30_000 },
+  );
   await expect(line).not.toContainText("createAsync");
   await shot(window, "meeting-transcript-engine-stopped-en");
   await setLanguage(window, "zh-CN");
-  await expect(line).toHaveText("转写已停止。· 重试");
+  await expect(line).toHaveText("转写已停止，仍在录制。重试会从录音补全漏掉的部分。· 重试");
   await shot(window, "meeting-transcript-engine-stopped-zh");
   const [meeting] = await bridge(window);
   expect(meeting?.status).toBe("recording");
@@ -419,13 +422,15 @@ test("an engine that can't start says so in plain words, never in its JavaScript
     .poll(async () => (await bridge(window))[0]?.audio)
     .toMatchObject({ kept: true, keptUntilDeleted: true });
   const stopped = window.locator('[data-testid="meeting-transcript-line"]:visible');
-  await expect(stopped).toHaveText("转写中途停止，录音已保留。· 重试");
+  await expect(stopped).toHaveText(
+    "转写中途停止，录制已结束且保留了录音。重试会补全漏掉的部分。· 重试",
+  );
   await expect(stopped).toHaveCount(1);
   await expect(line).toHaveCount(0);
   await shot(window, "meeting-transcript-stopped-before-end-zh");
   await setLanguage(window, "en");
   await expect(stopped).toHaveText(
-    "Transcription stopped before the end. Your recording is kept. · Try again",
+    "Transcription stopped; recording ended and audio is kept. Try again finishes it. · Try again",
   );
   await expect(stopped).not.toContainText("createAsync");
   await shot(window, "meeting-transcript-stopped-before-end-en");
@@ -437,7 +442,9 @@ test("an engine that can't start says so in plain words, never in its JavaScript
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.deleteMeetingAudio(id),
     meetingId,
   );
-  await expect(stopped).toHaveText("Transcription stopped. · Try again");
+  await expect(stopped).toHaveText(
+    "Transcription stopped and recording ended; audio wasn’t kept. · Try again",
+  );
 });
 
 test("Open beside opens the live Transcript next to the meeting, closing its tab hides it, and at Stop it is saved", async () => {

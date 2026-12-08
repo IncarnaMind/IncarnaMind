@@ -5,7 +5,7 @@
  * store, no bridge, so the tests import it.
  */
 import type { Document, DocumentGroupAssignment, DocumentTextMatch, Mind } from "../../core/api";
-import { paddedClockTime } from "../../shared/clock";
+import { clockTime } from "../../shared/clock";
 import { mindName } from "../../shared/naming";
 import type { Translate } from "./objects";
 
@@ -88,5 +88,5 @@ export function transcriptInNote(note: Mind, atMs: number | null, t: Translate):
   const meeting = mindName(note) || t("mind.untitled");
   return atMs === null
     ? t("meetings.transcript.inNote", { meeting })
-    : t("meetings.transcript.inNoteAt", { meeting, time: paddedClockTime(atMs) });
+    : t("meetings.transcript.inNoteAt", { meeting, time: clockTime(atMs) });
 }
