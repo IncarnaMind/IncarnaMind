@@ -117,11 +117,7 @@ import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTu
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
-import {
-  applyCallLandedUpdate,
-  buildPreloadChecks,
-  selectConversationTraceStore,
-} from "./preloadCheckTask";
+import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
   createRunReadTracker,
   type EarlierReadingState,
@@ -135,6 +131,7 @@ import {
 import {
   createRequestTraceChannel,
   type RequestTraceStore,
+  selectConversationTraceStore,
   traceError,
   traceQuestion,
 } from "./requestTrace";
@@ -408,6 +405,8 @@ export interface OwnAiConversationsOptions {
   checkInProgress?(mindId: string): OwnAiNoteCheck | undefined;
   /** Acquires the Note's active shared check so the Check control and conversations never overlap (#4057). */
   acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
+  /** Read-only peek of any active CheckShare on `mindId`, without acquiring a lease (#4213). */
+  peekShare?(mindId: string): CheckShare | undefined;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result (#4057). */
   checkProgress?(
     mindId: string,
@@ -2978,6 +2977,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const newTurnChecks = () =>
       createTurnChecks({
         acquireShare: options.acquireShare,
+        peekShare: options.peekShare,
         numberingFor: (targetMindId) => checkNumberingFor(conversation.id, targetMindId),
         checkProgress: options.checkProgress,
         finalizeUnkept: options.finalizeUnkept,
@@ -4396,7 +4396,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         let entry = of.checks.get(checkedId);
         if (!entry) {
           entry = {
-            startedAt: Date.parse(options.now()),
+            startedAt: Date.parse(of.startedAt),
             verdicts: createCheckVerdictTracker(),
             hadReport: false,
           };
@@ -4703,6 +4703,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(taken && startCheck && { checkThisNote: () => checkThisNote(taken, startCheck) }),
           applies: () => !windowless.has(of.turnId),
           checkShare: (targetMindId, create) => of.turnChecks.share(targetMindId, create),
+          peekShare: (targetMindId) => of.turnChecks.peekShare(targetMindId),
           checkNumbering: (targetMindId) => of.turnChecks.numbering(targetMindId),
           onShareTask: (targetMindId, task) => of.turnChecks.claim(targetMindId, task),
           onCheckRepeated: (targetMindId, detail) => of.turnChecks.repeated(targetMindId, detail),

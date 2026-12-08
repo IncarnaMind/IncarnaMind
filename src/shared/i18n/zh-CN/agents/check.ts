@@ -14,7 +14,7 @@ export const messages = {
   "agents.check.againUntracked":
     "IncarnaMind 没有记录这次重新核对每个句子时已判断了哪些句子，因此不能说这次核对已完成。请把 again 设为 true 调用 check_mind_yourself 继续：它会重新给出每个句子。",
   "agents.check.allGiven":
-    "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。回复一句简短的话即可。",
+    "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。除非用户要求更详细的说明，否则回复一句简短的话即可。",
   "agents.check.alreadyReported": "第 {sentences} 句已在这次核对中交回过结果。",
   "agents.check.alreadyReported.one": "第 {sentences} 句已在这次核对中交回过结果。",
   "agents.check.beyondReach":
@@ -119,6 +119,7 @@ export const messages = {
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
+  "agents.check.noSentences": "这篇笔记里没有需要核对的句子，请直接告知用户。",
   "agents.check.notInTask":
     "这次交回的结果都没有保留：task {task} 没有给出第 {sentences} 句。句子的编号在整次核对中各不相同：每句请用给出它的 task 交回（{tasks}）。",
   "agents.check.notReady":

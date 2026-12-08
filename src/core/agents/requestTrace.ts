@@ -1,4 +1,5 @@
 import type { Logger, OwnAiClient } from "../adapters";
+import type { AgentClientId } from "../api";
 import { redactSecrets } from "../redact";
 
 export const MAX_TRACE_DATA_BYTES = 1_000_000;
@@ -236,6 +237,15 @@ export function traceQuestion<T, R>(
     }
   };
 }
+
+export const selectConversationTraceStore = (
+  client: AgentClientId,
+  store: RequestTraceStore | undefined,
+  traceAllPrograms?: boolean,
+): RequestTraceStore | undefined =>
+  traceAllPrograms || client === "claude-code" || client === "codex" || client === "opencode"
+    ? store
+    : undefined;
 
 export function createRequestTraceChannel(
   options: Omit<Parameters<typeof createRequestTrace>[0], "requestId" | "secrets">,

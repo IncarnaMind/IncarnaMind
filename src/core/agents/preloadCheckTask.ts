@@ -1,101 +1,12 @@
-import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { Logger } from "../adapters";
-import type { AgentClientId } from "../api";
+import {
+  type CheckNumbering,
+  type CheckShare,
+  newCheckShare,
+} from "../answers/checks/judgedOutside";
 import type { AgentCheckTask } from "./access";
 import { type AgentAccess, AgentRefusedError } from "./access";
 import type { CallHears, ConversationHears } from "./askedChecks";
-import type { RequestTraceStore } from "./requestTrace";
-
-export const formatProposeWrote = (
-  wroteText: string | undefined,
-  applied: boolean,
-  t: (key: MessageKey, params?: MessageParams) => string,
-): string | undefined =>
-  wroteText
-    ? applied
-      ? wroteText
-      : t("agents.propose.wroteWaiting", { names: wroteText })
-    : undefined;
-
-export const formatProposeWhy = (
-  held: boolean,
-  holds: "most" | "window" | null | undefined,
-  earlier: number,
-  hasFront: boolean,
-  askedHere: boolean,
-  t: (key: MessageKey, params?: MessageParams) => string,
-): { why?: string } => {
-  if (!held && hasFront && !askedHere) return { why: t("agents.propose.outsideSelection") };
-  if (holds === "window") {
-    return {
-      why: t(earlier > 0 ? "agents.propose.windowGoneWithEarlier" : "agents.propose.windowGone"),
-    };
-  }
-  if (held || holds === "most") {
-    return {
-      why: t(
-        earlier > 0 ? "agents.propose.heldMostTextWithEarlier" : "agents.propose.heldMostText",
-      ),
-    };
-  }
-  return {};
-};
-
-export const formatProposeUncited = (
-  mindId: string,
-  uncitedRows: readonly { blockId: string; sentence: string }[],
-  paragraphByBlock: ReadonlyMap<string, string>,
-  maxUncited: number,
-  clipFn: (value: string, max: number) => string,
-  t: (key: MessageKey, params?: MessageParams) => string,
-): { uncited: string[]; uncitedLeft: string | undefined } => {
-  const uncited = uncitedRows.slice(0, maxUncited).map(({ blockId, sentence }) => {
-    const at = paragraphByBlock.get(blockId);
-    const clipped = clipFn(sentence, 200);
-    return at ? `${at}: ${clipped}` : clipped;
-  });
-  const more = Math.max(0, uncitedRows.length - maxUncited);
-  const uncitedLeft =
-    more > 0
-      ? t(more === 1 ? "agents.write.uncitedLeft.one" : "agents.write.uncitedLeft.other", {
-          count: more,
-          mindId,
-        })
-      : undefined;
-  return { uncited, uncitedLeft };
-};
-
-export const formatProposePlaced = (
-  written: {
-    placedAtEndFromRead: boolean;
-    beforeLastParagraph: string | null;
-    placedAfterAccepted: string | null;
-  },
-  applied: boolean,
-  t: (key: MessageKey, params?: MessageParams) => string,
-): string | undefined => {
-  if (written.placedAtEndFromRead) {
-    if (applied) {
-      return written.beforeLastParagraph !== null
-        ? t("agents.propose.placedAtEnd", { last: written.beforeLastParagraph })
-        : t("agents.propose.placedAtEnd.empty");
-    }
-    return written.beforeLastParagraph !== null
-      ? t("agents.propose.placedAtEndWaiting", { last: written.beforeLastParagraph })
-      : t("agents.propose.placedAtEndWaiting.empty");
-  }
-  if (written.placedAfterAccepted !== null) {
-    if (applied) {
-      return written.placedAfterAccepted === "top"
-        ? t("agents.propose.placedAfterAccepted.top")
-        : t("agents.propose.placedAfterAccepted", { after: written.placedAfterAccepted });
-    }
-    return written.placedAfterAccepted === "top"
-      ? t("agents.propose.placedAfterAcceptedWaiting.top")
-      : t("agents.propose.placedAfterAcceptedWaiting", { after: written.placedAfterAccepted });
-  }
-  return undefined;
-};
 
 export const isUsablePreloadTask = (task: AgentCheckTask): boolean =>
   task.sentences.length > 0 &&
@@ -104,7 +15,153 @@ export const isUsablePreloadTask = (task: AgentCheckTask): boolean =>
 
 export interface SilentPreloadState<T> {
   mindId: string;
+  offerShare: CheckShare;
+  numbering?: CheckNumbering;
+  taskSuffix: string;
   accept(result: T): boolean;
+  onAccepted?(result: T, meta: { rules?: unknown; disclosedDocumentIds?: string[] }): void;
+}
+
+export interface PendingPreloadOffer<R> {
+  readonly mindId: string;
+  readonly task: string;
+  readonly numbers: readonly number[];
+  readonly lines: readonly string[];
+  readonly allLines: readonly string[];
+  readonly sent: R | undefined;
+  readonly disclosedDocumentIds: readonly string[];
+  readonly nonWorkbook: boolean;
+}
+
+export const cloneCheckNumbering = (
+  numbering: CheckNumbering | undefined,
+): CheckNumbering | undefined =>
+  numbering ? { numberOf: new Map(numbering.numberOf), next: numbering.next } : undefined;
+
+const isOfferLineFree = (
+  line: string,
+  openIds: ReadonlySet<string>,
+  share: CheckShare | undefined,
+): boolean =>
+  openIds.has(line) &&
+  !share?.held.has(line) &&
+  !share?.landed.has(line) &&
+  !share?.refused.has(line);
+
+export const countClaimableOfferLines = <R>(
+  offer: PendingPreloadOffer<R>,
+  openIds: ReadonlySet<string>,
+  activeShare: CheckShare | undefined,
+): number => offer.lines.filter((line) => isOfferLineFree(line, openIds, activeShare)).length;
+
+export function claimPreloadOfferOnShare<R>(
+  offer: PendingPreloadOffer<R>,
+  liveShare: CheckShare,
+  openIds: ReadonlySet<string>,
+  numbering: CheckNumbering | undefined,
+): number {
+  let claimed = 0;
+  for (let i = 0; i < offer.lines.length; i += 1) {
+    const line = offer.lines[i];
+    const n = offer.numbers[i];
+    if (line === undefined || n === undefined || !isOfferLineFree(line, openIds, liveShare)) {
+      continue;
+    }
+    liveShare.held.set(line, offer.task);
+    liveShare.all.add(line);
+    if (numbering) {
+      if (!numbering.numberOf.has(line)) numbering.numberOf.set(line, n);
+      if (numbering.next <= n) numbering.next = n + 1;
+    }
+    if (liveShare.next <= n) liveShare.next = n + 1;
+    claimed += 1;
+  }
+  if (claimed === 0) return 0;
+  for (const line of offer.allLines) {
+    if (openIds.has(line)) liveShare.all.add(line);
+  }
+  liveShare.tasks.set(offer.task, {
+    numbers: [...offer.numbers],
+    lines: [...offer.lines],
+    givenBack: false,
+  });
+  liveShare.left = [...liveShare.all].filter(
+    (line) =>
+      !liveShare.held.has(line) && !liveShare.landed.has(line) && !liveShare.refused.has(line),
+  ).length;
+  return claimed;
+}
+
+export function giveBackHeldTasks(
+  tasksGiven: readonly string[],
+  share: CheckShare,
+  giveBack: (task: string, share: CheckShare) => void,
+): void {
+  for (const prev of tasksGiven) {
+    const entry = share.tasks.get(prev);
+    if (
+      entry &&
+      !entry.givenBack &&
+      entry.lines.some(
+        (id) => share.held.get(id) === prev && !share.landed.has(id) && !share.refused.has(id),
+      )
+    ) {
+      giveBack(prev, share);
+    }
+  }
+}
+
+export function buildOfferPreloadState<R>(
+  mindId: string,
+  taskSuffix: string,
+  numbering: CheckNumbering | undefined,
+  onOffer: (offer: PendingPreloadOffer<R>) => void,
+): SilentPreloadState<AgentCheckTask> {
+  const offerShare = newCheckShare();
+  return {
+    mindId,
+    offerShare,
+    numbering: cloneCheckNumbering(numbering),
+    taskSuffix,
+    accept: isUsablePreloadTask,
+    onAccepted: (bounded, meta) => {
+      const entry = offerShare.tasks.get(bounded.task);
+      if (!entry) return;
+      onOffer({
+        mindId,
+        task: bounded.task,
+        numbers: [...entry.numbers],
+        lines: [...entry.lines],
+        allLines: [...offerShare.all],
+        sent: meta.rules as R | undefined,
+        disclosedDocumentIds: meta.disclosedDocumentIds ?? [],
+        nonWorkbook: !(bounded.sheets && bounded.sheets.length > 0),
+      });
+    },
+  };
+}
+
+export function activatePreloadOffer<R>(params: {
+  offer: PendingPreloadOffer<R>;
+  openIds: ReadonlySet<string>;
+  existingShare: CheckShare | undefined;
+  acquireShare: () => CheckShare | undefined;
+  numbering: CheckNumbering | undefined;
+  changedMessage: string;
+  onClaimed: (liveShare: CheckShare) => void;
+}): CheckShare {
+  if (countClaimableOfferLines(params.offer, params.openIds, params.existingShare) === 0) {
+    throw new AgentRefusedError("changed", params.changedMessage);
+  }
+  const liveShare = params.acquireShare();
+  if (
+    !liveShare ||
+    claimPreloadOfferOnShare(params.offer, liveShare, params.openIds, params.numbering) === 0
+  ) {
+    throw new AgentRefusedError("changed", params.changedMessage);
+  }
+  params.onClaimed(liveShare);
+  return liveShare;
 }
 
 export async function runSilentPreload<
@@ -122,23 +179,17 @@ export async function runSilentPreload<
   silent: SilentPreloadState<T>;
   run: (hears: CallHears | null) => Promise<D> | D;
   fit: (done: D) => T;
-  commit: (done: D) => void;
 }): Promise<T> {
   const hears = silentPreloadHears(params.preload);
-  try {
-    const done = await params.run(hears);
-    const bounded = params.fit(done);
-    if (!params.silent.accept(bounded)) {
-      params.preload?.discardPreload(params.silent.mindId);
-      return bounded;
-    }
-    params.commit(done);
-    params.preload?.markPreloaded(params.silent.mindId);
-    return bounded;
-  } catch (error) {
-    params.preload?.discardPreload(params.silent.mindId);
-    throw error;
+  const done = await params.run(hears);
+  const bounded = params.fit(done);
+  if (params.silent.accept(bounded)) {
+    params.silent.onAccepted?.(bounded, {
+      rules: done.rules?.sent,
+      ...(done.disclosedDocumentIds && { disclosedDocumentIds: done.disclosedDocumentIds }),
+    });
   }
+  return bounded;
 }
 
 export const commitRulesState = <R>(
@@ -149,24 +200,6 @@ export const commitRulesState = <R>(
   if (rules?.sent) rulesGiven.set(rules.mindId, rules.sent);
   if (rules?.alone) rulesAlone.add(rules.mindId);
 };
-
-export const proposeDoneField = (
-  isConversation: boolean,
-  nextToCheck: string | null,
-  refusedCount: number,
-  uncitedCount: number,
-  hasNeedsLookCitation: boolean,
-  unreadDocuments: string | undefined,
-  doneText: string,
-): { done?: string } =>
-  isConversation &&
-  nextToCheck === null &&
-  refusedCount === 0 &&
-  uncitedCount === 0 &&
-  !hasNeedsLookCitation &&
-  unreadDocuments === undefined
-    ? { done: doneText }
-    : {};
 
 export function applyCallLandedUpdate(
   state: {
@@ -236,33 +269,15 @@ export const silentPreloadHears = (
         stopped: preload.stopped,
         ...(preload.signal && { signal: preload.signal }),
         ...(preload.unshared && { unshared: preload.unshared }),
-        ...(preload.checkShare && { checkShare: preload.checkShare }),
+        ...(preload.peekShare && { peekShare: preload.peekShare }),
         ...(preload.checkNumbering && { checkNumbering: preload.checkNumbering }),
-        ...(preload.onShareTask && { onShareTask: preload.onShareTask }),
-        ...(preload.onCheckRepeated && { onCheckRepeated: preload.onCheckRepeated }),
       }
     : null;
 
-export const selectConversationTraceStore = (
-  client: AgentClientId,
-  store: RequestTraceStore | undefined,
-  traceAllPrograms?: boolean,
-): RequestTraceStore | undefined =>
-  traceAllPrograms || client === "claude-code" || client === "codex" || client === "opencode"
-    ? store
-    : undefined;
-
 export const buildPreloadChecks = (
   turnChecks: {
-    share(mindId: string, create: boolean): ReturnType<NonNullable<CallHears["checkShare"]>>;
+    peekShare(mindId: string): ReturnType<NonNullable<CallHears["peekShare"]>>;
     numbering(mindId: string): ReturnType<NonNullable<CallHears["checkNumbering"]>>;
-    claim(mindId: string, task: string): void;
-    repeated(
-      mindId: string,
-      detail?: Parameters<NonNullable<CallHears["onCheckRepeated"]>>[1],
-    ): void;
-    markPreloaded(mindId: string): void;
-    discardPreload(mindId: string): void;
   },
   stopped: () => boolean,
   signal: AbortSignal,
@@ -271,18 +286,14 @@ export const buildPreloadChecks = (
   stopped,
   signal,
   unshared,
-  checkShare: (targetMindId, create) => turnChecks.share(targetMindId, create),
+  peekShare: (targetMindId) => turnChecks.peekShare(targetMindId),
   checkNumbering: (targetMindId) => turnChecks.numbering(targetMindId),
-  onShareTask: (targetMindId, task) => turnChecks.claim(targetMindId, task),
-  onCheckRepeated: (targetMindId, detail) => turnChecks.repeated(targetMindId, detail),
-  markPreloaded: (targetMindId) => turnChecks.markPreloaded(targetMindId),
-  discardPreload: (targetMindId) => turnChecks.discardPreload(targetMindId),
 });
 
 /**
  * Pre-draws `check_mind_yourself` silently on the turn's own `AgentAccess` so a conversation on a
- * client without sealed Checks can offer the task in turn 1 without UI side effects or mutated
- * rule state if dropped or ignored (#4213). Skips workbooks and rules-only/empty/checked Notes.
+ * client without sealed Checks can offer the task in turn 1 without holding a CheckShare lease or
+ * mutating state if dropped or ignored (#4213). Skips workbooks and rules-only/empty/checked Notes.
  */
 export async function prepareCheckTaskOn(
   access: AgentAccess,

@@ -83,6 +83,9 @@ export function standaloneNoteCheckShare(numbering?: CheckNumbering): NoteCheckS
 export function createNoteCheckShares() {
   const active = new Map<string, { share: CheckShare; holders: Map<symbol, Set<string>> }>();
   return {
+    peek(mindId: string): CheckShare | undefined {
+      return active.get(mindId)?.share;
+    },
     acquire(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease {
       let entry = active.get(mindId);
       if (!entry) {
@@ -128,6 +131,7 @@ export function createNoteCheckShares() {
 
 export interface TurnCheckTrackerOptions {
   acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
+  peekShare?(mindId: string): CheckShare | undefined;
   numberingFor?(mindId: string): CheckNumbering;
   checkProgress?(
     mindId: string,
@@ -144,7 +148,6 @@ export interface SettledTurnCheck {
 
 export function createTurnChecks(options: TurnCheckTrackerOptions) {
   const leases = new Map<string, NoteCheckShareLease>();
-  const preloadedMinds = new Set<string>();
   const floorByMind = new Map<string, ProgressFloor>();
   const settled = new Map<string, SettledTurnCheck>();
   let progress: { mindId: string; done: number; total: number } | null = null;
@@ -183,6 +186,10 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       }
       return lease?.share;
     },
+    peekShare(mindId: string): CheckShare | undefined {
+      if (finished) return undefined;
+      return leases.get(mindId)?.share ?? options.peekShare?.(mindId);
+    },
     claim(mindId: string, task: string): void {
       leases.get(mindId)?.claim(task);
     },
@@ -190,22 +197,7 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       const lease = leases.get(mindId);
       if (lease && detail) markRefused(lease.share, detail.tasks, detail.numbers);
     },
-    markPreloaded(mindId: string): void {
-      if (leases.has(mindId)) preloadedMinds.add(mindId);
-    },
-    discardPreload(mindId: string): void {
-      preloadedMinds.delete(mindId);
-      const lease = leases.get(mindId);
-      if (!lease) return;
-      leases.delete(mindId);
-      try {
-        lease.releaseOwn();
-      } finally {
-        lease.end();
-      }
-    },
     advance(mindId: string): boolean {
-      preloadedMinds.delete(mindId);
       const lease = leases.get(mindId);
       if (!lease) return false;
       const now = readProgress(mindId, lease.share);
@@ -230,14 +222,6 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       finished = true;
       try {
         for (const [mindId, lease] of leases) {
-          if (preloadedMinds.has(mindId)) {
-            try {
-              lease.releaseOwn();
-            } finally {
-              lease.end();
-            }
-            continue;
-          }
           let unkept = 0;
           let hasRemaining = false;
           try {
@@ -262,7 +246,6 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       } finally {
         for (const lease of leases.values()) lease.end();
         leases.clear();
-        preloadedMinds.clear();
         floorByMind.clear();
         progress = null;
       }

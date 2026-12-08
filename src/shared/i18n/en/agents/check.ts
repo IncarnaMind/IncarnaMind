@@ -12,7 +12,7 @@ export const messages = {
   "agents.check.againUntracked":
     "IncarnaMind has no record of which sentences this check of every sentence again has judged, so it can’t say the check is done. Call check_mind_yourself with again: true to go on: it gives every sentence again.",
   "agents.check.allGiven":
-    "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
+    "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line unless the User asked for more.",
   "agents.check.alreadyReported": "Sentences {sentences} were already reported in this check.",
   "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
   "agents.check.beyondReach":
@@ -122,6 +122,7 @@ export const messages = {
   "agents.check.noDocuments": "The note’s Folder has no Documents to check it against.",
   "agents.check.noDocuments.unfiled":
     "There are no Documents to check this note against yet. The User can add some in IncarnaMind.",
+  "agents.check.noSentences": "This note has no sentences to check. Tell the User so.",
   "agents.check.notInTask":
     "Nothing of this report was kept: task {task} didn’t give sentence {sentences}. A sentence’s number is its own in the whole check: report each sentence with the task that gave it ({tasks}).",
   "agents.check.notReady":

@@ -32,6 +32,7 @@ import {
 import {
   buildAcceptProposalsUpdate,
   buildSeedNoteUpdate,
+  countReadableSentences,
   inspectNoteSnapshot,
 } from "./noteInspect";
 import { openSourceHost } from "./sourceHost";
@@ -657,7 +658,21 @@ async function runNoteRepeat(options: {
       const seedText =
         req.noteText ?? (req.lang === "en" ? DEFAULT_CUSTOM_NOTE_EN : DEFAULT_CUSTOM_NOTE_ZH);
       if (seedText.trim().length > 0) {
-        await host.applyMindUpdate(mindId, buildSeedNoteUpdate(seedText));
+        const baseSnap = await host.readMindSnapshot(mindId);
+        await host.applyMindUpdate(mindId, buildSeedNoteUpdate(seedText, baseSnap));
+        const deadline = Date.now() + 5_000;
+        let readable = 0;
+        while (Date.now() < deadline) {
+          const seededSnap = await host.readMindSnapshot(mindId);
+          if (seededSnap) {
+            readable = countReadableSentences(seededSnap);
+            if (readable > 0) break;
+          }
+          await delay(50);
+        }
+        if (readable === 0) {
+          throw new Error(`Seeded Note ${mindId} for "${req.id}" is still unreadable by the core.`);
+        }
       }
       await runSequenceFor(mindId, req.lang, [
         { shape: req.id, label: req.label, notePrompt: req.notePrompt },
