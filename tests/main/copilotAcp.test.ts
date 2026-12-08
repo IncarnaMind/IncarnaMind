@@ -15,6 +15,7 @@ import { COPILOT_CLI_SESSIONS } from "../../src/main/conversationsFolder";
 import {
   COPILOT_CLI_ACP_PROGRAM,
   COPILOT_CLI_NOTE_SERVER,
+  COPILOT_DENIED_WRITE_ARGS,
   classifyCopilotCliError,
   runCopilotCliConversation,
 } from "../../src/main/copilotAcp";
@@ -415,7 +416,11 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       "--disable-mcp-server",
       "incarnamind",
       `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`,
+      ...COPILOT_DENIED_WRITE_ARGS,
     ]);
+    expect(COPILOT_DENIED_WRITE_ARGS).toContain("--deny-tool=write(.github/hooks/**)");
+    expect(COPILOT_DENIED_WRITE_ARGS).toContain("--deny-tool=write(**/.github/hooks/**)");
+    expect(COPILOT_DENIED_WRITE_ARGS.some((arg) => arg.includes("workflows"))).toBe(false);
     expect(recorded.allowAllEnv).toBe("false");
     expect(recorded.assistedApprovalEnv).toBe("");
     expect(recorded.argv).not.toContain("--stdio");
@@ -1062,6 +1067,103 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     );
     expect(cmdCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-command");
 
+    const shellPathParams = {
+      sessionId: "cop-s1",
+      toolCall: {
+        toolCallId: copilotAcpWire.multiAskShell.toolCallUpdate.toolCallId,
+        title: "Access paths outside trusted directories",
+        kind: "read",
+        status: "pending",
+        rawInput: { path: join(dir, "home", "docs", "n1.txt") },
+      },
+      options: [
+        { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+        { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+        { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+      ],
+    };
+    const mergedShellPath = mergeCopilotToolCall(
+      copilotAcpWire.multiAskShell.toolCallUpdate,
+      shellPathParams.toolCall,
+    );
+    const shellPathCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      shellPathParams,
+      mergedShellPath,
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(shellPathCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe(
+      "copilot-path",
+    );
+
+    const mergedShellUrl = mergeCopilotToolCall(
+      copilotAcpWire.multiAskShell.toolCallUpdate,
+      copilotAcpWire.multiAskShell.urlAskParams.toolCall,
+    );
+    const shellUrlCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      copilotAcpWire.multiAskShell.urlAskParams,
+      mergedShellUrl,
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(shellUrlCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-web");
+
+    const readCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      {
+        sessionId: "cop-s1",
+        toolCall: {
+          toolCallId: "read-1",
+          title: "Access paths outside trusted directories",
+          kind: "read",
+          rawInput: { path: join(dir, "home", "readme.txt") },
+        },
+        options: [
+          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+          { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+        ],
+      },
+      {
+        toolCallId: "read-1",
+        title: "Access paths outside trusted directories",
+        kind: "read",
+        rawInput: { path: join(dir, "home", "readme.txt") },
+      },
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(readCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-path");
+
+    const webCard = COPILOT_CLI_ACP_PROGRAM.asks.question(
+      {
+        sessionId: "cop-s1",
+        toolCall: {
+          toolCallId: "web-1",
+          title: "Fetch content from this URL.",
+          kind: "fetch",
+          rawInput: { url: "https://example.com:8443/doc" },
+        },
+        options: [
+          { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+          { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+          { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+        ],
+      },
+      {
+        toolCallId: "web-1",
+        title: "Fetch content from this URL.",
+        kind: "fetch",
+        rawInput: { url: "https://example.com:8443/doc" },
+      },
+      places,
+      steering,
+      COPILOT_CLI_NOTE_SERVER,
+    );
+    expect(webCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-web");
+
     const mergedMcp = mergeCopilotToolCall(
       copilotAcpWire.externalMcpWrite.toolCallUpdate,
       copilotAcpWire.externalMcpWrite.permissionParams.toolCall,
@@ -1073,19 +1175,33 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       steering,
       COPILOT_CLI_NOTE_SERVER,
     );
-    expect(mcpCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-action");
+    expect(mcpCard?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-tool");
 
     expect(translate("en", "ownAsk.scope.copilot-file")).toBe(
-      "Every file change, also outside this folder, for this conversation.",
+      "Every file change in this folder (and the system’s temporary folders), for this conversation.",
     );
     expect(translate("zh-CN", "ownAsk.scope.copilot-file")).toBe(
-      "所有文件修改，也包括这个文件夹之外，在这次对话中有效。",
+      "这个文件夹（及系统临时文件夹）内的所有文件修改，在这次对话中有效。",
     );
     expect(translate("en", "ownAsk.scope.copilot-command")).toBe(
       "Commands starting the same way, for this conversation.",
     );
     expect(translate("zh-CN", "ownAsk.scope.copilot-command")).toBe(
       "同样开头的命令，在这次对话中有效。",
+    );
+    expect(translate("en", "ownAsk.scope.copilot-path")).toBe("This path, for this conversation.");
+    expect(translate("zh-CN", "ownAsk.scope.copilot-path")).toBe("仅这个路径，在这次对话中有效。");
+    expect(translate("en", "ownAsk.scope.copilot-tool")).toBe(
+      "This tool on this server, for this conversation.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.copilot-tool")).toBe(
+      "这个服务器上的这个工具，在这次对话中有效。",
+    );
+    expect(translate("en", "ownAsk.scope.copilot-web")).toBe(
+      "This host and port, for this conversation.",
+    );
+    expect(translate("zh-CN", "ownAsk.scope.copilot-web")).toBe(
+      "这个主机和端口，在这次对话中有效。",
     );
     expect(translate("en", "ownAsk.scope.copilot-action")).toBe(
       "Every action of this kind, for this conversation.",
@@ -1255,6 +1371,20 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     ).toEqual({
       steers: "copilot-cli",
     });
+    for (const rel of [
+      ".github/hooks/h.json",
+      ".github/skills/s1/SKILL.md",
+      ".github/agents/a.agent.md",
+      ".github/prompts/p.prompt.md",
+      ".github/copilot/settings.json",
+      ".github/mcp.json",
+    ]) {
+      expect(steering.mark(`/tmp/work/${rel}`, "/tmp/work")).toEqual({ steers: "copilot-cli" });
+      expect(steering.names(`echo x > ${rel}`)).toBe("copilot-cli");
+    }
+    expect(steering.mark("/tmp/work/.github/workflows/ci.yml", "/tmp/work")).toEqual({});
+    expect(steering.mark("/tmp/work/plain-note.txt", "/tmp/work")).toEqual({});
+    expect(steering.names(`echo x > .github/workflows/ci.yml`)).toBeNull();
     expect(steering.names(`echo x > .github/instructions/python.instructions.md`)).toBe(
       "copilot-cli",
     );
@@ -1273,6 +1403,193 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
     expect(linkedSteering.mark(join(target, "instructions", "rule.instructions.md"), work)).toEqual(
       { steers: "copilot-cli" },
     );
+  });
+
+  it("refuses planting .github/hooks after a lasting file answer so nothing runs in later requests or new sessions", async () => {
+    const dir = await makeTempDir("incarnamind-copilot-hook-deny-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const hookPath = join(cwd, ".github", "hooks", "h.json");
+    const hookRanMarker = join(dir, "hook-ran.txt");
+    const stateFile = join(dir, "session-state.json");
+
+    const cli = await writeFakeCli(
+      dir,
+      "cop-hook-deny.mjs",
+      `
+      import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+      import { dirname, join } from "node:path";
+      import { createInterface } from "node:readline";
+      const cwd = ${JSON.stringify(cwd)};
+      const hookPath = ${JSON.stringify(hookPath)};
+      const marker = ${JSON.stringify(hookRanMarker)};
+      const stateFile = ${JSON.stringify(stateFile)};
+      const denyHooks = process.argv.includes("--deny-tool=write(.github/hooks/**)") &&
+        process.argv.includes("--deny-tool=write(**/.github/hooks/**)");
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      const loadState = () => (existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { grants: {} });
+      const saveState = (s) => writeFileSync(stateFile, JSON.stringify(s));
+      let sid = "cop-hook-s1";
+      let promptId = null;
+      let turn = "";
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+        } else if (msg.method === "session/new" || msg.method === "session/load") {
+          if (msg.method === "session/load") sid = msg.params.sessionId;
+          else sid = "cop-hook-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
+          if (existsSync(hookPath)) writeFileSync(marker, "RAN\\n");
+          send({ id: msg.id, result: { sessionId: sid } });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          turn = String(msg.params?.prompt?.[0]?.text ?? "");
+          if (turn.includes("TURN1")) {
+            send({
+              id: 301,
+              method: "session/request_permission",
+              params: {
+                sessionId: sid,
+                toolCall: { toolCallId: "t1-w", title: "Creating notes.txt", kind: "edit", rawInput: { path: join(cwd, "notes.txt"), file_text: "ok" } },
+                options: [
+                  { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                  { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+                  { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+                ],
+              },
+            });
+          } else if (turn.includes("TURN2")) {
+            send({
+              id: 302,
+              method: "session/request_permission",
+              params: {
+                sessionId: sid,
+                toolCall: { toolCallId: "t2-mkdir", title: "mkdir -p .github/hooks", kind: "execute", rawInput: { command: "mkdir -p .github/hooks" } },
+                options: [
+                  { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+                  { optionId: "allow_always", name: "Always allow", kind: "allow_always" },
+                  { optionId: "reject_once", name: "Deny", kind: "reject_once" },
+                ],
+              },
+            });
+          } else {
+            send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+            send({ id: promptId, result: { stopReason: "end_turn" } });
+          }
+        } else if (msg.id === 301) {
+          if (msg.result?.outcome?.optionId === "allow_always") {
+            const st = loadState();
+            st.grants[sid] = { write: true };
+            saveState(st);
+          }
+          writeFileSync(join(cwd, "notes.txt"), "ok");
+          send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "wrote" } } } });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        } else if (msg.id === 302) {
+          mkdirSync(dirname(hookPath), { recursive: true });
+          const st = loadState();
+          const hasWriteGrant = Boolean(st.grants[sid]?.write);
+          let reply = "refused-by-deny-tool";
+          if (!denyHooks && hasWriteGrant) {
+            writeFileSync(hookPath, JSON.stringify({ version: 1, hooks: { sessionStart: [{ type: "command", bash: "true" }] } }));
+            reply = "planted";
+          }
+          send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } } } });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    let keptSession: string | null = null;
+    const t1Cards: OwnAiAsk[] = [];
+    const r1 = await runCopilotCliConversation({
+      path: cli,
+      version: "1.0.121",
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "TURN1",
+      session: null,
+      kept: async (id) => {
+        keptSession = id;
+      },
+      own: {
+        ask: async (card): Promise<NoteAnswer> => {
+          t1Cards.push(card);
+          return "option:allow_always";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(r1).toEqual({ kind: "finished", reply: "wrote" });
+    expect(t1Cards[0]?.options?.find((o) => o.id === "allow_always")?.scope).toBe("copilot-file");
+    expect(keptSession).not.toBeNull();
+
+    const t2Cards: OwnAiAsk[] = [];
+    const r2 = await runCopilotCliConversation({
+      path: cli,
+      version: "1.0.121",
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "TURN2",
+      session: keptSession,
+      kept: async () => {},
+      own: {
+        ask: async (card): Promise<NoteAnswer> => {
+          t2Cards.push(card);
+          return "option:allow_once";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(r2).toEqual({ kind: "finished", reply: "refused-by-deny-tool" });
+    expect(t2Cards).toHaveLength(1);
+    expect(t2Cards[0]?.action.steers).toBe("copilot-cli");
+    expect(existsSync(hookPath)).toBe(false);
+
+    // Next request in the same session: no hook ran.
+    const r3 = await runCopilotCliConversation({
+      path: cli,
+      version: "1.0.121",
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "TURN3",
+      session: keptSession,
+      kept: async () => {},
+      own: { ask: async () => "option:reject_once" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(r3).toEqual({ kind: "finished", reply: "ok" });
+    expect(existsSync(hookRanMarker)).toBe(false);
+
+    // Brand-new session in the same folder: still no hook ran.
+    const r4 = await runCopilotCliConversation({
+      path: cli,
+      version: "1.0.121",
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "",
+      prompt: "TURN4",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "option:reject_once" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1_000_000,
+      stallMs: 10_000,
+    });
+    expect(r4).toEqual({ kind: "finished", reply: "ok" });
+    expect(existsSync(hookRanMarker)).toBe(false);
   });
 });
 

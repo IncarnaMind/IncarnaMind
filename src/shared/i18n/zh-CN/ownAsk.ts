@@ -144,7 +144,10 @@ export const messages = {
   "ownAsk.runs.unsandboxed": "在 {agent} 自己的沙盒之外",
   "ownAsk.scope.copilot-action": "同类操作，在这次对话中有效。",
   "ownAsk.scope.copilot-command": "同样开头的命令，在这次对话中有效。",
-  "ownAsk.scope.copilot-file": "所有文件修改，也包括这个文件夹之外，在这次对话中有效。",
+  "ownAsk.scope.copilot-file": "这个文件夹（及系统临时文件夹）内的所有文件修改，在这次对话中有效。",
+  "ownAsk.scope.copilot-path": "仅这个路径，在这次对话中有效。",
+  "ownAsk.scope.copilot-tool": "这个服务器上的这个工具，在这次对话中有效。",
+  "ownAsk.scope.copilot-web": "这个主机和端口，在这次对话中有效。",
   "ownAsk.scope.gemini-saved-command":
     "同类命令，在每次 Gemini CLI 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.gemini-saved-file": "由 Gemini CLI 保存在它自己的设置中。",

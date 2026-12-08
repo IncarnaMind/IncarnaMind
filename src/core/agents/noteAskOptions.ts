@@ -37,6 +37,9 @@ export type NoteAskOptionScope =
   | "gemini-session-tool"
   | "copilot-file"
   | "copilot-command"
+  | "copilot-path"
+  | "copilot-tool"
+  | "copilot-web"
   | "copilot-action"
   | "session-memory"
   | "program-settings";

@@ -191,24 +191,41 @@ export const steeringLists = (
       folders: new Set([".copilot"]),
       matches: (parts) => {
         const lower = parts.map((part) => part.toLowerCase());
-        return lower.some(
-          (part, index) =>
-            part === ".github" &&
-            lower[index + 1] === "instructions" &&
-            (lower.at(-1)?.endsWith(".instructions.md") ?? false),
-        );
+        return lower.some((part, index) => {
+          if (part !== ".github") return false;
+          const next = lower[index + 1];
+          if (next === "mcp.json") return index + 1 === lower.length - 1;
+          if (
+            next === "hooks" ||
+            next === "skills" ||
+            next === "agents" ||
+            next === "prompts" ||
+            next === "copilot"
+          ) {
+            return index + 1 < lower.length;
+          }
+          return next === "instructions" && (lower.at(-1)?.endsWith(".instructions.md") ?? false);
+        });
       },
       near: [
         "copilot-instructions.md",
         ".copilot",
         join(".github", "copilot-instructions.md"),
+        join(".github", "hooks"),
         join(".github", "instructions"),
+        join(".github", "skills"),
+        join(".github", "agents"),
+        join(".github", "prompts"),
+        join(".github", "copilot"),
+        join(".github", "mcp.json"),
       ],
       own: () => [...new Set([copilotHome, join(home, ".copilot")])],
       named: new RegExp(
         [
           String.raw`copilot-instructions\.md|\.copilot(?:$|[^\w.-])`,
-          String.raw`\.github[\\/]instructions(?:$|[^\w.-])|\.instructions\.md(?:$|[^\w.-])`,
+          String.raw`\.github[\\/](?:hooks|instructions|skills|agents|prompts|copilot)(?:$|[^\w.-])`,
+          String.raw`\.github[\\/]mcp\.json(?:$|[^\w.-])`,
+          String.raw`\.instructions\.md(?:$|[^\w.-])`,
           "(?<![A-Z0-9_])COPILOT_HOME(?![A-Z0-9_])",
           String.raw`\bcopilot\s+(?:mcp|config|login|plugin|skill|instruction)\b`,
           asPattern(copilotHome),

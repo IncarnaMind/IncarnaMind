@@ -208,7 +208,15 @@ export function questionOfCopilot(
     isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
   });
   if (!action) return null;
-  const scoped = withLastingScopes(offered, "copilot", action, mergedToolCall);
+  const incomingKind = text(object(params.toolCall).kind);
+  const scopeToolCall =
+    incomingKind !== ""
+      ? {
+          ...mergedToolCall,
+          _meta: { ...object(mergedToolCall._meta), copilotAskKind: incomingKind },
+        }
+      : mergedToolCall;
+  const scoped = withLastingScopes(offered, "copilot", action, scopeToolCall);
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
