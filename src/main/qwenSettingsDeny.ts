@@ -8,6 +8,15 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 
+const SKIP_LINK_SCAN_DIRS = new Set([
+  "sessions",
+  "projects",
+  "tmp",
+  "file-history",
+  "node_modules",
+]);
+const MAX_LINK_SCAN_DEPTH = 3;
+
 const qwenAbsPathPattern = (pathStr: string, globSuffix: string): string =>
   `//${pathStr.replace(/\\/g, "/").replace(/\/+$/, "").replace(/^\/+/, "")}${globSuffix}`;
 
@@ -64,14 +73,21 @@ export async function qwenProtectedSettingsDenyRules(
     const real = await realOrParent(resolved);
     if (real !== resolved) patterns.add(qwenAbsPathPattern(real, globSuffix));
   };
-  const addLinkTargets = async (dir: string) => {
+  const addLinkTargets = async (dir: string, depth = 0): Promise<void> => {
     for (const name of await readdir(dir).catch(() => [] as string[])) {
       const full = join(dir, name);
-      if (!(await lstat(full).catch(() => null))?.isSymbolicLink()) continue;
-      const real = await realpath(full).catch(() => null);
-      if (!real) continue;
-      patterns.add(qwenAbsPathPattern(real, ""));
-      patterns.add(qwenAbsPathPattern(real, "/**"));
+      const st = await lstat(full).catch(() => null);
+      if (!st) continue;
+      if (st.isSymbolicLink()) {
+        const real = await realpath(full).catch(() => null);
+        if (!real) continue;
+        patterns.add(qwenAbsPathPattern(real, ""));
+        patterns.add(qwenAbsPathPattern(real, "/**"));
+        continue;
+      }
+      if (st.isDirectory() && depth < MAX_LINK_SCAN_DEPTH && !SKIP_LINK_SCAN_DIRS.has(name)) {
+        await addLinkTargets(full, depth + 1);
+      }
     }
   };
   const home = environment.HOME?.trim() || environment.USERPROFILE?.trim() || homedir();

@@ -3246,6 +3246,16 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(linkDeny).toContain(`Edit(//${normLinked}/**)`);
     expect(linkDeny).toContain(`Write(//${normLinked}/**)`);
 
+    const nestedTarget = join(dotfiles, "ext-settings.json");
+    await writeFile(nestedTarget, "{}\n", "utf8");
+    const realNested = await realpath(nestedTarget);
+    await mkdir(join(home, ".qwen", "extensions", "ext-a"), { recursive: true });
+    await symlink(nestedTarget, join(home, ".qwen", "extensions", "ext-a", "settings.json"));
+    const nestedDeny = await qwenProtectedSettingsDenyRules(convA, { HOME: home });
+    const normNested = realNested.replace(/\\/g, "/").replace(/^\/+/, "");
+    expect(nestedDeny).toContain(`Edit(//${normNested})`);
+    expect(nestedDeny).toContain(`Write(//${normNested})`);
+
     const qhLinkedSettings = join(dotfiles, "qh-settings.json");
     await writeFile(qhLinkedSettings, "{}\n", "utf8");
     const realQhLinked = await realpath(qhLinkedSettings);

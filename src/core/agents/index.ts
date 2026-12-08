@@ -978,12 +978,11 @@ export function createAgents(options: AgentsOptions) {
         signal.addEventListener("abort", onAbort, { once: true });
       });
     };
-    const leaseTools = conversationToolsFor(findPairing(pairingId)?.client);
     const gated = createTurnGatedAccess(
       () => (closedLease ? null : activeAccess),
       resultBoundFor(findPairing(pairingId)?.client),
       partBoundOf(pairingId, true),
-      leaseTools,
+      conversationToolsFor(findPairing(pairingId)?.client),
     );
     grants.set(key, {
       pairingId,
