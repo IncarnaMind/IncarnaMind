@@ -145,7 +145,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
 
   const working = ask?.state === "working";
   const going = isGoing(ask);
-  const inColumn = !upward && columnOpenWindow && slot !== null;
+  const followsColumn = place === "column" && columnOpenWindow;
   // In a Note's foot, Stop targets only a run belonging to this Note, never another Note's run (#4226).
   const thisNoteRunningAsk = useNoteAsks((state) => {
     for (const entry of Object.values(state.byConversation)) {
@@ -157,7 +157,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       ? pending
       : undefined;
   });
-  const canStop = inColumn ? going : thisNoteRunningAsk !== undefined;
+  const canStop = followsColumn ? going : thisNoteRunningAsk !== undefined;
   // Read again as a conversation changes in ways no request's state shows.
   const changed = useNoteColumns((state) => state.changed);
   const turnsCache = useNoteColumns((state) => state.turnsCache);
@@ -346,7 +346,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     }
   };
 
-  const stopKey = inColumn
+  const stopKey = followsColumn
     ? (conversationId ?? mindId)
     : (thisNoteRunningAsk?.conversationId ?? (thisNoteRunningAsk ? mindId : null));
 
