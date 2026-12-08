@@ -1419,8 +1419,10 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     if (!(await header.isVisible())) await openDocumentBeside(window, "Guide");
     await equalizeSplit();
 
-    // Sweep the full range including 1212-1280px where English Check + Keep + AI used to overflow.
-    for (const width of [900, 1100, 1212, 1216, 1220, 1224, 1255, 1260, 1265, 1270, 1275, 1280]) {
+    // Sweep the full range including 1212-1320px where English Check + Keep + AI used to overflow.
+    for (const width of [
+      900, 1100, 1212, 1216, 1220, 1224, 1255, 1260, 1265, 1270, 1275, 1280, 1300, 1320,
+    ]) {
       await setWindowSize(app, window, width, 800);
       await expect.poll(() => window.evaluate(() => globalThis.innerWidth)).toBe(width);
       await ensureSidebarOpen();
@@ -1433,18 +1435,18 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     await setWindowSize(app, window, 1440, 800);
     await ensureSidebarOpen();
 
-    await setExactViewerWidth(559.5);
-    await assertHeaderClear(header, `${language} at 559.5px`);
+    await setExactViewerWidth(499.5);
+    await assertHeaderClear(header, `${language} at 499.5px`);
     await expect(header.getByTestId("pdf-find")).toBeHidden();
     await expect(header.getByTestId("viewer-area-select")).toBeHidden();
     await pointAndClick(window, header.getByTestId("document-file-menu"));
     const actions = window.getByTestId("document-file-actions");
     await expect(actions.getByTestId("viewer-menu-area-select")).toBeVisible();
     await expect(actions.getByTestId("pdf-menu-find")).toBeVisible();
-    const topIdsAt559 = await actions
+    const topIdsAt499 = await actions
       .locator('[role="menuitem"]')
       .evaluateAll((els) => els.slice(0, 2).map((el) => el.getAttribute("data-testid")));
-    expect(topIdsAt559).toEqual(["viewer-menu-area-select", "pdf-menu-find"]);
+    expect(topIdsAt499).toEqual(["viewer-menu-area-select", "pdf-menu-find"]);
     await pointAndClick(window, actions.getByTestId("pdf-menu-find"));
     await expect(viewer.getByTestId("pdf-find-bar")).toBeVisible();
     await window.keyboard.press("Escape");
