@@ -51,7 +51,7 @@ export const messages = {
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context.antigravity":
-    "在笔记的对话里，Antigravity 按它自己的设置加入的内容：你的 GEMINI.md 和 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。在“自主执行”下启动时，Antigravity 会带上 --dangerously-skip-permissions，IncarnaMind 会代为一次性允许标准的权限询问（向你提问时仍会询问，其他询问或 Plan 模式下不会自动允许）",
+    "在笔记的对话里，Antigravity 按它自己的设置加入的内容：你的 GEMINI.md 和 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。在“自主执行”下，请求开始前选择时 Antigravity 会带上 --dangerously-skip-permissions 启动；无论在开始前选择还是在请求中途切换为“自主执行”，IncarnaMind 都会代为一次性允许标准的权限询问（向你提问时仍会询问，其他询问或 Plan 模式下不会自动允许）",
   "consent.data.own-ai-context.codex":
     "在笔记的对话里，Codex 按它自己的设置加入的内容：你在它自己文件夹里的 AGENTS.md、你的技能，以及你自己的服务器、应用、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用它的记忆",
   "consent.data.own-ai-context.gemini-cli":

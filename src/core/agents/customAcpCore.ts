@@ -160,6 +160,19 @@ export function createOwnProgramHandlers(deps: CustomAcpCoreDeps) {
   };
 }
 
+const customCommandTokens = new WeakMap<CustomAcpCoreDeps["settings"], number>();
+
+const takeCustomCommandToken = (settings: CustomAcpCoreDeps["settings"]): number => {
+  const next = (customCommandTokens.get(settings) ?? 0) + 1;
+  customCommandTokens.set(settings, next);
+  return next;
+};
+
+const isLatestCustomCommandToken = (
+  settings: CustomAcpCoreDeps["settings"],
+  token: number,
+): boolean => customCommandTokens.get(settings) === token;
+
 /**
  * Probes `command` with ACP `initialize` and, when it speaks ACP v1 with per-session MCP server
  * support, creates/updates the `"custom-acp"` pairing first and only then stores the command in
@@ -171,15 +184,45 @@ export async function applyCustomAcpCommand(
 ): Promise<CustomAcpSetResult> {
   const beforeSettings = deps.agents.settings();
   if (commandInput === null || (typeof commandInput === "string" && commandInput.trim() === "")) {
+    const token = takeCustomCommandToken(deps.settings);
     deps.settings.deleteDeviceValue(CUSTOM_ACP_COMMAND_KEY);
     deps.runner?.setCustomAcpCommand?.(null);
     resetClientModes(deps, beforeSettings, beforeSettings, "custom-acp");
     const { settings: next } = await deps.agents.setOwnAiProgram("custom-acp", false);
+    if (!isLatestCustomCommandToken(deps.settings, token)) {
+      return {
+        result: { kind: "cleared" },
+        settings: {
+          ...deps.agents.settings(),
+          customAcpCommand: readCustomAcpCommand(deps.settings),
+        },
+      };
+    }
     deps.invalidateClientPreflight("custom-acp");
     await deps.dataFlowsChanged();
+    if (!isLatestCustomCommandToken(deps.settings, token)) {
+      return {
+        result: { kind: "cleared" },
+        settings: {
+          ...deps.agents.settings(),
+          customAcpCommand: readCustomAcpCommand(deps.settings),
+        },
+      };
+    }
     resetClientModes(deps, beforeSettings, next, "custom-acp");
     await stopClientPairings(deps, next, "custom-acp");
-    return { result: { kind: "cleared" }, settings: { ...next, customAcpCommand: null } };
+    if (isLatestCustomCommandToken(deps.settings, token)) {
+      resetClientModes(deps, beforeSettings, next, "custom-acp");
+    }
+    return {
+      result: { kind: "cleared" },
+      settings: {
+        ...next,
+        customAcpCommand: isLatestCustomCommandToken(deps.settings, token)
+          ? null
+          : readCustomAcpCommand(deps.settings),
+      },
+    };
   }
   const savedCommand = readCustomAcpCommand(deps.settings);
   if (typeof commandInput !== "string") {
@@ -195,8 +238,9 @@ export async function applyCustomAcpCommand(
       settings: { ...deps.agents.settings(), customAcpCommand: savedCommand },
     };
   }
+  const token = takeCustomCommandToken(deps.settings);
   const probed = await deps.runner.probeCustomAcp(trimmed);
-  if (probed.kind !== "ready") {
+  if (!isLatestCustomCommandToken(deps.settings, token) || probed.kind !== "ready") {
     return {
       result: probed,
       settings: {
@@ -211,8 +255,17 @@ export async function applyCustomAcpCommand(
     true,
     safeName,
   );
+  if (!isLatestCustomCommandToken(deps.settings, token)) {
+    return {
+      result: { ...probed, name: safeName },
+      settings: {
+        ...deps.agents.settings(),
+        customAcpCommand: readCustomAcpCommand(deps.settings),
+      },
+    };
+  }
   // Re-read the active command right before writing (with no await between check and write) so
-  // overlapping saves still clear mode picks and stop pairings when the active command flips.
+  // overlapping saves stay last-to-start and still clear mode picks before and after stopping.
   const changed = readCustomAcpCommand(deps.settings) !== probed.command;
   if (changed) {
     resetClientModes(deps, beforeSettings, next, "custom-acp");
@@ -223,11 +276,19 @@ export async function applyCustomAcpCommand(
   deps.invalidateClientPreflight("custom-acp");
   if (changed) {
     await stopClientPairings(deps, next, "custom-acp");
+    if (isLatestCustomCommandToken(deps.settings, token)) {
+      resetClientModes(deps, beforeSettings, next, "custom-acp");
+    }
   }
   if (newlyConnected) deps.recordAiConnected("custom-acp");
   await deps.dataFlowsChanged();
   return {
     result: { ...probed, name: safeName },
-    settings: { ...next, customAcpCommand: probed.command },
+    settings: {
+      ...next,
+      customAcpCommand: isLatestCustomCommandToken(deps.settings, token)
+        ? probed.command
+        : readCustomAcpCommand(deps.settings),
+    },
   };
 }

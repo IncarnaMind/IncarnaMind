@@ -952,10 +952,11 @@ export function createAgents(options: AgentsOptions) {
       for (const waiter of listedWaiters) waiter.resolve();
       listedWaiters.clear();
     };
-    const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
+    const waitForToolsListed = (signal: AbortSignal, fresh?: boolean): Promise<void> => {
       if (closedLease) {
         return Promise.reject(new AgentRefusedError("off", "This session has already closed."));
       }
+      if (fresh) listed = false;
       if (listed) return Promise.resolve();
       if (signal.aborted) return Promise.reject(signal.reason);
       return new Promise<void>((resolve, reject) => {
@@ -977,12 +978,11 @@ export function createAgents(options: AgentsOptions) {
         signal.addEventListener("abort", onAbort, { once: true });
       });
     };
-    const leaseTools = conversationToolsFor(findPairing(pairingId)?.client);
     const gated = createTurnGatedAccess(
       () => (closedLease ? null : activeAccess),
       resultBoundFor(findPairing(pairingId)?.client),
       partBoundOf(pairingId, true),
-      leaseTools,
+      conversationToolsFor(findPairing(pairingId)?.client),
     );
     grants.set(key, {
       pairingId,
@@ -1789,7 +1789,7 @@ export function createAgents(options: AgentsOptions) {
       requestTrace?: CheckRun["requestTrace"],
     ): {
       launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
       end(): Promise<void>;
     } {
       askedChecks.withdraw(mindId);
@@ -1824,7 +1824,7 @@ export function createAgents(options: AgentsOptions) {
       requestTrace?: CheckRun["requestTrace"],
     ): {
       launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
       end(): Promise<void>;
     } {
       const targetId = replyTargetId(turnId);
@@ -1854,7 +1854,7 @@ export function createAgents(options: AgentsOptions) {
       hears: ConversationHears = {},
     ): {
       launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
       onToolsUnavailable(listener: () => void): () => void;
       discoverOnlyUnlisted(): boolean;
       setProgramVersion(version: string | null): void;

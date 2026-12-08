@@ -104,6 +104,7 @@ import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/cl
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
   addOwnAiReplyCitedUnits,
@@ -11284,11 +11285,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiConversations.editHeld(input);
     },
     answerInNote: async (conversationId, questionId, answer) => {
-      if (
-        typeof conversationId !== "string" ||
-        typeof questionId !== "string" ||
-        (answer !== "deny" && answer !== "once" && answer !== "suggested" && answer !== "request")
-      )
+      if (!isValidNoteAnswerInput(conversationId, questionId, answer))
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       ownAiConversations.answer(conversationId, questionId, answer);
     },

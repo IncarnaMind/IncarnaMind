@@ -100,7 +100,7 @@ We keep our own loop rather than run Claude Code's, Codex's, pi's or OpenClaw's 
 **IncarnaMind can host an outside agent over ACP, experimentally** (ADR-0026). A hosted agent is a new kind of Run whose loop runs in the agent's process. It isn't a Run engine, because the model isn't ours.
 
 - It gets IncarnaMind's MCP server at session start, and its text streams into an Answer with re-checked Citations.
-- Its permission requests use our approval cards, offering Allow once and Deny, never "always": a hosted Run counts as having read third-party text from its first step (amended 2026-11-01).
+- Its permission requests use our approval cards. In a Note's conversation over ACP, each card offers every answer the program itself offers, lasting answers included, with a plain-words line under each lasting option stating what it covers and where the program keeps it, and never making a lasting option the default action or first keyboard stop (amended 2026-12-08, ADR-0026, #4049; before 2026-12-08, cards offered Allow once and Deny only). Background Checks still never accept or offer lasting answers. A hosted Run counts as having read third-party text from its first step (amended 2026-11-01).
 - It starts in its most restrictive mode, never one that skips permissions. Its own Tools are outside our Effects, and its consent says so; it runs in the OS sandbox, away from IncarnaMind's data folder and the User's Documents.
 - In the assistant, its Note edits through IncarnaMind's write tools apply at once with one Undo, checked as our engine's are, and a delete waits on the approval card (2026-11-01, ADR-0026, #1274). An outside agent over MCP acting on its own still only proposes (#351, #352), except in a Note it wrote itself (#3371).
 

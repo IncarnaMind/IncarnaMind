@@ -191,3 +191,62 @@ export function acpStdioMcpServer(name: string, server: AgentLaunch): Record<str
     env: Object.entries(server.env).map(([envName, value]) => ({ name: envName, value })),
   };
 }
+
+export type AcpEndTurnAction = "done" | "background" | "settle";
+
+export interface AcpBackgroundOptions {
+  settleMs?: number;
+  canSettle: () => boolean;
+  onSettle: () => void;
+}
+
+export interface AcpBackgroundTracker {
+  markChildUpdatesSupported(): void;
+  startRequest(): void;
+  onToolCompleted(toolCall: Record<string, unknown>): "helper" | "shell" | null;
+  onParentToolCompleted(): void;
+  onChildStatus(childSessionId: string, status: string): "opened" | "closed" | null;
+  onEndTurn(): AcpEndTurnAction;
+  onParentEvent(messageId?: string): boolean;
+  onParentReply(): void;
+  onAskDenied(): void;
+  armSettle(): void;
+  cancelSettle(): void;
+  dispose(): void;
+  open(): number;
+  hasOpenHelper(): boolean;
+  hasOpenShell(): boolean;
+  isLive(): boolean;
+  isQuietWaiting(): boolean;
+  waitedOnBackground(): boolean;
+  repliedAfterBackground(): boolean;
+}
+
+export interface AcpBackgroundSupport {
+  childUpdateMethod: string;
+  isChildSession(params: Record<string, unknown>, update: Record<string, unknown>): boolean;
+  supportsChildUpdates(agentCapabilities: Record<string, unknown>): boolean;
+  create(options: AcpBackgroundOptions): AcpBackgroundTracker;
+}
+
+export const NOOP_ACP_BACKGROUND: AcpBackgroundTracker = {
+  markChildUpdatesSupported() {},
+  startRequest() {},
+  onToolCompleted: () => null,
+  onParentToolCompleted() {},
+  onChildStatus: () => null,
+  onEndTurn: () => "done",
+  onParentEvent: () => false,
+  onParentReply() {},
+  onAskDenied() {},
+  armSettle() {},
+  cancelSettle() {},
+  dispose() {},
+  open: () => 0,
+  hasOpenHelper: () => false,
+  hasOpenShell: () => false,
+  isLive: () => false,
+  isQuietWaiting: () => false,
+  waitedOnBackground: () => false,
+  repliedAfterBackground: () => false,
+};

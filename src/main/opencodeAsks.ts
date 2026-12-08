@@ -1,11 +1,12 @@
 /**
  * What the User's own OpenCode does and asks in a Note's conversation (#3653), read from its ACP
- * `session/update` tool calls and `session/request_permission` prompts. Offers Deny and Allow once
- * only (omitting opaque `allow_always`, which sends no pattern or scope), and maps code-mode
- * `execute` asks to the full untruncated `code`.
+ * `session/update` tool calls and `session/request_permission` prompts. Passes every permission
+ * option OpenCode offers through verbatim (#4049), and maps code-mode `execute` asks to the full
+ * untruncated `code`.
  */
 import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
+import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { AGENT_TOOLS, type NoteAction, type NoteAnswer } from "../core/api";
 import {
   type AcpDiffEntry,
@@ -14,6 +15,9 @@ import {
   locationPathsOf,
   withCommandDiff,
 } from "./acpFileActions";
+import { withLastingScopes } from "./acpLastingScope";
+import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
+import { isQuestionAcpCall, QUESTION_TOOL_NAMES } from "./acpToolNames";
 import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
@@ -39,12 +43,6 @@ const BUILTIN_TOOL_NAMES = new Set([
   "web_search",
   "skill",
   "execute",
-]);
-const ALLOWED_OPTION_KINDS = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
 ]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -469,7 +467,7 @@ export function actionOfOpenCodeTool(
   places: Places,
   steering: Steering,
   server: string,
-  { forCard = false }: { forCard?: boolean } = {},
+  { forCard = false, isQuestion = false }: { forCard?: boolean; isQuestion?: boolean } = {},
 ): NoteAction | null {
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
@@ -630,13 +628,17 @@ export function actionOfOpenCodeTool(
   }
 
   if (forCard) {
-    if (BUILTIN_TOOL_NAMES.has(name)) return null;
-    const label = name || title;
-    if (label === "") return null;
+    const question = isQuestion || isQuestionAcpCall(toolCall);
+    if (BUILTIN_TOOL_NAMES.has(name) && !question) return null;
+    const label = question
+      ? title || (QUESTION_TOOL_NAMES.has(name.toLowerCase()) ? "" : name)
+      : name || title;
+    if (label === "" && !question) return null;
     const content = Object.keys(input).length > 0 ? JSON.stringify(input, null, 2) : undefined;
     return {
       kind: "other",
       value: label,
+      ...(question && { question: true as const }),
       ...(content !== undefined && { content }),
     };
   }
@@ -662,20 +664,25 @@ export function refusalOfOpenCode(params: Record<string, unknown>): Record<strin
     : { outcome: { outcome: "cancelled" } };
 }
 
-/** OpenCode ACP's `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
+/** OpenCode ACP's plain `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
 export function allowOnceOfOpenCode(
   params: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  const allowId = optionIdOf(options, "allow_once");
-  return allowId ? { outcome: { outcome: "selected", optionId: allowId } } : null;
+  const allow = plainAllowOnceOption(
+    options.map((each) => ({
+      id: text(each.optionId),
+      kind: text(each.kind),
+      name: text(each.name),
+    })),
+  );
+  return allow ? { outcome: { outcome: "selected", optionId: allow.id } } : null;
 }
 
 /**
- * Builds the card question for an OpenCode ACP `session/request_permission` request. Omits
- * `allow_always` completely (OpenCode sends no rule pattern or scope and writes a global rule
- * to `opencode.db`), offering Deny and Allow once only. Fails closed when `allow_once` is missing,
- * any option kind is unrecognized, or the tool has no identifiable name/title or required fields.
+ * Builds the card question for an OpenCode ACP `session/request_permission` request, passing every
+ * option OpenCode offers through verbatim in its own order (#4049). Fails closed when options are
+ * invalid, no allow option is offered, or the tool has no identifiable name/title or required fields.
  */
 export function questionOfOpenCode(
   params: Record<string, unknown>,
@@ -684,23 +691,20 @@ export function questionOfOpenCode(
   steering: Steering,
   server: string,
 ): OpenCodeQuestion | null {
-  const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
-  const allowId = optionIdOf(options, "allow_once");
-  if (!allowId) return null;
-  const rejectId = optionIdOf(options, "reject_once");
-  const action = actionOfOpenCodeTool(mergedToolCall, places, steering, server, { forCard: true });
+  const options = offeredOptionsOfAcp(params);
+  if (!options) return null;
+  const action = actionOfOpenCodeTool(mergedToolCall, places, steering, server, {
+    forCard: true,
+    isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
+  });
   if (!action) return null;
+  const scoped = withLastingScopes(options, "opencode", action);
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
     action,
     suggested: [],
-    answer: (given) =>
-      given === "once"
-        ? { outcome: { outcome: "selected", optionId: allowId } }
-        : rejectId
-          ? { outcome: { outcome: "selected", optionId: rejectId } }
-          : { outcome: { outcome: "cancelled" } },
+    options: scoped,
+    answer: (given) => answerOfferedOption(scoped, given),
   };
 }

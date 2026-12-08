@@ -19,7 +19,15 @@ import {
 } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
-import { acpConfigOf, defaultAcpFailure, explicitModeOf, missingAcpSession } from "./acpConfig";
+import {
+  type AcpBackgroundSupport,
+  acpConfigOf,
+  defaultAcpFailure,
+  explicitModeOf,
+  missingAcpSession,
+  NOOP_ACP_BACKGROUND,
+} from "./acpConfig";
+import { acpAnswerOutcome, isSteeringAcpAction } from "./acpOfferedOptions";
 import {
   type AcpModeSelector,
   type AcpPermissionModeConfig,
@@ -60,6 +68,10 @@ import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
 export {
+  type AcpBackgroundOptions,
+  type AcpBackgroundSupport,
+  type AcpBackgroundTracker,
+  type AcpEndTurnAction,
   acpConfigOf,
   acpStdioMcpServer,
   defaultAcpFailure,
@@ -98,6 +110,7 @@ export interface AcpToolAsks {
     places: Places,
     steering: ReturnType<typeof agentSteering>,
     server: string,
+    options?: { forCard?: boolean },
   ): NoteAction | null;
   allowOnce(params: Record<string, unknown>): Record<string, unknown> | null;
   refusal(params: Record<string, unknown>): Record<string, unknown>;
@@ -110,65 +123,6 @@ export interface AcpToolAsks {
   ): AcpQuestion | null;
 }
 
-export type AcpEndTurnAction = "done" | "background" | "settle";
-
-export interface AcpBackgroundOptions {
-  settleMs?: number;
-  canSettle: () => boolean;
-  onSettle: () => void;
-}
-
-export interface AcpBackgroundTracker {
-  markChildUpdatesSupported(): void;
-  startRequest(): void;
-  onToolCompleted(toolCall: Record<string, unknown>): "helper" | "shell" | null;
-  onParentToolCompleted(): void;
-  onChildStatus(childSessionId: string, status: string): "opened" | "closed" | null;
-  onEndTurn(): AcpEndTurnAction;
-  onParentEvent(messageId?: string): boolean;
-  onParentReply(): void;
-  onAskDenied(): void;
-  armSettle(): void;
-  cancelSettle(): void;
-  dispose(): void;
-  open(): number;
-  hasOpenHelper(): boolean;
-  hasOpenShell(): boolean;
-  isLive(): boolean;
-  isQuietWaiting(): boolean;
-  waitedOnBackground(): boolean;
-  repliedAfterBackground(): boolean;
-}
-
-export interface AcpBackgroundSupport {
-  childUpdateMethod: string;
-  isChildSession(params: Record<string, unknown>, update: Record<string, unknown>): boolean;
-  supportsChildUpdates(agentCapabilities: Record<string, unknown>): boolean;
-  create(options: AcpBackgroundOptions): AcpBackgroundTracker;
-}
-
-const NOOP_BACKGROUND: AcpBackgroundTracker = {
-  markChildUpdatesSupported() {},
-  startRequest() {},
-  onToolCompleted: () => null,
-  onParentToolCompleted() {},
-  onChildStatus: () => null,
-  onEndTurn: () => "done",
-  onParentEvent: () => false,
-  onParentReply() {},
-  onAskDenied() {},
-  armSettle() {},
-  cancelSettle() {},
-  dispose() {},
-  open: () => 0,
-  hasOpenHelper: () => false,
-  hasOpenShell: () => false,
-  isLive: () => false,
-  isQuietWaiting: () => false,
-  waitedOnBackground: () => false,
-  repliedAfterBackground: () => false,
-};
-
 export interface AcpConversationRun {
   /** Resolved executable path. */
   path: string;
@@ -178,7 +132,7 @@ export interface AcpConversationRun {
   cwd: string;
   server: AgentLaunch;
   /** Resolves once our grant server finishes answering `tools/list` for this spawn. */
-  waitForToolsListed?(signal: AbortSignal): Promise<void>;
+  waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
   /** Bounded wait for `waitForToolsListed` before failing closed (`TOOLS_READY_MS` by default). */
   toolsReadyMs?: number;
   /** Short post-`tools/list` settle tick (`TOOLS_SETTLE_MS` by default). */
@@ -599,7 +553,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           canSettle: () => going.size === 0 && questions.size === 0,
           onSettle: () => modeController.restoreOnEnd(null, () => settled.abort()),
         })
-      : NOOP_BACKGROUND;
+      : NOOP_ACP_BACKGROUND;
     disposeHelpers = () => helpers.dispose();
     const joinedParts = () => [...replies, reply.trim()].filter(Boolean);
     const joinReply = (parts: readonly string[]) => parts.join("\n\n");
@@ -708,7 +662,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           }
           finishThought();
           const stopReason = text(object(message.result).stopReason);
-          const next = permissionState.canSendPromptWithLaunchFlag() ? queued.shift() : undefined;
+          const canContinueFlag = permissionState.canSendPromptWithLaunchFlag();
+          const handOnQueued =
+            !canContinueFlag &&
+            queued.length > 0 &&
+            !run.signal.aborted &&
+            !run.stopSignal?.aborted;
+          const next = canContinueFlag ? queued.shift() : undefined;
           if (message.error !== undefined || stopReason === "cancelled") {
             const failedReason = message.error !== undefined ? failureOf(message.error) : "other";
             const failedLimit =
@@ -721,10 +681,15 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
                     kind: "failed",
                     reason: failedReason,
                     ...(failedLimit && { limit: failedLimit }),
+                    ...(handOnQueued && { handOnQueued: true }),
                   }
                 : denied
                   ? { kind: "finished", reply, endedAtAsk: true }
-                  : { kind: "failed", reason: "other" };
+                  : {
+                      kind: "failed",
+                      reason: "other",
+                      ...(handOnQueued && { handOnQueued: true }),
+                    };
             denied = false;
             if (!next) return endTurn(end);
             progress?.({ kind: "answered", end });
@@ -1161,11 +1126,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const callId = text(rawTool.toolCallId);
       const merged =
         canAnswer && callId !== "" ? asks.mergeToolCall(toolCalls.get(callId), rawTool) : rawTool;
+      const steers =
+        canAnswer &&
+        isSteeringAcpAction(
+          asks.actionOfTool(merged, places, steering, serverName, { forCard: true }),
+        );
       const decision = decideAcpPermission({
         canAnswer,
         state: permissionState,
         params,
         toolCall: merged,
+        steers,
       });
       if (decision.kind === "respond") {
         writer.respond(id, decision.response);
@@ -1183,12 +1154,17 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         return true;
       };
 
-      const question = asks.question(params, merged, places, steering, serverName);
-      if (!question) {
+      const onDenied = (): boolean => {
         denied = true;
         if (callId !== "") going.delete(callId);
+        if (helpers.isLive()) helpers.onAskDenied();
+        return finishRefusedDirect();
+      };
+
+      const question = asks.question(params, merged, places, steering, serverName);
+      if (!question) {
         writer.respond(id, asks.refusal(params));
-        const closedDirect = finishRefusedDirect();
+        const closedDirect = onDenied();
         const step = callId || String(id);
         if (!closedDirect || ownSteps.has(step)) {
           progress?.({
@@ -1201,7 +1177,6 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             state: "refused",
           });
         }
-        if (helpers.isLive()) helpers.onAskDenied();
         return;
       }
 
@@ -1220,12 +1195,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         .then(
           (given) => {
             if (questions.get(id) !== waiting || waiting.signal.aborted) return;
-            if (given === "deny") {
-              denied = true;
-              if (callId !== "") going.delete(callId);
-              finishRefusedDirect();
-              if (helpers.isLive()) helpers.onAskDenied();
-            } else if (given === "once" && callId !== "") {
+            const outcome = acpAnswerOutcome(given, question.options);
+            if (outcome === "deny") onDenied();
+            else if (outcome === "allow" && callId !== "") {
               going.set(callId, performance.now());
               helpers.cancelSettle();
             }
@@ -1237,10 +1209,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
               `A question of ${agent}'s couldn't wait on the User, so it was refused:`,
               error instanceof Error ? error.message : String(error),
             );
-            denied = true;
-            if (callId !== "") going.delete(callId);
-            finishRefusedDirect();
-            if (helpers.isLive()) helpers.onAskDenied();
+            onDenied();
             writer.respond(id, answer("deny"));
           },
         )
@@ -1941,7 +1910,13 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
   }
   if (relaunchWithoutActsFlag && !run.signal.aborted) {
     const modes = run.modes ? { hear: run.modes.hear } : undefined;
-    return runAcpConversation(program, { ...run, ...(modes && { modes }) }, warm);
+    const waitTools = run.waitForToolsListed;
+    const waitForToolsListed = waitTools ? (sig: AbortSignal) => waitTools(sig, true) : undefined;
+    return runAcpConversation(
+      program,
+      { ...run, ...(modes && { modes }), ...(waitForToolsListed && { waitForToolsListed }) },
+      warm,
+    );
   }
   return result;
 }

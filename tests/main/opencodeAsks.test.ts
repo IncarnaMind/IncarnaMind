@@ -50,8 +50,8 @@ const OPTIONS = [
 ];
 
 describe("OpenCode ACP approval card mapping (#3653)", () => {
-  // protects=OpenCode cards expose ONLY Deny and Allow once (never allow_always, which has no pattern/scope and writes a global rule to opencode.db); fails_when=suggested or forRequest is non-empty or answer sends allow_always
-  it("offers Deny and Allow once only, omitting allow_always", () => {
+  // protects=OpenCode cards expose every option OpenCode itself offers (once, always, reject) in offered order, return the chosen optionId verbatim, and refuse any unoffered answer; fails_when=any offered option is dropped or an unoffered optionId is accepted
+  it("offers every answer OpenCode offers verbatim and refuses unoffered answers", () => {
     const tool = {
       toolCallId: "call-1",
       name: "shell",
@@ -66,16 +66,27 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
         value: "touch marker.txt",
         description: "Create the marker file",
       },
+      options: [
+        { id: "once", label: "Allow once", kind: "allow_once" },
+        { id: "always", label: "Always allow", kind: "allow_always" },
+        { id: "reject", label: "Reject", kind: "reject_once" },
+      ],
       suggested: [],
     });
     expect(asked?.forRequest).toBeUndefined();
-    expect(asked?.answer("once")).toEqual({
+    expect(asked?.answer("option:once")).toEqual({
       outcome: { outcome: "selected", optionId: "once" },
     });
-    expect(asked?.answer("deny")).toEqual({
+    expect(asked?.answer("option:always")).toEqual({
+      outcome: { outcome: "selected", optionId: "always" },
+    });
+    expect(asked?.answer("option:reject")).toEqual({
       outcome: { outcome: "selected", optionId: "reject" },
     });
-    // Fail closed: any answer other than "once" never selects allow_always.
+    // Fail closed: any answer not offered is refused.
+    expect(asked?.answer("option:not_offered")).toEqual({
+      outcome: { outcome: "selected", optionId: "reject" },
+    });
     expect(asked?.answer("suggested")).toEqual({
       outcome: { outcome: "selected", optionId: "reject" },
     });
