@@ -8,7 +8,10 @@ import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../
 import {
   ChangeCardMarks,
   changeCardMarksKey,
+  setShortcutTargetIds,
   setSteppedCardIds,
+  shortcutProposalIdsIn,
+  shortcutTargetIdsIn,
 } from "../../src/renderer/src/editor/changeCardDecorations";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { ProposalReview, pendingIn } from "../../src/renderer/src/editor/proposalReview";
@@ -173,5 +176,32 @@ describe("ChangeCardMarks with Yjs updates", () => {
     expect(editor.state.selection.from).toBe(1);
     setSteppedCardIds(editor, []);
     expect(editor.view.dom.querySelectorAll(".proposal-current")).toHaveLength(0);
+  });
+
+  // protects=shortcutTargetIds stays pinned to the advanced Change Card even when the narrow foot bar hides and clears steppedIds, and clears as soon as the User moves the selection away (#4243); fails_when=clearing steppedIds drops shortcutTargetIds or moving selection leaves a stale shortcutTargetIds behind
+  test("keeps shortcutTargetIds across foot-bar steppedIds clearing and clears it on selection movement", () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+    const tr = editor.state.tr
+      .insert(1, editor.schema.text("Word", [insertMark.create({ id: "w", request: "req-w" })]))
+      .insert(5, editor.schema.text("!", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 5)));
+
+    setSteppedCardIds(editor, ["c"]);
+    setShortcutTargetIds(editor, ["c"]);
+    // Narrow foot bar hides (only 1 AI card remains next to a Word change) -> steppedIds clears.
+    setSteppedCardIds(editor, []);
+    expect([...shortcutTargetIdsIn(editor.state)]).toEqual(["c"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+
+    // User moves selection away -> shortcutTargetIds clears automatically.
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2)));
+    expect([...shortcutTargetIdsIn(editor.state)]).toEqual([]);
+    // Moving back to the shared boundary without a focused card targets both boundary proposals.
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 5)));
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["w", "c"]);
   });
 });

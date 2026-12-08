@@ -12,12 +12,13 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../../core/api";
 import { APPLIED_CHANGE_KEY, appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
-import { proposalsIn } from "./proposalReview";
+import { pendingAtSelection, proposalsIn } from "./proposalReview";
 
 interface CardMarksState {
   selectedIds: ReadonlySet<string>;
   hoveredIds: ReadonlySet<string>;
   steppedIds: ReadonlySet<string>;
+  shortcutTargetIds: ReadonlySet<string>;
   decorations: DecorationSet;
 }
 
@@ -25,6 +26,7 @@ type CardMarksMeta =
   | { selectedIds: ReadonlySet<string> }
   | { hoveredIds: ReadonlySet<string> }
   | { steppedIds: ReadonlySet<string> }
+  | { shortcutTargetIds: ReadonlySet<string> }
   | { refresh: true };
 
 export const changeCardMarksKey = new PluginKey<CardMarksState>("changeCardMarks");
@@ -85,23 +87,29 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
         selectedIds: EMPTY_IDS,
         hoveredIds: EMPTY_IDS,
         steppedIds: EMPTY_IDS,
+        shortcutTargetIds: EMPTY_IDS,
         decorations: buildDecorations(state, EMPTY_IDS, EMPTY_IDS, EMPTY_IDS),
       }),
       apply(tr, value, _oldState, state): CardMarksState {
         const meta = tr.getMeta(changeCardMarksKey) as CardMarksMeta | undefined;
-        let { selectedIds, hoveredIds, steppedIds } = value;
+        let { selectedIds, hoveredIds, steppedIds, shortcutTargetIds } = value;
         if (meta && "selectedIds" in meta) selectedIds = meta.selectedIds;
         if (meta && "hoveredIds" in meta) hoveredIds = meta.hoveredIds;
         if (meta && "steppedIds" in meta) steppedIds = meta.steppedIds;
+        if (meta && "shortcutTargetIds" in meta) shortcutTargetIds = meta.shortcutTargetIds;
         if (tr.selectionSet && !meta) {
           selectedIds = EMPTY_IDS;
+          shortcutTargetIds = EMPTY_IDS;
         }
+        const marksUnchanged =
+          selectedIds === value.selectedIds &&
+          hoveredIds === value.hoveredIds &&
+          steppedIds === value.steppedIds;
         if (
           !meta &&
           !tr.docChanged &&
-          selectedIds === value.selectedIds &&
-          hoveredIds === value.hoveredIds &&
-          steppedIds === value.steppedIds
+          marksUnchanged &&
+          shortcutTargetIds === value.shortcutTargetIds
         ) {
           return value;
         }
@@ -109,7 +117,11 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
           selectedIds,
           hoveredIds,
           steppedIds,
-          decorations: buildDecorations(state, selectedIds, hoveredIds, steppedIds),
+          shortcutTargetIds,
+          decorations:
+            !tr.docChanged && marksUnchanged && !(meta && "refresh" in meta)
+              ? value.decorations
+              : buildDecorations(state, selectedIds, hoveredIds, steppedIds),
         };
       },
     },
@@ -182,8 +194,47 @@ export function setSteppedCardIds(editor: Editor, ids: readonly string[]): void 
   );
 }
 
+export function setShortcutTargetIds(editor: Editor, ids: readonly string[]): void {
+  if (editor.isDestroyed) return;
+  const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
+  editor.view.dispatch(
+    editor.state.tr.setMeta(changeCardMarksKey, {
+      shortcutTargetIds: next,
+    } satisfies CardMarksMeta),
+  );
+}
+
 export const selectedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
   changeCardMarksKey.getState(state)?.selectedIds ?? EMPTY_IDS;
 
 export const steppedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
   changeCardMarksKey.getState(state)?.steppedIds ?? EMPTY_IDS;
+
+export const shortcutTargetIdsIn = (state: EditorState): ReadonlySet<string> =>
+  changeCardMarksKey.getState(state)?.shortcutTargetIds ?? EMPTY_IDS;
+
+/**
+ * Proposal ids targeted by a keyboard Accept/Reject shortcut at the current selection:
+ * - For a non-empty selection, every proposal the selection touches (range review).
+ * - For a collapsed caret sitting on a shared boundary between two adjacent proposals (e.g. after
+ *   advancing onto a single-character insertion whose `from` equals the preceding proposal's `to`),
+ *   narrows to the focused/stepped card (or selection-bound shortcutTargetIds when the narrow foot
+ *   bar hides) so the adjacent preceding proposal is not resolved too.
+ */
+export function shortcutProposalIdsIn(state: EditorState): string[] {
+  const atSel = pendingAtSelection(state);
+  if (atSel.length <= 1 || !state.selection.empty) {
+    return atSel.map((each) => each.id);
+  }
+  const marks = changeCardMarksKey.getState(state);
+  for (const preferred of [
+    marks?.selectedIds ?? EMPTY_IDS,
+    marks?.steppedIds ?? EMPTY_IDS,
+    marks?.shortcutTargetIds ?? EMPTY_IDS,
+  ]) {
+    if (preferred.size === 0) continue;
+    const matched = atSel.filter((each) => preferred.has(each.id));
+    if (matched.length > 0) return matched.map((each) => each.id);
+  }
+  return atSel.map((each) => each.id);
+}
