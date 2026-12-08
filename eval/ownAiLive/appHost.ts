@@ -164,6 +164,8 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
       const mind = await callBridge<{ id: string }>("createMind", [{ title, folderId }]);
       return mind.id;
     },
+    chooseNoteMode: (mindId, conversationId, mode) =>
+      callBridge<void>("chooseNoteMode", [mindId, conversationId, mode]),
     askInNote: (input: NoteRequestInput) => callBridge<NoteRequestStart>("askInNote", [input]),
     answerInNote: (conversationId: string, questionId: string, answer: NoteAnswer) =>
       callBridge<void>("answerInNote", [conversationId, questionId, answer]),

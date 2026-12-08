@@ -97,6 +97,7 @@ export async function executeSimpleAcpOwn(
       ...(runtime.acpScratchRoot !== undefined && { scratchRoot: runtime.acpScratchRoot }),
       instructions: request.instructions,
       prompt: request.prompt,
+      ...(request.trace && { trace: request.trace }),
       ...(request.deliverPrompt && { deliverPrompt: request.deliverPrompt }),
       session,
       kept: (id: string) =>

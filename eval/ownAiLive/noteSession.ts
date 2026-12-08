@@ -1,6 +1,12 @@
-import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
+import type {
+  AgentClientId,
+  NoteAnswer,
+  NoteMode,
+  NoteQuestion,
+  NoteTurnEvent,
+} from "../../src/core/api";
 import { LIVE_CASES, type LiveShapeCase, type ProgramSpec, type PromptLang } from "./fixtures";
-import type { LiveCoreHost } from "./hostTypes";
+import { type LiveConversationMode, type LiveCoreHost, toNoteMode } from "./hostTypes";
 import { buildAcceptProposalsUpdate, inspectNoteSnapshot } from "./noteInspect";
 import type { AskRecord, CheckCounts, RunRow } from "./table";
 
@@ -10,6 +16,8 @@ export interface NoteSequenceOptions {
   docPaths: readonly string[];
   /** For `custom-acp`: the exact command string passed to `setCustomAcpCommand`. */
   customAcpCommand?: string;
+  /** Conversation permission mode chosen before the first request (`asks` -> default, `acts` -> auto). */
+  mode?: LiveConversationMode;
   timeoutMs: number;
 }
 
@@ -53,6 +61,7 @@ async function runOneNoteTurn(
   conversationId: string | null,
   testCase: LiveShapeCase,
   timeoutMs: number,
+  noteMode?: NoteMode,
 ): Promise<{
   conversationId: string | null;
   row: RunRow;
@@ -101,6 +110,7 @@ async function runOneNoteTurn(
       words: testCase.notePrompt,
       pairingId,
       conversationId,
+      ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
     });
     if (start.kind !== "started") {
       errors.push(
@@ -179,7 +189,8 @@ async function runOneNoteTurn(
 }
 
 export async function runNoteSequence(options: NoteSequenceOptions): Promise<RunRow[]> {
-  const { host, spec, docPaths, customAcpCommand, timeoutMs } = options;
+  const { host, spec, docPaths, customAcpCommand, mode, timeoutMs } = options;
+  const noteMode = mode ? toNoteMode(mode) : undefined;
   const rows: RunRow[] = [];
 
   const folderId = await host.createFolder("Northwind Live Eval");
@@ -212,6 +223,9 @@ export async function runNoteSequence(options: NoteSequenceOptions): Promise<Run
     }
 
     let conversationId: string | null = null;
+    if (noteMode !== undefined) {
+      await host.chooseNoteMode(mindId, null, noteMode);
+    }
     const cases = LIVE_CASES.filter((c) => c.lang === lang);
     for (const testCase of cases) {
       const result = await runOneNoteTurn(
@@ -221,6 +235,7 @@ export async function runNoteSequence(options: NoteSequenceOptions): Promise<Run
         conversationId,
         testCase,
         timeoutMs,
+        noteMode,
       );
       conversationId = result.conversationId;
       const row = result.row;

@@ -1,0 +1,766 @@
+/**
+ * Per-stretch latency breakdown for Note and Standalone ACP runs (#4213).
+ *
+ * Partitions every request `[startedAtMs, finishedAtMs]` into contiguous, non-overlapping
+ * stretches using only real timestamps from `wireTap.mjs` (`wire-events.jsonl`) and IncarnaMind's
+ * own request trace (`request-traces/<conversationId>/<turnId>.jsonl`), so stretch totals add up
+ * to the request's wall-clock time within ~1%.
+ */
+
+export interface WireEvent {
+  tsMs: number;
+  program?: string;
+  mode?: string;
+  pid?: number | null;
+  direction?: "client->agent" | "agent->client";
+  kind: string;
+  id?: string | number | null;
+  sessionId?: string | null;
+  toolCallId?: string | null;
+  name?: string | null;
+  title?: string | null;
+  metaToolName?: string | null;
+  extensionName?: string | null;
+  status?: string | null;
+  hasInput?: boolean;
+  inputBytes?: number;
+  promptBytes?: number;
+  chars?: number;
+  bytes?: number;
+  nonEmpty?: boolean;
+  stopReason?: string | null;
+  isError?: boolean;
+  outcome?: string | null;
+  optionId?: string | null;
+}
+
+export interface TraceEvent {
+  at: string;
+  elapsedMs: number;
+  event: string;
+  data?: Record<string, unknown>;
+}
+
+export type StretchKind = "startup" | "model" | "ask" | "tool" | "write" | "text" | "end";
+
+export interface StretchRow {
+  kind: StretchKind;
+  label: string;
+  startOffsetMs: number;
+  endOffsetMs: number;
+  durationMs: number;
+  detail: string;
+  meta?: {
+    firstTokenMs?: number | null;
+    thoughtChunks?: number;
+    toolName?: string;
+    callToServerMs?: number;
+    ourHandlingMs?: number;
+    resultBackMs?: number;
+    resultBytes?: number;
+    textChunks?: number;
+    textChars?: number;
+    streamingStyle?: "streamed" | "single-burst";
+  };
+}
+
+export interface RequestProfile {
+  repeat: number;
+  mode: "note" | "standalone";
+  lang: "en" | "zh";
+  shape: "question" | "summary" | "check";
+  label: string;
+  startedAtMs: number;
+  finishedAtMs: number;
+  totalMs: number;
+  firstWordsMs: number | null;
+  stretches: StretchRow[];
+  sumMs: number;
+  accountedPct: number;
+  totals: {
+    startupMs: number;
+    modelMs: number;
+    modelTurns: number;
+    askMs: number;
+    asks: number;
+    toolMs: number;
+    tools: number;
+    ourHandlingMs: number;
+    writeMs: number;
+    writes: number;
+    textMs: number;
+    textChunks: number;
+    textChars: number;
+    textStyle: "streamed" | "single-burst" | "none";
+    endMs: number;
+  };
+  noteAcceptMs?: number;
+  noteSummary: "yes" | "no" | "—";
+  checkCounts: {
+    supported: number;
+    contradicted: number;
+    unsupported: number;
+    notFound: number;
+    notChecked: number;
+    total: number;
+  } | null;
+  errors: string[];
+}
+
+function clamp(value: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, value));
+}
+
+function toolLabelOf(ev: Pick<WireEvent, "name" | "metaToolName" | "title">): string {
+  const raw = ev.metaToolName || ev.name || ev.title || "tool";
+  return raw
+    .replace(/^Run\s+/i, "")
+    .replace(/^mcp_incarnamind_note_/, "")
+    .replace(/^mcp__incarnamind__/, "")
+    .replace(/^incarnamind_note__/, "")
+    .replace(/^incarnamind_/, "");
+}
+
+function isWriteTool(toolName: string): boolean {
+  return toolName === "propose_changes" || toolName === "create_mind";
+}
+
+function parseTraceMs(ev: TraceEvent): number {
+  const parsed = Date.parse(ev.at);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+interface TraceToolSpan {
+  name: string;
+  startMs: number;
+  endMs: number;
+  durationMs: number;
+  resultBytes: number;
+  ok: boolean;
+  used: boolean;
+}
+
+function extractTraceTools(traceEvents: readonly TraceEvent[]): TraceToolSpan[] {
+  const starts = new Map<string, { name: string; startMs: number }>();
+  const spans: TraceToolSpan[] = [];
+  for (const ev of traceEvents) {
+    const data = ev.data ?? {};
+    const id = data.id !== undefined ? String(data.id) : "";
+    if (ev.event === "tool.start" && id) {
+      starts.set(id, { name: String(data.name ?? "tool"), startMs: parseTraceMs(ev) });
+    } else if (ev.event === "tool.end" && id) {
+      const started = starts.get(id);
+      starts.delete(id);
+      const endMs = parseTraceMs(ev);
+      const durationMs =
+        typeof data.durationMs === "number"
+          ? data.durationMs
+          : started
+            ? Math.max(0, endMs - started.startMs)
+            : 0;
+      const startMs = started ? started.startMs : Math.max(0, endMs - durationMs);
+      spans.push({
+        name: String(data.name ?? started?.name ?? "tool"),
+        startMs,
+        endMs,
+        durationMs,
+        resultBytes: typeof data.resultBytes === "number" ? data.resultBytes : 0,
+        ok: data.ok !== false,
+        used: false,
+      });
+    }
+  }
+  return spans.sort((a, b) => a.startMs - b.startMs);
+}
+
+interface RawSpan {
+  kind: "ask" | "tool" | "write" | "text";
+  startMs: number;
+  endMs: number;
+  label: string;
+  detail: string;
+  meta?: StretchRow["meta"];
+}
+
+export function buildRequestProfile(input: {
+  repeat: number;
+  mode: "note" | "standalone";
+  lang: "en" | "zh";
+  shape: "question" | "summary" | "check";
+  label: string;
+  startedAtMs: number;
+  finishedAtMs: number;
+  firstWordsMs: number | null;
+  wireEvents: readonly WireEvent[];
+  traceEvents: readonly TraceEvent[];
+  noteAcceptMs?: number;
+  noteSummary: "yes" | "no" | "—";
+  checkCounts: RequestProfile["checkCounts"];
+  errors: string[];
+}): RequestProfile {
+  const { startedAtMs, finishedAtMs } = input;
+  const totalMs = Math.max(0, finishedAtMs - startedAtMs);
+  const wire = [...input.wireEvents]
+    .filter((ev) => ev.tsMs >= startedAtMs - 50 && ev.tsMs <= finishedAtMs + 50)
+    .sort((a, b) => a.tsMs - b.tsMs);
+
+  const traceTools = extractTraceTools(input.traceEvents);
+  const stretches: StretchRow[] = [];
+
+  // 1. Program start -> session/prompt sent on the wire.
+  const promptReq = wire.find((ev) => ev.kind === "request:session/prompt");
+  const promptResp = wire.find((ev) => ev.kind === "response:session/prompt");
+  const promptSentMs = promptReq ? clamp(promptReq.tsMs, startedAtMs, finishedAtMs) : startedAtMs;
+  const promptDoneMs = promptResp
+    ? clamp(promptResp.tsMs, promptSentMs, finishedAtMs)
+    : finishedAtMs;
+
+  if (promptReq) {
+    const spawnEv = wire.find((ev) => ev.kind === "proc.spawn" && ev.tsMs <= promptSentMs);
+    const initReq = wire.find((ev) => ev.kind === "request:initialize" && ev.tsMs <= promptSentMs);
+    const initResp = wire.find(
+      (ev) => ev.kind === "response:initialize" && ev.tsMs <= promptSentMs,
+    );
+    const sessReq = wire.find(
+      (ev) =>
+        (ev.kind === "request:session/new" ||
+          ev.kind === "request:session/resume" ||
+          ev.kind === "request:session/load") &&
+        ev.tsMs <= promptSentMs,
+    );
+    const sessResp = wire.find(
+      (ev) =>
+        (ev.kind === "response:session/new" ||
+          ev.kind === "response:session/resume" ||
+          ev.kind === "response:session/load") &&
+        ev.tsMs <= promptSentMs,
+    );
+    const parts: string[] = [];
+    if (spawnEv) {
+      parts.push(`pre-spawn=${Math.max(0, spawnEv.tsMs - startedAtMs)}ms`);
+    } else {
+      parts.push("warm-session");
+    }
+    if (initReq && initResp) {
+      parts.push(`init=${Math.max(0, initResp.tsMs - initReq.tsMs)}ms`);
+    }
+    if (sessReq && sessResp) {
+      const kindName = sessReq.kind.replace("request:", "");
+      parts.push(`${kindName}=${Math.max(0, sessResp.tsMs - sessReq.tsMs)}ms`);
+    }
+    if (sessResp && promptSentMs > sessResp.tsMs) {
+      parts.push(`ready/config=${Math.max(0, promptSentMs - sessResp.tsMs)}ms`);
+    }
+    if (typeof promptReq.promptBytes === "number") {
+      parts.push(`prompt=${promptReq.promptBytes}B`);
+    }
+    stretches.push({
+      kind: "startup",
+      label: "program start -> prompt",
+      startOffsetMs: 0,
+      endOffsetMs: promptSentMs - startedAtMs,
+      durationMs: promptSentMs - startedAtMs,
+      detail: parts.join(", "),
+    });
+  }
+
+  // 2. Collect ask intervals, tool intervals, and text-streaming intervals inside [promptSentMs, promptDoneMs].
+  const turnWire = wire.filter((ev) => ev.tsMs >= promptSentMs && ev.tsMs <= promptDoneMs);
+  const rawSpans: RawSpan[] = [];
+
+  // 2a. Permission asks (matched by JSON-RPC request id).
+  const askStarts = new Map<string, WireEvent>();
+  const askEndByToolCallId = new Map<string, number>();
+  let askSeq = 0;
+  for (const ev of turnWire) {
+    if (ev.kind === "request_permission" && ev.id !== undefined && ev.id !== null) {
+      askStarts.set(String(ev.id), ev);
+    } else if (ev.kind === "request_permission:response" && ev.id !== undefined && ev.id !== null) {
+      const startEv = askStarts.get(String(ev.id));
+      if (!startEv) continue;
+      askStarts.delete(String(ev.id));
+      askSeq += 1;
+      const toolName = toolLabelOf(startEv);
+      const sMs = clamp(startEv.tsMs, promptSentMs, promptDoneMs);
+      const eMs = clamp(ev.tsMs, sMs, promptDoneMs);
+      if (startEv.toolCallId) {
+        askEndByToolCallId.set(startEv.toolCallId, eMs);
+      }
+      rawSpans.push({
+        kind: "ask",
+        startMs: sMs,
+        endMs: eMs,
+        label: `ask #${askSeq} (${toolName})`,
+        detail: `wait=${eMs - sMs}ms (${ev.optionId ?? ev.outcome ?? "answered"})`,
+        meta: { toolName },
+      });
+    }
+  }
+
+  // 2b. Tool calls (wire tool_call -> terminal tool_call_update, correlated with trace tool.start/end).
+  interface WireToolGroup {
+    toolCallId: string;
+    toolName: string;
+    startMs: number;
+    endMs: number;
+    status: string;
+    inputBytes: number;
+    updates: number;
+  }
+  const wireToolsById = new Map<string, WireToolGroup>();
+  const wireToolsOrder: WireToolGroup[] = [];
+  for (const ev of turnWire) {
+    if (ev.kind !== "tool_call" && ev.kind !== "tool_call_update") continue;
+    const id = ev.toolCallId || `anon-${wireToolsOrder.length}`;
+    let group = wireToolsById.get(id);
+    if (!group) {
+      group = {
+        toolCallId: id,
+        toolName: toolLabelOf(ev),
+        startMs: clamp(ev.tsMs, promptSentMs, promptDoneMs),
+        endMs: clamp(ev.tsMs, promptSentMs, promptDoneMs),
+        status: ev.status ?? "in_progress",
+        inputBytes: ev.inputBytes ?? 0,
+        updates: 1,
+      };
+      wireToolsById.set(id, group);
+      wireToolsOrder.push(group);
+    } else {
+      group.updates += 1;
+      if (group.toolName === "tool") {
+        const nextName = toolLabelOf(ev);
+        if (nextName !== "tool") group.toolName = nextName;
+      }
+      if (ev.inputBytes && ev.inputBytes > group.inputBytes) group.inputBytes = ev.inputBytes;
+      group.endMs = clamp(ev.tsMs, group.startMs, promptDoneMs);
+      if (ev.status) group.status = ev.status;
+    }
+  }
+
+  // Match each wire tool with its corresponding trace tool span (if it was one of our MCP tools).
+  let toolSeq = 0;
+  for (const wt of wireToolsOrder) {
+    toolSeq += 1;
+    const askEnd = askEndByToolCallId.get(wt.toolCallId);
+    const matchedTrace = traceTools.find(
+      (t) =>
+        !t.used &&
+        (t.name === wt.toolName || wt.toolName.includes(t.name)) &&
+        t.startMs >= wt.startMs - 500 &&
+        t.endMs <= Math.max(wt.endMs, promptDoneMs) + 500,
+    );
+    if (matchedTrace) matchedTrace.used = true;
+
+    const effectiveStart = clamp(
+      askEnd !== undefined ? Math.max(wt.startMs, askEnd) : wt.startMs,
+      promptSentMs,
+      promptDoneMs,
+    );
+    const effectiveEnd = clamp(
+      matchedTrace ? Math.max(wt.endMs, matchedTrace.endMs) : wt.endMs,
+      effectiveStart,
+      promptDoneMs,
+    );
+
+    const isWrite = isWriteTool(matchedTrace?.name ?? wt.toolName);
+    const displayTool = matchedTrace?.name ?? wt.toolName;
+    if (matchedTrace) {
+      const callToServerMs = Math.max(0, matchedTrace.startMs - effectiveStart);
+      const ourHandlingMs = Math.max(0, matchedTrace.durationMs);
+      const resultBackMs = Math.max(0, effectiveEnd - matchedTrace.endMs);
+      rawSpans.push({
+        kind: isWrite ? "write" : "tool",
+        startMs: effectiveStart,
+        endMs: effectiveEnd,
+        label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
+        detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms`,
+        meta: {
+          toolName: displayTool,
+          callToServerMs,
+          ourHandlingMs,
+          resultBackMs,
+          resultBytes: matchedTrace.resultBytes,
+        },
+      });
+    } else {
+      rawSpans.push({
+        kind: isWrite ? "write" : "tool",
+        startMs: effectiveStart,
+        endMs: effectiveEnd,
+        label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
+        detail: `wire=${effectiveEnd - effectiveStart}ms, updates=${wt.updates}, input=${wt.inputBytes}B (${wt.status})`,
+        meta: { toolName: displayTool },
+      });
+    }
+  }
+
+  // Also include any trace tool spans that did not emit a separate ACP tool_call frame (e.g. only permission + MCP call).
+  for (const t of traceTools) {
+    if (t.used) continue;
+    toolSeq += 1;
+    const sMs = clamp(t.startMs, promptSentMs, promptDoneMs);
+    const eMs = clamp(t.endMs, sMs, promptDoneMs);
+    const isWrite = isWriteTool(t.name);
+    rawSpans.push({
+      kind: isWrite ? "write" : "tool",
+      startMs: sMs,
+      endMs: eMs,
+      label: isWrite ? `write into Note (${t.name})` : `tool #${toolSeq}: ${t.name}`,
+      detail: `ours=${t.durationMs}ms (${t.resultBytes}B, trace-only)`,
+      meta: {
+        toolName: t.name,
+        callToServerMs: 0,
+        ourHandlingMs: t.durationMs,
+        resultBackMs: 0,
+        resultBytes: t.resultBytes,
+      },
+    });
+  }
+
+  // 2c. Text streaming bursts: group contiguous agent_message_chunk events that are not interrupted by asks/tools.
+  const nonTextSpans = [...rawSpans].sort((a, b) => a.startMs - b.startMs);
+  const textChunks = turnWire.filter(
+    (ev) => ev.kind === "agent_message_chunk" && (ev.chars ?? 0) > 0,
+  );
+  const firstTextChunk = textChunks[0];
+  if (firstTextChunk) {
+    let burstStart = firstTextChunk.tsMs;
+    let burstEnd = firstTextChunk.tsMs;
+    let burstCount = 0;
+    let burstChars = 0;
+    let burstIdx = 0;
+
+    const flushBurst = () => {
+      if (burstCount === 0) return;
+      burstIdx += 1;
+      const sMs = clamp(burstStart, promptSentMs, promptDoneMs);
+      const eMs = clamp(burstEnd, sMs, promptDoneMs);
+      const spanMs = eMs - sMs;
+      const style: "streamed" | "single-burst" =
+        burstCount > 1 && spanMs >= 50 ? "streamed" : "single-burst";
+      rawSpans.push({
+        kind: "text",
+        startMs: sMs,
+        endMs: eMs,
+        label: burstIdx === 1 ? "text streaming" : `text streaming #${burstIdx}`,
+        detail: `chunks=${burstCount}, chars=${burstChars}, span=${spanMs}ms (${style})`,
+        meta: {
+          textChunks: burstCount,
+          textChars: burstChars,
+          streamingStyle: style,
+        },
+      });
+      burstCount = 0;
+      burstChars = 0;
+    };
+
+    for (const chunk of textChunks) {
+      const interrupted =
+        burstCount > 0 &&
+        nonTextSpans.some((sp) => sp.startMs >= burstEnd && sp.startMs <= chunk.tsMs);
+      if (interrupted) flushBurst();
+      if (burstCount === 0) burstStart = chunk.tsMs;
+      burstEnd = chunk.tsMs;
+      burstCount += 1;
+      burstChars += chunk.chars ?? 0;
+    }
+    flushBurst();
+  }
+
+  // 3. Walk sorted rawSpans across [promptSentMs, promptDoneMs], emitting contiguous model turns in every gap.
+  rawSpans.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const thoughtChunks = turnWire.filter((ev) => ev.kind === "agent_thought_chunk");
+
+  let cursor = promptSentMs;
+  let modelTurn = 0;
+  let lastActionKind: StretchKind = "startup";
+
+  const emitModelTurn = (fromMs: number, toMs: number, endedBy: string) => {
+    if (toMs <= fromMs) return;
+    modelTurn += 1;
+    const thoughts = thoughtChunks.filter((ev) => ev.tsMs >= fromMs && ev.tsMs <= toMs);
+    const firstThought = thoughts[0];
+    const firstTokenMs = firstThought ? Math.max(0, firstThought.tsMs - fromMs) : toMs - fromMs;
+    const parts: string[] = [];
+    if (firstThought) {
+      const thoughtChars = thoughts.reduce((sum, ev) => sum + (ev.chars ?? 0), 0);
+      parts.push(
+        `first-thought=+${(firstTokenMs / 1000).toFixed(2)}s (${thoughts.length} chunks, ${thoughtChars}c)`,
+      );
+    } else {
+      parts.push(`first-out=+${(firstTokenMs / 1000).toFixed(2)}s`);
+    }
+    parts.push(`-> ${endedBy}`);
+    stretches.push({
+      kind: "model",
+      label: `model turn ${modelTurn}`,
+      startOffsetMs: fromMs - startedAtMs,
+      endOffsetMs: toMs - startedAtMs,
+      durationMs: toMs - fromMs,
+      detail: parts.join(" "),
+      meta: {
+        firstTokenMs,
+        thoughtChunks: thoughts.length,
+      },
+    });
+  };
+
+  for (const span of rawSpans) {
+    const clampedStart = Math.max(cursor, span.startMs);
+    const clampedEnd = Math.max(clampedStart, span.endMs);
+    // A gap before an ask/tool/text is a model turn UNLESS we just answered an ask for this exact tool.
+    if (clampedStart > cursor) {
+      const isAskToToolGap =
+        lastActionKind === "ask" && (span.kind === "tool" || span.kind === "write");
+      if (isAskToToolGap) {
+        // Fold the post-ask dispatch gap into the tool's start so total stays contiguous without inventing a model turn.
+        const adjustedDuration = clampedEnd - cursor;
+        stretches.push({
+          kind: span.kind,
+          label: span.label,
+          startOffsetMs: cursor - startedAtMs,
+          endOffsetMs: clampedEnd - startedAtMs,
+          durationMs: adjustedDuration,
+          detail: span.detail,
+          meta: span.meta,
+        });
+        cursor = clampedEnd;
+        lastActionKind = span.kind;
+        continue;
+      }
+      emitModelTurn(cursor, clampedStart, span.label);
+    }
+    stretches.push({
+      kind: span.kind,
+      label: span.label,
+      startOffsetMs: clampedStart - startedAtMs,
+      endOffsetMs: clampedEnd - startedAtMs,
+      durationMs: clampedEnd - clampedStart,
+      detail: span.detail,
+      meta: span.meta,
+    });
+    cursor = clampedEnd;
+    lastActionKind = span.kind;
+  }
+
+  // Remaining time before response:session/prompt (if the model ended without emitting text/tools, or thought after last tool).
+  if (promptDoneMs > cursor && lastActionKind !== "text") {
+    emitModelTurn(cursor, promptDoneMs, `end_turn (${promptResp?.stopReason ?? "done"})`);
+    cursor = promptDoneMs;
+  }
+
+  // 4. End stretch: from cursor through response:session/prompt to finishedAtMs.
+  const endDuration = Math.max(0, finishedAtMs - cursor);
+  const endParts: string[] = [];
+  if (promptResp) {
+    endParts.push(`stopReason=${promptResp.stopReason ?? "ok"}`);
+    const postWireMs = Math.max(0, finishedAtMs - promptDoneMs);
+    endParts.push(`post-wire=${postWireMs}ms`);
+  }
+  if (typeof input.noteAcceptMs === "number" && input.noteAcceptMs > 0) {
+    endParts.push(`accept-proposal=+${input.noteAcceptMs}ms (post-turn)`);
+  }
+  stretches.push({
+    kind: "end",
+    label: "end",
+    startOffsetMs: cursor - startedAtMs,
+    endOffsetMs: finishedAtMs - startedAtMs,
+    durationMs: endDuration,
+    detail: endParts.join(", ") || "turn landed",
+  });
+
+  const sumMs = stretches.reduce((acc, s) => acc + s.durationMs, 0);
+  const accountedPct = totalMs > 0 ? Math.round((sumMs / totalMs) * 1000) / 10 : 100;
+
+  let startupMs = 0;
+  let modelMs = 0;
+  let modelTurns = 0;
+  let askMs = 0;
+  let asks = 0;
+  let toolMs = 0;
+  let tools = 0;
+  let ourHandlingMs = 0;
+  let writeMs = 0;
+  let writes = 0;
+  let textMs = 0;
+  let totalTextChunks = 0;
+  let totalTextChars = 0;
+  let anyStreamed = false;
+  let endMs = 0;
+
+  for (const s of stretches) {
+    switch (s.kind) {
+      case "startup":
+        startupMs += s.durationMs;
+        break;
+      case "model":
+        modelMs += s.durationMs;
+        modelTurns += 1;
+        break;
+      case "ask":
+        askMs += s.durationMs;
+        asks += 1;
+        break;
+      case "tool":
+        toolMs += s.durationMs;
+        tools += 1;
+        ourHandlingMs += s.meta?.ourHandlingMs ?? 0;
+        break;
+      case "write":
+        writeMs += s.durationMs;
+        writes += 1;
+        ourHandlingMs += s.meta?.ourHandlingMs ?? 0;
+        break;
+      case "text":
+        textMs += s.durationMs;
+        totalTextChunks += s.meta?.textChunks ?? 0;
+        totalTextChars += s.meta?.textChars ?? 0;
+        if (s.meta?.streamingStyle === "streamed") anyStreamed = true;
+        break;
+      case "end":
+        endMs += s.durationMs;
+        break;
+    }
+  }
+
+  return {
+    repeat: input.repeat,
+    mode: input.mode,
+    lang: input.lang,
+    shape: input.shape,
+    label: input.label,
+    startedAtMs,
+    finishedAtMs,
+    totalMs,
+    firstWordsMs: input.firstWordsMs,
+    stretches,
+    sumMs,
+    accountedPct,
+    totals: {
+      startupMs,
+      modelMs,
+      modelTurns,
+      askMs,
+      asks,
+      toolMs,
+      tools,
+      ourHandlingMs,
+      writeMs,
+      writes,
+      textMs,
+      textChunks: totalTextChunks,
+      textChars: totalTextChars,
+      textStyle: totalTextChunks === 0 ? "none" : anyStreamed ? "streamed" : "single-burst",
+      endMs,
+    },
+    ...(input.noteAcceptMs !== undefined && { noteAcceptMs: input.noteAcceptMs }),
+    noteSummary: input.noteSummary,
+    checkCounts: input.checkCounts,
+    errors: input.errors,
+  };
+}
+
+const fmtSec = (ms: number | null | undefined): string =>
+  ms === null || ms === undefined ? "—" : (ms / 1000).toFixed(2);
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? null;
+}
+
+export function renderProfileMarkdown(meta: {
+  program: string;
+  title: string;
+  model?: string;
+  repeats: number;
+  host: string;
+  dryRun: boolean;
+  startedAt: string;
+  finishedAt: string;
+  profiles: readonly RequestProfile[];
+}): string {
+  const lines: string[] = [
+    `# Per-stretch live profile: ${meta.title} (${meta.program}${meta.model ? `, model=${meta.model}` : ""})`,
+    "",
+    `- Host: \`${meta.host}\`${meta.dryRun ? " (`--dry-run`)" : ""}`,
+    `- Repeats: ${meta.repeats}`,
+    `- Started: ${meta.startedAt}`,
+    `- Finished: ${meta.finishedAt}`,
+    "",
+    "## Summary (medians across repeats)",
+    "",
+    "| Mode | Lang | Shape | Total (s) | 1st words (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Note / Check | Errors |",
+    "|---|---|---|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|",
+  ];
+
+  const shapes: readonly ("question" | "summary" | "check")[] = ["question", "summary", "check"];
+  const langs: readonly ("en" | "zh")[] = ["en", "zh"];
+  const modes: readonly ("note" | "standalone")[] = ["note", "standalone"];
+
+  for (const lang of langs) {
+    for (const shape of shapes) {
+      for (const mode of modes) {
+        const group = meta.profiles.filter(
+          (p) => p.mode === mode && p.lang === lang && p.shape === shape,
+        );
+        const first = group[0];
+        if (!first) continue;
+        const totMed = median(group.map((p) => p.totalMs));
+        const fwMed = median(
+          group.map((p) => p.firstWordsMs).filter((v): v is number => v !== null),
+        );
+        const startMed = median(group.map((p) => p.totals.startupMs));
+        const modelMed = median(group.map((p) => p.totals.modelMs));
+        const turnsMed = median(group.map((p) => p.totals.modelTurns));
+        const toolMed = median(group.map((p) => p.totals.toolMs));
+        const toolCountMed = median(group.map((p) => p.totals.tools));
+        const oursMed = median(group.map((p) => p.totals.ourHandlingMs));
+        const askMed = median(group.map((p) => p.totals.askMs));
+        const askCountMed = median(group.map((p) => p.totals.asks));
+        const writeMed = median(group.map((p) => p.totals.writeMs));
+        const textMed = median(group.map((p) => p.totals.textMs));
+        const chunksMed = median(group.map((p) => p.totals.textChunks));
+        const style = first.totals.textStyle;
+        const endMed = median(group.map((p) => p.totals.endMs));
+        const outcomeCol =
+          shape === "summary" && mode === "note"
+            ? group.map((p) => p.noteSummary).join("/")
+            : shape === "check" && mode === "note"
+              ? group
+                  .map((p) =>
+                    p.checkCounts
+                      ? `sup:${p.checkCounts.supported} con:${p.checkCounts.contradicted} unsup:${p.checkCounts.unsupported}`
+                      : "—",
+                  )
+                  .join("; ")
+              : "—";
+        const errCount = group.reduce((acc, p) => acc + p.errors.length, 0);
+        lines.push(
+          `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errCount === 0 ? "none" : `${errCount} err`} |`,
+        );
+      }
+    }
+  }
+
+  lines.push("", "## Per-request stretch tables", "");
+  for (const p of meta.profiles) {
+    lines.push(
+      `### [R${p.repeat}] ${p.mode === "note" ? "Note" : "Alone"} — ${p.lang.toUpperCase()} ${p.label} (total ${fmtSec(p.totalMs)}s, first words ${fmtSec(p.firstWordsMs)}s, accounted ${p.accountedPct}%)`,
+      "",
+      "| # | Stretch | Start (s) | End (s) | Duration (s) | % | Detail |",
+      "|---:|---|---:|---:|---:|---:|---|",
+    );
+    p.stretches.forEach((s, idx) => {
+      const pct = p.totalMs > 0 ? ((s.durationMs / p.totalMs) * 100).toFixed(1) : "0.0";
+      lines.push(
+        `| ${idx + 1} | ${s.label} | ${fmtSec(s.startOffsetMs)} | ${fmtSec(s.endOffsetMs)} | ${fmtSec(s.durationMs)} | ${pct}% | ${s.detail.replace(/\|/g, "\\|")} |`,
+      );
+    });
+    lines.push(
+      `| | **TOTAL** | **0.00** | **${fmtSec(p.totalMs)}** | **${fmtSec(p.sumMs)}** | **${p.accountedPct.toFixed(1)}%** | errors: ${p.errors.length > 0 ? p.errors.join("; ") : "none"} |`,
+      "",
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}

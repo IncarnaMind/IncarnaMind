@@ -2791,10 +2791,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     const checkAtSend = first.checkAtSend ?? options.checkInProgress?.(mindId);
     const client = clientOf(pairing) ?? "claude-code";
-    const store =
-      client === "claude-code" || client === "codex" || client === "opencode"
-        ? options.requestTraces
-        : undefined;
+    const store = options.requestTraces;
     const trace =
       store &&
       createRequestTraceChannel(

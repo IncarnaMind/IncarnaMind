@@ -1,0 +1,881 @@
+/**
+ * Single-command per-stretch live profiler for own-AI ACP programs (#4213).
+ *
+ * Runs the 3 everyday shapes (Question with Citations, 3-point summary into Note, Check of that
+ * Note) in English and Simplified Chinese, both inside IncarnaMind (Note conversation) and in the
+ * program alone (standalone ACP), recording exact wire + request-trace timestamps and writing a
+ * per-stretch breakdown report where every request's stretches sum to its wall-clock time.
+ */
+import { constants as fsConstants } from "node:fs";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import crossSpawn from "cross-spawn";
+import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
+import { openAppHost } from "./appHost";
+import {
+  LIVE_CASES,
+  type LiveProgramId,
+  type LiveShapeCase,
+  PROGRAM_SPECS,
+  type PromptLang,
+  type PromptShape,
+  TEST_DOCUMENTS,
+} from "./fixtures";
+import { type LiveConversationMode, type LiveCoreHost, toNoteMode } from "./hostTypes";
+import { buildAcceptProposalsUpdate, inspectNoteSnapshot } from "./noteInspect";
+import { openSourceHost } from "./sourceHost";
+import {
+  buildRequestProfile,
+  type RequestProfile,
+  renderProfileMarkdown,
+  type TraceEvent,
+  type WireEvent,
+} from "./stretches";
+import type { CheckCounts } from "./table";
+
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const WIRE_TAP = join(HERE, "wireTap.mjs");
+const DRY_RUN_FAKE = join(HERE, "dryRunFake.mjs");
+
+interface ProfileArgs {
+  program: LiveProgramId;
+  home?: string;
+  model?: string;
+  mode?: LiveConversationMode;
+  appPath?: string;
+  dataDir?: string;
+  outPath?: string;
+  programBin?: string;
+  command?: string;
+  repeats: number;
+  langs: PromptLang[];
+  shapes: PromptShape[];
+  timeoutSec: number;
+  dryRun: boolean;
+  keepData: boolean;
+  help: boolean;
+}
+
+function parseArgs(argv: readonly string[]): ProfileArgs {
+  const out: ProfileArgs = {
+    program: "antigravity",
+    repeats: 1,
+    langs: ["en", "zh"],
+    shapes: ["question", "summary", "check"],
+    timeoutSec: 300,
+    dryRun: false,
+    keepData: false,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const next = () => {
+      const value = argv[i + 1];
+      if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
+      i += 1;
+      return value;
+    };
+    if (arg === "--help" || arg === "-h") out.help = true;
+    else if (arg === "--dry-run") out.dryRun = true;
+    else if (arg === "--keep-data") out.keepData = true;
+    else if (arg === "--program") {
+      const val = next() as LiveProgramId;
+      if (!(val in PROGRAM_SPECS)) {
+        throw new Error(
+          `Unknown --program "${val}". Valid: ${Object.keys(PROGRAM_SPECS).join(", ")}`,
+        );
+      }
+      out.program = val;
+    } else if (arg === "--home") out.home = resolve(next());
+    else if (arg === "--model") out.model = next();
+    else if (arg === "--mode") {
+      const value = next();
+      if (value !== "asks" && value !== "acts") {
+        throw new Error(`--mode must be "asks" or "acts" (got "${value}")`);
+      }
+      out.mode = value;
+    } else if (arg === "--app") out.appPath = resolve(next());
+    else if (arg === "--data-dir") out.dataDir = resolve(next());
+    else if (arg === "--out") out.outPath = resolve(next());
+    else if (arg === "--program-bin") out.programBin = resolve(next());
+    else if (arg === "--command") out.command = next();
+    else if (arg === "--repeats") out.repeats = Math.max(1, Number(next()));
+    else if (arg === "--timeout-s") out.timeoutSec = Math.max(10, Number(next()));
+    else if (arg === "--langs") {
+      out.langs = next()
+        .split(",")
+        .map((v) => v.trim().toLowerCase())
+        .filter((v): v is PromptLang => v === "en" || v === "zh");
+    } else if (arg === "--shapes") {
+      out.shapes = next()
+        .split(",")
+        .map((v) => v.trim().toLowerCase())
+        .filter((v): v is PromptShape => v === "question" || v === "summary" || v === "check");
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  return out;
+}
+
+function splitCommandLine(input: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === undefined) continue;
+    if (quote) {
+      if (ch === quote) quote = null;
+      else current += ch;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = "";
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (quote) throw new Error("Unclosed quote in --command");
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+async function isRunnable(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath, process.platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveBinaryOnPath(names: readonly string[]): Promise<string | null> {
+  const pathDirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  for (const name of names) {
+    if (isAbsolute(name) && (await isRunnable(name))) return name;
+    for (const dir of pathDirs) {
+      const candidate = join(dir, name);
+      if (await isRunnable(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+async function writeTapShim(
+  tapBinDir: string,
+  shimName: string,
+  tapConfigPath: string,
+): Promise<string> {
+  if (process.platform === "win32") {
+    const shimPath = join(tapBinDir, `${shimName}.cmd`);
+    const script = `@echo off\r\n"${process.execPath}" "${WIRE_TAP}" --tap-config "${tapConfigPath}" %*\r\n`;
+    await writeFile(shimPath, script, "utf8");
+    return shimPath;
+  }
+  const shimPath = join(tapBinDir, shimName);
+  const esc = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  const script = [
+    "#!/bin/sh",
+    `exec ${esc(process.execPath)} ${esc(WIRE_TAP)} --tap-config ${esc(tapConfigPath)} "$@"`,
+    "",
+  ].join("\n");
+  await writeFile(shimPath, script, "utf8");
+  await chmod(shimPath, 0o755);
+  return shimPath;
+}
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function readJsonl<T>(filePath: string): Promise<T[]> {
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch {
+    return [];
+  }
+  const out: T[] = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      out.push(JSON.parse(trimmed) as T);
+    } catch {
+      // ignore partial line
+    }
+  }
+  return out;
+}
+
+async function readTraceForTurn(
+  dataDir: string,
+  conversationId: string | null,
+  turnId: string | null,
+): Promise<TraceEvent[]> {
+  if (!conversationId || !turnId) return [];
+  const filePath = join(dataDir, "request-traces", conversationId, `${turnId}.jsonl`);
+  // RequestTraceStore flushes on setImmediate; wait briefly until the `end` event lands.
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    const events = await readJsonl<TraceEvent>(filePath);
+    if (events.some((ev) => ev.event === "end")) return events;
+    await delay(25);
+  }
+  return readJsonl<TraceEvent>(filePath);
+}
+
+async function waitForDocumentsReady(
+  host: LiveCoreHost,
+  docIds: readonly string[],
+  timeoutMs: number,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const docs = await host.listDocuments();
+    const relevant = docs.filter((d) => docIds.includes(d.id));
+    if (relevant.length === docIds.length && relevant.every((d) => d.status === "ready")) return;
+    await delay(100);
+  }
+  throw new Error("Timed out waiting for test Documents to finish indexing.");
+}
+
+function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
+  if (question.answers.includes("once")) return "once";
+  return question.answers[0] ?? "once";
+}
+
+async function runNoteRepeat(options: {
+  repeat: number;
+  host: LiveCoreHost;
+  runDataDir: string;
+  wireOut: string;
+  programId: LiveProgramId;
+  customAcpCommand?: string;
+  docPaths: readonly string[];
+  langs: readonly PromptLang[];
+  shapes: readonly PromptShape[];
+  model?: string;
+  mode?: LiveConversationMode;
+  timeoutMs: number;
+}): Promise<RequestProfile[]> {
+  const {
+    host,
+    runDataDir,
+    wireOut,
+    programId,
+    customAcpCommand,
+    docPaths,
+    langs,
+    shapes,
+    mode,
+    timeoutMs,
+  } = options;
+  const noteMode = mode ? toNoteMode(mode) : undefined;
+  const profiles: RequestProfile[] = [];
+
+  const folderId = await host.createFolder(`Northwind Profile R${options.repeat}`);
+  const docIds = await host.addDocuments([...docPaths]);
+  await waitForDocumentsReady(host, docIds, Math.min(timeoutMs, 60_000));
+  for (const docId of docIds) await host.assignDocumentGroup(docId, folderId);
+
+  await host.setAgentsEnabled(true);
+  if (programId === "custom-acp") {
+    if (!customAcpCommand) throw new Error("custom-acp requires --command (or --dry-run).");
+    await host.setCustomAcpCommand(customAcpCommand);
+  } else {
+    await host.setOwnAiProgram(programId as unknown as AgentClientId, true);
+  }
+
+  for (const lang of langs) {
+    const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
+    const mindId = await host.createMind(title, folderId);
+    const noteAgents = await host.listNoteAgents(mindId);
+    const pairing = noteAgents.find((agent) => String(agent.client) === programId);
+    if (!pairing) throw new Error(`Program "${programId}" unavailable in listNoteAgents.`);
+
+    let conversationId: string | null = null;
+    if (noteMode !== undefined) {
+      await host.chooseNoteMode(mindId, null, noteMode);
+    }
+    const cases = LIVE_CASES.filter((c) => c.lang === lang && shapes.includes(c.shape));
+    for (const testCase of cases) {
+      const wireStartIdx = (await readJsonl<WireEvent>(wireOut)).length;
+      const startedAtMs = Date.now();
+      let firstWordsMs: number | null = null;
+      const answeredIds = new Set<string>();
+      const errors: string[] = [];
+      let activeTurnId: string | null = null;
+      let activeConversationId: string | null = conversationId;
+
+      let resolveDone!: (ev: NoteTurnEvent) => void;
+      const donePromise = new Promise<NoteTurnEvent>((r) => {
+        resolveDone = r;
+      });
+
+      const handleEvent = (ev: NoteTurnEvent) => {
+        if (activeTurnId && ev.turnId !== activeTurnId) return;
+        if (!activeTurnId && activeConversationId && ev.conversationId !== activeConversationId) {
+          return;
+        }
+        if (firstWordsMs === null && ev.reply.trim().length > 0) {
+          firstWordsMs = Date.now() - startedAtMs;
+        }
+        for (const q of ev.questions) {
+          if (answeredIds.has(q.id)) continue;
+          answeredIds.add(q.id);
+          void host.answerInNote(ev.conversationId, q.id, chooseAllowOnce(q)).catch((err) => {
+            errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        }
+        if (ev.state !== "working") resolveDone(ev);
+      };
+
+      const unsub = await host.onNoteTurn(handleEvent);
+      try {
+        const start = await host.askInNote({
+          mindId,
+          words: testCase.notePrompt,
+          pairingId: pairing.id,
+          conversationId,
+          ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
+          ...(options.model && programId !== "goose" ? { model: options.model } : {}),
+        });
+        if (start.kind !== "started") {
+          errors.push(`askInNote=${start.kind}`);
+        } else {
+          activeConversationId = start.conversationId;
+          activeTurnId = start.turnId;
+          const nowEv = await host.noteTurnNow(start.conversationId);
+          if (nowEv) handleEvent(nowEv);
+          let timerId: ReturnType<typeof setTimeout> | undefined;
+          const res = await Promise.race([
+            donePromise,
+            new Promise<"timeout">((r) => {
+              timerId = setTimeout(() => r("timeout"), timeoutMs);
+            }),
+          ]);
+          if (timerId !== undefined) clearTimeout(timerId);
+          if (res === "timeout") errors.push(`Timed out after ${(timeoutMs / 1000).toFixed(0)}s`);
+          else if (res.state !== "landed") {
+            errors.push(`state=${res.state}${res.problem ? ` (${res.problem})` : ""}`);
+          }
+        }
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      } finally {
+        unsub();
+      }
+
+      const finishedAtMs = Date.now();
+      conversationId = activeConversationId;
+
+      let noteAcceptMs: number | undefined;
+      let noteSummary: "yes" | "no" | "—" = "—";
+      let checkCounts: CheckCounts | null = null;
+      if (testCase.shape === "summary" || testCase.shape === "check") {
+        let snapshot = await host.readMindSnapshot(mindId);
+        if (testCase.shape === "summary" && snapshot) {
+          const acceptUpdate = buildAcceptProposalsUpdate(snapshot);
+          if (acceptUpdate) {
+            const a0 = Date.now();
+            await host.applyMindUpdate(mindId, acceptUpdate);
+            noteAcceptMs = Date.now() - a0;
+            snapshot = await host.readMindSnapshot(mindId);
+          }
+        }
+        const documents = await host.listDocuments();
+        if (snapshot) {
+          const inspected = inspectNoteSnapshot(snapshot, documents, folderId);
+          if (testCase.shape === "summary") noteSummary = inspected.hasSummary ? "yes" : "no";
+          else checkCounts = inspected.checkCounts as CheckCounts;
+        } else if (testCase.shape === "summary") {
+          noteSummary = "no";
+          errors.push("Could not read Note snapshot");
+        }
+      }
+
+      const [allWire, traceEvents] = await Promise.all([
+        readJsonl<WireEvent>(wireOut),
+        readTraceForTurn(runDataDir, activeConversationId, activeTurnId),
+      ]);
+      const turnWire = allWire
+        .slice(wireStartIdx)
+        .filter((ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50);
+
+      profiles.push(
+        buildRequestProfile({
+          repeat: options.repeat,
+          mode: "note",
+          lang,
+          shape: testCase.shape,
+          label: testCase.label,
+          startedAtMs,
+          finishedAtMs,
+          firstWordsMs,
+          wireEvents: turnWire,
+          traceEvents,
+          ...(noteAcceptMs !== undefined && { noteAcceptMs }),
+          noteSummary,
+          checkCounts,
+          errors,
+        }),
+      );
+    }
+  }
+
+  return profiles;
+}
+
+async function runStandaloneRepeat(options: {
+  repeat: number;
+  tapCommand: string;
+  acpArgs: readonly string[];
+  docsDir: string;
+  wireOut: string;
+  langs: readonly PromptLang[];
+  shapes: readonly PromptShape[];
+  timeoutMs: number;
+}): Promise<RequestProfile[]> {
+  const profiles: RequestProfile[] = [];
+
+  for (const lang of options.langs) {
+    const cases: LiveShapeCase[] = LIVE_CASES.filter(
+      (c) => c.lang === lang && options.shapes.includes(c.shape),
+    );
+    if (cases.length === 0) continue;
+
+    const procWireStartIdx = (await readJsonl<WireEvent>(options.wireOut)).length;
+    const procStartMs = Date.now();
+    const child = crossSpawn(options.tapCommand, [...options.acpArgs], {
+      cwd: options.docsDir,
+      env: { ...process.env, INCARNAMIND_LIVE_TAP_MODE: "standalone" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    let nextId = 1;
+    let closedReason: string | null = null;
+    const pending = new Map<
+      string,
+      { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
+    >();
+    const stderrChunks: string[] = [];
+    let activeTurn: { startedAtMs: number; firstWordsMs: number | null; reply: string } | null =
+      null;
+
+    const failAll = (reason: string) => {
+      closedReason ??= reason;
+      for (const entry of pending.values()) entry.reject(new Error(closedReason));
+      pending.clear();
+    };
+    child.on("error", (err) => failAll(`Standalone spawn failed: ${err.message}`));
+    child.stdin.on("error", (err) => failAll(`Standalone stdin error: ${err.message}`));
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderrChunks.length < 20) stderrChunks.push(chunk.toString("utf8"));
+    });
+    child.on("close", (code, signal) => {
+      const detail = stderrChunks.join("").trim().slice(0, 300);
+      failAll(
+        `Standalone exited (code=${code ?? "null"}, signal=${signal ?? "none"})${detail ? `: ${detail}` : ""}`,
+      );
+    });
+
+    const write = (msg: unknown): boolean => {
+      if (closedReason || child.stdin.destroyed || child.stdin.writableEnded) {
+        failAll(closedReason ?? "Standalone stdin closed");
+        return false;
+      }
+      child.stdin.write(`${JSON.stringify(msg)}\n`, (err) => {
+        if (err) failAll(`Standalone stdin write failed: ${err.message}`);
+      });
+      return true;
+    };
+
+    const request = (method: string, params: Record<string, unknown>, timeoutMs: number) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        if (closedReason) {
+          reject(new Error(closedReason));
+          return;
+        }
+        const id = nextId++;
+        const key = String(id);
+        const timer = setTimeout(() => {
+          pending.delete(key);
+          reject(new Error(`Timeout after ${Math.round(timeoutMs / 1000)}s waiting for ${method}`));
+        }, timeoutMs);
+        pending.set(key, {
+          resolve: (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          reject: (e) => {
+            clearTimeout(timer);
+            reject(e);
+          },
+        });
+        if (!write({ jsonrpc: "2.0", id, method, params })) {
+          pending.delete(key);
+          clearTimeout(timer);
+          reject(new Error(closedReason ?? "Standalone stdin closed"));
+        }
+      });
+
+    let buf = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      let nl = buf.indexOf("\n");
+      while (nl !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (line.startsWith("{")) {
+          try {
+            const parsed = JSON.parse(line) as Record<string, unknown>;
+            if (parsed.method === "session/request_permission" && parsed.id !== undefined) {
+              const params = (parsed.params ?? {}) as Record<string, unknown>;
+              const opts = Array.isArray(params.options) ? params.options : [];
+              const allowOnce = opts.find(
+                (o) =>
+                  o &&
+                  typeof o === "object" &&
+                  (o as Record<string, unknown>).kind === "allow_once",
+              ) as Record<string, unknown> | undefined;
+              write({
+                jsonrpc: "2.0",
+                id: parsed.id,
+                result: allowOnce
+                  ? { outcome: { outcome: "selected", optionId: allowOnce.optionId } }
+                  : { outcome: { outcome: "cancelled" } },
+              });
+            } else if (parsed.method === "session/update" && activeTurn) {
+              const update = ((parsed.params as Record<string, unknown> | undefined)?.update ??
+                {}) as Record<string, unknown>;
+              if (update.sessionUpdate === "agent_message_chunk") {
+                const text = String(
+                  (update.content as Record<string, unknown> | undefined)?.text ?? "",
+                );
+                if (text) {
+                  activeTurn.reply += text;
+                  if (activeTurn.firstWordsMs === null && text.trim().length > 0) {
+                    activeTurn.firstWordsMs = Date.now() - activeTurn.startedAtMs;
+                  }
+                }
+              }
+            } else if (parsed.id !== undefined && parsed.id !== null) {
+              const entry = pending.get(String(parsed.id));
+              if (entry) {
+                pending.delete(String(parsed.id));
+                if (parsed.error) entry.reject(new Error(JSON.stringify(parsed.error)));
+                else entry.resolve((parsed.result ?? {}) as Record<string, unknown>);
+              }
+            }
+          } catch {
+            // ignore non-json
+          }
+        }
+        nl = buf.indexOf("\n");
+      }
+    });
+
+    try {
+      await request(
+        "initialize",
+        {
+          protocolVersion: 1,
+          clientCapabilities: {},
+          clientInfo: { name: "incarnamind-live-profile", version: "1.0.0" },
+        },
+        Math.min(options.timeoutMs, 30_000),
+      );
+      const created = await request(
+        "session/new",
+        { cwd: options.docsDir, mcpServers: [] },
+        Math.min(options.timeoutMs, 30_000),
+      );
+      const sessionId = String(created.sessionId ?? "");
+
+      for (let idx = 0; idx < cases.length; idx += 1) {
+        const testCase = cases[idx];
+        if (!testCase) continue;
+        // Include process startup + initialize + session/new on turn 1 so Note turn 1 and Alone turn 1 compare like-for-like.
+        const turnWireStartIdx =
+          idx === 0 ? procWireStartIdx : (await readJsonl<WireEvent>(options.wireOut)).length;
+        const startedAtMs = idx === 0 ? procStartMs : Date.now();
+        activeTurn = { startedAtMs, firstWordsMs: null, reply: "" };
+        const errors: string[] = [];
+        try {
+          const result = await request(
+            "session/prompt",
+            { sessionId, prompt: [{ type: "text", text: testCase.standalonePrompt }] },
+            options.timeoutMs,
+          );
+          if (result.stopReason === "cancelled") {
+            errors.push("Standalone turn returned stopReason=cancelled");
+          }
+          if (activeTurn.reply.trim().length === 0) {
+            errors.push("Standalone turn produced empty reply");
+          }
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+        const finishedAtMs = Date.now();
+        const firstWordsMs = activeTurn.firstWordsMs;
+        activeTurn = null;
+
+        const allWire = await readJsonl<WireEvent>(options.wireOut);
+        const turnWire = allWire
+          .slice(turnWireStartIdx)
+          .filter((ev) => ev.mode === "standalone" && ev.tsMs <= finishedAtMs + 50);
+
+        profiles.push(
+          buildRequestProfile({
+            repeat: options.repeat,
+            mode: "standalone",
+            lang,
+            shape: testCase.shape,
+            label: testCase.label,
+            startedAtMs,
+            finishedAtMs,
+            firstWordsMs,
+            wireEvents: turnWire,
+            traceEvents: [],
+            noteSummary: "—",
+            checkCounts: null,
+            errors,
+          }),
+        );
+      }
+    } finally {
+      try {
+        child.stdin.end();
+      } catch {
+        // ignore
+      }
+      if (child.exitCode === null) {
+        child.kill("SIGTERM");
+        await delay(200);
+        if (child.exitCode === null) child.kill("SIGKILL");
+      }
+    }
+  }
+
+  return profiles;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    process.stdout.write(
+      `${[
+        "Per-stretch live profiler for own-AI ACP programs (#4213)",
+        "",
+        "Usage:",
+        "  npm run eval:live:profile -- --program <antigravity|goose|...> --home <dir> [options]",
+        "",
+        "Options:",
+        "  --program <id>      antigravity | goose | custom-acp | gemini-cli | cursor-cli | copilot-cli",
+        "  --home <dir>        HOME passed ONLY to the target program env (required unless --dry-run)",
+        "  --model <name>      Model override (for Goose, sets GOOSE_MODEL in both Note and standalone)",
+        "  --mode <asks|acts>  Conversation permission mode before turn 1 (asks=Asks first, acts=On its own)",
+        "  --repeats <n>       Number of repeats per cell (default: 1)",
+        "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check (default: all three)",
+        "  --out <path>        Output Markdown report file (sibling .json written alongside)",
+        "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
+        "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
+        "  --program-bin <bin> Explicit binary path (default: found on PATH)",
+        "  --command <cmd>     Full custom ACP command (for --program custom-acp)",
+        "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
+        "  --dry-run           Run against eval/ownAiLive/dryRunFake.mjs with empty temp HOME",
+        "  --keep-data         Keep the per-run workspace (wire-events.jsonl, request-traces/)",
+      ].join("\n")}\n`,
+    );
+    return;
+  }
+
+  const startedAt = new Date().toISOString();
+  const spec = PROGRAM_SPECS[args.program];
+  const baseDataDir = args.dataDir ?? tmpdir();
+  await mkdir(baseDataDir, { recursive: true });
+  const workspaceDir = await mkdtemp(join(baseDataDir, `im-profile-${spec.id}-`));
+  const tapBinDir = join(workspaceDir, "tap-bin");
+  const docsDir = join(workspaceDir, "fixture-docs");
+  const outPath = args.outPath ?? join(baseDataDir, `profile-${spec.id}-${Date.now()}.md`);
+  const outJsonPath = outPath.endsWith(".md") ? `${outPath.slice(0, -3)}.json` : `${outPath}.json`;
+  const asksOut = join(workspaceDir, "raw-asks.jsonl");
+  const metricsOut = join(workspaceDir, "tap-metrics.jsonl");
+  const wireOut = join(workspaceDir, "wire-events.jsonl");
+
+  let programHome: string;
+  if (args.home) {
+    programHome = args.home;
+  } else if (args.dryRun) {
+    programHome = join(workspaceDir, "dry-run-home");
+  } else {
+    throw new Error("--home <dir> is required for real runs (or pass --dry-run).");
+  }
+
+  await Promise.all([
+    mkdir(tapBinDir, { recursive: true }),
+    mkdir(docsDir, { recursive: true }),
+    mkdir(dirname(outPath), { recursive: true }),
+    mkdir(programHome, { recursive: true }),
+  ]);
+
+  const docPaths: string[] = [];
+  for (const doc of TEST_DOCUMENTS) {
+    const filePath = join(docsDir, doc.filename);
+    await writeFile(filePath, doc.content, "utf8");
+    docPaths.push(filePath);
+  }
+
+  let targetCommand: string;
+  let prefixArgs: string[] = [];
+  let standaloneArgs: readonly string[] = spec.acpArgs;
+  if (args.dryRun) {
+    targetCommand = process.execPath;
+    prefixArgs = [DRY_RUN_FAKE];
+    if (spec.id === "custom-acp") standaloneArgs = [];
+  } else if (spec.id === "custom-acp") {
+    if (!args.command) throw new Error('custom-acp requires --command "<binary> [args...]"');
+    const [cmd, ...rest] = splitCommandLine(args.command);
+    if (!cmd) throw new Error("--command cannot be empty");
+    targetCommand = cmd;
+    prefixArgs = rest;
+    standaloneArgs = [];
+  } else if (args.programBin) {
+    targetCommand = args.programBin;
+  } else {
+    const found = await resolveBinaryOnPath(
+      [spec.binaryName, ...(spec.altBinaryNames ?? [])].filter(Boolean),
+    );
+    if (!found) throw new Error(`Binary for ${spec.id} not found on PATH.`);
+    targetCommand = found;
+  }
+
+  const envOverrides: Record<string, string> = {};
+  if (args.model && spec.id === "goose") {
+    envOverrides.GOOSE_MODEL = args.model;
+  }
+
+  const tapConfigPath = join(workspaceDir, "tap-config.json");
+  await writeFile(
+    tapConfigPath,
+    JSON.stringify(
+      {
+        program: spec.id,
+        command: targetCommand,
+        prefixArgs,
+        programHome,
+        envOverrides,
+        asksOut,
+        metricsOut,
+        wireOut,
+        mode: "note",
+      },
+      null,
+      2,
+    ),
+    "utf8",
+  );
+  const tapShim = await writeTapShim(tapBinDir, spec.binaryName || "custom-acp-tap", tapConfigPath);
+
+  const timeoutMs = args.timeoutSec * 1000;
+  const profiles: RequestProfile[] = [];
+
+  try {
+    for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
+      const runDataDir = join(workspaceDir, `data-r${repeat}`);
+      const runAppHome = join(workspaceDir, `app-home-r${repeat}`);
+      const host = args.appPath
+        ? await openAppHost({
+            appPath: args.appPath,
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapBinDir,
+            tapCommand: tapShim,
+          })
+        : await openSourceHost({
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapCommand: tapShim,
+            timeoutMs,
+          });
+      try {
+        const noteProfiles = await runNoteRepeat({
+          repeat,
+          host,
+          runDataDir,
+          wireOut,
+          programId: spec.id,
+          ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
+          docPaths,
+          langs: args.langs,
+          shapes: args.shapes,
+          ...(args.model ? { model: args.model } : {}),
+          ...(args.mode ? { mode: args.mode } : {}),
+          timeoutMs,
+        });
+        profiles.push(...noteProfiles);
+      } finally {
+        await host.close().catch(() => {});
+      }
+
+      const standaloneProfiles = await runStandaloneRepeat({
+        repeat,
+        tapCommand: tapShim,
+        acpArgs: standaloneArgs,
+        docsDir,
+        wireOut,
+        langs: args.langs,
+        shapes: args.shapes,
+        timeoutMs,
+      });
+      profiles.push(...standaloneProfiles);
+    }
+
+    const finishedAt = new Date().toISOString();
+    const markdown = renderProfileMarkdown({
+      program: spec.id,
+      title: spec.title,
+      ...(args.model ? { model: args.model } : {}),
+      repeats: args.repeats,
+      host: args.appPath ? "app" : "source",
+      dryRun: args.dryRun,
+      startedAt,
+      finishedAt,
+      profiles,
+    });
+    await writeFile(outPath, markdown, "utf8");
+    await writeFile(
+      outJsonPath,
+      `${JSON.stringify(
+        {
+          program: spec.id,
+          title: spec.title,
+          model: args.model ?? null,
+          repeats: args.repeats,
+          host: args.appPath ? "app" : "source",
+          dryRun: args.dryRun,
+          startedAt,
+          finishedAt,
+          profiles,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+  } finally {
+    if (!args.keepData) {
+      await rm(workspaceDir, { recursive: true, force: true });
+    }
+  }
+}
+
+await main();

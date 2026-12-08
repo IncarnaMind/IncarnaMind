@@ -4,10 +4,16 @@ import type {
   Document,
   MindContentSnapshot,
   NoteAnswer,
+  NoteMode,
   NoteRequestInput,
   NoteRequestStart,
   NoteTurnEvent,
 } from "../../src/core/api";
+
+export type LiveConversationMode = "asks" | "acts";
+
+export const toNoteMode = (mode: LiveConversationMode): NoteMode =>
+  mode === "acts" ? "auto" : "default";
 
 export interface LiveCoreHost {
   addDocuments(paths: string[]): Promise<string[]>;
@@ -19,6 +25,11 @@ export interface LiveCoreHost {
   setCustomAcpCommand(command: string): Promise<void>;
   listNoteAgents(mindId: string): Promise<AgentPairing[]>;
   createMind(title: string, folderId: string): Promise<string>;
+  chooseNoteMode(
+    mindId: string,
+    conversationId: string | null,
+    mode: NoteMode | null,
+  ): Promise<void>;
   askInNote(input: NoteRequestInput): Promise<NoteRequestStart>;
   answerInNote(conversationId: string, questionId: string, answer: NoteAnswer): Promise<void>;
   noteTurnNow(conversationId: string): Promise<NoteTurnEvent | null>;
