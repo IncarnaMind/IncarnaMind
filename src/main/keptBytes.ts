@@ -156,6 +156,7 @@ export function keptBytes(max: number): KeptBytes {
         case "answered":
         case "background":
         case "outside":
+        case "removedAutorun":
           return;
       }
       const unhandled: never = step;

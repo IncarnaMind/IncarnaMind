@@ -96,7 +96,8 @@ export function lastingScopeOf(
     const askKind = copilotAskKindOf(mergedToolCall);
     if (askKind === "read") return "copilot-path";
     if (askKind === "fetch") return "copilot-web";
-    if (isFileWrite(action)) return "copilot-file";
+    if (askKind === "extension") return "copilot-extension";
+    if (isFileWrite(action)) return action.inFolder === false ? "copilot-path" : "copilot-file";
     if (action.kind === "command") return "copilot-command";
     if (action.kind === "read") return "copilot-path";
     if (action.kind === "web") return "copilot-web";

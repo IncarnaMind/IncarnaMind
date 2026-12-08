@@ -40,6 +40,7 @@ export type NoteAskOptionScope =
   | "copilot-path"
   | "copilot-tool"
   | "copilot-web"
+  | "copilot-extension"
   | "copilot-action"
   | "session-memory"
   | "program-settings";

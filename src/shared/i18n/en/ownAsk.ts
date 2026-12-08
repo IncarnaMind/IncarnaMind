@@ -152,15 +152,18 @@ export const messages = {
   "ownAsk.option.allow_once": "Allow",
   "ownAsk.option.reject_always": "Always deny",
   "ownAsk.option.reject_once": "Deny",
+  "ownAsk.removedAutorun":
+    "Removed {names} from this conversation’s folder so it won’t run commands by itself.",
   "ownAsk.runs.background": "in the background",
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
   "ownAsk.scope.copilot-action": "Every action of this kind, for this conversation.",
   "ownAsk.scope.copilot-command": "Commands starting the same way, for this conversation.",
+  "ownAsk.scope.copilot-extension": "This extension, for this conversation.",
   "ownAsk.scope.copilot-file":
-    "Every file change in this folder (and the system’s temporary folders), for this conversation.",
+    "Every file change in this folder and temporary folders, also by commands, for this conversation.",
   "ownAsk.scope.copilot-path": "This path, for this conversation.",
   "ownAsk.scope.copilot-tool": "This tool on this server, for this conversation.",
-  "ownAsk.scope.copilot-web": "This host and port, for this conversation.",
+  "ownAsk.scope.copilot-web": "This site (same http/https and port), for this conversation.",
   "ownAsk.scope.gemini-saved-command":
     "Matching commands, in every Gemini CLI session, also outside IncarnaMind.",
   "ownAsk.scope.gemini-saved-file": "Kept by Gemini CLI in its own settings.",

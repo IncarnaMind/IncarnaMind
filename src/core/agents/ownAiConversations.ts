@@ -116,6 +116,7 @@ import {
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { ALLOWED_CONVERSATION_PROGRESS, PROGRESS_BEGUN as BEGUN } from "./ownAiProgress";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
@@ -193,54 +194,6 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   "too-much": "too-much",
   "too-long": "too-long",
 };
-
-/**
- * Whether a run's step comes only once Claude Code has begun its session, and so keeps it: its
- * models, its mode and a word that something came are told before that too.
- */
-const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
-  heard: false,
-  models: false,
-  mode: false,
-  modeRefused: false,
-  model: true,
-  thinking: true,
-  said: true,
-  tool: true,
-  writing: true,
-  draft: true,
-  draftEnd: false,
-  quoting: true,
-  own: true,
-  compacting: true,
-  compacted: true,
-  taken: true,
-  answered: true,
-  background: true,
-  outside: true,
-};
-
-/**
- * Only these progress kinds — plus `tool` / `writing` naming one of `AGENT_TOOLS` — keep a
- * conversation's read set known (#4050). Any own step, background task, `outside` step, other
- * tool name, or unseen kind flips the conversation unknown permanently.
- */
-const ALLOWED_CONVERSATION_PROGRESS: ReadonlySet<OwnAiProgress["kind"]> = new Set([
-  "heard",
-  "taken",
-  "answered",
-  "compacting",
-  "compacted",
-  "models",
-  "modeRefused",
-  "mode",
-  "model",
-  "said",
-  "thinking",
-  "quoting",
-  "draft",
-  "draftEnd",
-]);
 
 const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
   if (ALLOWED_CONVERSATION_PROGRESS.has(step.kind)) return true;
@@ -3886,6 +3839,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       const now = current;
       if (!now) return;
+      if (step.kind === "removedAutorun") {
+        if (step.paths.length > 0) {
+          now.steps.push({ kind: "removedAutorun", paths: [...step.paths] });
+          tellWorking();
+        }
+        return;
+      }
       if (step.kind === "background") {
         now.written = step.reply;
         now.doing = {

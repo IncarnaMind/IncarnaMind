@@ -208,12 +208,23 @@ export function questionOfCopilot(
     isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
   });
   if (!action) return null;
-  const incomingKind = text(object(params.toolCall).kind);
+  const incomingToolCall = object(params.toolCall);
+  const incomingKind = text(incomingToolCall.kind);
+  const isExtensionLaunch =
+    text(mergedToolCall.toolCallId).startsWith("extension-launch-") ||
+    typeof object(mergedToolCall.rawInput).extensionName === "string" ||
+    typeof object(incomingToolCall.rawInput).extensionName === "string";
+  const askKind =
+    incomingKind === "read" || incomingKind === "fetch"
+      ? incomingKind
+      : isExtensionLaunch
+        ? "extension"
+        : incomingKind;
   const scopeToolCall =
-    incomingKind !== ""
+    askKind !== ""
       ? {
           ...mergedToolCall,
-          _meta: { ...object(mergedToolCall._meta), copilotAskKind: incomingKind },
+          _meta: { ...object(mergedToolCall._meta), copilotAskKind: askKind },
         }
       : mergedToolCall;
   const scoped = withLastingScopes(offered, "copilot", action, scopeToolCall);

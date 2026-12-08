@@ -81,4 +81,56 @@ export type OwnAiProgress =
    * A tool call, subagent, or item outside IncarnaMind's own Tools that didn't map to a shown
    * `own` step (#4050): marks the conversation's read set unknown without altering its step list.
    */
-  | { kind: "outside" };
+  | { kind: "outside" }
+  /** IncarnaMind removed autorun files (hooks/extensions) from the conversation folder before start (#4049). */
+  | { kind: "removedAutorun"; paths: readonly string[] };
+
+/**
+ * Whether a run's step comes only once the agent has begun its session, and so keeps it: its
+ * models, its mode and a word that something came are told before that too.
+ */
+export const PROGRESS_BEGUN: Record<OwnAiProgress["kind"], boolean> = {
+  heard: false,
+  models: false,
+  mode: false,
+  modeRefused: false,
+  model: true,
+  thinking: true,
+  said: true,
+  tool: true,
+  writing: true,
+  draft: true,
+  draftEnd: false,
+  quoting: true,
+  own: true,
+  compacting: true,
+  compacted: true,
+  taken: true,
+  answered: true,
+  background: true,
+  outside: true,
+  removedAutorun: false,
+};
+
+/**
+ * Only these progress kinds — plus `tool` / `writing` naming one of `AGENT_TOOLS` — keep a
+ * conversation's read set known (#4050). Any own step, background task, `outside` step, other
+ * tool name, or unseen kind flips the conversation unknown permanently.
+ */
+export const ALLOWED_CONVERSATION_PROGRESS: ReadonlySet<OwnAiProgress["kind"]> = new Set([
+  "heard",
+  "taken",
+  "answered",
+  "compacting",
+  "compacted",
+  "models",
+  "modeRefused",
+  "mode",
+  "model",
+  "said",
+  "thinking",
+  "quoting",
+  "draft",
+  "draftEnd",
+  "removedAutorun",
+]);

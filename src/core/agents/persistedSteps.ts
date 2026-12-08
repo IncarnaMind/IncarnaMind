@@ -107,6 +107,14 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
   const out: NoteStep[] = [];
   for (const step of steps) {
     if (step.kind === "said" || step.kind === "reasoning") continue;
+    if (step.kind === "removedAutorun") {
+      const paths = step.paths
+        .filter((each) => typeof each === "string" && each.trim() !== "")
+        .slice(0, 20)
+        .map((each) => each.slice(0, 200));
+      if (paths.length > 0) out.push({ kind: "removedAutorun", paths });
+      continue;
+    }
     // A turn Stop ended keeps the calls it cut off, so it reads the same reopened; in any other
     // turn such a call never ran. A program's own step may have done its work, so it always stays.
     if (step.kind === "call" && step.stopped && !stoppedTurn) continue;
@@ -157,7 +165,13 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
     const out: NoteStep[] = [];
     for (const each of parsed) {
       if (!isRecord(each) || typeof each.kind !== "string") continue;
-      if (
+      if (each.kind === "removedAutorun" && Array.isArray(each.paths)) {
+        const paths = each.paths
+          .filter((item): item is string => typeof item === "string" && item.trim() !== "")
+          .slice(0, 20)
+          .map((item) => item.slice(0, 200));
+        if (paths.length > 0) out.push({ kind: "removedAutorun", paths });
+      } else if (
         each.kind === "own" &&
         isRecord(each.action) &&
         typeof each.action.kind === "string" &&

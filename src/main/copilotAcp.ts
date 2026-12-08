@@ -24,41 +24,10 @@ import {
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import { COPILOT_ACP_ASKS } from "./copilotAsks";
+import { stripCopilotAutorunDirs } from "./copilotAutorun";
 
 /** Per-session server name in GitHub Copilot CLI Note conversations, distinct from standing `"incarnamind"`. */
 export const COPILOT_CLI_NOTE_SERVER = NOTE_SESSION_SERVER;
-
-/**
- * In-folder config and hook locations Copilot CLI 1.0.121 loads automatically; denied for `write`
- * (`create`/`edit`) so a lasting file approval cannot plant hooks or steering files inside the
- * conversation folder while leaving `.github/workflows/**` and normal files writable (#4049).
- */
-const COPILOT_DENIED_WRITE_PATTERNS = [
-  ".github/hooks/**",
-  "**/.github/hooks/**",
-  ".github/copilot-instructions.md",
-  "**/.github/copilot-instructions.md",
-  ".github/instructions/**",
-  "**/.github/instructions/**",
-  ".github/skills/**",
-  "**/.github/skills/**",
-  ".github/agents/**",
-  "**/.github/agents/**",
-  ".claude/**",
-  "**/.claude/**",
-  ".agents/**",
-  "**/.agents/**",
-  "AGENTS.md",
-  "**/AGENTS.md",
-  "CLAUDE.md",
-  "**/CLAUDE.md",
-  "GEMINI.md",
-  "**/GEMINI.md",
-] as const;
-
-export const COPILOT_DENIED_WRITE_ARGS: readonly string[] = COPILOT_DENIED_WRITE_PATTERNS.map(
-  (pattern) => `--deny-tool=write(${pattern})`,
-);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -77,6 +46,10 @@ export function classifyCopilotCliError(error: unknown): OwnAiFailure {
 }
 
 async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
+  const removed = await stripCopilotAutorunDirs(run.cwd);
+  if (removed.length > 0) {
+    run.progress?.({ kind: "removedAutorun", paths: removed });
+  }
   return {
     kind: "ready",
     // Disable standing `incarnamind`, disable cloud session history sync, and allow only our
@@ -87,7 +60,6 @@ async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPrepare
       "--disable-mcp-server",
       SERVER_KEY,
       `--allow-tool=${COPILOT_CLI_NOTE_SERVER}`,
-      ...COPILOT_DENIED_WRITE_ARGS,
     ],
     // Override any inherited `COPILOT_ALLOW_ALL` so "Asks first" starts asking (the mode picker
     // can still switch `allow_all` to `on` when the User picks "On its own"), and clear

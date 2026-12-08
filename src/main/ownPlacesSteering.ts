@@ -197,6 +197,7 @@ export const steeringLists = (
           if (next === "mcp.json") return index + 1 === lower.length - 1;
           if (
             next === "hooks" ||
+            next === "extensions" ||
             next === "skills" ||
             next === "agents" ||
             next === "prompts" ||
@@ -212,6 +213,7 @@ export const steeringLists = (
         ".copilot",
         join(".github", "copilot-instructions.md"),
         join(".github", "hooks"),
+        join(".github", "extensions"),
         join(".github", "instructions"),
         join(".github", "skills"),
         join(".github", "agents"),
@@ -223,7 +225,7 @@ export const steeringLists = (
       named: new RegExp(
         [
           String.raw`copilot-instructions\.md|\.copilot(?:$|[^\w.-])`,
-          String.raw`\.github[\\/](?:hooks|instructions|skills|agents|prompts|copilot)(?:$|[^\w.-])`,
+          String.raw`\.github[\\/](?:hooks|extensions|instructions|skills|agents|prompts|copilot)(?:$|[^\w.-])`,
           String.raw`\.github[\\/]mcp\.json(?:$|[^\w.-])`,
           String.raw`\.instructions\.md(?:$|[^\w.-])`,
           "(?<![A-Z0-9_])COPILOT_HOME(?![A-Z0-9_])",
