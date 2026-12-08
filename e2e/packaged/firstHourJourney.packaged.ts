@@ -186,6 +186,25 @@ async function sizeWindow(
   return { width: targetWidth, height: targetHeight };
 }
 
+async function waitForWebAnimations(window: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        window.evaluate(
+          () =>
+            document
+              .getAnimations()
+              .filter(
+                (animation) =>
+                  animation.playState === "running" &&
+                  animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY,
+              ).length,
+        ),
+      { timeout: 5_000 },
+    )
+    .toBe(0);
+}
+
 async function captureStill(
   app: ElectronApplication,
   window: Page,
@@ -202,15 +221,18 @@ async function captureStill(
     () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
   );
   await motionSettled(window);
+  await waitForWebAnimations(window);
   await window.screenshot({ path: join(dir, `${stepSlug}-${primaryWidth}.png`) });
   if (alsoCaptureOtherWidth) {
     const otherWidth = primaryWidth === 1600 ? 1100 : 1600;
     const otherHeight = otherWidth === 1600 ? 960 : 800;
     const actual = await sizeWindow(app, window, otherWidth, otherHeight);
     await motionSettled(window);
+    await waitForWebAnimations(window);
     await window.screenshot({ path: join(dir, `${stepSlug}-${actual.width}.png`) });
     await sizeWindow(app, window, primaryWidth, primaryHeight);
     await motionSettled(window);
+    await waitForWebAnimations(window);
   }
 }
 
@@ -674,6 +696,13 @@ async function runFullJourney(
     const lookRow = fileCard.getByTestId("file-health-look");
     await expect(lookRow).toBeVisible({ timeout: 20_000 });
     await expect(lookRow).toHaveAttribute("data-count", "1");
+    await waitForWebAnimations(window);
+    const cardSurface = await fileCard.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { opacity: style.opacity, backgroundColor: style.backgroundColor };
+    });
+    expect(cardSurface.opacity).toBe("1");
+    expect(cardSurface.backgroundColor).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
     await captureStill(
       app,
       window,
