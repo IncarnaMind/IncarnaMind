@@ -814,4 +814,156 @@ describe("ACP offered permission answers (#4049)", () => {
     });
     expect(withAllowOnceWarning?.[0]?.warning).toBe("Runs outside the sandbox.");
   });
+
+  it("matches recorded wire frames for Qwen auto-edit, OpenCode outside-folder writes, Gemini exact-path saves, and Goose separate write/edit tools (#4228)", () => {
+    // 1. Real Qwen Code 0.29.1 write_file ask ("Allow All Edits"): switches the session to auto-edit
+    //    (restored across requests on session/load), so its scope is for this conversation.
+    const qwenWriteAsk = QWEN_ACP_PROGRAM.asks.question(
+      {
+        options: [
+          { optionId: "proceed_always", name: "Allow All Edits", kind: "allow_always" },
+          { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+          { optionId: "cancel", name: "Reject", kind: "reject_once" },
+        ],
+      },
+      {
+        toolCallId: "write_file-1",
+        name: "write_file",
+        kind: "edit",
+        title: "Writing to a.txt",
+        rawInput: { file_path: "/data/conversation/a.txt", content: "hello\n" },
+        locations: [{ path: "/data/conversation/a.txt" }],
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    const qwenScope = qwenWriteAsk?.options?.find((o) => o.id === "proceed_always")?.scope;
+    expect(qwenScope).toBe("qwen-session-file");
+    expect(translate("en", `ownAsk.scope.${qwenScope}` as MessageKey)).toBe(
+      "Every file change, for this conversation.",
+    );
+    expect(translate("zh-CN", `ownAsk.scope.${qwenScope}` as MessageKey)).toBe(
+      "所有文件修改，在这次对话中有效。",
+    );
+
+    // 2. Real OpenCode write ask + follow-up write outside the conversation folder after "Always":
+    //    the saved rule in opencode.db is action "edit", pattern "*", scoped to project_id, so
+    //    writes to home/parent folders go through with no ask.
+    const ocWriteAsk = questionOfOpenCode(
+      { options: OPENCODE_2_1_4_OPTIONS },
+      {
+        toolCallId: "oc-write-1",
+        name: "write",
+        kind: "edit",
+        title: "write a.txt",
+        rawInput: { filePath: "/data/conversation/a.txt", content: "inside" },
+        locations: [{ path: "/data/conversation/a.txt" }],
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    const ocScope = ocWriteAsk?.options?.find((o) => o.id === "always")?.scope;
+    expect(ocScope).toBe("opencode-file");
+    expect(translate("en", `ownAsk.scope.${ocScope}` as MessageKey)).toBe(
+      "Every file change, also outside this folder, in this project.",
+    );
+    expect(translate("zh-CN", `ownAsk.scope.${ocScope}` as MessageKey)).toBe(
+      "这个项目中的所有文件修改，也包括这个文件夹之外。",
+    );
+    // Recorded follow-up write outside the conversation folder (in home) resolves to an outside write action.
+    const ocOutsideStep = actionOfOpenCodeTool(
+      {
+        toolCallId: "oc-write-2",
+        name: "write",
+        kind: "edit",
+        status: "completed",
+        rawInput: { filePath: "/Users/someone/outside.txt", content: "outside" },
+        locations: [{ path: "/Users/someone/outside.txt" }],
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(ocOutsideStep).toMatchObject({ kind: "write", inFolder: false });
+
+    // 3. Real Gemini CLI 0.71.1 write_file ask with security.enablePermanentToolApproval=true:
+    //    proceed_always_and_save writes an exact-path argsPattern rule to ~/.gemini/policies/auto-saved.toml.
+    const geminiWriteAsk = GEMINI_ACP_PROGRAM.asks.question(
+      {
+        options: [
+          { optionId: "proceed_always", name: "Allow for this session", kind: "allow_always" },
+          {
+            optionId: "proceed_always_and_save",
+            name: "Allow for this file in all future sessions",
+            kind: "allow_always",
+          },
+          { optionId: "proceed_once", name: "Allow", kind: "allow_once" },
+          { optionId: "cancel", name: "Reject", kind: "reject_once" },
+        ],
+      },
+      {
+        toolCallId: "write_file__write_file_1",
+        kind: "edit",
+        title: "Writing to notes.txt",
+        rawInput: { file_path: "/data/conversation/notes.txt", content: "hi" },
+        locations: [{ path: "/data/conversation/notes.txt" }],
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    const geminiSavedScope = geminiWriteAsk?.options?.find(
+      (o) => o.id === "proceed_always_and_save",
+    )?.scope;
+    expect(geminiSavedScope).toBe("gemini-saved-file");
+    expect(translate("en", `ownAsk.scope.${geminiSavedScope}` as MessageKey)).toBe(
+      "This file, in every Gemini CLI session.",
+    );
+    expect(translate("zh-CN", `ownAsk.scope.${geminiSavedScope}` as MessageKey)).toBe(
+      "仅这个文件，在每次 Gemini CLI 会话中生效。",
+    );
+
+    // 4. Real Goose 1.61.1 write vs edit are separate tools, so Always allow/deny names "this tool".
+    const gooseWrite = GOOSE_ACP_ASKS.question(
+      { options: GOOSE_1_61_1_OPTIONS },
+      {
+        toolCallId: "g-write",
+        name: "write",
+        kind: "edit",
+        rawInput: { path: "/data/conversation/a.txt", content: "hello" },
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(gooseWrite?.options?.find((o) => o.id === "allow_always")?.scope).toBe("goose-file");
+    expect(gooseWrite?.options?.find((o) => o.id === "reject_always")?.scope).toBe(
+      "goose-file-deny",
+    );
+    expect(translate("en", "ownAsk.scope.goose-file")).toBe(
+      "Every write with this tool, in every Goose session, also outside IncarnaMind.",
+    );
+
+    const gooseEdit = GOOSE_ACP_ASKS.question(
+      { options: GOOSE_1_61_1_OPTIONS },
+      {
+        toolCallId: "g-edit",
+        name: "edit",
+        kind: "edit",
+        rawInput: { path: "/data/conversation/a.txt", old_str: "hello", new_str: "world" },
+      },
+      PLACES,
+      STEERING,
+      SERVER,
+    );
+    expect(gooseEdit?.options?.find((o) => o.id === "allow_always")?.scope).toBe("goose-edit");
+    expect(gooseEdit?.options?.find((o) => o.id === "reject_always")?.scope).toBe(
+      "goose-edit-deny",
+    );
+    expect(translate("en", "ownAsk.scope.goose-edit")).toBe(
+      "Every edit with this tool, in every Goose session, also outside IncarnaMind.",
+    );
+  });
 });

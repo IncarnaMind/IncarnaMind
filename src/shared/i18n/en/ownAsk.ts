@@ -154,8 +154,7 @@ export const messages = {
   "ownAsk.runs.unsandboxed": "outside {agent}’s own sandbox",
   "ownAsk.scope.gemini-saved-command":
     "Matching commands, in every Gemini CLI session, also outside IncarnaMind.",
-  "ownAsk.scope.gemini-saved-file":
-    "Every file change, in every Gemini CLI session, also outside IncarnaMind.",
+  "ownAsk.scope.gemini-saved-file": "This file, in every Gemini CLI session.",
   "ownAsk.scope.gemini-saved-tool":
     "Every use of this tool, in every Gemini CLI session, also outside IncarnaMind.",
   "ownAsk.scope.gemini-session-command": "Matching commands, until this request ends.",
@@ -166,9 +165,14 @@ export const messages = {
     "Every shell command, in every Goose session, also outside IncarnaMind.",
   "ownAsk.scope.goose-command-deny":
     "Blocks every shell command in every Goose session, also outside IncarnaMind.",
-  "ownAsk.scope.goose-file": "Every file change, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-edit":
+    "Every edit with this tool, in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-edit-deny":
+    "Blocks edits with this tool in every Goose session, also outside IncarnaMind.",
+  "ownAsk.scope.goose-file":
+    "Every write with this tool, in every Goose session, also outside IncarnaMind.",
   "ownAsk.scope.goose-file-deny":
-    "Blocks every file change in every Goose session, also outside IncarnaMind.",
+    "Blocks writes with this tool in every Goose session, also outside IncarnaMind.",
   "ownAsk.scope.goose-tool":
     "Every use of this tool, in every Goose session, also outside IncarnaMind.",
   "ownAsk.scope.goose-tool-deny":
@@ -178,11 +182,11 @@ export const messages = {
   "ownAsk.scope.kimi-path": "This exact path, for this conversation.",
   "ownAsk.scope.opencode-action": "Every action of this kind in this project.",
   "ownAsk.scope.opencode-command": "Matching commands in this project.",
-  "ownAsk.scope.opencode-file": "Every file change in this project.",
+  "ownAsk.scope.opencode-file": "Every file change, also outside this folder, in this project.",
   "ownAsk.scope.program-settings": "Kept by {agent} in its own settings.",
   "ownAsk.scope.qwen-project": "Every action of this kind, for this conversation.",
   "ownAsk.scope.qwen-project-command": "Commands starting the same way, for this conversation.",
-  "ownAsk.scope.qwen-session-file": "Every file change, until this request ends.",
+  "ownAsk.scope.qwen-session-file": "Every file change, for this conversation.",
   "ownAsk.scope.qwen-user":
     "Every action of this kind, in every Qwen Code session, also outside IncarnaMind.",
   "ownAsk.scope.qwen-user-command":

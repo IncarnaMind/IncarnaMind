@@ -1351,9 +1351,11 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
           const scopePrefix =
             action.kind === "command"
               ? "goose-command"
-              : action.kind === "write" || action.kind === "change"
+              : action.kind === "write"
                 ? "goose-file"
-                : "goose-tool";
+                : action.kind === "change"
+                  ? "goose-edit"
+                  : "goose-tool";
           expect(question.options).toEqual([
             { id: "allow_always", label: "", kind: "allow_always", scope: scopePrefix },
             { id: "allow_once", label: "", kind: "allow_once" },

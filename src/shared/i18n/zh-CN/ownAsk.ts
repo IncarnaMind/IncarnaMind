@@ -143,8 +143,7 @@ export const messages = {
   "ownAsk.runs.unsandboxed": "在 {agent} 自己的沙盒之外",
   "ownAsk.scope.gemini-saved-command":
     "同类命令，在每次 Gemini CLI 会话中生效，包括 IncarnaMind 之外。",
-  "ownAsk.scope.gemini-saved-file":
-    "所有文件修改，在每次 Gemini CLI 会话中生效，包括 IncarnaMind 之外。",
+  "ownAsk.scope.gemini-saved-file": "仅这个文件，在每次 Gemini CLI 会话中生效。",
   "ownAsk.scope.gemini-saved-tool":
     "每次使用这个工具，在每次 Gemini CLI 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.gemini-session-command": "同类命令，直到这次请求结束。",
@@ -153,8 +152,14 @@ export const messages = {
   "ownAsk.scope.gemini-session-tool": "每次使用这个工具，直到这次请求结束。",
   "ownAsk.scope.goose-command": "所有终端命令，在每次 Goose 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.goose-command-deny": "在每次 Goose 会话中拦截所有终端命令，包括 IncarnaMind 之外。",
-  "ownAsk.scope.goose-file": "所有文件修改，在每次 Goose 会话中生效，包括 IncarnaMind 之外。",
-  "ownAsk.scope.goose-file-deny": "在每次 Goose 会话中拦截所有文件修改，包括 IncarnaMind 之外。",
+  "ownAsk.scope.goose-edit":
+    "每次用这个工具修改文件，在每次 Goose 会话中生效，包括 IncarnaMind 之外。",
+  "ownAsk.scope.goose-edit-deny":
+    "在每次 Goose 会话中拦截这个工具的修改操作，包括 IncarnaMind 之外。",
+  "ownAsk.scope.goose-file":
+    "每次用这个工具写入文件，在每次 Goose 会话中生效，包括 IncarnaMind 之外。",
+  "ownAsk.scope.goose-file-deny":
+    "在每次 Goose 会话中拦截这个工具的写入操作，包括 IncarnaMind 之外。",
   "ownAsk.scope.goose-tool": "每次使用这个工具，在每次 Goose 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.goose-tool-deny": "在每次 Goose 会话中拦截这个工具，包括 IncarnaMind 之外。",
   "ownAsk.scope.kimi-action": "仅这项完全相同的操作，在这次对话中有效。",
@@ -162,11 +167,11 @@ export const messages = {
   "ownAsk.scope.kimi-path": "仅这个完全相同的路径，在这次对话中有效。",
   "ownAsk.scope.opencode-action": "这个项目中的同类操作。",
   "ownAsk.scope.opencode-command": "这个项目中的同类命令。",
-  "ownAsk.scope.opencode-file": "这个项目中的所有文件修改。",
+  "ownAsk.scope.opencode-file": "这个项目中的所有文件修改，也包括这个文件夹之外。",
   "ownAsk.scope.program-settings": "由 {agent} 保存在它自己的设置中。",
   "ownAsk.scope.qwen-project": "同类操作，在这次对话中有效。",
   "ownAsk.scope.qwen-project-command": "同样开头的命令，在这次对话中有效。",
-  "ownAsk.scope.qwen-session-file": "所有文件修改，直到这次请求结束。",
+  "ownAsk.scope.qwen-session-file": "所有文件修改，在这次对话中有效。",
   "ownAsk.scope.qwen-user": "同类操作，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",
   "ownAsk.scope.qwen-user-command":
     "同样开头的命令，在每次 Qwen Code 会话中生效，包括 IncarnaMind 之外。",

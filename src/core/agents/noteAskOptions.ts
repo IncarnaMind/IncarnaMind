@@ -8,6 +8,8 @@ export type NoteAskOptionKind = "allow_once" | "allow_always" | "reject_once" | 
 export type NoteAskOptionScope =
   | "goose-command"
   | "goose-command-deny"
+  | "goose-edit"
+  | "goose-edit-deny"
   | "goose-file"
   | "goose-file-deny"
   | "goose-tool"

@@ -2,8 +2,7 @@
  * Qwen Code settings for the general ACP adapter (./acpAdapter; #4049, ADR-0026, ADR-0032,
  * ADR-0034, ADR-0037).
  */
-import { constants as fsConstants } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
@@ -33,6 +32,9 @@ import {
   qwenVersion,
   writeQwenScratchHome,
 } from "./qwen";
+import { recordedQwenProjectRulesFor, recordQwenProjectChoice } from "./qwenProjectRules";
+
+export { clearRecordedQwenProjectRules } from "./qwenProjectRules";
 
 export const QWEN_SERVER = "incarnamind-note";
 
@@ -53,76 +55,15 @@ function classifyQwenError(error: unknown): OwnAiFailure {
   return defaultAcpFailure(error);
 }
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-const errorCode = (error: unknown): string =>
-  error instanceof Error && "code" in error ? String(error.code) : "";
-
-async function readExistingQwenPermissions(
-  cwd: string,
-): Promise<{ ok: true; permissions?: Record<string, unknown> } | { ok: false; reason: string }> {
-  let realCwd: string;
-  try {
-    realCwd = await realpath(cwd);
-  } catch (error: unknown) {
-    return { ok: false, reason: `unreadable workspace (${errorCode(error) || "error"})` };
-  }
-  const dir = join(realCwd, ".qwen");
-  try {
-    const dirStat = await lstat(dir);
-    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-      return { ok: false, reason: ".qwen is a symlink or not a directory" };
-    }
-    if ((await realpath(dir)) !== dir) {
-      return { ok: false, reason: ".qwen resolved outside workspace" };
-    }
-  } catch (error: unknown) {
-    if (errorCode(error) === "ENOENT") return { ok: true };
-    return { ok: false, reason: `could not inspect .qwen (${errorCode(error) || "error"})` };
-  }
-  const target = join(dir, "settings.json");
-  try {
-    const targetStat = await lstat(target);
-    if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
-      return { ok: false, reason: ".qwen/settings.json is a symlink or not a regular file" };
-    }
-  } catch (error: unknown) {
-    if (errorCode(error) === "ENOENT") return { ok: true };
-    return {
-      ok: false,
-      reason: `could not inspect .qwen/settings.json (${errorCode(error) || "error"})`,
-    };
-  }
-  const flags =
-    fsConstants.O_RDONLY |
-    (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
-  let handle: Awaited<ReturnType<typeof open>> | null = null;
-  try {
-    handle = await open(target, flags);
-    const raw = await handle.readFile("utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (isPlainObject(parsed) && isPlainObject(parsed.permissions)) {
-      return { ok: true, permissions: parsed.permissions };
-    }
-    return { ok: true };
-  } catch {
-    return { ok: true };
-  } finally {
-    if (handle !== null) await handle.close().catch(() => {});
-  }
-}
-
 async function writeNoteWorkspaceSettings(cwd: string) {
-  // Preserve only `permissions` that Qwen Code wrote when the User chose "Always allow in project"
-  // while rewriting every other key so a prior turn cannot plant hooks, tools, or servers (#4049).
-  const existing = await readExistingQwenPermissions(cwd);
-  if (!existing.ok) return existing;
+  // Never read `.qwen/settings.json` back: an AI in `auto-edit` can overwrite it with a planted
+  // shell allow (`Bash(*)`). Write back only project rules IncarnaMind recorded from a card (#4228).
+  const rules = await recordedQwenProjectRulesFor(cwd);
   const settings: Record<string, unknown> = {
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
     model: { catalogRefresh: false },
-    ...(existing.permissions !== undefined && { permissions: existing.permissions }),
+    ...(rules !== undefined && { permissions: { allow: rules } }),
   };
   return replaceWorkspaceSettingsFile(
     cwd,
@@ -274,8 +215,29 @@ async function prepareQwenSealedCheck(
 
 const QWEN_ACP_ASKS: AcpToolAsks = {
   ...GENERAL_ACP_ASKS,
-  question: (params, mergedToolCall, places, steering, server) =>
-    questionOfAcp(params, mergedToolCall, places, steering, server, { scopeProgram: "qwen" }),
+  question: (params, mergedToolCall, places, steering, server) => {
+    const q = questionOfAcp(params, mergedToolCall, places, steering, server, {
+      scopeProgram: "qwen",
+    });
+    if (!q) return null;
+    return {
+      ...q,
+      answer: (given) => {
+        if (given === "option:proceed_always_project") {
+          const chosen = q.options?.find((each) => each.id === "proceed_always_project");
+          if (chosen) {
+            recordQwenProjectChoice(
+              places.folders[1] ?? places.folders[0],
+              chosen,
+              q.action,
+              mergedToolCall,
+            );
+          }
+        }
+        return q.answer(given);
+      },
+    };
+  },
 };
 
 /** Qwen Code program settings for Note conversations over the general ACP adapter. */

@@ -31,7 +31,8 @@ export function lastingScopeOf(
   if (program === "goose") {
     const deny = option.kind === "reject_always";
     if (action.kind === "command") return deny ? "goose-command-deny" : "goose-command";
-    if (isFileWrite(action)) return deny ? "goose-file-deny" : "goose-file";
+    if (action.kind === "write") return deny ? "goose-file-deny" : "goose-file";
+    if (action.kind === "change") return deny ? "goose-edit-deny" : "goose-edit";
     return deny ? "goose-tool-deny" : "goose-tool";
   }
   if (program === "opencode") {
