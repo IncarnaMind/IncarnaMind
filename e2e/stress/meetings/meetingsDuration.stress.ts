@@ -85,7 +85,8 @@ async function pushTurnsPacedLive(
   let lastLines = 0;
   let pushedMs = 0;
   let nextSampleSec = sampleEveryMeetingSec;
-  const chunkMs = 500;
+  // Must stay below tracks.ts DELAY_MS (300 ms) so pushing microphone before system never skips system samples.
+  const chunkMs = 200;
   const chunkSamples = Math.round((chunkMs * SAMPLE_RATE) / 1000);
   const zeroChunk = new Array<number>(chunkSamples).fill(0);
 
@@ -142,9 +143,10 @@ async function pushTurnsPacedLive(
       await sendChunk(zeroChunk, zeroChunk, chunkMs);
     }
 
-    // Pace every 2 turns so live ASR catches up on the newly pushed turns before pushing more
+    // Pace every 2 turns so live ASR stays caught up (< 18 s behind pushed audio) without
+    // synthetically outrunning Qwen3-ASR and triggering the low-accuracy fallback engine.
     if (ti % 2 === 1) {
-      const deadline = Date.now() + 30_000;
+      const deadline = Date.now() + 45_000;
       let latestLines = lastLines;
       while (Date.now() < deadline) {
         const status = await window.evaluate(async (id) => {
@@ -158,11 +160,18 @@ async function pushTurnsPacedLive(
         latestLines = Math.max(latestLines, status.lines);
         if (status.lines > 0 && firstLineMs < 0) firstLineMs = Date.now() - t0;
         if (status.state === "failed") break;
-        if (status.lines > lastLines && status.state === "live") break;
+        const lastEndAttr = await sheet
+          .getByTestId("transcript-line")
+          .last()
+          .getAttribute("data-end")
+          .catch(() => null);
+        const lastEndMs = lastEndAttr ? Number(lastEndAttr) : 0;
+        if (status.lines > lastLines && status.state === "live" && pushedMs - lastEndMs < 18_000) {
+          break;
+        }
         await new Promise((r) => setTimeout(r, 150));
       }
       lastLines = latestLines;
-      // Yield briefly to let sherpa-onnx drain the turn before pushing the next
       await new Promise((r) => setTimeout(r, 250));
     }
 

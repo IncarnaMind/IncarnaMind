@@ -157,6 +157,7 @@ export function useTranscriptFind({
       marked.removeAttribute("data-find-current");
     }
     if (!open || !body || matches.length === 0) {
+      lastScrolled.current = navSeq;
       activeHighlights.delete(owner);
       syncHighlights();
       return;

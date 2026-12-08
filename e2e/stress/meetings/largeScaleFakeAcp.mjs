@@ -173,14 +173,14 @@ async function handlePrompt(id, params) {
     from = read.next;
   }
 
-  const picks = pickQuotesFromPassages(allPassages, TARGET_CITATIONS);
-  // Cite in batches of 20
+  const picks = pickQuotesFromPassages(allPassages, TARGET_CITATIONS * 2);
+  // Cite in batches of 20 until TARGET_CITATIONS verified citations are collected.
   const cited = [];
-  for (let i = 0; i < picks.length; i += 20) {
+  for (let i = 0; i < picks.length && cited.length < TARGET_CITATIONS; i += 20) {
     const chunk = picks.slice(i, i + 20);
     const res = await mcp.callTool("cite", { citations: chunk });
     const list = Array.isArray(res?.citations) ? res.citations : [];
-    for (let j = 0; j < list.length; j++) {
+    for (let j = 0; j < list.length && cited.length < TARGET_CITATIONS; j++) {
       if (list[j]?.cite) {
         cited.push({ quote: chunk[j].quote, cite: list[j].cite });
       }
