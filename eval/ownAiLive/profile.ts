@@ -117,6 +117,16 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
       throw new Error(`Unknown option: ${arg}`);
     }
   }
+  if (!out.help) {
+    if (out.shapes.length === 0) {
+      throw new Error("--shapes must include at least one of: question, summary, check");
+    }
+    if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
+      throw new Error(
+        "--shapes check requires summary so the Note and standalone session have a summary to check (e.g. --shapes summary,check).",
+      );
+    }
+  }
   return out;
 }
 
@@ -306,12 +316,13 @@ async function runNoteRepeat(options: {
       const wireStartIdx = (await readJsonl<WireEvent>(wireOut)).length;
       const startedAtMs = Date.now();
       let firstWordsMs: number | null = null;
+      let landedResultMs: number | null = null;
       const answeredIds = new Set<string>();
       const errors: string[] = [];
       let activeTurnId: string | null = null;
       let activeConversationId: string | null = conversationId;
 
-      let resolveDone!: (ev: NoteTurnEvent) => void;
+      let resolveDone: (ev: NoteTurnEvent) => void = () => {};
       const donePromise = new Promise<NoteTurnEvent>((r) => {
         resolveDone = r;
       });
@@ -323,6 +334,13 @@ async function runNoteRepeat(options: {
         }
         if (firstWordsMs === null && ev.reply.trim().length > 0) {
           firstWordsMs = Date.now() - startedAtMs;
+        }
+        if (landedResultMs === null && ev.doing?.kind === "landed") {
+          if (testCase.shape === "summary" && ev.doing.what === "written") {
+            landedResultMs = Date.now() - startedAtMs;
+          } else if (testCase.shape === "check" && ev.doing.what === "checked") {
+            landedResultMs = Date.now() - startedAtMs;
+          }
         }
         for (const q of ev.questions) {
           if (answeredIds.has(q.id)) continue;
@@ -416,6 +434,7 @@ async function runNoteRepeat(options: {
           startedAtMs,
           finishedAtMs,
           firstWordsMs,
+          landedResultMs,
           wireEvents: turnWire,
           traceEvents,
           ...(noteAcceptMs !== undefined && { noteAcceptMs }),
@@ -430,8 +449,34 @@ async function runNoteRepeat(options: {
   return profiles;
 }
 
+const CANCEL_GRACE_MS = 10_000;
+
+async function waitWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<
+  { status: "resolved"; value: T } | { status: "rejected"; error: unknown } | { status: "timeout" }
+> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.then(
+        (value) => ({ status: "resolved" as const, value }),
+        (error: unknown) => ({ status: "rejected" as const, error }),
+      ),
+      new Promise<{ status: "timeout" }>((resolve) => {
+        timerId = setTimeout(() => resolve({ status: "timeout" }), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timerId !== undefined) clearTimeout(timerId);
+  }
+}
+
 async function runStandaloneRepeat(options: {
   repeat: number;
+  programId: string;
+  model?: string;
   tapCommand: string;
   acpArgs: readonly string[];
   docsDir: string;
@@ -439,8 +484,15 @@ async function runStandaloneRepeat(options: {
   langs: readonly PromptLang[];
   shapes: readonly PromptShape[];
   timeoutMs: number;
-}): Promise<RequestProfile[]> {
+}): Promise<{
+  profiles: RequestProfile[];
+  standaloneModel: string | null;
+  modelApplied: boolean;
+}> {
   const profiles: RequestProfile[] = [];
+  let standaloneModel: string | null =
+    options.programId === "goose" ? (options.model ?? null) : null;
+  let modelApplied = !options.model || options.programId === "goose";
 
   for (const lang of options.langs) {
     const cases: LiveShapeCase[] = LIVE_CASES.filter(
@@ -494,34 +546,31 @@ async function runStandaloneRepeat(options: {
       return true;
     };
 
-    const request = (method: string, params: Record<string, unknown>, timeoutMs: number) =>
-      new Promise<Record<string, unknown>>((resolve, reject) => {
+    const sendRequest = (method: string, params: Record<string, unknown>) => {
+      const id = nextId++;
+      const key = String(id);
+      const promise = new Promise<Record<string, unknown>>((resolve, reject) => {
         if (closedReason) {
           reject(new Error(closedReason));
           return;
         }
-        const id = nextId++;
-        const key = String(id);
-        const timer = setTimeout(() => {
-          pending.delete(key);
-          reject(new Error(`Timeout after ${Math.round(timeoutMs / 1000)}s waiting for ${method}`));
-        }, timeoutMs);
-        pending.set(key, {
-          resolve: (v) => {
-            clearTimeout(timer);
-            resolve(v);
-          },
-          reject: (e) => {
-            clearTimeout(timer);
-            reject(e);
-          },
-        });
+        pending.set(key, { resolve, reject });
         if (!write({ jsonrpc: "2.0", id, method, params })) {
           pending.delete(key);
-          clearTimeout(timer);
           reject(new Error(closedReason ?? "Standalone stdin closed"));
         }
       });
+      return { key, promise };
+    };
+
+    const request = async (method: string, params: Record<string, unknown>, timeoutMs: number) => {
+      const { key, promise } = sendRequest(method, params);
+      const outcome = await waitWithTimeout(promise, timeoutMs);
+      if (outcome.status === "resolved") return outcome.value;
+      if (outcome.status === "rejected") throw outcome.error;
+      pending.delete(key);
+      throw new Error(`Timeout after ${Math.round(timeoutMs / 1000)}s waiting for ${method}`);
+    };
 
     let buf = "";
     child.stdout.on("data", (chunk: Buffer) => {
@@ -595,34 +644,97 @@ async function runStandaloneRepeat(options: {
         Math.min(options.timeoutMs, 30_000),
       );
       const sessionId = String(created.sessionId ?? "");
+      const createdModels = created.models as { currentModelId?: unknown } | undefined;
+      if (typeof createdModels?.currentModelId === "string" && createdModels.currentModelId) {
+        standaloneModel ??= createdModels.currentModelId;
+      }
+      if (options.model && options.programId !== "goose") {
+        try {
+          await request(
+            "session/set_model",
+            { sessionId, modelId: options.model },
+            Math.min(options.timeoutMs, 15_000),
+          );
+          standaloneModel = options.model;
+          modelApplied = true;
+        } catch {
+          modelApplied = false;
+        }
+      }
 
+      let sessionBrokenReason: string | null = null;
       for (let idx = 0; idx < cases.length; idx += 1) {
         const testCase = cases[idx];
         if (!testCase) continue;
+        if (sessionBrokenReason !== null) {
+          const now = Date.now();
+          profiles.push(
+            buildRequestProfile({
+              repeat: options.repeat,
+              mode: "standalone",
+              lang,
+              shape: testCase.shape,
+              label: testCase.label,
+              startedAtMs: now,
+              finishedAtMs: now,
+              firstWordsMs: null,
+              wireEvents: [],
+              traceEvents: [],
+              noteSummary: "—",
+              checkCounts: null,
+              errors: [`Skipped: ${sessionBrokenReason}`],
+            }),
+          );
+          continue;
+        }
         // Include process startup + initialize + session/new on turn 1 so Note turn 1 and Alone turn 1 compare like-for-like.
         const turnWireStartIdx =
           idx === 0 ? procWireStartIdx : (await readJsonl<WireEvent>(options.wireOut)).length;
         const startedAtMs = idx === 0 ? procStartMs : Date.now();
         activeTurn = { startedAtMs, firstWordsMs: null, reply: "" };
         const errors: string[] = [];
-        try {
-          const result = await request(
-            "session/prompt",
-            { sessionId, prompt: [{ type: "text", text: testCase.standalonePrompt }] },
-            options.timeoutMs,
-          );
+        const { key, promise } = sendRequest("session/prompt", {
+          sessionId,
+          prompt: [{ type: "text", text: testCase.standalonePrompt }],
+        });
+        const outcome = await waitWithTimeout(promise, options.timeoutMs);
+        const finishedAtMs = Date.now();
+        const firstWordsMs = activeTurn.firstWordsMs;
+        const turnReply = activeTurn.reply;
+        activeTurn = null;
+
+        if (outcome.status === "resolved") {
+          const result = outcome.value;
           if (result.stopReason === "cancelled") {
             errors.push("Standalone turn returned stopReason=cancelled");
           }
-          if (activeTurn.reply.trim().length === 0) {
+          if (turnReply.trim().length === 0) {
             errors.push("Standalone turn produced empty reply");
           }
-        } catch (err) {
-          errors.push(err instanceof Error ? err.message : String(err));
+        } else if (outcome.status === "rejected") {
+          errors.push(
+            outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+          );
+        } else {
+          errors.push(
+            `Timeout after ${Math.round(options.timeoutMs / 1000)}s waiting for session/prompt`,
+          );
+          const sentCancel = write({
+            jsonrpc: "2.0",
+            method: "session/cancel",
+            params: { sessionId },
+          });
+          if (sentCancel) {
+            const cancelled = await waitWithTimeout(promise, CANCEL_GRACE_MS);
+            if (cancelled.status === "timeout") {
+              pending.delete(key);
+              sessionBrokenReason = `Timed-out prompt did not settle within ${Math.round(CANCEL_GRACE_MS / 1000)}s after session/cancel`;
+            }
+          } else {
+            pending.delete(key);
+            sessionBrokenReason = "Timed-out prompt could not be cancelled (stdin closed)";
+          }
         }
-        const finishedAtMs = Date.now();
-        const firstWordsMs = activeTurn.firstWordsMs;
-        activeTurn = null;
 
         const allWire = await readJsonl<WireEvent>(options.wireOut);
         const turnWire = allWire
@@ -661,7 +773,7 @@ async function runStandaloneRepeat(options: {
     }
   }
 
-  return profiles;
+  return { profiles, standaloneModel, modelApplied };
 }
 
 async function main() {
@@ -784,6 +896,8 @@ async function main() {
 
   const timeoutMs = args.timeoutSec * 1000;
   const profiles: RequestProfile[] = [];
+  let standaloneModel: string | null = spec.id === "goose" ? (args.model ?? null) : null;
+  let allStandaloneApplied = true;
 
   try {
     for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
@@ -825,8 +939,10 @@ async function main() {
         await host.close().catch(() => {});
       }
 
-      const standaloneProfiles = await runStandaloneRepeat({
+      const standaloneRun = await runStandaloneRepeat({
         repeat,
+        programId: spec.id,
+        ...(args.model ? { model: args.model } : {}),
         tapCommand: tapShim,
         acpArgs: standaloneArgs,
         docsDir,
@@ -835,14 +951,23 @@ async function main() {
         shapes: args.shapes,
         timeoutMs,
       });
-      profiles.push(...standaloneProfiles);
+      profiles.push(...standaloneRun.profiles);
+      if (standaloneRun.standaloneModel) standaloneModel = standaloneRun.standaloneModel;
+      if (!standaloneRun.modelApplied) allStandaloneApplied = false;
     }
 
+    const modelScope: "both" | "note-only" | undefined = args.model
+      ? allStandaloneApplied
+        ? "both"
+        : "note-only"
+      : undefined;
     const finishedAt = new Date().toISOString();
     const markdown = renderProfileMarkdown({
       program: spec.id,
       title: spec.title,
       ...(args.model ? { model: args.model } : {}),
+      standaloneModel,
+      ...(modelScope ? { modelScope } : {}),
       repeats: args.repeats,
       host: args.appPath ? "app" : "source",
       dryRun: args.dryRun,
@@ -858,6 +983,8 @@ async function main() {
           program: spec.id,
           title: spec.title,
           model: args.model ?? null,
+          standaloneModel,
+          modelScope: modelScope ?? null,
           repeats: args.repeats,
           host: args.appPath ? "app" : "source",
           dryRun: args.dryRun,

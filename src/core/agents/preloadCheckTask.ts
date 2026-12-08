@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Logger } from "../adapters";
-import type { AgentLaunch } from "../api";
+import type { AgentLaunch, AgentToolName } from "../api";
 import { type AgentAccess, AgentRefusedError } from "./access";
 import type { AgentToolsListOutcome } from "./agentTransport";
 import type { ConversationHears, ConversationRun } from "./askedChecks";
-import type { AgentToolName, ServedConnection } from "./mcp";
+import type { ServedConnection } from "./mcp";
 import type { ResultBound } from "./resultBound";
 import { createTurnGatedAccess } from "./turnGatedAccess";
 

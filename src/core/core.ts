@@ -8365,8 +8365,8 @@ export function createCore(adapters: CoreAdapters): Core {
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
     isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
     isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
-    conversationGrant: (pairingId, front, hears, grantOptions) =>
-      agents.conversationGrant(pairingId, front, hears, grantOptions),
+    conversationGrant: (pairingId, front, hears) =>
+      agents.conversationGrant(pairingId, front, hears),
     conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens, stored, mindId) =>

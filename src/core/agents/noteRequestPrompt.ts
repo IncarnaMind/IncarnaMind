@@ -158,12 +158,15 @@ export function looksLikeWholeNoteCheck(request: string): boolean {
   if (trimmed === "" || trimmed.length > 260) return false;
   const enEdit =
     /\b(fix|rewrite|edit|update|change|add|write|summarize|summarise|draft|append|delete|remove|correct|revise)\b/i;
+  const enRecheck = /\b(re[\s-]?check|re[\s-]?verify|again|once\s+more|anew)\b/i;
   const enCheck =
-    /^(?:please\s+)?(?:check|verify|fact[\s-]?check)\b.*\b(note|summary|claims?|citations?|draft|report|sentences?)\b/i;
-  if (enCheck.test(trimmed) && !enEdit.test(trimmed)) return true;
+    /^(?:please\s+)?(?:check|verify|fact[\s-]?check)\b.*\b(?:(?:this|the|my|our)\s+(?:note|draft)|(?:summary|claims?|citations?|sentences?)\s+(?:in\s+)?this\s+note|this\s+(?:summary|draft))\b/i;
+  if (enCheck.test(trimmed) && !enEdit.test(trimmed) && !enRecheck.test(trimmed)) return true;
   const zhEdit = /(?:修改|重写|改写|编辑|添加|写入|撰写|总结|删除|更新|修正|补充)/;
-  const zhCheck = /(?:核对|检查|校验|查验).*(?:笔记|摘要|说法|引用|内容|全文)/;
-  if (zhCheck.test(trimmed) && !zhEdit.test(trimmed)) return true;
+  const zhRecheck = /(?:重新|再次|再核对|再检查|再校验|再查验|再验|重查|重核)/;
+  const zhCheck =
+    /(?:核对|检查|校验|查验).*(?:这篇笔记|本笔记|当前笔记|此笔记|笔记(?:内容|里的|中的|全文|摘要)?)/;
+  if (zhCheck.test(trimmed) && !zhEdit.test(trimmed) && !zhRecheck.test(trimmed)) return true;
   return false;
 }
 

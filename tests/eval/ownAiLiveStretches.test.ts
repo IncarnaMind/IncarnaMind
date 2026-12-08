@@ -119,6 +119,7 @@ describe("per-stretch ACP request profiler (#4213)", () => {
       startedAtMs: t0,
       finishedAtMs: t0 + 7740,
       firstWordsMs: 7470,
+      landedResultMs: 5935,
       wireEvents: wire,
       traceEvents: trace,
       noteSummary: "yes",
@@ -128,7 +129,7 @@ describe("per-stretch ACP request profiler (#4213)", () => {
 
     expect(profile.sumMs).toBe(profile.totalMs);
     expect(profile.accountedPct).toBe(100);
-    expect(profile.resultOnScreenMs).toBe(5960);
+    expect(profile.resultOnScreenMs).toBe(5935);
     expect(profile.totals.startupMs).toBe(700);
     expect(profile.totals.modelTurns).toBe(3);
     expect(profile.totals.modelMs).toBe(2000 + 3000 + 1500);
@@ -193,5 +194,69 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(profile.totals.textChunks).toBe(1);
     expect(profile.totals.textStyle).toBe("single-burst");
     expect(profile.accountedPct).toBe(100);
+  });
+
+  // protects=Note summary/check resultOnScreenMs comes only from the landed signal and stays null when no result became visible instead of substituting tool completion or firstWordsMs (#4213); fails_when=tool end or firstWordsMs is reported as resultOnScreenMs when check_this_note never completed
+  it("leaves resultOnScreenMs null when a Note check never landed and labels Note-only model overrides", () => {
+    const t0 = 1_700_000_000_000;
+    const profile = buildRequestProfile({
+      repeat: 1,
+      mode: "note",
+      lang: "en",
+      shape: "check",
+      label: "3: Check Note",
+      startedAtMs: t0,
+      finishedAtMs: t0 + 3000,
+      firstWordsMs: 2800,
+      landedResultMs: null,
+      wireEvents: [
+        { tsMs: t0 + 10, direction: "client->agent", kind: "request:session/prompt", id: 1 },
+        {
+          tsMs: t0 + 1000,
+          direction: "agent->client",
+          kind: "tool_call",
+          toolCallId: "tc-c1",
+          name: "mcp_incarnamind_note_check_this_note",
+          status: "in_progress",
+        },
+        {
+          tsMs: t0 + 1200,
+          direction: "agent->client",
+          kind: "tool_call_update",
+          toolCallId: "tc-c1",
+          status: "completed",
+        },
+        { tsMs: t0 + 2800, direction: "agent->client", kind: "agent_message_chunk", chars: 40 },
+        {
+          tsMs: t0 + 2950,
+          direction: "agent->client",
+          kind: "response:session/prompt",
+          id: 1,
+          stopReason: "end_turn",
+        },
+      ],
+      traceEvents: [],
+      noteSummary: "—",
+      checkCounts: null,
+      errors: [],
+    });
+
+    expect(profile.resultOnScreenMs).toBeNull();
+
+    const md = renderProfileMarkdown({
+      program: "gemini-cli",
+      title: "Gemini CLI",
+      model: "gemini-2.5-pro",
+      standaloneModel: "gemini-2.5-flash",
+      modelScope: "note-only",
+      repeats: 1,
+      host: "source",
+      dryRun: false,
+      startedAt: new Date(t0).toISOString(),
+      finishedAt: new Date(t0 + 3000).toISOString(),
+      profiles: [profile],
+    });
+    expect(md).toContain("Note-only");
+    expect(md).toContain("Standalone=`gemini-2.5-flash`");
   });
 });

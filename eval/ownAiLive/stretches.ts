@@ -195,6 +195,7 @@ export function buildRequestProfile(input: {
   startedAtMs: number;
   finishedAtMs: number;
   firstWordsMs: number | null;
+  landedResultMs?: number | null;
   wireEvents: readonly WireEvent[];
   traceEvents: readonly TraceEvent[];
   noteAcceptMs?: number;
@@ -636,20 +637,10 @@ export function buildRequestProfile(input: {
     }
   }
 
-  let resultOnScreenMs: number | null = input.firstWordsMs;
-  if (input.mode === "note" && input.shape === "summary") {
-    const lastWrite = [...stretches].reverse().find((s) => s.kind === "write");
-    if (lastWrite) resultOnScreenMs = lastWrite.endOffsetMs;
-  } else if (input.mode === "note" && input.shape === "check") {
-    const lastReport = [...stretches]
-      .reverse()
-      .find(
-        (s) =>
-          s.kind === "tool" &&
-          (s.meta?.toolName === "report_check" || s.meta?.toolName === "check_this_note"),
-      );
-    if (lastReport) resultOnScreenMs = lastReport.endOffsetMs;
-  }
+  const resultOnScreenMs: number | null =
+    input.mode === "note" && (input.shape === "summary" || input.shape === "check")
+      ? (input.landedResultMs ?? null)
+      : input.firstWordsMs;
 
   return {
     repeat: input.repeat,
@@ -702,6 +693,8 @@ export function renderProfileMarkdown(meta: {
   program: string;
   title: string;
   model?: string;
+  standaloneModel?: string | null;
+  modelScope?: "both" | "note-only";
   repeats: number;
   host: string;
   dryRun: boolean;
@@ -709,10 +702,24 @@ export function renderProfileMarkdown(meta: {
   finishedAt: string;
   profiles: readonly RequestProfile[];
 }): string {
+  const modelHeader = !meta.model
+    ? ""
+    : meta.modelScope === "note-only"
+      ? `, note-model=${meta.model} (Note-only), standalone-model=${meta.standaloneModel ?? "default"}`
+      : `, model=${meta.model}`;
   const lines: string[] = [
-    `# Per-stretch live profile: ${meta.title} (${meta.program}${meta.model ? `, model=${meta.model}` : ""})`,
+    `# Per-stretch live profile: ${meta.title} (${meta.program}${modelHeader})`,
     "",
     `- Host: \`${meta.host}\`${meta.dryRun ? " (`--dry-run`)" : ""}`,
+    ...(meta.model
+      ? [
+          meta.modelScope === "note-only"
+            ? `- Model override: Note=\`${meta.model}\` (Note-only; standalone could not switch), Standalone=\`${meta.standaloneModel ?? "default"}\``
+            : `- Model: \`${meta.model}\` (applied to Note and standalone)`,
+        ]
+      : meta.standaloneModel
+        ? [`- Standalone model: \`${meta.standaloneModel}\``]
+        : []),
     `- Repeats: ${meta.repeats}`,
     `- Started: ${meta.startedAt}`,
     `- Finished: ${meta.finishedAt}`,

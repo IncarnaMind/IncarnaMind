@@ -3389,10 +3389,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         unwatch();
         signal.removeEventListener("abort", onAbort);
         if (current === of && of.wholeCheck === watched) {
-          if (outcome.kind === "complete" && of.activeCalls.length === 0) {
+          if (outcome.kind === "complete") {
             of.landedOnNote = "checked";
-            of.doing = { kind: "landed", what: "checked" };
-            tellWorking(0);
+            if (of.activeCalls.length === 0) {
+              of.doing = { kind: "landed", what: "checked" };
+              tellWorking(0);
+            } else {
+              tellWorking();
+            }
           } else {
             tellWorking();
           }
