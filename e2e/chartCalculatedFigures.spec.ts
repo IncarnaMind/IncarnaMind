@@ -96,7 +96,7 @@ for (const [language, question] of [
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
     await writeFile(join(sources, "Regional sales 2026.xlsx"), SALES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);

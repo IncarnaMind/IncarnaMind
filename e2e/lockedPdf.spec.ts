@@ -44,7 +44,7 @@ test("a locked PDF is unlocked in place: a wrong password says so, the right one
     ["Harbour accounts 2025", "The harbour office opens on Mondays at 8am."],
     PASSWORD,
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await window.getByTestId("add-documents-input").setInputFiles([path]);
@@ -135,7 +135,7 @@ test("beside an Answer, a locked PDF says so and offers Unlock…, which opens i
     ["Harbour accounts"],
     PASSWORD,
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await connectLocalChatModel(window);

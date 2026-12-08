@@ -118,7 +118,7 @@ function memo(): Buffer {
 test("Import a Word file… asks whose it is, then opens the Mind with what is kept as is in place", async () => {
   const path = join(files, "Market entry memo (Velomark).docx");
   await writeFile(path, memo());
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
 
@@ -213,7 +213,7 @@ test("someone else's tracked changes wait in place with who made them and when: 
   const { file, kept } = redline();
   const path = join(files, "Lease redline.docx");
   await writeFile(path, file);
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1600, 660);
   await dismissChatSetup(window);
   const output = join(files, "Exports");
@@ -337,7 +337,7 @@ test("deleting a section break asks nothing, and ⌘Z brings it back", async () 
       ].join(""),
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
   const dialog = await importWordFromMenu(window);
@@ -371,7 +371,7 @@ test("deleting a section break asks nothing, and ⌘Z brings it back", async () 
 test("a file that can't be imported says why, and no Mind is made", async () => {
   const path = join(files, "Old minutes.doc");
   await writeFile(path, "not really a Word 97 file");
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
   const minds = async () =>
@@ -393,7 +393,7 @@ test("a file that can't be imported says why, and no Mind is made", async () => 
 test("a Word file dropped on a Mind opens the import screen, which can add it as a Document instead", async () => {
   const path = join(files, "Dropped memo.docx");
   await writeFile(path, wordFile({ body: paragraph("Dropped on a Mind.") }));
-  const { window } = await launchApp(dataDir, { home });
+  const { window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-new-mind").click();
@@ -461,7 +461,7 @@ test("Export writes back into the Word file: the User's edits tracked under thei
       comments: comment.comment,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   const output = join(files, "Exports");
   await mkdir(output);
@@ -585,7 +585,7 @@ test("a test launch names Test Author, in Settings and on the edits it exports",
     path,
     wordFile({ body: [kept, paragraph(`${run("First sales in ")}${run("spring.")}`)].join("") }),
   );
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   const output = join(files, "Exports");
   await mkdir(output);
@@ -639,7 +639,7 @@ function contract(): Buffer {
 test("the original is also a Document: an Answer beside the Mind cites its clause, which opens there, and each finds the other", async () => {
   const path = join(files, "Supply agreement.docx");
   await writeFile(path, contract());
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 860);
@@ -731,7 +731,7 @@ test("asked “这份简历讲了什么？” and “What is this résumé about
       ].join(""),
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 860);
@@ -757,7 +757,7 @@ test("an original the Library can't take is said at the top of the page, and Add
   test.skip(process.platform === "win32" || process.getuid?.() === 0, "needs file permissions");
   const path = join(files, "Supply agreement.docx");
   await writeFile(path, contract());
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1200, 800);
   await interceptOpenDialog(app, path);
@@ -817,7 +817,7 @@ test("From {file} in the page's ⋯ menu opens the original beside the Mind at t
       ].join(""),
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await interceptOpenDialog(app, path);
@@ -864,7 +864,7 @@ test("From {file} in the page's ⋯ menu opens the original beside the Mind at t
 test("unticked, the Word file is imported as a Mind alone", async () => {
   const path = join(files, "Supply agreement.docx");
   await writeFile(path, contract());
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
 
@@ -897,7 +897,7 @@ test("the User's own comments in someone else's Word file are off in Export opti
       comments: comment.comment,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1800, 900);
   await dismissChatSetup(window);
   // A test name in Settings, so the screenshots don't show the account the build machine runs as.

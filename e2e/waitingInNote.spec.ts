@@ -52,7 +52,7 @@ async function writeMind(window: Page, title: string, notes: readonly string[]):
 }
 
 test("a change applied beside others waiting in the Note says how many wait there, with Review at the change; alone it says nothing more, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

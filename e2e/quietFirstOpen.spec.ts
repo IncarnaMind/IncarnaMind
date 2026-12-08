@@ -33,7 +33,11 @@ test.afterEach(async () => {
 });
 
 test("a first open shows Home with no assistant and a slim sidebar, and the example page opens from its row (#123)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   const sidebar = window.getByTestId("sidebar");
   await expectHomeInFront(window);
@@ -70,7 +74,7 @@ test("a first open shows Home with no assistant and a slim sidebar, and the exam
 
 // protects=#3794: the quiet first open keeps the example's text and marks alone, but not its Check, the app's centre: the labelled button is in the Note's row from the moment the example opens, and with no AI its one press says why; fails_when=the example opens with no Check until a first request, or its press with no AI does nothing
 test("the quiet first open keeps the example's marks to its margin, and its Check is in the Note's row from the start (#909, #3794)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await setWindowSize(app, window, 1440, 900);
   await expect(window.getByTestId("claim-mark")).toHaveCount(1, { timeout: 30_000 });
@@ -90,7 +94,7 @@ test("the quiet first open keeps the example's marks to its margin, and its Chec
 // protects=the first open ends with the first file of the User's own, as it does with their first ask of any AI: the shell comes out of its quiet; fails_when=the quiet first open goes on for good for a User who only adds files and asks their own AI
 test("the first file of the User's own ends the quiet first open (#3791)", async () => {
   await writeFile(join(sources, "Harbour notes.md"), "# Harbour notes\n\nTide tables.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await setWindowSize(app, window, 1440, 900);
   await expect(window.getByTestId("claim-mark")).toHaveCount(1, { timeout: 30_000 });
@@ -104,7 +108,11 @@ test("the first file of the User's own ends the quiet first open (#3791)", async
 });
 
 test("the tab strip shows its one tab from the start, and the Library comes with the User's first Note or Document (#123, #2376)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await expect(window.getByTestId("tab-list")).toBeVisible();
   await expect(window.getByRole("tab")).toHaveCount(1);
   await openExample(window);
@@ -131,7 +139,11 @@ test("the tab strip shows its one tab from the start, and the Library comes with
 });
 
 test("the tab strip stays when a second tab is closed again", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   await newMind(window);
   await expect(window.getByTestId("mind-tab").getByTestId("tab-title")).toHaveCount(2);
@@ -142,7 +154,11 @@ test("the tab strip stays when a second tab is closed again", async () => {
 });
 
 test("the page menu's Rename names the example in its tab in the quiet first open", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   await expect(window.getByTestId("example-line")).toBeVisible();
   await pointAndClick(window, (await openPageMenu(window)).getByTestId("mind.rename"));
@@ -156,7 +172,7 @@ test("the page menu's Rename names the example in its tab in the quiet first ope
 
 test("a file the first open can't take still says so in the footer, though its other news waits (#123)", async () => {
   await writeFile(join(sources, "Archive.zip"), "not a document");
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   const sidebar = window.getByTestId("sidebar");
   await expect(window.getByTestId("mind-pane")).toBeVisible();
@@ -170,7 +186,7 @@ test("a file the first open can't take still says so in the footer, though its o
 });
 
 test("the assistant comes with the first Question, and stays after a restart (#123)", async () => {
-  const first = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const first = await launchApp(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
   await openExample(first.window);
   await useLocalChatModel(first.window);
   await first.window.keyboard.press("ControlOrMeta+j");
@@ -182,14 +198,18 @@ test("the assistant comes with the first Question, and stays after a restart (#1
   });
   await first.app.close();
 
-  const again = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const again = await launchApp(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
   await expect(again.window.getByTestId("assistant")).toBeVisible();
   await expect(again.window.getByTestId("ask-pill")).toHaveCount(0);
   await again.app.close();
 });
 
 test("the quiet first open holds at 1,100 px in Chinese (#123)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   // The Ask pill asks IncarnaMind's own model, so it floats where one is set up (#3791).
   await useLocalChatModel(window);
@@ -205,7 +225,7 @@ test("the quiet first open holds at 1,100 px in Chinese (#123)", async () => {
 });
 
 test("File > Export names the Mind in front and exports it from the first open (#123)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await expect(window.getByTestId("tab-list")).toBeVisible();
   await useOutputLocation(window, sources);
@@ -231,7 +251,7 @@ test("File > Export names the Mind in front and exports it from the first open (
 });
 
 test("File > Export is disabled with no Mind open (#123)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await expect(window.getByTestId("mind-none-open")).toBeVisible();
   await expect
     .poll(() =>

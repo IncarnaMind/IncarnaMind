@@ -73,7 +73,11 @@ test.afterEach(async () => {
 async function launchedWithContradictedSentence(language: "en" | "zh-CN") {
   await writeFile(join(sources, "Tides.txt"), `${CLAIM}\n`);
   await writeFile(join(sources, "Office.txt"), `${SAYS}\n${OTHER}\n`);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await chooseScriptedModel(window);
   await setLanguage(window, language);

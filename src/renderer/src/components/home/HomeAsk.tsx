@@ -3,7 +3,6 @@ import { type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
 import {
   askFirstAgent,
   useAgentsToAskRead,
-  useNoModel,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } from "../../askYourAi";
@@ -13,7 +12,7 @@ import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
 import { useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
-import { runsInBackground } from "../../ownAiPanel";
+import { runsInBackground, useOwnAiOnly } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskArrowIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
@@ -51,7 +50,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const t = useT();
   useReadAgentsToAsk(null);
   const agents = useAgentsToAskRead(null);
-  const noModel = useNoModel();
+  const ownAiOnly = useOwnAiOnly() === true;
   const runsHere = useOwnAiRunsHere();
   const pickDocuments = useAppStore((state) => state.pickDocuments);
   const addLinkedFolder = useAppStore((state) => state.addLinkedFolder);
@@ -65,7 +64,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const readers = agents ? newNoteReaders(agents) : null;
   const agent = readers?.find((each) => runsInBackground(each, runsHere)) ?? readers?.[0] ?? null;
   const cantRead = agents !== null && agents.length > 0 && (refused || agent === null);
-  const noAi = agents !== null && agents.length === 0 && noModel;
+  const noAi = agents !== null && agents.length === 0 && ownAiOnly;
   const placeholder = agent ? t("home.ask.placeholder", { agent: agent.name }) : "";
 
   const send = async () => {
@@ -213,8 +212,8 @@ function ConnectLine({ testId }: { testId: string }) {
 export function HomeFootConnect() {
   useReadAgentsToAsk(null);
   const agents = useAgentsToAskRead(null);
-  const noModel = useNoModel();
-  if (agents === null || agents.length > 0 || !noModel) return null;
+  const ownAiOnly = useOwnAiOnly() === true;
+  if (agents === null || agents.length > 0 || !ownAiOnly) return null;
   return (
     <div data-testid="home-foot-ask" className="note-foot-ask px-6">
       <ConnectLine testId="home-foot" />

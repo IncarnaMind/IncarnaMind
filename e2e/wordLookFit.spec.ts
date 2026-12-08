@@ -88,7 +88,7 @@ const layoutOf = (frame: Locator) =>
 for (const language of ["en", "zh-CN"] as const) {
   test(`a résumé laid out in tables fits its column, docked and floating, at 1,440, 1,100 and 900 px (${language})`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir, { home });
+    const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -125,7 +125,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("End in a table's line and a sideways swipe leave every row's start in place", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 760);
   await importWordFile(app, window, files, "résumé.docx", cvFile());
@@ -154,7 +154,7 @@ test("End in a table's line and a sideways swipe leave every row's start in plac
 });
 
 test("a table of twelve figures a row that can't fit scrolls in its frame, its cut edge faded and its scrollbar shown", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await importWordFile(app, window, files, "billings.docx", cvFile({ figures: true }));
@@ -189,7 +189,7 @@ test("a table of twelve figures a row that can't fit scrolls in its frame, its c
 });
 
 test("a résumé with a 12 pt body whose tables keep to the text's width looks as before at 1,440 px", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   const tableTwips = 9000;

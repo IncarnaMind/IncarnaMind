@@ -167,6 +167,11 @@ export interface LaunchOptions {
    */
   fakeChat?: boolean;
   /**
+   * Test-only CLI switch (#4255): shows the retired assistant panel at the right of the window so
+   * specs that still exercise the old panel keep running until it is removed after the alpha.
+   */
+  assistantPanel?: boolean;
+  /**
    * Where Ollama is: a local server standing in for it (the app's `OLLAMA_HOST`).
    */
   ollama?: string;
@@ -425,6 +430,7 @@ export async function launchApp(
   dataDir: string,
   {
     fakeChat = false,
+    assistantPanel = false,
     ollama,
     ollamaApp,
     localServers,
@@ -550,6 +556,7 @@ export async function launchApp(
       ...(sandboxNotice === "switch" ? ["--no-sandbox"] : []),
       ...(packaged ? [] : [appDir]),
       ...APP_ARGS,
+      ...(assistantPanel ? ["--incarnamind-test-assistant-panel"] : []),
       ...extraArgs,
     ],
     env,
@@ -2345,6 +2352,7 @@ export async function placeAssistant(window: Page, place: Partial<AssistantPlace
     await bridge.changeLayout("main", { type: "assistant", place: given });
   }, place);
   const assistant = window.getByTestId("assistant");
+  if (place.folded === true && (await assistant.count()) === 0) return;
   if (place.dock) await expect(assistant).toHaveAttribute("data-chosen-dock", place.dock);
   if (place.folded !== undefined) {
     if (place.folded) await expect(assistant).toHaveAttribute("data-folded", "true");

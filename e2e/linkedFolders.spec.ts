@@ -176,7 +176,7 @@ test("a linked folder's files become Documents, and follow edits and deletions o
   );
   await writeFile(report, "Revenue grew by ten percent.\n");
 
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   // "Add folder…" asks with the system's folder picker, which the test answers, then the link dialog.
   await linkFolderFromSidebar(app, window, library);
@@ -230,7 +230,7 @@ test("Add folder… shows what linking would take, then the folder's line in All
   // iCloud Drive's stubs for two files that aren't downloaded: never read, only counted.
   await writeTree(library, [".Remote paper.pdf.icloud", "2026/.Remote notes.md.icloud"], "plist");
 
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await interceptShowItemInFolder(app);
   const dialog = await previewLink(app, window, library);
@@ -296,7 +296,7 @@ test("pausing a Linked folder holds its indexing until it is resumed", async () 
     Array.from({ length: 5 }, (_, index) => `Paper ${index + 1}.txt`),
     LONG_TEXT,
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
@@ -331,7 +331,7 @@ test("a Linked folder of one-file folders is a flat list, in its one Folder", as
     storage,
     Array.from({ length: 20 }, (_, index) => `KEY${1000 + index}/Paper ${index + 1}.txt`),
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const dialog = await previewLink(app, window, storage);
   await confirmLink(dialog);
@@ -365,7 +365,7 @@ test("two files with one name show where each is, and a Linked folder's row show
   ]);
   const other = join(sources, "Other");
   await writeTree(other, ["Budget.md"]);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, awkward);
   await linkFolderFromSidebar(app, window, other);
@@ -434,7 +434,7 @@ test("a long place gives way before the name in All's list", async () => {
     "二〇二五年第三季度董事会与审计委员会联席会议资料汇编/会议纪要.md",
     "二〇二六年第一季度董事会与薪酬委员会联席会议资料汇编/会议纪要.md",
   ]);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1100, 760);
   await linkFolderFromSidebar(app, window, minutes);
@@ -468,7 +468,7 @@ test("a long place gives way before the name in All's list", async () => {
 test("a small library of one-file folders keeps its folders", async () => {
   const library = join(sources, "Reading");
   await writeTree(library, ["Week 1/Notes.txt", "Week 2/Notes.txt", "Week 3/Notes.txt"]);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const dialog = await previewLink(app, window, library);
   await confirmLink(dialog);
@@ -508,7 +508,7 @@ test("a small library of one-file folders keeps its folders", async () => {
 test("a file deleted on disk shows as missing, still opens, and can be removed from IncarnaMind", async () => {
   const library = join(sources, "Library");
   await writeTree(library, ["Kept.txt", "Deleted later.txt"]);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await interceptOpenPath(app);
   await interceptShowItemInFolder(app);
@@ -560,7 +560,7 @@ test("unlinking asks first, and leaves the folder on disk exactly as it was", as
   const library = join(sources, "Library");
   await writeTree(library, ["Paper.txt", "Notes/Reading notes.md", "Notes/Deep/Draft.txt"]);
   const before = await snapshot(library);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
@@ -599,7 +599,7 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   const library = join(sources, "Library");
   await mkdir(library, { recursive: true });
   await writeFile(join(library, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await linkFolderFromSidebar(app, window, library);
@@ -655,7 +655,7 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
 test("a Linked folder that can't be reached shows as unavailable, and so do its Documents", async () => {
   const drive = join(sources, "Drive");
   await writeTree(drive, ["Field notes.txt", "Survey.md"]);
-  let running = await launchApp(dataDir);
+  let running = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(running.window);
   await linkFolderFromSidebar(running.app, running.window, drive);
   await showSourceLocations(running.window);
@@ -664,7 +664,7 @@ test("a Linked folder that can't be reached shows as unavailable, and so do its 
 
   // The drive is unplugged while the app is closed.
   await rename(drive, join(sources, "Drive (unplugged)"));
-  running = await launchApp(dataDir);
+  running = await launchApp(dataDir, { assistantPanel: true });
   const { window } = running;
   await showSourceLocations(window);
   await openLinkedFolder(window, "Drive");
@@ -705,7 +705,7 @@ test("a Linked folder that moved is located from its menu, and its Document and 
   const library = join(sources, "Library");
   await mkdir(library, { recursive: true });
   await writeFile(join(library, "Tides.pdf"), TIDES);
-  const first = await launchApp(dataDir, { fakeChat: true });
+  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(first.window);
   await useLocalChatModel(first.window);
   await linkFolderFromSidebar(first.app, first.window, library);
@@ -730,7 +730,7 @@ test("a Linked folder that moved is located from its menu, and its Document and 
   const moved = join(sources, "Archive", "Library 2026");
   await mkdir(dirname(moved));
   await rename(library, moved);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await showSourceLocations(window);
   await openLinkedFolder(window, "Library");
   const row = linkedFolderRow(window, "Library");
@@ -787,7 +787,7 @@ test("in Chinese a folder that doesn't hold the Linked folder's files is refused
   const empty = join(sources, "Empty");
   await mkdir(empty);
   await writeTree(library, ["Tides.md"], "Spring tides happen at new moon and at full moon.\n");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 900, 660);
@@ -826,7 +826,7 @@ test("in Chinese a folder that doesn't hold the Linked folder's files is refused
 test("an empty Linked folder says so, in its Folder, which comes with it", async () => {
   const empty = join(sources, "Projects");
   await mkdir(empty);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
 
   // Nothing yet: All says what to do next, and the sidebar lists no Folder (#763, #4169).
@@ -858,7 +858,7 @@ test("linking a folder that overlaps a Linked folder says what happens: they mer
     "2026/Drafts/Draft.txt",
     "2027/Scaling.txt",
   ]);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, join(papers, "2026"));
   await showSourceLocations(window);

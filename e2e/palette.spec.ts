@@ -66,7 +66,7 @@ const focusInNote = (window: Page) =>
   window.evaluate(() => document.activeElement?.closest(".ProseMirror") !== null);
 
 test("a word only inside a Mind is found, and so is a Chinese word, and Enter opens the Mind at it", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, [
@@ -102,7 +102,7 @@ test("a word only inside a Mind is found, and so is a Chinese word, and Enter op
 });
 
 test("the words inside a Mind are found as soon as they are typed", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, ["Harbour log", "Tides in Bergen"]);
@@ -123,7 +123,7 @@ test("the words inside a Mind are found as soon as they are typed", async () => 
 });
 
 test("a press outside closes ⌘K without acting on what is under it, and one inside it doesn't", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
@@ -166,7 +166,7 @@ test("a press outside closes ⌘K without acting on what is under it, and one in
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`⌘K appears at once with the popover depth and no scrim, in ${language === "en" ? "English" : "Chinese"}`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 760);
       await dismissChatSetup(window);
@@ -218,7 +218,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("names, commands and the words in Documents, all by keyboard; Esc closes and gives the focus back", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   const sources = join(dataDir, "sources");
@@ -284,7 +284,7 @@ test("names, commands and the words in Documents, all by keyboard; Esc closes an
 });
 
 test("an empty Library offers its actions, and with nothing found it says so, in English and in Chinese, at a narrow and a wide window", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await openPalette(window);
   await expect(group(window, "recent")).toHaveCount(0);
@@ -316,7 +316,7 @@ test("an empty Library offers its actions, and with nothing found it says so, in
 });
 
 test("an action run from ⌘K is taken back with Undo", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, ["Tides in Bergen"]);
@@ -355,7 +355,7 @@ const caret = (window: Page) =>
   });
 
 test("⌘K in the note: with the caret it opens, and Esc puts the caret back; with text selected it edits the link", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, ["Harbour log", "Tides in Bergen at dawn"]);
@@ -384,7 +384,7 @@ test("⌘K in the note: with the caret it opens, and Esc puts the caret back; wi
 });
 
 test("finds every kind by name, a Chinese name by its pinyin, a name with a typo, and the words in a conversation", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -432,7 +432,7 @@ test("finds every kind by name, a Chinese name by its pinyin, a name with a typo
 });
 
 test("runs a command on the Documents selected in All, taken back with Undo", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   const sources = join(dataDir, "sources");
@@ -462,7 +462,7 @@ test("runs a command on the Documents selected in All, taken back with Undo", as
 });
 
 test("with a sentence selected, ⌘K finds the one check by check, find support, 核对 and 出处, and the checks say what each is for", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -523,7 +523,7 @@ test("with a sentence selected, ⌘K finds the one check by check, find support,
 });
 
 test("with nothing named so, “Ask …” asks in the assistant; the assistant's commands are in the list", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -553,7 +553,7 @@ test("with nothing named so, “Ask …” asks in the assistant; the assistant'
 });
 
 test("while the words inside are still being searched for, the Ask row is not lit; the match, once found, is the row lit", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -611,7 +611,7 @@ test.describe("every command is found by its name, for the object in focus, and 
   for (const language of ["en", "zh-CN"] as const) {
     test(`in ${language === "en" ? "English" : "Chinese"}`, async () => {
       test.setTimeout(300_000);
-      const { app, window } = await launchApp(dataDir);
+      const { app, window } = await launchApp(dataDir, { assistantPanel: true });
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
       const sources = join(dataDir, "sources");
@@ -678,7 +678,7 @@ test.describe("every command is found by its name, for the object in focus, and 
 });
 
 test('with words typed, the last row is Ask “words”: Enter opens the first match, and Enter on the last row asks the assistant; ">" is for actions only', async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -715,7 +715,7 @@ test('with words typed, the last row is Ask “words”: Enter opens the first m
 });
 
 test("a word is never matched across words, and a name read two ways is found by either (#1372, #1416)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await (await coreOf(window)).evaluate(async (core) => {
@@ -743,7 +743,7 @@ test("a word is never matched across words, and a name read two ways is found by
 });
 
 test("Interface language: 中文 switches the interface at once, and the Chinese one switches back", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
 
@@ -768,7 +768,7 @@ test("Interface language: 中文 switches the interface at once, and the Chinese
 });
 
 test("Add Documents… and Link a folder… are found by name, and an empty ⌘K shows Export… and the keys of Move to… and Rename", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await writeMind(window, ["Supplier review"]);
@@ -795,7 +795,7 @@ test("Add Documents… and Link a folder… are found by name, and an empty ⌘K
 });
 
 test("Rename, Move to… and Tags… run from ⌘K on the Mind or Document in front, and on a row in focus", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   const sources = join(dataDir, "sources");

@@ -59,7 +59,7 @@ test.afterEach(async () => {
 
 async function launchWithTides() {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const running = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(running.window);
   await connectLocalChatModel(running.window);
   await addDocuments(running.window, [join(sources, "Tides.pdf")]);

@@ -51,7 +51,11 @@ test.afterEach(async () => {
 
 for (const walk of WALKS) {
   test(`asked from the example's page, an Answer about their own file says nothing of the example (${walk.name})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, examples: true });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      examples: true,
+      assistantPanel: true,
+    });
     await openExample(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, walk.language);

@@ -35,7 +35,7 @@ test.afterEach(async () => {
 });
 
 test("a Mind's page has no title field: its first line names it, live, until a name is typed in Rename, and clearing that name goes back to the first line", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
 
@@ -79,7 +79,7 @@ test("a Mind's page has no title field: its first line names it, live, until a n
 });
 
 test("a long first line is cut at a word, and a Chinese one at a character", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
 
@@ -134,7 +134,7 @@ const FROM_QUESTION = [
 
 for (const { language, width, question, name } of FROM_QUESTION) {
   test(`Add to note into an empty Mind names it by the Note's first line, never the Question; the tab shows it on one line with the whole name in its tooltip, and the exported file takes the Note's name (${language}, ${width}px)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await useOutputLocation(window, saved);
@@ -194,7 +194,7 @@ for (const { language, width, question, name } of FROM_QUESTION) {
 }
 
 test("a name the User typed is never replaced when an Answer is added to the Mind", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 700);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

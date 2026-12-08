@@ -201,7 +201,7 @@ const mindCheckFinished = (window: Page, claims: number, { card = true } = {}) =
 for (const language of ["en", "zh-CN"] as const) {
   test(`a temporarily unavailable check says the problem in one line and Try again does it (${language})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await connectLocalChatModel(window);
@@ -260,7 +260,7 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   test(`a sentence the model says nothing of is counted as one it couldn't tell is a claim and stays to check; the next Check asks about it (${language})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await dismissChatSetup(window);
       // The scripted model says nothing of the last sentence it is shown when it names the claims.
@@ -323,7 +323,7 @@ const modelRequests = (window: Page) =>
 
 test("The Note's one Check: the question with the price first on a cloud model under a cap, then one press checks, every claim marked, the headings, questions and remarks about the note not; an edited claim is checked again alone", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await useCloudChatModel(window);
@@ -447,7 +447,7 @@ test("The Note's one Check: the question with the price first on a cloud model u
 test("A question with a price that lands in a card already open makes room for itself and its Check", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   // Claude Opus 5.5 prices ten short sentences above $1 by itself, with no monthly cap: the card
@@ -496,7 +496,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`after a capped run the held card keeps its foot in view at 900 and 1,440 px (${language})`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await useCloudChatModel(window);
@@ -588,7 +588,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the card keeps its place and its body while its foot comes and goes at the Check press (${language}, 900 and 1,440 px)`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await useCloudChatModel(window);
@@ -813,7 +813,7 @@ for (const language of ["en", "zh-CN"] as const) {
 test("a run's start and end leave the composer's typing alone", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await useCloudChatModel(window);
@@ -864,7 +864,7 @@ test("In Chinese and a narrow window, from the Mind's tab menu: a model on this 
     join(sources, "Garden.pdf"),
     buildPdf([{ lines: ["Garden notes", "Roses like a sunny wall and rich soil."] }]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf"), join(sources, "Garden.pdf")]);
@@ -940,7 +940,7 @@ test("In Chinese and a narrow window, from the Mind's tab menu: a model on this 
 
 test("when the provider can't be reached while the claims are named, Try again names them again and checks", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   // The scripted model can't reach its provider the first time it names the claims.
   await connectLocalChatModel(window, "fake-model-claims-offline");
@@ -962,7 +962,7 @@ test("when the provider can't be reached while the claims are named, Try again n
 
 test("Check with nothing changed sends nothing: the marks stay and the card says so, with no time, with Check every sentence again, which checks for real; in English and Chinese", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await useCloudChatModel(window);
@@ -1056,7 +1056,7 @@ test("the line that says nothing changed goes when a Document is edited or delet
     join(sources, "Garden.pdf"),
     buildPdf([{ lines: ["Garden notes", "Roses like a sunny wall and rich soil."] }]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -1158,7 +1158,7 @@ for (const language of ["en", "zh-CN"] as const) {
   // protects=a Check the User starts from ⌘K says how it went once, in the Note's card (#2831); fails_when=a notice says "That didn’t work: Nothing to check" beside the card's line; no_claim=the assistant's own Check, whose reply says it.
   test(`a Check from ⌘K on a Note with nothing to check says so once, in the card (${language})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await connectLocalChatModel(window);
@@ -1189,7 +1189,7 @@ for (const [first, then] of [
   // protects=the whole-Note question's estimate is put in words in the language the card shows, also after a switch while it is open (#2831); fails_when=it keeps the words of the language it was asked in; no_claim=the amounts.
   test(`the question's estimate follows the language switched to while it is open (${first} to ${then})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await useCloudChatModel(window);

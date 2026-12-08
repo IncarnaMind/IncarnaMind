@@ -96,6 +96,7 @@ test("a chart's text is cited as its section and figure, its card says it was re
     web: port,
     fakeChat: true,
     scans: script,
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

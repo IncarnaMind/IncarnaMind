@@ -97,7 +97,7 @@ const fakeAudio = (app: ElectronApplication) =>
   });
 
 test("a meeting records from the + menu, after one sheet the first time, turning nothing else on: the control, the sheet's line, ⌘⇧P, Stop and Delete audio, from the line and from ⌘K", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await useOutputLocation(window, sources);
   // From the first run: the + menu offers "Record a meeting" at its top level, with nothing to
@@ -316,7 +316,7 @@ test("a meeting records from the + menu, after one sheet the first time, turning
 
 test("the first Record waits for macOS: the page says so with no timer or meter, and the Transcript gap says it waited, in English and Chinese", async () => {
   test.setTimeout(150_000);
-  const { app, window } = await launchApp(dataDir, { microphone: "waiting" });
+  const { app, window } = await launchApp(dataDir, { microphone: "waiting", assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useOutputLocation(window, sources);
@@ -390,7 +390,10 @@ test("the first Record waits for macOS: the page says so with no timer or meter,
 
 test("an engine that can't start says so in plain words, never in its JavaScript error, in English and Chinese", async () => {
   const error = "Cannot read properties of undefined (reading 'createAsync')";
-  const { app, window } = await launchApp(dataDir, { transcriber: { failToLoad: error } });
+  const { app, window } = await launchApp(dataDir, {
+    transcriber: { failToLoad: error },
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // Its audio is kept until it is deleted, so the line after Stop names no time of day.
@@ -448,7 +451,7 @@ test("an engine that can't start says so in plain words, never in its JavaScript
 });
 
 test("Open beside opens the live Transcript next to the meeting, closing its tab hides it, and at Stop it is saved", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // No Output location chosen: the Transcript goes to the default, Documents › IncarnaMind.
@@ -614,7 +617,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
 });
 
 test("notes during the call: typed lines get their time, Mark (⌘D) and Add to note work by keyboard, and the Citation is found", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // No Output location chosen: the Transcript goes to the default, Documents › IncarnaMind.
@@ -781,7 +784,10 @@ test("notes during the call: typed lines get their time, Mark (⌘D) and Add to 
 
 // protects=with the computer's sound denied, the line saying only the microphone is recorded shows over the meeting's control with the sheet folded, once, with the way to System Settings, and in the sheet instead while it is up (#3762); fails_when=the folded control says nothing of it, the line shows twice, or its action opens nothing
 test("with the computer's sound denied, a line says so and opens System Settings; the microphone records on", async () => {
-  const { app, window } = await launchApp(dataDir, { computerSound: "denied" });
+  const { app, window } = await launchApp(dataDir, {
+    computerSound: "denied",
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   const control = await recordMeeting(window);
 
@@ -854,7 +860,7 @@ test("with the computer's sound denied, a line says so and opens System Settings
 });
 
 test("a microphone that gives nothing but silence says so after 15 seconds, with the way to its settings", async () => {
-  const { app, window } = await launchApp(dataDir, { microphone: "silent" });
+  const { app, window } = await launchApp(dataDir, { microphone: "silent", assistantPanel: true });
   await dismissChatSetup(window);
   const control = await recordMeeting(window);
 
@@ -891,7 +897,7 @@ test("a microphone that gives nothing but silence says so after 15 seconds, with
 
 // protects=a microphone that is open while no audio comes in at all is said within 15 seconds, in both languages, instead of a bar that reads Recording while the Meeting captures nothing (#3248)
 test("a microphone that opens and gives no audio at all says so after 15 seconds", async () => {
-  const { app, window } = await launchApp(dataDir, { microphone: "nothing" });
+  const { app, window } = await launchApp(dataDir, { microphone: "nothing", assistantPanel: true });
   await dismissChatSetup(window);
   const control = await recordMeeting(window);
 
@@ -924,7 +930,7 @@ test("a microphone that opens and gives no audio at all says so after 15 seconds
 });
 
 test("a device change keeps recording, the new microphone's audio at the right time", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const control = await recordMeeting(window);
   const sheet = await openMeetingSheet(window);
@@ -948,7 +954,7 @@ test("a device change keeps recording, the new microphone's audio at the right t
 });
 
 test("killed mid-recording, IncarnaMind recovers the audio up to the last part and marks the gap", async () => {
-  const first = await launchApp(dataDir);
+  const first = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(first.window);
   await recordMeeting(first.window);
   const [meeting] = await bridge(first.window);
@@ -959,7 +965,7 @@ test("killed mid-recording, IncarnaMind recovers the audio up to the last part a
   // The next part was being written when it died.
   await writeFile(join(dataDir, "meetings", meetingId, "microphone-0000010000.wav.writing"), "");
 
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   const control = window.getByTestId("meeting-foot");
   await expect(control).toHaveAttribute("data-status", "paused");
   await expect(control.getByTestId("meeting-foot-resume-recording")).toBeVisible();
@@ -1015,6 +1021,7 @@ test("recording details: a slow engine, a fallback and a part that can't be save
   // Decoding takes one and a half times as long as the speech; after two lines it fails over.
   const { app, window } = await launchApp(dataDir, {
     transcriber: { realTimeFactor: 1.5, failover: { toCloudAfter: 2 } },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -1132,7 +1139,7 @@ test("recording details: a slow engine, a fallback and a part that can't be save
 // protects=with the sheet folded, audio that can't be saved while the call records is said over the meeting's control, once, in English and Chinese, without opening the sheet; with the sheet up, in the sheet instead (#3762); fails_when=nothing over the folded control says the audio isn't being saved, or the line shows twice; no_claim=the line once saving works again, which the recording details test covers.
 test("with the sheet folded, audio that can't be saved is said over the control, in English and Chinese", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   const control = await recordMeeting(window);
@@ -1173,7 +1180,7 @@ test("with the sheet folded, audio that can't be saved is said over the control,
 });
 
 test("asking during the call: the assistant listens to the live transcript, its Answer cites a time that opens the transcript there, quick asks start a conversation, and after Stop it is in the meeting's Folder", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -1386,7 +1393,12 @@ test("the shared screen: one line over the control asks at the start, one chosen
   await writeFile(slide, SLIDE);
   const scans = join(sources, "slide-read.json");
   await writeFile(scans, JSON.stringify(SLIDE_READ));
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, sharedWindow: slide, scans });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    sharedWindow: slide,
+    scans,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -1484,7 +1496,7 @@ test("the shared screen: one line over the control asks at the start, one chosen
 });
 
 test("a stopped Transcript has no row of its own: from its Note, Get info names that Note, with no .vtt path and no file actions, in English and Chinese (#763, #2528)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await recordMeeting(window);

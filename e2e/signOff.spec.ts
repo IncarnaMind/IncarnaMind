@@ -81,7 +81,7 @@ const WORDS = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Citation's card marks it checked by the User, Undo takes it back, and an edit keeps it as changed (${language})`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, { examples: true });
+    const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
     try {
       await openExample(window);
       // A wide window in English, a narrow one in Chinese.
@@ -174,7 +174,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a checked Citation deleted by editing leaves the counts and Undo brings it back; a restore without it says so, and the next restore brings its mark back (${language})`, async () => {
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
-    const { app, window } = await launchApp(dataDir, { examples: true });
+    const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
     try {
       await openExample(window);
       // A wide window in English, a narrow one in Chinese.
@@ -261,7 +261,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the figure schedule marks figures checked by the User, shows who and when, and filters the rest (${language})`, async () => {
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate(language, key, params);
-    const { app, window } = await launchApp(dataDir, { examples: true });
+    const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
     try {
       await openExample(window);
       // A wide window in English, a narrow one in Chinese.
@@ -398,7 +398,7 @@ for (const [language, width] of [
       join(sources, "Acme annual report 2025.pdf"),
       buildPdf([{ lines: ["Revenue was 1,482.6 in 2025, compared with 1,231.0 in 2024."] }]),
     );
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);

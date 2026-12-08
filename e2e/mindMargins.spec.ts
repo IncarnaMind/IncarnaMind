@@ -95,7 +95,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the Mind's column keeps its 40px gutters and its checks follow the text edge at every width (${language})`, async () => {
     test.setTimeout(300_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -452,7 +452,7 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Question's fold chevron and its Block handle meet at the text edge at every width (${language})`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -513,7 +513,7 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Word-look Note keeps its own narrow rule: no text under 11px and no sideways scroll (${language})`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -569,7 +569,7 @@ for (const language of ["en", "zh-CN"] as const) {
 test("a Chinese sentence's mark stays with its last character at 480 and 600px, and no line starts with a mark", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -665,7 +665,7 @@ test("a Chinese sentence's mark stays with its last character at 480 and 600px, 
 for (const language of ["en", "zh-CN"] as const) {
   test(`480px: a Question's handle meets its chevron, and the handle on item 10 shares the list's room (${language})`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

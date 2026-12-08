@@ -190,7 +190,7 @@ async function failNextPrint(app: ElectronApplication): Promise<void> {
 test("a small pack, two Chinese Markdown Documents cited seven times in two sections, exports from Export › More formats in Chinese and in English (#1455)", async () => {
   // Four Answers and two pages drawn, then two packs printed.
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -234,7 +234,7 @@ test("a small pack, two Chinese Markdown Documents cited seven times in two sect
 
 test("a PDF that couldn't be laid out says so in the Mind, in Chinese and in English, and Try again exports it, with no Change output location…", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -282,7 +282,7 @@ test("Export options › Source pack writes a cover list and a page for each cit
       { lines: ["Felixstowe", "The Felixstowe gauges recorded the highest readings of the year."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(
@@ -372,7 +372,7 @@ test("Export options › Source pack writes a cover list and a page for each cit
 });
 
 test("a Mind with no Citations says so in the sheet and on Export, and in Chinese at the narrowest window", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");

@@ -124,6 +124,7 @@ for (const language of LANGUAGES) {
       fakeChat: true,
       ollama: ollama.url,
       ollamaApp: "installed",
+      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -163,6 +164,7 @@ for (const language of LANGUAGES) {
       fakeChat: true,
       ollama: ollama.url,
       ollamaApp: "missing",
+      assistantPanel: true,
     });
     await interceptOpenExternal(app);
     await dismissChatSetup(window);

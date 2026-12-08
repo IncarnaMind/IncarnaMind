@@ -43,7 +43,7 @@ const mindsNamed = (window: Page, ...titles: string[]) =>
 
 for (const language of LANGUAGES) {
   test(`after Record a meeting and the first time's Start, it records and the notes have the focus, with no start block or card (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 720);
     await setLanguage(window, language);
@@ -65,7 +65,7 @@ for (const language of LANGUAGES) {
 }
 
 test("after Record a meeting by keyboard, Enter on the first time's Start records and what is typed next goes into the notes", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1100, 720);
 
@@ -88,7 +88,7 @@ test("after Record a meeting by keyboard, Enter on the first time's Start record
 
 for (const language of LANGUAGES) {
   test(`after Delete in a Mind's menu, the focus is on the next Mind's row, and Undo brings the Mind back (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -121,7 +121,7 @@ for (const language of LANGUAGES) {
 }
 
 test("after Delete of the only item in All, the focus is on All's filter, and Undo brings the Mind back", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await mindsNamed(window, "Solo");
@@ -140,7 +140,7 @@ test("after Delete of the only item in All, the focus is on All's filter, and Un
 });
 
 test("after Delete from a Mind's menu opened with the keyboard, the focus is on the next row", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await mindsNamed(window, "Alpha", "Bravo", "Charlie");
@@ -159,7 +159,7 @@ test("after Delete from a Mind's menu opened with the keyboard, the focus is on 
 
 for (const language of LANGUAGES) {
   test(`after Move assistant to a place, the focus is on the assistant's ⋯ in its new place (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -179,7 +179,7 @@ for (const language of LANGUAGES) {
 }
 
 test("after Move assistant chosen with the keyboard, the focus is on the assistant's ⋯", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   await setWindowSize(app, window, 1440, 900);

@@ -56,7 +56,7 @@ async function ask(window: Page, text: string) {
 
 test("an Answer cites a PDF: its badge says the quote was found, and clicking it opens the page with the quote highlighted", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -112,7 +112,7 @@ test("an Answer cites a PDF: its badge says the quote was found, and clicking it
 
 test("a quote on page 1 of a Passage that runs onto page 2 is labelled p. 1, as the page it opens at", async () => {
   await writeFile(join(sources, "Tides.pdf"), TWO_PAGES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -129,7 +129,7 @@ test("a quote on page 1 of a Passage that runs onto page 2 is labelled p. 1, as 
 
 test("a quote that isn't on its page says so, and the page can still be opened, or the Citation removed", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -183,7 +183,7 @@ for (const [width, side] of [
 ] as const) {
   test(`at ${width}px a Citation's card opens on hover and on focus, and Open shows the page beside the Mind`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -239,7 +239,7 @@ for (const [width, side] of [
 
 test("a Citation's badge in an Answer opens its card, and every state has its word", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -288,7 +288,7 @@ test("a Citation's badge in an Answer opens its card, and every state has its wo
 
 test("a contradicted Citation's words are outlined in red on the page, never washed green, with the ≠ mark", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -333,7 +333,7 @@ test("in Chinese, a Citation of a Chinese sheet's row has no space between Chine
       },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "年报.xlsx")]);

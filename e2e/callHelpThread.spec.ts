@@ -83,6 +83,7 @@ async function recording(language: keyof typeof CALLS = "en", lines?: readonly s
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: CALLS[language].buyer, ...(lines && { lines }) },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

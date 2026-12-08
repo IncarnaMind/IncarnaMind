@@ -21,6 +21,7 @@
  * which asks there; Call help's shows or hides the panel, and Pause my mic's
  * pauses or resumes the Meeting's microphone.
  */
+
 import { join } from "node:path";
 import {
   app,
@@ -46,6 +47,7 @@ import {
 } from "../../shared/meetingPanel";
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
+import { loadMeetingPanel } from "../testAssistantPanel";
 
 /** The panel's width before its page says its size, and its distance from the screen's top right corner. */
 const FIRST_WIDTH = 408;
@@ -351,11 +353,7 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
-    if (options.rendererUrl) {
-      void window.loadURL(new URL("meetingPanel.html", `${options.rendererUrl}/`).href);
-    } else {
-      void window.loadFile(join(__dirname, "../renderer/meetingPanel.html"));
-    }
+    loadMeetingPanel(window, __dirname, options.rendererUrl);
     tellShown();
   }
 

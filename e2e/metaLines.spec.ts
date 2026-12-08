@@ -32,7 +32,7 @@ test.afterEach(async () => {
 });
 
 test("a line of parts joined by dots wraps between parts and never starts or ends with a dot, in English and Chinese at a narrow width", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 700);
   await window.evaluate(async () => {
@@ -74,7 +74,11 @@ for (const value of ["en", "zh-CN"] as const) {
   test(`a problem line in the check badge's card wraps between its parts and never starts or ends with a dot, at 1,100 and 1,440 px (${value}, #887)`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Harbour.pdf"), HARBOUR);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, value);

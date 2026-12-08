@@ -92,7 +92,7 @@ test("a Citation shows its Document's current name after a rename on disk and in
   const library = join(sources, "Library");
   await mkdir(library);
   await writeFile(join(library, "Ferry.pdf"), FERRY);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 900);
     await dismissChatSetup(window);
@@ -195,7 +195,7 @@ test("in a citation style, the References and the Citations ask again and read t
   const library = join(sources, "Library");
   await mkdir(library);
   await writeFile(join(library, "Ferry.pdf"), FERRY);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 900);
     await dismissChatSetup(window);
@@ -240,7 +240,7 @@ test("a Citation card names the place of a Document that shares its name, and Op
     join(library, "2026", "Annual-Report.txt"),
     "Spring tides happen at new moon and at full moon.\n",
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 900);
     await dismissChatSetup(window);

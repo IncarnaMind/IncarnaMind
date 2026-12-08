@@ -84,7 +84,7 @@ async function expectWhole(card: Locator, question: string, detail: string) {
 }
 
 test("asked which Documents to summarise, the User ticks one more and goes on", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -162,7 +162,7 @@ for (const [how, act, said, chose] of [
   ],
 ] as const) {
   test(`in a single choice, ${how}`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setUp(app, window);
@@ -210,7 +210,7 @@ for (const [language, width, height] of [
 ] as const) {
   test(`after the User answers a question card, their own bubble, one step line and the reply, in ${language} at ${width} × ${height}`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setUp(app, window, language);
@@ -297,7 +297,7 @@ for (const [language, width, height] of [
 }
 
 test("at a narrow window the question keeps its line, and its rows and buttons stay in view", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -390,7 +390,7 @@ for (const [language, asked, more, less] of [
     [560, "continue"],
   ] as const) {
     test(`docked at the bottom, the assistant grows to fit a long question of four described rows, which stays at the top, two lines with ${more}, and goes back after (${language}, 900 × ${height})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window);
       const scroller = await setUpFour(app, window, language, height);
@@ -457,7 +457,7 @@ for (const [language, asked, more, less] of [
 
 for (const how of ["keys", "drag"] as const) {
   test(`resizing the grown dock while a question waits sets the User's own height, which it keeps after Skip (${how})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setUpFour(app, window, "en", 700);
@@ -501,7 +501,7 @@ for (const how of ["keys", "drag"] as const) {
 }
 
 test("with the assistant at the side, a long question shows every described row and Other, as the prototype does", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "en", FOUR);
@@ -519,7 +519,7 @@ test("with the assistant at the side, a long question shows every described row 
 });
 
 test("Esc skips: the Answer goes on with the two newest and says so", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -552,7 +552,7 @@ test("Esc skips: the Answer goes on with the two newest and says so", async () =
 });
 
 test("in Chinese, the question and its rows, at a narrow window", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "zh-CN");
@@ -591,7 +591,7 @@ test("in Chinese, the question and its rows, at a narrow window", async () => {
 
 /** Three Answers by the local model that each took about a minute to their first word, then the app again. */
 async function startWithMinuteHistory() {
-  const first = await launchApp(dataDir, { fakeChat: true });
+  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(first.window);
   await connectLocalChatModel(first.window);
   await setUp(first.app, first.window);
@@ -610,7 +610,7 @@ async function startWithMinuteHistory() {
   }
   await first.app.close();
   await answersTookAboutAMinute(dataDir);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await setSilentWaitMs(window, 300);
   await openFirstNote(window);

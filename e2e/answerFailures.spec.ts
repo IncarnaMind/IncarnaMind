@@ -58,7 +58,7 @@ async function askFailing(window: Page, question: string) {
 }
 
 test("a refused request and an overloaded provider each say why, with the action that fits, in English and Chinese, and the log keeps their status", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -118,7 +118,7 @@ test("a refused request and an overloaded provider each say why, with the action
 });
 
 test("an account out of credit, a refused key, a rate limit and no connection each say why, with the action that fits, in English and Chinese, at a narrow width too", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1100, 900);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);

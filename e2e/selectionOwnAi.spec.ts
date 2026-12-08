@@ -267,10 +267,10 @@ test("with only their own AI, the panel never shows, the bar over a selection on
     await expect(window.getByTestId("own-ai-pill-ask")).toBeVisible();
     await shot(window, "selection-narrow-en");
 
-    // A model set up brings the panel back, and the pill goes.
+    // Even with a model set up (#4255), the old assistant panel stays hidden and the pill stays.
     await setUpLocalChatModel(window);
-    await expect(assistant).toBeVisible();
-    await expect(window.getByTestId("own-ai-pill")).toHaveCount(0);
+    await expect(assistant).toBeHidden();
+    await expect(window.getByTestId("own-ai-pill-ask")).toBeVisible();
   } finally {
     await app.close();
   }

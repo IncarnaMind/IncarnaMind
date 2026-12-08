@@ -36,7 +36,7 @@ for (const [language, request] of [
   ["zh-CN", "根据我现有的文件帮我写一份summary"],
 ] as const) {
   test(`“${request}” opens a new Mind in a tab beside the User's (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

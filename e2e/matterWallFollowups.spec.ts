@@ -53,7 +53,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a walled Conversation's lock, and a paste after it was deleted (${language})`, async () => {
     const w = WORDS[language];
     await writeFile(join(sources, "Client A lease.txt"), "Termination notice: 90 days.\n");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

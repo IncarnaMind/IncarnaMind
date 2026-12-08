@@ -116,7 +116,7 @@ async function invoice(name: string): Promise<string> {
 }
 
 test("a provider chosen with a key is the consent for what runs by itself, so no dialog comes before the Answer, and Tags start once allowed", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 800);
   const consentAsked = await recordConsentRequests(window);
 
@@ -170,7 +170,7 @@ test("a provider chosen with a key is the consent for what runs by itself, so no
 });
 
 test("before a model is chosen, a new Document's tagging stays off, no line asks for a model, and nothing asks", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   const consentAsked = await recordConsentRequests(window);
 
@@ -186,7 +186,7 @@ test("before a model is chosen, a new Document's tagging stays off, no line asks
 });
 
 test("Settings › AI says in one line what a saved ChatGPT plan sends, with the full list behind Details", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const providerId = await saveProvider(window, { kind: "chatgpt", modelId: "gpt-5.5" });
   const settings = await openProviderRow(window, providerId);
@@ -205,7 +205,7 @@ test("Settings › AI says in one line what a saved ChatGPT plan sends, with the
 });
 
 test("in Chinese, a provider's page in Settings › AI says what goes to it", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const providerPage = await openSavedOpenAi(window);
   await setLanguage(window, "zh-CN");

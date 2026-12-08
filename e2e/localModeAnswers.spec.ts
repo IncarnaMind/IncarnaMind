@@ -46,7 +46,7 @@ const bridge = (window: Page) => ({
 });
 
 test("in local mode a Question to a cloud model isn't sent: one line says so with turning local mode off, which can be undone, and no local model to set up (#3767); English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 700);
   await bridge(window).cloudModelInLocalMode();

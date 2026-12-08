@@ -92,7 +92,11 @@ test.afterEach(async () => {
 
 /** The app with the scripted model, a PDF to answer from, and the window and language asked for. */
 async function start(language: Language, width: number, { examples = false } = {}) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, examples });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    examples,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await setWindowSize(app, window, width, 760);
@@ -288,7 +292,7 @@ for (const language of LANGUAGES) {
     await app.close();
 
     // Restarted on the same data, the chat is still named by its first Question.
-    const again = await launchApp(dataDir, { fakeChat: true });
+    const again = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(again.window);
     await setLanguage(again.window, language);
     await pointAndClick(again.window, again.window.getByTestId("assistant-title"));

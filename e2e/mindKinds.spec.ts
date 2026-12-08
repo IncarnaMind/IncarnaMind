@@ -39,7 +39,7 @@ function newerContent(): number[] {
 }
 
 test("a Mind written by a newer version opens read-only with a notice, and its stored state is unchanged", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   // With no model and no AI there is no assistant (#3767).
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -77,7 +77,7 @@ test("a Mind written by a newer version opens read-only with a notice, and its s
 });
 
 test("a Mind of a kind this version doesn't know opens as Update IncarnaMind to open this", async () => {
-  const first = await launchApp(dataDir);
+  const first = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(first.window);
   await first.window.evaluate(async () => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -88,7 +88,7 @@ test("a Mind of a kind this version doesn't know opens as Update IncarnaMind to 
   db.run("UPDATE minds SET kind = 'deck' WHERE title = 'A deck'");
   db.close();
 
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await openFromAll(window, "A deck", false);
 
   await expect(window.getByTestId("mind-notice-update")).toContainText(

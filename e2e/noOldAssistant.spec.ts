@@ -53,9 +53,12 @@ async function shot(window: Page, name: string) {
 const noteFoot = (window: Page) =>
   window.locator('[data-testid="tab-group"][data-focused]').getByTestId("note-ask-no-ai");
 
-/** Nothing of the old assistant is drawn: no column, no pill, no line at a Note's top. */
+/** Nothing of the old assistant is drawn: no column, no gap, no divider, no pill, no line at a Note's top. */
 async function noOldAssistant(window: Page) {
-  await expect(window.getByTestId("assistant")).toBeHidden();
+  await expect(window.getByTestId("assistant")).toHaveCount(0);
+  await expect(window.getByTestId("assistant-rail")).toHaveCount(0);
+  await expect(window.getByTestId("assistant-resize")).toHaveCount(0);
+  await expect(window.getByTestId("workbench-gap")).toHaveCount(0);
   await expect(window.locator("[data-ask-pill]")).toHaveCount(0);
   await expect(window.getByTestId("ask-pill")).toHaveCount(0);
   await expect(window.getByTestId("chat-readiness")).toHaveCount(0);
@@ -138,15 +141,24 @@ test("a profile from before first setup, with Notes and no AI, says what asking 
   await noOldAssistant(window);
 });
 
-test("a profile with a model keeps it and can remove it, and nothing new is added in IncarnaMind", async () => {
+test("a profile with a model keeps it and can remove it, sees no old assistant, and nothing new is added in IncarnaMind", async () => {
   const launched = await launchApp(dataDir, { fakeChat: true });
   app = launched.app;
   const window = launched.window;
   await useLocalChatModel(window);
   await newMind(window);
-  // With a model, the assistant answers in its panel.
-  await expect(window.getByTestId("assistant")).toBeVisible();
-  await expect(noteFoot(window)).toHaveCount(0);
+  // Even with a model set up (#4255), the old assistant panel is never shown and the Note says what asking needs.
+  await noOldAssistant(window);
+  await expect(noteFoot(window)).toHaveText(/^Asking needs your AI\s*·\s*Connect your AI$/);
+  await window.keyboard.press("ControlOrMeta+j");
+  await noOldAssistant(window);
+
+  // Home also shows "Asking needs your AI · Connect your AI" with no old assistant panel.
+  await window.getByTestId("sidebar-home").click();
+  await expect(window.getByTestId("home-foot-no-ai")).toHaveText(
+    /^Asking needs your AI\s*·\s*Connect your AI$/,
+  );
+  await noOldAssistant(window);
 
   const settings = await openSettings(window, "ai");
   const row = settings.getByTestId("provider-row").first();
@@ -173,9 +185,101 @@ test("a profile with a model keeps it and can remove it, and nothing new is adde
   await expect(settings.getByTestId("provider-row")).toHaveCount(0);
   await window.keyboard.press("Escape");
 
-  // Removed, the profile is one that never set a model up.
+  // Removed, the profile still sees no old assistant and the same connect-AI line.
   await noOldAssistant(window);
+  await window.locator('[role="tab"][data-kind="mind"]').first().click();
   await expect(noteFoot(window)).toBeVisible();
+});
+
+test("saved layout with the old panel open restores without column or divider at 900, 1100 and 1600 px (1 and 2 panes, en and zh-CN), and test switch restores it (#4255)", async () => {
+  test.setTimeout(120_000);
+  const first = await launchApp(dataDir, { fakeChat: true });
+  app = first.app;
+  const w1 = first.window;
+  await useLocalChatModel(w1);
+  const firstMind = await writeNote(w1, "Harbour crossing", [
+    { text: "The 07:40 crossing leaves late on weekdays." },
+  ]);
+  const secondMind = await writeNote(w1, "Ramp schedule", [
+    { text: "A second ramp is planned for 2027." },
+  ]);
+  // Save a layout with the old panel explicitly open on the right, as an older profile has.
+  await w1.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.changeLayout("main", {
+      type: "assistant",
+      place: { dock: "right", folded: false, width: 360 },
+    });
+  });
+  await first.app.close();
+  app = null;
+
+  // Relaunch without the test-only switch: saved open panel never appears, and card fills the window edge.
+  const second = await launchApp(dataDir, { fakeChat: true });
+  app = second.app;
+  const window = second.window;
+  await openFromAllByKey(window, `mind:${firstMind}`);
+  await expect(frontMind(window)).toHaveAttribute("data-mind-id", firstMind);
+  await noOldAssistant(window);
+
+  const expectCardFillsEdge = async (expectedWidth: number) => {
+    await expect
+      .poll(async () => {
+        const box = await window.locator(".app-card").boundingBox();
+        return box ? Math.round(box.x + box.width) : 0;
+      })
+      .toBeGreaterThanOrEqual(expectedWidth - 12);
+  };
+
+  for (const dock of ["right", "left", "bottom", "float"] as const) {
+    await window.evaluate(async (chosen) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.changeLayout("main", {
+        type: "assistant",
+        place: { dock: chosen, folded: false, width: 360 },
+      });
+    }, dock);
+    await noOldAssistant(window);
+  }
+
+  for (const language of ["en", "zh-CN"] as const) {
+    await setLanguage(window, language);
+    for (const width of [900, 1100, 1600] as const) {
+      await setWindowSize(second.app, window, width, 760);
+      await noOldAssistant(window);
+      await expectCardFillsEdge(width);
+    }
+  }
+
+  // Two panes side by side: still no empty column or divider at 900, 1100 and 1600 px.
+  await window.evaluate(
+    async ({ a, b }) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.changeLayout("main", { type: "open", item: { kind: "mind", mindId: a } });
+      await bridge.changeLayout("main", {
+        type: "open",
+        item: { kind: "mind", mindId: b },
+        where: { in: "beside" },
+      });
+    },
+    { a: firstMind, b: secondMind },
+  );
+  for (const language of ["en", "zh-CN"] as const) {
+    await setLanguage(window, language);
+    for (const width of [900, 1100, 1600] as const) {
+      await setWindowSize(second.app, window, width, 760);
+      await noOldAssistant(window);
+      if (width >= 1100) await expect(window.getByTestId("tab-group")).toHaveCount(2);
+      await expectCardFillsEdge(width);
+    }
+  }
+  await second.app.close();
+  app = null;
+
+  // Test-only CLI switch brings the panel back for legacy specs.
+  const legacy = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  app = legacy.app;
+  await expect(legacy.window.getByTestId("assistant")).toBeVisible();
 });
 
 test("a saved Qwen lists only the regions saved: picking the other opens its own page, and no key form opens", async () => {

@@ -117,7 +117,7 @@ async function pointAndClick(window: Page, target: Locator): Promise<void> {
 
 test("every Tab stop in a Mind, the sidebar and Settings shows the blue focus ring", async () => {
   // The example Mind is a working one: a Question with a scope, an Answer with checked Citations.
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await leaveFirstOpen(window);
   // A chat model, so the composer shows its model chip: an Ollama on a closed port, never called.

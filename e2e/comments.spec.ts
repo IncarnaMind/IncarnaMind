@@ -98,7 +98,7 @@ async function selectLine(window: Page) {
 }
 
 test("a comment is added, answered, resolved, reopened and deleted, each with Undo, and stays through a restart", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1800, 900);
   await nameYourself(window, "Priya Raman");
   await mindWith(window, "The tides here are strong.");
@@ -191,7 +191,7 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
 
   // A restart keeps it on its words.
   await app.close();
-  const restarted = await launchApp(dataDir);
+  const restarted = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(restarted.app, restarted.window, 1800, 900);
   await openFirstNote(restarted.window);
   await expect(restarted.window.locator(".comment-mark")).toHaveText("tides here");
@@ -200,7 +200,7 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
 });
 
 test("after a comment is deleted, Comment on its words makes a new one", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1800, 900);
   await mindWith(window, "The margin moved.");
   const editor = window.getByTestId("mind-editor");
@@ -260,7 +260,7 @@ test("a Word file's comments on the same words each keep theirs: through typing,
             .allTextContents()
         ).join(""),
       );
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await setWindowSize(app, window, 1800, 900);
     await dismissChatSetup(window);
     await foldAssistant(window);
@@ -301,7 +301,7 @@ test("a Word file's comments on the same words each keep theirs: through typing,
     await expect(card(window)).toHaveCount(2);
     await app.close();
 
-    const restarted = await launchApp(dataDir);
+    const restarted = await launchApp(dataDir, { assistantPanel: true });
     await setWindowSize(restarted.app, restarted.window, 1800, 900);
     await openFirstNote(restarted.window);
     await expect(restarted.window.getByTestId("mind-editor").locator("p").first()).toHaveText(
@@ -316,7 +316,7 @@ test("a Word file's comments on the same words each keep theirs: through typing,
 });
 
 test("the keys add a comment, a narrow Mind folds the cards into a count, and deleted words say Text removed with Undo", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1800, 900);
   await nameYourself(window, "Priya Raman");
   await mindWith(window, "Margins recovered this quarter.");
@@ -392,7 +392,7 @@ test("the keys add a comment, a narrow Mind folds the cards into a count, and de
 });
 
 test("the interface is Chinese: 批注, 回复, 解决 and 原文已删除", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1800, 900);
   await nameYourself(window, "林安");
   await mindWith(window, "本季度的利润率回升了。");
@@ -434,7 +434,7 @@ test("the interface is Chinese: 批注, 回复, 解决 and 原文已删除", asy
 });
 
 test("Address with the assistant answers the comment in the text, with one Undo, and replies to it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1800, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

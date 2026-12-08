@@ -45,7 +45,7 @@ test.afterEach(async () => {
 
 test("a Citation's card shows a quote cut at a line-end hyphen in its whole sentence, the word whole, and the quote is still found", async () => {
   await writeFile(join(sources, "Harbour.pdf"), HARBOUR);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

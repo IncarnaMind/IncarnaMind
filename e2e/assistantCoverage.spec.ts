@@ -58,7 +58,7 @@ async function reports(): Promise<string[]> {
 }
 
 test("“the two main documents” names the two it took, and Use others asks again with the rest under it; in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -141,7 +141,7 @@ async function contractAndMinutes(): Promise<string[]> {
 }
 
 test("a name two Documents fit says which it read and that 1 other matches, and Use others asks again with that one; in Chinese and English", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -185,7 +185,11 @@ test("a name two Documents fit says which it read and that 1 other matches, and 
 });
 
 test("on first run, with the examples there, an Answer from the User's own Mind never cites or names the example's Documents", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, examples: true });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    examples: true,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -221,7 +225,11 @@ for (const [language, question, count] of [
 ] as const) {
   // protects=with one Document of the User's and the example's two, “the two main documents” sees one, the User's own, and never the example's two or a Library of three (#1942, #1333); fails_when=the reply asks which two among the example's Documents, or says the Library holds three; no_claim=how a real model words it (the hand test on Claude Haiku 5.5).
   test(`in ${language === "en" ? "English" : "Chinese"}, “the two main documents” sees the User's one, not the example's two (#1942)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, examples: true });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      examples: true,
+      assistantPanel: true,
+    });
     await openExample(window);
     await dismissChatSetup(window);
     await useLocalChatModel(window);

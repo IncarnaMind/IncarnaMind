@@ -55,7 +55,7 @@ async function expectNoPointerFocusRing(
 }
 
 test("two groups showing the same Note: Export… from one group's ⋯ opens that group's Export menu, never the other's (#3815)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
@@ -106,7 +106,7 @@ test("two groups showing the same Note: Export… from one group's ⋯ opens tha
 });
 
 test("pointer-opened menus and submenus with checked items draw no focus ring while an input has keyboard focus (#3815)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });

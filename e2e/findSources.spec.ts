@@ -86,6 +86,7 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
   const { app, window } = await launchApp(dataDir, {
     sources: services.url,
     web: Number(new URL(services.url).port),
+    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);
@@ -212,7 +213,7 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
 });
 
 test("in Chinese at the narrowest window, Find sources from + fits and speaks Chinese; local mode blocks every provider", async () => {
-  const { app, window } = await launchApp(dataDir, { sources: services.url });
+  const { app, window } = await launchApp(dataDir, { sources: services.url, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     const core = await bridge(window);
@@ -271,7 +272,11 @@ test("in Chinese at the narrowest window, Find sources from + fits and speaks Ch
 });
 
 test("an Answer asked to find papers searches the providers, and Show results opens them in All to add", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, sources: services.url });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    sources: services.url,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   try {
@@ -314,7 +319,7 @@ test("an Answer asked to find papers searches the providers, and Show results op
 });
 
 test("choosing openFDA finds a drug label and shows its disclaimer; an openFDA key is kept without being shown again", async () => {
-  const { app, window } = await launchApp(dataDir, { sources: services.url });
+  const { app, window } = await launchApp(dataDir, { sources: services.url, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 800);
@@ -370,7 +375,7 @@ test("choosing openFDA finds a drug label and shows its disclaimer; an openFDA k
 });
 
 test("choosing the eCFR finds a regulation marked as an unofficial compilation; GovInfo asks for its key, then finds the US Code", async () => {
-  const { app, window } = await launchApp(dataDir, { sources: services.url });
+  const { app, window } = await launchApp(dataDir, { sources: services.url, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 800);

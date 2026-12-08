@@ -126,7 +126,7 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const folds of [true, false] as const) {
     const width = folds ? 1200 : 1440;
     test(`a Citation's page ${folds ? "folds the assistant" : "leaves the assistant open"} at ${width}px (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window);
       await setLanguage(window, language);
@@ -164,7 +164,7 @@ for (const language of ["en", "zh-CN"] as const) {
   }
 
   test(`with the sidebar shown at 1200px a Citation opens its card and Open the page opens a tab in the same group (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -195,7 +195,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a Citation clicked in the assistant at 1200px leaves it open, its Answer in view, beside the Note and the page (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -223,7 +223,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`the assistant comes back by itself with the same thread and scroll (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -268,7 +268,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`the User's own fold and unfold win, and a reopen keeps the page's toolbar whole (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -309,7 +309,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a reopen at 1280px gives the page the narrower share, its toolbar whole (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

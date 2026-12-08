@@ -193,7 +193,7 @@ async function start(width: number): Promise<{ app: ElectronApplication; window:
       activeTab: 0,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
   await connectLocalChatModel(window);

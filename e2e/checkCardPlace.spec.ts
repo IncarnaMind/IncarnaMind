@@ -33,7 +33,7 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const layout of ["at the side", "at the bottom, dragged tallest"] as const) {
     test(`a title-only card opens below the Note's Check button in the smallest Note pane, the assistant ${layout} (${language})`, async () => {
       test.setTimeout(120_000);
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await acceptPlainTextKeys(window);
       await useCloudChatModel(window);

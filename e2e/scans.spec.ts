@@ -128,7 +128,11 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     const file = join(sources, "Scan.pdf");
     await writeFile(file, buildPdf(chosen.pages.map((id) => ({ scan: picture(id) }))));
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, scans: script });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      scans: script,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -228,7 +232,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await writeFile(script, JSON.stringify({ pages: { 1: { lines, unsure: ["74,450"] } } }));
     const file = join(sources, "Harbour report.pdf");
     await writeFile(file, buildPdf([{ scan: picture(chosen.page) }]));
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, scans: script });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      scans: script,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -317,6 +325,7 @@ for (const language of ["en", "zh-CN"] as const) {
       fakeChat: true,
       scans: script,
       scansAtOnce: 1,
+      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {

@@ -112,7 +112,7 @@ async function pressWhereTipWas(
 for (const language of ["en", "zh-CN"] as const) {
   // protects=the control's names are the shared tip, by rest and by keyboard, with no native title; a press on the chevron puts its tip away for good while the pointer rests, a press where the tip was lands on the sheet's button under it, and one Esc folds the sheet with the focus back on the chevron and no tip (#3762); fails_when=the tip stays or comes back after the press, takes the press meant for the button above the control, or takes the first Esc
   test(`a press on the meeting's control puts its tip away: a press above it lands, and one Esc folds the sheet back to the chevron (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await setWindowSize(app, window, 1440, 760);
       await dismissChatSetup(window);

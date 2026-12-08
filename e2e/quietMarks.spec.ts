@@ -92,7 +92,7 @@ async function almanac(window: Page) {
 test("after a check only what needs a look is marked; the sentences written before it can be cited; every result comes back and is kept", async () => {
   test.setTimeout(300_000);
   await writeFile(join(sources, "Harbour Almanac 2026.md"), ALMANAC);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -203,7 +203,7 @@ test("after a check only what needs a look is marked; the sentences written befo
 
   // Kept with the Note: a restart shows every result again, and the check card's switch says so.
   await app.close();
-  const restarted = await launchApp(dataDir, { fakeChat: true });
+  const restarted = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(restarted.app, restarted.window, 1440, 900);
   await openFirstNote(restarted.window);
   await expect(marks(restarted.window)).toHaveCount(4);
@@ -407,7 +407,7 @@ test("stills of one Note after a check, with the foot line's card open and with 
       [`# ${name}`, "", ...lines.flatMap((line) => [line, ""])].join("\n"),
     );
   }
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(
