@@ -1,11 +1,14 @@
 /**
  * Antigravity CLI (`agy acp`) settings for the general ACP adapter (./acpAdapter; #4049,
  * ADR-0026, ADR-0034):
- * - Note conversations run `agy acp` by its resolved full binary path (never a shell alias and
- *   never `--dangerously-skip-permissions`) in IncarnaMind's own conversation folder, attaching
- *   IncarnaMind's per-session grant server through `session/new` / `session/resume` / `session/load`.
- * - Asks come through `session/request_permission` (offering `allow_once` and `reject_once` only),
- *   Stop sends `session/cancel`, and models and modes are read from `session/new`.
+ * - Note conversations run `agy acp` by its resolved full binary path (never a shell alias) in
+ *   IncarnaMind's own conversation folder, attaching IncarnaMind's per-session grant server through
+ *   `session/new` / `session/resume` / `session/load`.
+ * - Antigravity 1.5.20 exposes no full-access ACP session mode (its `auto` mode is a per-call
+ *   classifier). In "Asks first" or your own setting, `--dangerously-skip-permissions` is never
+ *   passed and every ask becomes a card. In "On its own", `agy acp --dangerously-skip-permissions`
+ *   skips most checks and IncarnaMind answers `allow_once` to asks that still arrive (except in
+ *   `plan` mode, for question asks such as `interaction_` ids, or when no `allow_once` is offered).
  * - Sealed background Checks are not offered on Antigravity 1.5.20 (`agy acp` exposes no built-in
  *   Tool allowlist flag); the Check button in a Note asks in the conversation instead.
  */
@@ -22,10 +25,13 @@ import {
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
+import { normalizeAcpConversationMode } from "./acpPermissionMode";
 import { object } from "./agentCommand";
 
 /** Per-session server name in Antigravity Note conversations, distinct from standing `"incarnamind"`. */
 export const ANTIGRAVITY_NOTE_SERVER = NOTE_SESSION_SERVER;
+
+const AGY_SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -47,9 +53,10 @@ async function prepareAntigravityRun(run: AcpConversationRun): Promise<AcpPrepar
   if (!isAbsolute(run.path)) {
     return { kind: "failed", reason: "missing" };
   }
+  const startInActs = normalizeAcpConversationMode(run.modes?.start) === "acts";
   return {
     kind: "ready",
-    args: ["acp"],
+    args: startInActs ? ["acp", AGY_SKIP_PERMISSIONS_FLAG] : ["acp"],
     env: {},
     mcpServers: [acpStdioMcpServer(ANTIGRAVITY_NOTE_SERVER, run.server)],
     instructions: { kind: "prompt", format: formatAcpFirstPrompt },
@@ -66,11 +73,13 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
   serverName: ANTIGRAVITY_NOTE_SERVER,
   asks: GENERAL_ACP_ASKS,
   defaultMode: "default",
-  // Antigravity 1.5.20 `auto` is a classifier mode ("prompt on irreversible actions") and exposes
-  // no full-access ACP session mode, so Acts is never confirmed live over ACP.
+  // Antigravity has no full-access ACP session mode; `--dangerously-skip-permissions` skips most
+  // checks in "On its own" and IncarnaMind answers remaining asks with `allow_once`.
   permissionModes: {
     values: { ask: "default" },
     actsModes: new Set(),
+    answersRequestsInActs: true,
+    actsUsesLaunchFlag: true,
   },
   classifyError: classifyAntigravityError,
   prepareRun: prepareAntigravityRun,

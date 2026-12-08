@@ -298,3 +298,129 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
     await app.close();
   }
 });
+
+test("ACP mode picker (program with no modes): On its own answers asks with 0 cards, switching back raises a card, and question asks show in both", async () => {
+  test.setTimeout(120_000);
+  const customBin = join(bin, "mytool");
+  await writeFile(
+    customBin,
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCustomAcp.mjs")}" "$@"\n`,
+  );
+  await chmod(customBin, 0o755);
+
+  const readCustomAnswers = async () =>
+    (await readFile(join(bin, "custom-answers.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map(
+        (line) => JSON.parse(line) as { id: number; result: { outcome?: { optionId?: string } } },
+      );
+
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    extraEnv: {
+      INCARNAMIND_TEST_CUSTOM_ACP: "1",
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    const docPath = join(bin, "Harbour.md");
+    await writeFile(docPath, "# Harbour\n\nThe 07:40 crossing leaves from Pier 2.\n");
+    const folderId = await window.evaluate(
+      async ({ file, cmd }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+        await bridge.addDocuments([file], { groupId: folder.id });
+        await bridge.setAgentsEnabled(true);
+        const set = await bridge.setCustomAcpCommand(cmd);
+        if (set.result.kind !== "ready") {
+          throw new Error(`setCustomAcpCommand failed: ${set.result.kind}`);
+        }
+        const pairing = set.settings.pairings.find((each) => each.client === "custom-acp");
+        if (!pairing) throw new Error("custom-acp pairing not created");
+        await bridge.updateAgent(pairing.id, { folderIds: [folder.id], propose: true });
+        return folder.id;
+      },
+      { file: docPath, cmd: JSON.stringify(customBin) },
+    );
+    await expectReadyDocuments(window, 1);
+    const mindId = await writeNote(
+      window,
+      "Harbour notes",
+      [{ text: "The early ferry leaves from Pier 2." }],
+      { folderId },
+    );
+    await openKestrelNote(window, mindId);
+
+    // 1. First request finishes and exposes the mode picker ("Asks first") even though the custom
+    // program returns no modes or configOptions in session/new.
+    let before = (await outcomesOf(window, mindId)).length;
+    await send(window, "reply", "Say hello");
+    await ended(window, mindId, before);
+
+    const pill = group(window).getByTestId("note-ask-mode-choice");
+    await expect(pill).toBeVisible({ timeout: 15_000 });
+    await expect(pill).toHaveText("Asks first");
+
+    // 2. Pick "On its own": shell ask is answered allow_once with 0 cards.
+    await pointAndClick(window, pill);
+    const menu = window.getByTestId("note-ask-modes");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId("note-ask-mode-auto")).toContainText("Acts without asking.");
+    await pointAndClick(window, menu.getByTestId("note-ask-mode-auto"));
+    await expect(pill).toHaveText("On its own");
+
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "shell-ask", "Run shell in acts");
+    await ended(window, mindId, before);
+    await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
+    expect((await readCustomAnswers()).at(-1)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+
+    // 3. A question-type ask (interaction_*) STILL shows a card in "On its own".
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "question-ask", "Ask question in acts");
+    const questionCardActs = group(window).getByTestId("own-ask-card");
+    await expect(questionCardActs).toBeVisible({ timeout: 20_000 });
+    await expect(questionCardActs).toContainText("Deploy to staging?");
+    await pointAndClick(window, questionCardActs.getByRole("button", { name: "Allow once" }));
+    await ended(window, mindId, before);
+    expect((await readCustomAnswers()).at(-1)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow" },
+    });
+
+    // 4. Switch back to "Asks first": shell ask shows a card, and question ask still shows a card.
+    await pointAndClick(window, pill);
+    await pointAndClick(window, menu.getByTestId("note-ask-mode-default"));
+    await expect(pill).toHaveText("Asks first");
+
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "shell-ask", "Run shell in asks");
+    const shellCard = group(window).getByTestId("own-ask-card");
+    await expect(shellCard).toBeVisible({ timeout: 20_000 });
+    await expect(shellCard).toContainText("echo custom-");
+    await pointAndClick(window, shellCard.getByRole("button", { name: "Deny" }));
+    await ended(window, mindId, before);
+    expect((await readCustomAnswers()).at(-1)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "deny" },
+    });
+
+    before = (await outcomesOf(window, mindId)).length;
+    await send(window, "question-ask", "Ask question in asks");
+    const questionCardAsk = group(window).getByTestId("own-ask-card");
+    await expect(questionCardAsk).toBeVisible({ timeout: 20_000 });
+    await expect(questionCardAsk).toContainText("Deploy to staging?");
+    await pointAndClick(window, questionCardAsk.getByRole("button", { name: "Deny" }));
+    await ended(window, mindId, before);
+    expect((await readCustomAnswers()).at(-1)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "deny" },
+    });
+  } finally {
+    await app.close();
+  }
+});
