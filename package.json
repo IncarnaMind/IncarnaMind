@@ -36,6 +36,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:smoke": "electron-vite build --mode test && playwright test",
+    "stress:library": "electron-vite build --mode test && playwright test -c e2e/stress/playwright.stress.config.ts",
     "test:packaged": "playwright test -c e2e/packaged/playwright.packaged.config.ts",
     "demo:record": "playwright test -c e2e/demo/playwright.demo.config.ts readmeDemo",
     "check:everyday": "node scripts/check-everyday.mjs",
