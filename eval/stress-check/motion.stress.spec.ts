@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import * as Y from "yjs";
+import type { Editor } from "@tiptap/core";
 import { openFromAllByKey } from "../../e2e/all";
 import {
   acceptPlainTextKeys,
@@ -24,7 +24,7 @@ import {
   setWindowSize,
   writeNote,
 } from "../../e2e/app";
-import { type CoreBridge, MIND_CONTENT_FIELD } from "../../src/core/api";
+import type { CoreBridge } from "../../src/core/api";
 import { buildReferenceCorpus, buildTruthNote, type TruthSentence } from "./fixtures";
 
 const RESULTS_DIR = resolve(__dirname, "..", "results");
@@ -321,7 +321,7 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
           await acceptPlainTextKeys(window);
           await dismissChatSetup(window);
           await setWindowSize(app, window, 1440, 900);
-          const folderId = await window.evaluate(async (file) => {
+          const { folderId, corpusDoc } = await window.evaluate(async (file) => {
             const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
             const folder = await bridge.createLibraryGroup({
               name: "Motion Audit",
@@ -334,9 +334,20 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
               client: "claude-code",
               folderIds: [folder.id],
             });
-            return folder.id;
+            return {
+              folderId: folder.id,
+              corpusDoc: null as { id: string; contentHash: string } | null,
+            };
           }, corpusPath);
           await expectReadyDocuments(window, 1);
+          const readyDoc =
+            corpusDoc ??
+            (await window.evaluate(async () => {
+              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              const doc = (await bridge.listDocuments())[0];
+              return doc ? { id: doc.id, contentHash: doc.contentHash } : null;
+            }));
+          expect(readyDoc).not.toBeNull();
 
           const mindA = await writeNote(
             window,
@@ -376,46 +387,64 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
             id: randomUUID(),
             text: `Reveal check sentence ${i + 1} states port volume rose by ${10 + i}% in 2025.`,
           }));
+          const revealDoc = (state: "checking" | "contradicted") => ({
+            type: "doc",
+            content: revealSentences.map((s, i) => ({
+              type: "paragraph",
+              content: [
+                {
+                  type: "text",
+                  text: s.text,
+                  marks: [
+                    {
+                      type: "claimCheck",
+                      attrs: {
+                        id: s.id,
+                        request: "motion-reveal-1",
+                        action: "check-against-documents",
+                        state,
+                        text: s.text,
+                        evidence: null,
+                        says:
+                          state === "contradicted"
+                            ? `Sentence ${i + 1} differs from the register.`
+                            : null,
+                        unsupported: null,
+                        calculation: null,
+                        reason: null,
+                        detail: null,
+                        providerId: null,
+                        modelId: null,
+                        citedCaseUnchecked: false,
+                        citedCaseFound: false,
+                        scope: { folderId, widened: false },
+                        versions: readyDoc
+                          ? [{ documentId: readyDoc.id, contentHash: readyDoc.contentHash }]
+                          : [],
+                        excluded: [],
+                        checkedAt: "2026-12-08T00:00:00.000Z",
+                      },
+                    },
+                  ],
+                },
+              ],
+            })),
+          });
           const revealMind = await writeNote(
             window,
             `Reveal Marks ${cfg.scale}`,
-            revealSentences.map((s) => ({
-              text: s.text,
-              check: { id: s.id, state: "checking" },
-            })),
+            [{ text: "Placeholder." }],
             { folderId },
           );
           await openFromAllByKey(window, `mind:${revealMind}`);
           await expect(frontMind(window)).toHaveAttribute("data-mind-id", revealMind);
+          const editor = window.getByTestId("mind-editor");
+          await editor.evaluate((dom, content) => {
+            (dom as unknown as { editor: Editor }).editor.commands.setContent(content);
+          }, revealDoc("checking"));
           await expect(
             window.locator('[data-testid="claim-mark"][data-check="checking"]'),
           ).toHaveCount(5);
-
-          const beforeBytes = await window.evaluate(async (id) => {
-            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-            const snap = (await bridge.readMindContents([id]))[0];
-            return snap ? Array.from(snap.state) : [];
-          }, revealMind);
-          const ydoc = new Y.Doc();
-          Y.applyUpdate(ydoc, Uint8Array.from(beforeBytes));
-          const sv = Y.encodeStateVector(ydoc);
-          const frag = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
-          ydoc.transact(() => {
-            for (let i = 0; i < revealSentences.length; i++) {
-              const para = frag.get(i);
-              if (!(para instanceof Y.XmlElement)) continue;
-              const txt = para.get(0);
-              if (!(txt instanceof Y.XmlText)) continue;
-              txt.format(0, txt.length, {
-                claimCheck: {
-                  id: revealSentences[i]!.id,
-                  state: "contradicted",
-                  says: `Sentence ${i + 1} differs from the register.`,
-                },
-              });
-            }
-          });
-          const settleUpdate = Array.from(Y.encodeStateAsUpdate(ydoc, sv));
 
           const revealSample = await measureMoment(
             window,
@@ -423,13 +452,9 @@ test.describe("Motion Audit for Check Screens (#4226)", () => {
             cfg.scale,
             false,
             async () => {
-              await window.evaluate(
-                async ({ id, bytes }) => {
-                  const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-                  await bridge.applyMindUpdate(id, new Uint8Array(bytes));
-                },
-                { id: revealMind, bytes: settleUpdate },
-              );
+              await editor.evaluate((dom, content) => {
+                (dom as unknown as { editor: Editor }).editor.commands.setContent(content);
+              }, revealDoc("contradicted"));
               await expect(
                 window.locator('[data-testid="claim-mark"][data-check="contradicted"]'),
               ).toHaveCount(5);
