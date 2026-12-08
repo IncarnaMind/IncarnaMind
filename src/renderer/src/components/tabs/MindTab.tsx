@@ -128,6 +128,7 @@ export function MindTab({ mindId }: { mindId: string }) {
       }
     };
     sync();
+    if (typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver(sync);
     observer.observe(foot, { childList: true, subtree: true });
     return () => observer.disconnect();
