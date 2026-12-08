@@ -104,6 +104,7 @@ import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/cl
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { findMeetingAgent, meetingAskable } from "./agents/meetingAskable";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
   addOwnAiReplyCitedUnits,
@@ -6302,9 +6303,6 @@ export function createCore(adapters: CoreAdapters): Core {
    * Whether the User's own AI may answer call help they didn't choose it for: its consent to run in
    * the background, given where they connected it, already covers what call help sends (#3762).
    */
-  function hostedAskable(mindId: string | null, documentId?: string) {
-    return agents.askable(mindId, documentId, { hosted: true });
-  }
   const ownCallAgentAllowed = (pairing: AgentPairing) =>
     (pairing.client === "claude-code" || pairing.client === "codex") &&
     consent.covers("hosted-agents", serviceOf(pairing), CALL_HELP_SENDS);
@@ -6323,7 +6321,7 @@ export function createCore(adapters: CoreAdapters): Core {
     const documentId = meeting.transcript?.documentId ?? undefined;
     // Refused for the AI chosen for call help too: the Transcript is gone or kept from citing.
     if (documentId && liveDocument(documentId)?.notCited !== false) return null;
-    const own = hostedAskable(meeting.mindId, documentId).filter(ownCallAgentAllowed);
+    const own = meetingAskable(agents, meeting.mindId, documentId).filter(ownCallAgentAllowed);
     if (own.length === 0) return null;
     const choice = await chat.answeringModel(modelInUseIn(meeting.mindId) ?? undefined);
     const readiness = await chat.readiness(choice);
@@ -6357,9 +6355,7 @@ export function createCore(adapters: CoreAdapters): Core {
         (documentId && (!document || document.notCited))
       )
         return null;
-      const pairing = hostedAskable(current.mindId, documentId ?? undefined).find(
-        (each) => each.id === pairingId,
-      );
+      const pairing = findMeetingAgent(agents, current.mindId, pairingId, documentId ?? undefined);
       if (!pairing || (!chosen && !ownCallAgentAllowed(pairing))) return null;
       return pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
     };
@@ -7837,7 +7833,7 @@ export function createCore(adapters: CoreAdapters): Core {
     insideWall: (mindId, documentId) =>
       walledFolder(mindId) !== null || walledDocument(documentId) !== null,
     client: (mindId, documentId, route) =>
-      hostedAskable(mindId, documentId).find((pair) => pair.id === route)?.client ?? null,
+      meetingAskable(agents, mindId, documentId).find((pair) => pair.id === route)?.client ?? null,
     agent: adapters.summarizeWithMeetingAgent,
   });
   const liveSummaries = createLiveSummaries({
@@ -7987,7 +7983,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const chosen = settings.get().device.meetingNotesAgentId;
       const pairing =
         chosen && !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
-          ? hostedAskable(mindId).find(
+          ? meetingAskable(agents, mindId).find(
               (p) => p.id === chosen && (p.client === "codex" || p.client === "claude-code"),
             )
           : null;
@@ -8006,7 +8002,7 @@ export function createCore(adapters: CoreAdapters): Core {
             }
           : null;
       const mayRead = (id: string, noteId = mindId) =>
-        !pairing || hostedAskable(noteId, id).some((p) => p.id === pairing.id);
+        !pairing || meetingAskable(agents, noteId, id).some((p) => p.id === pairing.id);
       const attached = content.read(mindId, (blocks) => {
         const cited: CitedVersions = new Map();
         addCitedVersions(blocks, cited);
@@ -8063,7 +8059,7 @@ export function createCore(adapters: CoreAdapters): Core {
     async generate(mindId, route, packet, check, signal) {
       const chosen = settings.get().device.meetingNotesAgentId;
       if (chosen) {
-        const agent = hostedAskable(mindId).find((p) => p.id === chosen && chosen === route.id);
+        const agent = chosen === route.id ? findMeetingAgent(agents, mindId, chosen) : undefined;
         if (
           !adapters.summarizeWithMeetingAgent ||
           (agent?.client !== "codex" && agent?.client !== "claude-code")
@@ -8152,7 +8148,8 @@ export function createCore(adapters: CoreAdapters): Core {
   const hostedHeldBack = (pairing: AgentPairing, mindId: string) => {
     // Local mode pauses every pairing, so it comes before the reach it takes away.
     if (embedding.localOnly()) return "local-mode" as const;
-    if (!hostedAskable(mindId).some((each) => each.id === pairing.id)) return "access" as const;
+    if (!agents.askable(mindId, undefined, { hosted: true }).some((each) => each.id === pairing.id))
+      return "access" as const;
     // An acceptance from before the flow grew still counts for what was allowed then.
     return consent.allows("hosted-agents", serviceOf(pairing)) ? null : ("taken-back" as const);
   };
@@ -8209,7 +8206,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
-    askable: hostedAskable,
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     checkGrant: agents.checkGrant,
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
@@ -8361,7 +8358,7 @@ export function createCore(adapters: CoreAdapters): Core {
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     db,
-    askable: hostedAskable,
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
     isHostedEnabled: (pairing) =>
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
