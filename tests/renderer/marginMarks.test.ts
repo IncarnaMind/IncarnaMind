@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { MARK_GAP, MARK_HEIGHT, placeMarginMarks } from "../../src/renderer/src/editor/marginMarks";
+import {
+  layoutFileMarks,
+  MARK_GAP,
+  MARK_HEIGHT,
+  placeMarginMarks,
+} from "../../src/renderer/src/editor/marginMarks";
 
 /*
  * The check marks in the Mind's right margin (DESIGN.md, Check marks): each level
@@ -125,5 +130,27 @@ describe("A mark further down", () => {
     expect(spots[2]?.top).toBe((spots[1]?.top ?? 0) + MARK_HEIGHT + MARK_GAP);
     expect(spots[2]?.left).toBe(GAP);
     expect(spots[3]?.left).toBe(GAP + 19 + MARK_GAP);
+  });
+});
+
+describe("File check margin marks (#4245)", () => {
+  test("staggers marks whose tops are closer than MARK_HEIGHT (e.g. runs of different font size 1px apart)", () => {
+    const spots = layoutFileMarks(
+      [
+        { item: "outer", top: 40, blockLeft: 100 },
+        { item: "inner", top: 41, blockLeft: 100 },
+        { item: "third", top: 40, blockLeft: 100 },
+        { item: "nextLine", top: 40 + MARK_HEIGHT, blockLeft: 100 },
+        { item: "otherColumn", top: 40, blockLeft: 300 },
+      ],
+      22,
+    );
+    expect(spots.map(({ item, left }) => [item, left])).toEqual([
+      ["outer", 78],
+      ["inner", 56],
+      ["third", 34],
+      ["nextLine", 78],
+      ["otherColumn", 278],
+    ]);
   });
 });

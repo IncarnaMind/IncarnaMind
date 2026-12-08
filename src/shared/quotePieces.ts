@@ -19,6 +19,50 @@ export interface PreparedPieces {
   find(quote: string, accept?: (ranges: PieceRange[]) => boolean): PieceRange[] | null;
 }
 
+/** A span to wrap inside one text piece. */
+export interface PieceSpan {
+  item: number;
+  partIndex: number;
+  start: number;
+  end: number;
+}
+
+/**
+ * Resolves any partially crossing spans on one text piece by splitting the later span at the
+ * enclosing ancestor's end so every pair of spans is disjoint or properly nested.
+ */
+export function nestPieceSpans<T extends PieceSpan>(raw: readonly T[]): T[] {
+  const queue = [...raw].sort((a, b) => a.start - b.start || b.end - a.end || a.item - b.item);
+  const out: T[] = [];
+  const openEnds: number[] = [];
+  let cursor = 0;
+  while (cursor < queue.length) {
+    const span = queue[cursor] as T;
+    cursor += 1;
+    while (openEnds.length > 0 && (openEnds[openEnds.length - 1] as number) <= span.start) {
+      openEnds.pop();
+    }
+    const limit = openEnds[openEnds.length - 1];
+    if (limit !== undefined && span.end > limit) {
+      out.push({ ...span, end: limit });
+      openEnds.push(limit);
+      const tail: T = { ...span, start: limit };
+      let insertAt = cursor;
+      while (insertAt < queue.length) {
+        const next = queue[insertAt] as T;
+        const cmp = next.start - tail.start || tail.end - next.end || next.item - tail.item;
+        if (cmp > 0) break;
+        insertAt += 1;
+      }
+      queue.splice(insertAt, 0, tail);
+    } else {
+      out.push(span);
+      openEnds.push(span.end);
+    }
+  }
+  return out;
+}
+
 interface OptionalUnit {
   index: number;
   removed: boolean;

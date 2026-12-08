@@ -6,7 +6,7 @@
  * nodes, a line break between blocks, so the badge and the highlight agree.
  */
 import { findQuoteInPieces, type TextPiece, type TextRange } from "../../../shared/quoteMatch";
-import { preparePieces } from "../../../shared/quotePieces";
+import { nestPieceSpans, type PieceSpan, preparePieces } from "../../../shared/quotePieces";
 
 const BLOCKS = new Set([
   "P",
@@ -88,11 +88,29 @@ export function quoteNodesIn(
   );
 }
 
-/** The text nodes as the pieces of one text, a line break between blocks. */
+/** Whether a `<br>` element sits between `a` and `b` in document order (pdf.js line breaks, Word Shift+Enter). */
+function hasBreakBetween(a: Node, b: Node): boolean {
+  let current: Node | null = a;
+  while (current && current !== b) {
+    if (current.firstChild && current !== a) current = current.firstChild;
+    else {
+      while (current && !current.nextSibling) current = current.parentNode;
+      current = current?.nextSibling ?? null;
+    }
+    if (!current || current === b) return false;
+    if (current.nodeType === 1 && (current as Element).tagName.toUpperCase() === "BR") return true;
+  }
+  return false;
+}
+
+/** The text nodes as the pieces of one text, a line break between blocks or across `<br>`. */
 export const piecesOf = (nodes: readonly Text[]): TextPiece[] =>
   nodes.map((node, index) => ({
     text: node.data,
-    breakAfter: index + 1 < nodes.length && blockOf(node) !== blockOf(nodes[index + 1] as Node),
+    breakAfter:
+      index + 1 < nodes.length &&
+      (blockOf(node) !== blockOf(nodes[index + 1] as Node) ||
+        hasBreakBetween(node, nodes[index + 1] as Node)),
   }));
 
 /**
@@ -161,48 +179,8 @@ export function markText(
   return marks;
 }
 
-interface PieceWrap {
-  item: number;
-  partIndex: number;
-  start: number;
-  end: number;
+interface PieceWrap extends PieceSpan {
   style: MarkStyle;
-}
-
-/**
- * Resolves any partially crossing spans on one text node by splitting the later span at the
- * enclosing ancestor's end so every pair of spans is disjoint or properly nested.
- */
-function nestPieceWraps(raw: readonly PieceWrap[]): PieceWrap[] {
-  const queue = [...raw].sort((a, b) => a.start - b.start || b.end - a.end || a.item - b.item);
-  const out: PieceWrap[] = [];
-  const openEnds: number[] = [];
-  let cursor = 0;
-  while (cursor < queue.length) {
-    const span = queue[cursor] as PieceWrap;
-    cursor += 1;
-    while (openEnds.length > 0 && (openEnds[openEnds.length - 1] as number) <= span.start) {
-      openEnds.pop();
-    }
-    const limit = openEnds[openEnds.length - 1];
-    if (limit !== undefined && span.end > limit) {
-      out.push({ ...span, end: limit });
-      openEnds.push(limit);
-      const tail: PieceWrap = { ...span, start: limit };
-      let insertAt = cursor;
-      while (insertAt < queue.length) {
-        const next = queue[insertAt] as PieceWrap;
-        const cmp = next.start - tail.start || tail.end - next.end || next.item - tail.item;
-        if (cmp > 0) break;
-        insertAt += 1;
-      }
-      queue.splice(insertAt, 0, tail);
-    } else {
-      out.push(span);
-      openEnds.push(span.end);
-    }
-  }
-  return out;
 }
 
 /**
@@ -262,7 +240,7 @@ export function markTexts(
     if (valid.length === 0) continue;
 
     const doc = node.ownerDocument;
-    const spans = valid.length === 1 ? valid : nestPieceWraps(valid);
+    const spans = valid.length === 1 ? valid : nestPieceSpans(valid);
     const frag = doc.createDocumentFragment();
     const stack: { end: number; node: Node }[] = [{ end: text.length, node: frag }];
     let cursor = 0;

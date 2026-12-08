@@ -1,8 +1,22 @@
 import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { FileCheckMark, FileCheckView } from "../../src/renderer/src/fileCheck";
-import { preparePieces } from "../../src/shared/quotePieces";
 import { mountViewerDom } from "../helpers/viewerDom";
+
+const findNeedleSpy = vi.hoisted(() => vi.fn());
+
+vi.mock("../../src/shared/quoteMatch", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/shared/quoteMatch")>();
+  return {
+    ...actual,
+    findNeedle: (...args: Parameters<typeof actual.findNeedle>) => {
+      findNeedleSpy(...args);
+      return actual.findNeedle(...args);
+    },
+  };
+});
+
+import { preparePieces } from "../../src/shared/quotePieces";
 
 vi.hoisted(() => {
   if (!("window" in globalThis)) {
@@ -103,7 +117,9 @@ describe("domQuote markTexts case table (#4241)", () => {
         const { markTexts, textNodes, unmarkMarks } = await import(
           "../../src/renderer/src/viewer/domQuote"
         );
-        const { root } = makeParagraphs([text]);
+        const { root, paras } = makeParagraphs([text]);
+        const p = paras[0];
+        expect(p?.childNodes).toHaveLength(1);
         const items =
           order === "outer-first"
             ? [
@@ -125,6 +141,9 @@ describe("domQuote markTexts case table (#4241)", () => {
         unmarkMarks(root, "mark[data-file-check]");
         expect(root.querySelectorAll("mark[data-file-check]")).toHaveLength(0);
         expect(root.textContent).toBe(text);
+        // Removing parent.normalize() leaves fragmented text nodes instead of 1 rejoined Text node.
+        expect(p?.childNodes).toHaveLength(1);
+        expect(p?.firstChild?.nodeType).toBe(3);
       });
     }
   }
@@ -284,7 +303,8 @@ describe("domQuote markTexts case table (#4241)", () => {
       expect(marked[0]?.length, `compound quote "${quote}"`).toBe(2);
     }
 
-    // Ellipsis quote with duplicate occurrences respects accept on fallback path
+    // Ellipsis quote with duplicate occurrences respects accept on fallback path (and DOES use findNeedle)
+    findNeedleSpy.mockClear();
     const prepared = preparePieces([
       { text: "Alpha beta gamma delta epsilon zeta eta theta iota kappa.", breakAfter: true },
       { text: "Alpha beta gamma delta epsilon zeta eta theta iota kappa.", breakAfter: false },
@@ -296,8 +316,10 @@ describe("domQuote markTexts case table (#4241)", () => {
     );
     expect(first?.[0]?.piece).toBe(0);
     expect(second?.[0]?.piece).toBe(1);
+    expect(findNeedleSpy).toHaveBeenCalled();
 
-    // 200 sentences (>200k chars) WITH a trailing '-' paragraph on page 1 stays fast
+    // 200 sentences (>200k chars) WITH a trailing '-' followed by a letter on the next line
+    // MUST stay on the liveChars fast path (0 calls to findNeedle — disabling fast path turns this red!)
     const filler = "Coastal transport telemetry verified across northern tidal stations. ".repeat(
       14,
     );
@@ -309,11 +331,140 @@ describe("domQuote markTexts case table (#4241)", () => {
       items.push({ quote: sentence, style: styleFor(`s-${i}`) });
     }
     const { root } = makeParagraphs(texts);
-    const start = performance.now();
+    findNeedleSpy.mockClear();
     const marked = markTexts(textNodes(root), items);
-    const elapsedMs = performance.now() - start;
     expect(marked.filter((m) => (m?.length ?? 0) > 0)).toHaveLength(200);
-    expect(elapsedMs).toBeLessThan(1500);
+    expect(findNeedleSpy).toHaveBeenCalledTimes(0);
+  });
+
+  test("hasNoOverlap (.every) prefers an untouched multi-span paragraph over one partly claimed", async () => {
+    const { markTexts, textNodes } = await import("../../src/renderer/src/viewer/domQuote");
+    const root = document.createElement("div");
+    root.innerHTML =
+      "<p><span>Alpha </span><span>Beta</span></p><p><span>Alpha </span><span>Beta</span></p>";
+    dom.container.appendChild(root);
+
+    const marked = markTexts(textNodes(root), [
+      { quote: "Alpha", style: styleFor("c1") },
+      { quote: "Alpha Beta", style: styleFor("c2") },
+    ]);
+    expect(marked[0]?.length).toBe(1);
+    expect(marked[1]?.length).toBe(2);
+    const paragraphs = root.querySelectorAll("p");
+    expect(paragraphs[0]?.querySelector('mark[data-file-check="c1"]')).not.toBeNull();
+    // With .some instead of .every, c2 lands on paragraph 0 instead of untouched paragraph 1.
+    expect(paragraphs[0]?.querySelector('mark[data-file-check="c2"]')).toBeNull();
+    expect(paragraphs[1]?.querySelectorAll('mark[data-file-check="c2"]')).toHaveLength(2);
+  });
+
+  test("real pdf.js TextLayer <br role='presentation'> and Word <br> line-end case table (#4245)", async () => {
+    const { markTexts, textNodes, unmarkMarks } = await import(
+      "../../src/renderer/src/viewer/domQuote"
+    );
+    const pdfLayer = (lines: string[]) => {
+      const page = document.createElement("div");
+      page.setAttribute("data-page-number", "1");
+      const layer = document.createElement("div");
+      layer.className = "textLayer";
+      layer.innerHTML = lines
+        .map((line) => `<span role="presentation" dir="ltr">${line}</span>`)
+        .join('<br role="presentation">');
+      page.appendChild(layer);
+      dom.container.appendChild(page);
+      return page;
+    };
+
+    // 1. Plain wrap across <br>
+    {
+      const page = pdfLayer(["Revenue rose", "10% in Q4."]);
+      const marked = markTexts(textNodes(page), [
+        { quote: "Revenue rose 10% in Q4.", style: styleFor("plain") },
+      ]);
+      expect(marked[0]?.length).toBe(2);
+      expect(marked[0]?.map((el) => el.textContent)).toEqual(["Revenue rose", "10% in Q4."]);
+    }
+
+    // 2. Hyphenated word (line-break hyphen, not the word's): matches without, with, and spaced
+    for (const quote of [
+      "The international fleet grew by 12%.",
+      "The inter-national fleet grew by 12%.",
+      "The inter- national fleet grew by 12%.",
+    ]) {
+      const page = pdfLayer(["The inter-", "national fleet grew by 12%."]);
+      const marked = markTexts(textNodes(page), [{ quote, style: styleFor("hy") }]);
+      expect(marked[0]?.length, `pdf hyphen quote "${quote}"`).toBe(2);
+    }
+
+    // 3. Word with a real compound hyphen at line end
+    for (const quote of ["A well-known-fact holds.", "A well-knownfact holds."]) {
+      const page = pdfLayer(["A well-known-", "fact holds."]);
+      const marked = markTexts(textNodes(page), [{ quote, style: styleFor("cmp") }]);
+      expect(marked[0]?.length, `pdf compound quote "${quote}"`).toBe(2);
+    }
+
+    // 4. CJK with no spaces across lines (zero space added between Chinese lines)
+    {
+      const page = pdfLayer(["2025 年青港共接靠", "货轮 511 艘次。"]);
+      const marked = markTexts(textNodes(page), [
+        { quote: "2025 年青港共接靠货轮 511 艘次。", style: styleFor("cjk") },
+      ]);
+      expect(marked[0]?.length).toBe(2);
+      expect(marked[0]?.map((el) => el.textContent).join("")).toBe(
+        "2025 年青港共接靠货轮 511 艘次。",
+      );
+    }
+
+    // 5. Sentence over three lines
+    {
+      const page = pdfLayer(["In 2025,", "port throughput rose", "10% across all berths."]);
+      const marked = markTexts(textNodes(page), [
+        { quote: "In 2025, port throughput rose 10% across all berths.", style: styleFor("three") },
+      ]);
+      expect(marked[0]?.length).toBe(3);
+    }
+
+    // 6. Sentence ending exactly at a line end
+    {
+      const page = pdfLayer(["Costs fell by 3%.", "Revenue rose 10%."]);
+      const marked = markTexts(textNodes(page), [
+        { quote: "Costs fell by 3%.", style: styleFor("s1") },
+        { quote: "Revenue rose 10%.", style: styleFor("s2") },
+      ]);
+      expect(marked[0]?.length).toBe(1);
+      expect(marked[0]?.[0]?.textContent).toBe("Costs fell by 3%.");
+      expect(marked[1]?.length).toBe(1);
+      expect(marked[1]?.[0]?.textContent).toBe("Revenue rose 10%.");
+    }
+
+    // 7. Line that already ends in a space
+    {
+      const page = pdfLayer(["Revenue rose ", "10% in Q4."]);
+      const marked = markTexts(textNodes(page), [
+        { quote: "Revenue rose 10% in Q4.", style: styleFor("sp") },
+      ]);
+      expect(marked[0]?.length).toBe(2);
+    }
+
+    // 8. Word Shift+Enter (<br> inside a <p>): both markTexts and markQuote's piecesOf+findQuoteInPieces match across <br>
+    {
+      const { piecesOf } = await import("../../src/renderer/src/viewer/domQuote");
+      const { findQuoteInPieces } = await import("../../src/shared/quoteMatch");
+      const section = document.createElement("section");
+      section.innerHTML = "<p><span>Revenue rose</span><br><span>10% in Q4.</span></p>";
+      dom.container.appendChild(section);
+      const nodes = textNodes(section);
+      expect(piecesOf(nodes)).toEqual([
+        { text: "Revenue rose", breakAfter: true },
+        { text: "10% in Q4.", breakAfter: false },
+      ]);
+      expect(findQuoteInPieces(piecesOf(nodes), "Revenue rose 10% in Q4.")).toHaveLength(2);
+      const marked = markTexts(nodes, [
+        { quote: "Revenue rose 10% in Q4.", style: styleFor("wbr") },
+      ]);
+      expect(marked[0]?.length).toBe(2);
+      unmarkMarks(section, "mark[data-file-check]");
+      expect(section.querySelectorAll("mark[data-file-check]")).toHaveLength(0);
+    }
   });
 });
 
@@ -357,40 +508,47 @@ describe("File check marking paths across Word, PDF, Deck, and Workbook (#4241)"
     expect(root.querySelectorAll("mark[data-file-check]")).toHaveLength(0);
   });
 
-  test("PDF DOM path (loose text-layer spans + line-end hyphen + nested claims): marks every claim cleanly", async () => {
+  test("PDF DOM path (real pdf.js textLayer spans + <br role='presentation'> + line-end hyphen + nested claims)", async () => {
     const { markTexts, textNodes, unmarkMarks } = await import(
       "../../src/renderer/src/viewer/domQuote"
     );
     const root = document.createElement("div");
     root.innerHTML =
-      '<div data-page-number="1">' +
-      "<p><span>The inter-</span></p>" +
-      "<p><span>national fleet grew by 12%.</span></p>" +
-      "<p><span>In 2025, port throughput rose 10% across all berths.</span></p>" +
-      "</div>" +
-      '<div data-page-number="2">' +
-      "<p><span>port throughput rose 10%</span></p>" +
-      "</div>";
+      '<div data-page-number="1"><div class="textLayer">' +
+      '<span role="presentation" dir="ltr">The inter-</span>' +
+      '<br role="presentation">' +
+      '<span role="presentation" dir="ltr">national fleet grew by 12%. Costs fell by 3%.</span>' +
+      '<br role="presentation">' +
+      '<span role="presentation" dir="ltr">Revenue rose</span>' +
+      '<br role="presentation">' +
+      '<span role="presentation" dir="ltr">10% in Q4. In 2025, port throughput rose 10%.</span>' +
+      "</div></div>" +
+      '<div data-page-number="2"><div class="textLayer">' +
+      '<span role="presentation" dir="ltr">port throughput rose 10%</span>' +
+      "</div></div>";
     dom.container.appendChild(root);
 
     const marked = markTexts(textNodes(root), [
-      { quote: "The inter-national fleet grew by 12%.", style: styleFor("pdf-hyp") },
-      {
-        quote: "In 2025, port throughput rose 10% across all berths.",
-        style: styleFor("pdf-outer"),
-      },
-      { quote: "port throughput rose 10% across all", style: styleFor("pdf-mid") },
+      { quote: "The international fleet grew by 12%.", style: styleFor("pdf-hyp") },
+      { quote: "Costs fell by 3%.", style: styleFor("pdf-eol") },
+      { quote: "Revenue rose 10% in Q4.", style: styleFor("pdf-wrap") },
+      { quote: "In 2025, port throughput rose 10%.", style: styleFor("pdf-outer") },
       { quote: "port throughput rose 10%", style: styleFor("pdf-page2") },
     ]);
-    expect(marked.filter((list) => (list?.length ?? 0) > 0)).toHaveLength(4);
+    expect(marked.filter((list) => (list?.length ?? 0) > 0)).toHaveLength(5);
     const pages = root.querySelectorAll("[data-page-number]");
-    expect(pages[0]?.querySelector('mark[data-file-check="pdf-hyp"]')).not.toBeNull();
-    expect(pages[0]?.querySelector('mark[data-file-check="pdf-outer"]')).not.toBeNull();
-    expect(pages[0]?.querySelector('mark[data-file-check="pdf-mid"]')).not.toBeNull();
-    expect(pages[1]?.querySelector('mark[data-file-check="pdf-page2"]')).not.toBeNull();
+    expect(pages[0]?.querySelectorAll('mark[data-file-check="pdf-hyp"]')).toHaveLength(2);
+    expect(pages[0]?.querySelectorAll('mark[data-file-check="pdf-eol"]')).toHaveLength(1);
+    expect(pages[0]?.querySelectorAll('mark[data-file-check="pdf-wrap"]')).toHaveLength(2);
+    expect(pages[0]?.querySelectorAll('mark[data-file-check="pdf-outer"]')).toHaveLength(1);
+    expect(pages[1]?.querySelectorAll('mark[data-file-check="pdf-page2"]')).toHaveLength(1);
 
     unmarkMarks(root, "mark[data-file-check]");
     expect(root.querySelectorAll("mark[data-file-check]")).toHaveLength(0);
+    for (const span of root.querySelectorAll(".textLayer > span")) {
+      expect(span.childNodes).toHaveLength(1);
+      expect(span.firstChild?.nodeType).toBe(3);
+    }
   });
 
   test("Deck list path (FileCheckList kind='deck'): keeps nested, three-level, and duplicate slide claims", async () => {
