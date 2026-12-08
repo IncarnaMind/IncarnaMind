@@ -10,7 +10,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { MessageKey } from "../../../shared/i18n";
-import { commandIcon } from "../commands/commandIcons";
 import { assistantHandle } from "../commands/handles";
 import { keysHere, pressesShortcut } from "../commands/keymap";
 import { commands, labelOf } from "../commands/registry";
@@ -47,16 +46,8 @@ import {
   usePalette,
 } from "../palette";
 import { useAppStore } from "../store";
-import {
-  CheckLineIcon,
-  ConversationLineIcon,
-  DocumentLineIcon,
-  MindLineIcon,
-  NoteLineIcon,
-  SearchLineIcon,
-  SparkLineIcon,
-} from "./icons";
-import { Marked } from "./Marked";
+import { SearchLineIcon } from "./icons";
+import { Key, PaletteOption } from "./PaletteOption";
 import { ProblemMark } from "./ProblemLine";
 import { errorTextClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
@@ -227,7 +218,9 @@ function Palette() {
   const problem = failed ? errorMessage(failed.error, t) : undefined;
 
   const items = [...groups, ...asking].flatMap((group) => group.items);
-  const active = activeOf(items, activeKey, waiting, staleFound(text, asyncHits));
+  const isStale = staleFound(text, asyncHits);
+  const hasStale = waiting && items.some(isStale);
+  const active = activeOf(items, activeKey, waiting, isStale);
   const previewable = opensInPreview(active);
   const opensTab = previewable || (active?.kind === "object" && active.ref.kind === "canvas");
 
@@ -279,11 +272,12 @@ function Palette() {
 
   const optionId = (item: PaletteItem) => `${id}-${items.indexOf(item)}`;
   const option = (item: PaletteItem) => (
-    <Option
+    <PaletteOption
       key={item.key}
       id={optionId(item)}
       item={item}
       active={item.key === active?.key}
+      stale={isStale(item)}
       onPoint={() => item.key !== active?.key && setActiveKey(item.key)}
       onChoose={(inTab) => choose(item, inTab)}
     />
@@ -298,7 +292,7 @@ function Palette() {
       onClose={() => usePalette.getState().hide()}
       className="mx-auto mt-16 mb-auto open:flex max-h-[calc(100vh-96px)] w-[640px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-xl bg-sheet p-0 text-ink shadow-popover backdrop:bg-transparent"
     >
-      <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-rule px-4">
+      <div className="relative flex h-[52px] shrink-0 items-center gap-2.5 border-b border-rule px-4">
         <SearchLineIcon className="shrink-0 text-ink-meta" />
         <input
           ref={field}
@@ -318,12 +312,20 @@ function Palette() {
           className="h-full min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-placeholder"
         />
         <Key>esc</Key>
+        {waiting && (
+          <div
+            aria-hidden="true"
+            data-testid="palette-loading-bar"
+            className="palette-loading-bar"
+          />
+        )}
       </div>
       <div
         ref={list}
         id={`${id}-list`}
         role="listbox"
         aria-label={t("palette.results")}
+        aria-busy={waiting || undefined}
         data-testid="palette-results"
         className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-2"
       >
@@ -366,16 +368,29 @@ function Palette() {
         data-testid="palette-hints"
         className="flex h-9 shrink-0 items-center gap-3 border-t border-rule px-4 text-small whitespace-nowrap text-ink-meta"
       >
-        <Hint keys="↑↓" label={t("palette.hint.move")} />
-        <Hint
-          keys={keysHere("Enter")}
-          label={t(previewable ? "palette.hint.preview" : "palette.hint.open")}
-        />
-        {opensTab && (
-          <Hint
-            keys={keysHere("CmdOrCtrl+Enter")}
-            label={t(previewable ? "palette.hint.keepTab" : "palette.hint.openTab")}
-          />
+        {hasStale && !active ? (
+          <span
+            id={`${id}-status`}
+            role="status"
+            data-testid="palette-searching"
+            className="min-w-0 truncate"
+          >
+            {t("palette.searching")}
+          </span>
+        ) : (
+          <>
+            <Hint keys="↑↓" label={t("palette.hint.move")} />
+            <Hint
+              keys={keysHere("Enter")}
+              label={t(previewable ? "palette.hint.preview" : "palette.hint.open")}
+            />
+            {opensTab && (
+              <Hint
+                keys={keysHere("CmdOrCtrl+Enter")}
+                label={t(previewable ? "palette.hint.keepTab" : "palette.hint.openTab")}
+              />
+            )}
+          </>
         )}
         <span className="ml-auto min-w-0 truncate">{t("palette.hint.actionsOnly")}</span>
       </div>
@@ -411,127 +426,5 @@ function Hint({ keys, label }: { keys: string; label: string }) {
       <span aria-hidden="true">{keys} </span>
       {label}
     </span>
-  );
-}
-
-function Key({ children }: { children: ReactNode }) {
-  return (
-    <kbd className="shrink-0 rounded-sm border border-rule px-1 font-sans text-small leading-4 text-ink-meta">
-      {children}
-    </kbd>
-  );
-}
-
-function ItemIcon({ item }: { item: PaletteItem }) {
-  const className = "size-4 shrink-0 text-ink-meta";
-  switch (item.kind) {
-    case "object":
-      return <>{item.icon(className)}</>;
-    case "note":
-      return <MindLineIcon className={className} />;
-    case "passage":
-      return item.mindId === null ? (
-        <DocumentLineIcon kind={item.documentKind} className={className} />
-      ) : (
-        <MindLineIcon className={className} />
-      );
-    case "annotation":
-      return <NoteLineIcon className={className} />;
-    case "said":
-      return <ConversationLineIcon className={className} />;
-    case "ask":
-      return <SparkLineIcon className={className} />;
-    case "command": {
-      const command = commands.get(item.id);
-      const Icon = command && commandIcon(command);
-      return Icon ? (
-        <Icon className={className} />
-      ) : (
-        <span aria-hidden="true" className="size-4 shrink-0" />
-      );
-    }
-  }
-}
-
-function Option({
-  id,
-  item,
-  active,
-  onPoint,
-  onChoose,
-}: {
-  id: string;
-  item: PaletteItem;
-  active: boolean;
-  onPoint(): void;
-  onChoose(inTab: boolean): void;
-}) {
-  const words =
-    item.kind === "note" ||
-    item.kind === "passage" ||
-    item.kind === "annotation" ||
-    item.kind === "said";
-  const ranges = item.kind === "object" || item.kind === "command" ? item.ranges : [];
-  const purpose = item.kind === "command" ? item.purpose : "";
-  const twoLines = words || purpose !== "";
-  return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the field owns the keys (aria-activedescendant).
-    <div
-      id={id}
-      role="option"
-      tabIndex={-1}
-      aria-selected={active}
-      data-testid="palette-item"
-      data-kind={item.kind === "object" ? item.ref.kind : item.kind}
-      data-key={item.key}
-      // Choosing with the pointer keeps the focus in the field until it closes.
-      onMouseDown={(event) => event.preventDefault()}
-      onMouseMove={onPoint}
-      onClick={(event) => onChoose(event.metaKey || event.ctrlKey)}
-      className={`flex cursor-default gap-2.5 rounded-md px-2 ${
-        twoLines ? "items-start py-1.5" : "h-9 items-center"
-      } ${active ? "bg-hover" : ""}`}
-    >
-      <span className={`flex shrink-0 ${twoLines ? "pt-0.5" : ""}`}>
-        <ItemIcon item={item} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate text-ui text-ink" title={item.name}>
-            <Marked text={item.name} ranges={ranges} />
-          </span>
-          {item.meta && (
-            <span className="min-w-0 shrink truncate text-small text-ink-meta" title={item.meta}>
-              {item.meta}
-            </span>
-          )}
-        </span>
-        {words && (
-          <span className="block truncate text-ui leading-5 text-ink-secondary">
-            <Marked text={item.excerpt} ranges={item.highlights} />
-          </span>
-        )}
-        {purpose !== "" && (
-          <span
-            data-testid="palette-purpose"
-            className="block truncate text-small leading-4 text-ink-meta"
-            title={purpose}
-          >
-            {purpose}
-          </span>
-        )}
-      </span>
-      {item.kind === "command" && item.checked && (
-        <CheckLineIcon data-testid="palette-checked" className="shrink-0 text-ink-meta" />
-      )}
-      {item.kind === "command" && item.shortcut && (
-        <span className="shrink-0 text-small text-ink-meta">{item.shortcut}</span>
-      )}
-      {active && item.kind !== "command" && (
-        <span className={`flex shrink-0 ${words ? "pt-0.5" : ""}`}>
-          <Key>↵</Key>
-        </span>
-      )}
-    </div>
   );
 }

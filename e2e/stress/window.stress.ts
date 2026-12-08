@@ -43,6 +43,7 @@ import {
   devToolsPort,
   freePort,
   killCopies,
+  mainExecutable,
   prepareLifecycleApps,
   startLifecycleCopy,
   waitForHelpersToEnd,
@@ -2115,6 +2116,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
           INCARNAMIND_TEST_UPDATE_NEXT_PORT: String(nextPort),
           INCARNAMIND_TEST_UPDATE_LANGUAGE: "en",
           INCARNAMIND_TEST_UPDATE_REPAIR_ACTION: "quit",
+          APPIMAGE: process.platform === "linux" ? mainExecutable() : "",
         },
       );
       const updPort = await devToolsPort(updCopy);

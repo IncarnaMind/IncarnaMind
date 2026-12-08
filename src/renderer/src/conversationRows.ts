@@ -50,17 +50,18 @@ export function scrollTopForRow(
   return scrollTop;
 }
 
-/** Windowed indices `[from, to)` plus `pinned` if it sits outside the current window. */
+/** Sorted, unique windowed indices `[from, to)` plus any pinned indices inside `[0, count)`. */
 export function drawnConversationIndices(
   from: number,
   to: number,
   count: number,
-  pinned: number | null,
+  pinned: number | null | readonly (number | null)[],
 ): number[] {
-  const indices: number[] = [];
-  for (let i = from; i < to; i++) indices.push(i);
-  if (pinned !== null && pinned >= 0 && pinned < count && (pinned < from || pinned >= to)) {
-    indices.push(pinned);
+  const set = new Set<number>();
+  for (let i = from; i < to; i++) set.add(i);
+  const extras = Array.isArray(pinned) ? pinned : [pinned];
+  for (const index of extras) {
+    if (index !== null && index >= 0 && index < count) set.add(index);
   }
-  return indices;
+  return Array.from(set).sort((a, b) => a - b);
 }
