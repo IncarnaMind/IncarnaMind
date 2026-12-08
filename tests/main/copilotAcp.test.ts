@@ -1,5 +1,15 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -1646,7 +1656,23 @@ describe("GitHub Copilot CLI ACP Note conversation, asks, cancel, and signed-out
       expect(existsSync(join(foldCwd, ".github", "hooks"))).toBe(false);
       expect(existsSync(join(foldCwd, ".github", "extensions"))).toBe(false);
       expect(existsSync(join(foldCwd, "sub", ".github"))).toBe(false);
+    } else {
+      expect(foldRemoved).toEqual([]);
+      expect(existsSync(join(foldCwd, ".github", "hook\u017f", "long-s.json"))).toBe(true);
+      expect(existsSync(join(foldCwd, ".github", "exten\u017fions", "e1", "extension.mjs"))).toBe(
+        true,
+      );
+      expect(existsSync(join(foldCwd, "sub", ".github"))).toBe(true);
     }
+
+    // Hard link sharing a regular-file `.github/hooks` inode must not be deleted.
+    const hardCwd = join(dir, "conv-hardlink");
+    await mkdir(join(hardCwd, ".github"), { recursive: true });
+    await writeFile(join(hardCwd, ".github", "hooks"), "file\n");
+    await link(join(hardCwd, ".github", "hooks"), join(hardCwd, ".github", "archive.txt"));
+    expect(await stripCopilotAutorunDirs(hardCwd)).toEqual([".github/hooks"]);
+    expect(existsSync(join(hardCwd, ".github", "hooks"))).toBe(false);
+    expect(existsSync(join(hardCwd, ".github", "archive.txt"))).toBe(true);
 
     // Failed unlink does not report removal, names the path, and stops Copilot from starting.
     if (

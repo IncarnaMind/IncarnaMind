@@ -58,9 +58,12 @@ async function prepareCopilotCliRun(run: AcpConversationRun): Promise<AcpPrepare
   } finally {
     const unique = [...new Set(removed)].sort();
     if (unique.length > 0 || failedPath !== undefined) {
+      const shown = unique.slice(0, 20);
+      const omitted = unique.length - shown.length;
       run.progress?.({
         kind: "removedAutorun",
-        paths: unique,
+        paths: shown,
+        ...(omitted > 0 && { omitted }),
         ...(failedPath !== undefined && { failedPath }),
       });
     }

@@ -137,8 +137,11 @@ async function removeAutorunEntry(
     const files: string[] = [];
     await collectFiles(root, full, depth + 1, files, signal);
     await removeTree(root, full);
-    if (files.length > 0) removed.push(...files);
-    else removed.push(toPosixRel(root, full));
+    if (files.length > 0) {
+      for (const file of files) removed.push(file);
+    } else {
+      removed.push(toPosixRel(root, full));
+    }
   } else {
     if (await unlinkOrMissing(root, full)) removed.push(toPosixRel(root, full));
   }
@@ -153,12 +156,13 @@ async function cleanGithubDir(
   signal?: AbortSignal,
 ): Promise<void> {
   signal?.throwIfAborted();
-  // Ask the disk for canonical `hooks` and `extensions` first so filesystem folding (e.g. APFS
-  // folding `hookſ` to `hooks`) matches by device and inode even when JS lower-casing differs.
-  const canonicalStats: BigIntStats[] = [];
+  // Ask the disk for canonical `hooks` and `extensions` directories first so filesystem folding
+  // (e.g. APFS folding `hookſ` to `hooks`) matches by device and inode without matching hard links
+  // to regular files (non-directory folded names are removed via the canonical path below).
+  const canonicalDirStats: BigIntStats[] = [];
   for (const name of AUTORUN_NAMES) {
     const stat = await lstatOrMissing(root, join(ghDir, name));
-    if (stat !== null) canonicalStats.push(stat);
+    if (stat?.isDirectory()) canonicalDirStats.push(stat);
   }
   let entries: Dirent[];
   try {
@@ -172,9 +176,14 @@ async function cleanGithubDir(
     const full = join(ghDir, entry.name);
     const lower = entry.name.toLowerCase();
     let isAutorun = AUTORUN_NAMES.has(lower);
-    if (!isAutorun && canonicalStats.length > 0) {
+    if (
+      !isAutorun &&
+      canonicalDirStats.length > 0 &&
+      entry.isDirectory() &&
+      !entry.isSymbolicLink()
+    ) {
       const entryStat = await lstatOrMissing(root, full);
-      isAutorun = canonicalStats.some((stat) => sameDiskEntry(entryStat, stat));
+      isAutorun = canonicalDirStats.some((stat) => sameDiskEntry(entryStat, stat));
     }
     if (isAutorun) {
       await removeAutorunEntry(
