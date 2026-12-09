@@ -1,19 +1,26 @@
 /**
  * `meeting-templates` shape for `npm run eval:live:profile` (#4270):
  *
- * Seeds one meeting Transcript and writes the notes three times against that same Transcript:
- *   1. No template (`templateId: null`)
- *   2. Built-in Team sync template (`meeting-team`: Progress, Decisions, Blockers, Next steps with owners)
- *   3. Custom User template (`customer-review`: Customer priorities, Open commitments, Risks)
+ * Seeds one meeting Transcript (natural spoken lines with no section-name labels) and runs five
+ * writes against that same Transcript:
+ *   1. No template (`templateId: null`) on a blank Note
+ *   2. Built-in Team sync template (`meeting-team`: Progress, Decisions, Blockers, Next steps with owners) on a blank Note
+ *   3. Custom User template (`customer-review`: Customer priorities, Open commitments, Risks) on a blank Note
+ *   4. Refill with Team sync over Case 1's finished notes + two User additions (User heading + line, and a User sentence inside an AI section)
+ *   5. Fill in again with the same template over Case 1's finished notes + the same two User additions
  *
- * Reports per run: headings written, citation count, elapsed seconds, AI requests, and the exact
- * prompt sent to the program. Dry-runs completely offline against the stand-in in CI.
+ * Reports per run: headings written, citation count, elapsed seconds, AI requests, proposed change
+ * count, prompts sent, and refill preservation/replacement checks for Cases 4–5. Dry-runs offline
+ * against the stand-in in CI.
  */
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as Y from "yjs";
+import { createElement, nodeOf } from "../../src/core/answers/blocks";
 import {
   type AgentClientId,
+  BLOCK_ID_ATTRIBUTE,
   CITATION_NODE,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
@@ -21,6 +28,7 @@ import {
   type NoteQuestion,
   type NoteTurnEvent,
 } from "../../src/core/api";
+import type { NodeJSON } from "../../src/shared/blockJson";
 import type { LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
@@ -31,17 +39,17 @@ import {
 import { buildAcceptProposalsUpdate } from "./noteInspect";
 
 const SEEDED_TRANSCRIPT_ME: readonly string[] = [
-  "Progress update: we finished the Rotterdam warehouse cold-storage retrofit on Tuesday and cut refrigeration power draw by 18 percent.",
-  "Decision: we will move the Q4 partner launch from November 10 to November 18 so QA finishes regression testing.",
-  "Blocker: the payment provider's compliance sign-off is still pending and blocks merchant onboarding in Germany.",
-  "Next step: Maya will confirm the revised compliance sign-off date with the payment provider by Friday afternoon.",
+  "We finished the Rotterdam warehouse cold-storage retrofit on Tuesday and cut refrigeration power draw by 18 percent.",
+  "Let's move the Q4 partner launch from November 10 to November 18 so QA has time to finish regression testing.",
+  "The payment provider's compliance sign-off is still pending, so merchant onboarding in Germany cannot start yet.",
+  "Maya will confirm the revised compliance sign-off date with the payment provider by Friday afternoon.",
 ];
 
 const SEEDED_TRANSCRIPT_THEM: readonly string[] = [
-  "Customer priority: Acme Retail needs guaranteed 24-hour customs clearance at Rotterdam before signing the renewal.",
-  "Open commitment: we promised to send Acme Retail the updated service-level schedule by Wednesday at 5 PM.",
-  "Risk: if German onboarding slips past November 25, two enterprise pilots will defer until Q1.",
-  "Also, Ben will share the updated QA checklist with the release team tomorrow morning.",
+  "Acme Retail told us they need guaranteed 24-hour customs clearance at Rotterdam before they will sign the renewal.",
+  "We promised to send Acme Retail the updated service-level schedule by Wednesday at 5 PM.",
+  "If German onboarding slips past November 25, two enterprise pilots will push out to Q1.",
+  "Ben will share the updated QA checklist with the release team tomorrow morning.",
 ];
 
 const CUSTOM_TEMPLATE_STEPS = [
@@ -52,16 +60,36 @@ const CUSTOM_TEMPLATE_STEPS = [
   "- Risks",
 ].join("\n");
 
+export const USER_HEADING = "My follow-up notes";
+export const USER_HEADING_LINE = "Ask finance whether the Rotterdam rebate hits Q4 or Q1.";
+export const USER_INLINE_SENTENCE = "Double-check with legal before sending the German SLA.";
+
+export interface RefillCheckResult {
+  userHeadingKept: boolean;
+  userHeadingLineKept: boolean;
+  userInlineSentenceKept: boolean;
+  staleEarlierHeadings: string[];
+  duplicateSentences: string[];
+  templateHeadingsInOrder: boolean | null;
+}
+
 export interface MeetingTemplateRunResult {
-  id: "no-template" | "team-sync" | "custom-template";
+  id:
+    | "no-template"
+    | "team-sync"
+    | "custom-template"
+    | "refill-team-sync"
+    | "fill-again-same-template";
   label: string;
   templateName: string | null;
   expectedHeadings: string[];
   headingsWritten: string[];
   citationCount: number;
+  proposalCount: number;
   wallSec: number;
   aiRequests: number;
   promptSent: string | null;
+  refill?: RefillCheckResult;
   errors: string[];
 }
 
@@ -134,14 +162,36 @@ function extractTextFromElement(el: Y.XmlElement): string {
   return out.trim();
 }
 
+function normalizeSentence(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/[.!?。！？]+$/u, "")
+    .trim()
+    .toLowerCase();
+}
+
+function splitSentences(blockText: string): string[] {
+  const cleaned = blockText.replace(/\s+/g, " ").trim();
+  if (!cleaned) return [];
+  const parts = cleaned
+    .split(/(?<=[.!?。！？])\s+/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 12);
+  return parts.length > 0 ? parts : cleaned.length >= 12 ? [cleaned] : [];
+}
+
 function inspectTemplateNote(snapshot: MindContentSnapshot): {
   headings: string[];
   citations: number;
+  allText: string;
+  nonHeadingBlocks: string[];
 } {
   const doc = new Y.Doc();
   Y.applyUpdate(doc, snapshot.state);
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
   const headings: string[] = [];
+  const nonHeadingBlocks: string[] = [];
+  const allBlocks: string[] = [];
   let citations = 0;
 
   const walk = (parent: Y.XmlFragment | Y.XmlElement) => {
@@ -164,9 +214,16 @@ function inspectTemplateNote(snapshot: MindContentSnapshot): {
           citations += 1;
         } else if (child.nodeName === "heading") {
           const level = Number(child.getAttribute("level") ?? 0);
-          if (level >= 2) {
-            const text = extractTextFromElement(child);
-            if (text) headings.push(text);
+          const text = extractTextFromElement(child);
+          if (text) {
+            allBlocks.push(text);
+            if (level >= 2) headings.push(text);
+          }
+        } else if (child.nodeName === "paragraph") {
+          const text = extractTextFromElement(child);
+          if (text) {
+            allBlocks.push(text);
+            nonHeadingBlocks.push(text);
           }
         }
         walk(child);
@@ -175,7 +232,133 @@ function inspectTemplateNote(snapshot: MindContentSnapshot): {
   };
   walk(blocks);
   doc.destroy();
-  return { headings, citations };
+  return { headings, citations, allText: allBlocks.join("\n"), nonHeadingBlocks };
+}
+
+function findDuplicateSentences(nonHeadingBlocks: readonly string[]): string[] {
+  const counts = new Map<string, { raw: string; count: number }>();
+  for (const block of nonHeadingBlocks) {
+    for (const sentence of splitSentences(block)) {
+      const key = normalizeSentence(sentence);
+      if (!key) continue;
+      const existing = counts.get(key);
+      if (existing) existing.count += 1;
+      else counts.set(key, { raw: sentence, count: 1 });
+    }
+  }
+  return [...counts.values()].filter((entry) => entry.count >= 2).map((entry) => entry.raw);
+}
+
+function checkHeadingsInOrder(
+  headingsWritten: readonly string[],
+  expectedHeadings: readonly string[],
+): boolean {
+  if (expectedHeadings.length === 0) return true;
+  const normalized = headingsWritten
+    .filter((h) => h.trim().toLowerCase() !== USER_HEADING.toLowerCase())
+    .map((h) => h.trim().toLowerCase());
+  let cursor = 0;
+  for (const expected of expectedHeadings) {
+    const idx = normalized.indexOf(expected.trim().toLowerCase(), cursor);
+    if (idx < 0) return false;
+    cursor = idx + 1;
+  }
+  return true;
+}
+
+function rewriteNodeForMeeting(
+  node: NodeJSON,
+  transcriptDocumentId: string,
+  topLevel: boolean,
+): NodeJSON {
+  const attrs = node.attrs ? { ...node.attrs } : undefined;
+  const nextAttrs: Record<string, unknown> | undefined = topLevel
+    ? { ...attrs, [BLOCK_ID_ATTRIBUTE]: randomUUID() }
+    : node.type === CITATION_NODE && attrs
+      ? { ...attrs, documentId: transcriptDocumentId }
+      : attrs;
+  return {
+    ...node,
+    ...(nextAttrs ? { attrs: nextAttrs } : {}),
+    ...(node.content
+      ? {
+          content: node.content.map((child) =>
+            rewriteNodeForMeeting(child, transcriptDocumentId, false),
+          ),
+        }
+      : {}),
+  };
+}
+
+function makePlainUserBlock(
+  nodeName: "heading" | "paragraph",
+  text: string,
+  level?: number,
+): Y.XmlElement {
+  return createElement({
+    type: nodeName,
+    attrs: {
+      [BLOCK_ID_ATTRIBUTE]: randomUUID(),
+      ...(level !== undefined ? { level } : {}),
+    },
+    content: [{ type: "text", text }],
+  });
+}
+
+/**
+ * Clones Case 1's finished notes (keeping `generated` marks and remapping Citation `documentId` to
+ * the new meeting's Transcript) and inserts two plain User additions as a person would type them:
+ * a User heading with one line under it, and one User sentence inside the first AI-written section.
+ */
+function buildRefillSeedUpdate(
+  baseSnapshot: MindContentSnapshot,
+  case1Snapshot: MindContentSnapshot,
+  transcriptDocumentId: string,
+): Uint8Array {
+  const case1Doc = new Y.Doc();
+  const targetDoc = new Y.Doc();
+  try {
+    Y.applyUpdate(case1Doc, case1Snapshot.state);
+    Y.applyUpdate(targetDoc, baseSnapshot.state);
+    const before = Y.encodeStateVector(targetDoc);
+    const case1Blocks = case1Doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const targetBlocks = targetDoc.getXmlFragment(MIND_CONTENT_FIELD);
+
+    targetDoc.transact(() => {
+      const hasTitle =
+        targetBlocks.length > 0 &&
+        targetBlocks.get(0) instanceof Y.XmlElement &&
+        (targetBlocks.get(0) as Y.XmlElement).nodeName === "heading" &&
+        Number((targetBlocks.get(0) as Y.XmlElement).getAttribute("level") ?? 0) === 1;
+      const keepStart = hasTitle ? 1 : 0;
+      if (targetBlocks.length > keepStart) {
+        targetBlocks.delete(keepStart, targetBlocks.length - keepStart);
+      }
+      const cloned: Y.XmlElement[] = [];
+      for (const child of case1Blocks.toArray()) {
+        if (!(child instanceof Y.XmlElement)) continue;
+        if (child.nodeName === "heading" && Number(child.getAttribute("level") ?? 0) === 1)
+          continue;
+        cloned.push(
+          createElement(rewriteNodeForMeeting(nodeOf(child), transcriptDocumentId, true)),
+        );
+      }
+      const userHeading = makePlainUserBlock("heading", USER_HEADING, 2);
+      const userHeadingLine = makePlainUserBlock("paragraph", USER_HEADING_LINE);
+      const userInline = makePlainUserBlock("paragraph", USER_INLINE_SENTENCE);
+
+      const firstAiHeadingIdx = cloned.findIndex((el) => el.nodeName === "heading");
+      const inlineAt = firstAiHeadingIdx >= 0 ? firstAiHeadingIdx + 1 : Math.min(1, cloned.length);
+      cloned.splice(inlineAt, 0, userInline);
+
+      const titleBlock = hasTitle ? [] : [makePlainUserBlock("heading", "Meeting notes review", 1)];
+      targetBlocks.insert(keepStart, [...titleBlock, userHeading, userHeadingLine, ...cloned]);
+    });
+    return Y.encodeStateAsUpdate(targetDoc, before);
+  } finally {
+    case1Doc.destroy();
+    targetDoc.destroy();
+  }
 }
 
 function summarizeWire(entries: readonly RawWireEntry[]): {
@@ -265,27 +448,40 @@ function extractTraceSendPrompt(data: unknown): string | null {
   return null;
 }
 
-async function readTracePrompt(
+async function readTraceDetails(
   runDataDir: string,
   conversationId: string | null,
   turnId: string | null,
-): Promise<string | null> {
-  if (!conversationId || !turnId) return null;
+): Promise<{ promptSent: string | null; proposeCalls: number }> {
+  if (!conversationId || !turnId) return { promptSent: null, proposeCalls: 0 };
   const tracePath = join(runDataDir, "request-traces", conversationId, `${turnId}.jsonl`);
+  let events: Record<string, unknown>[] = [];
   for (let attempt = 0; attempt < 15; attempt += 1) {
-    const events = await readJsonl<Record<string, unknown>>(tracePath);
-    for (const ev of events) {
-      if (ev.event === "program.send") {
-        const fromSend = extractTraceSendPrompt(ev.data);
-        if (fromSend) return fromSend;
-      }
-      if (typeof ev.prompt === "string" && ev.prompt.trim()) return ev.prompt;
-      if (typeof ev.userPrompt === "string" && ev.userPrompt.trim()) return ev.userPrompt;
-    }
+    events = await readJsonl<Record<string, unknown>>(tracePath);
     if (events.some((ev) => ev.event === "end")) break;
     await delay(25);
   }
-  return null;
+  let promptSent: string | null = null;
+  let proposeEnds = 0;
+  let proposeStarts = 0;
+  for (const ev of events) {
+    if (!promptSent) {
+      if (ev.event === "program.send") {
+        promptSent = extractTraceSendPrompt(ev.data);
+      } else if (typeof ev.prompt === "string" && ev.prompt.trim()) {
+        promptSent = ev.prompt;
+      } else if (typeof ev.userPrompt === "string" && ev.userPrompt.trim()) {
+        promptSent = ev.userPrompt;
+      }
+    }
+    const data = ev.data as Record<string, unknown> | undefined;
+    if (ev.event === "tool.end" && data?.name === "propose_changes" && data?.ok !== false) {
+      proposeEnds += 1;
+    } else if (ev.event === "tool.start" && data?.name === "propose_changes") {
+      proposeStarts += 1;
+    }
+  }
+  return { promptSent, proposeCalls: proposeEnds > 0 ? proposeEnds : proposeStarts };
 }
 
 export async function runMeetingTemplates(options: {
@@ -340,10 +536,11 @@ export async function runMeetingTemplates(options: {
     templateName: string | null;
     words: string;
     expectedHeadings: string[];
+    fromCase1?: boolean;
   }> = [
     {
       id: "no-template",
-      label: "No template (default)",
+      label: "1. No template (default)",
       templateId: null,
       templateName: null,
       words: "Write the notes from the call",
@@ -351,7 +548,7 @@ export async function runMeetingTemplates(options: {
     },
     {
       id: "team-sync",
-      label: "Built-in template: Team sync",
+      label: "2. Built-in template: Team sync",
       templateId: teamSkill.id,
       templateName: "meeting-team",
       words: "Write the notes from the call using the “Team sync” template",
@@ -359,17 +556,37 @@ export async function runMeetingTemplates(options: {
     },
     {
       id: "custom-template",
-      label: "Custom template: customer-review",
+      label: "3. Custom template: customer-review",
       templateId: customSkill.id,
       templateName: "customer-review",
       words: "Write the notes from the call using the “customer-review” template",
       expectedHeadings: ["Customer priorities", "Open commitments", "Risks"],
+    },
+    {
+      id: "refill-team-sync",
+      label: "4. Refill over existing notes + User edits: Team sync",
+      templateId: teamSkill.id,
+      templateName: "meeting-team",
+      words: "Write the notes from the call using the “Team sync” template",
+      expectedHeadings: ["Progress", "Decisions", "Blockers", "Next steps with owners"],
+      fromCase1: true,
+    },
+    {
+      id: "fill-again-same-template",
+      label: "5. Fill in again (same template) over existing notes + User edits",
+      templateId: null,
+      templateName: null,
+      words: "Write the notes from the call",
+      expectedHeadings: [],
+      fromCase1: true,
     },
   ];
 
   const runs: MeetingTemplateRunResult[] = [];
   let modelUsed: string | null = options.model ?? null;
   const noteMode = options.mode ? toNoteMode(options.mode) : undefined;
+  let case1Snapshot: MindContentSnapshot | null = null;
+  let case1Headings: string[] = [];
 
   for (const spec of specs) {
     const seeded = await host.seedStoppedMeeting({
@@ -377,6 +594,25 @@ export async function runMeetingTemplates(options: {
       lines: SEEDED_TRANSCRIPT_ME,
       theirLines: SEEDED_TRANSCRIPT_THEM,
     });
+    if (spec.fromCase1) {
+      if (!case1Snapshot) {
+        throw new Error(
+          `Case "${spec.id}" requires Case 1 finished notes, which were not captured.`,
+        );
+      }
+      const baseSnapshot = await host.readMindSnapshot(seeded.mindId);
+      if (!baseSnapshot) {
+        throw new Error(`Could not read initial Note snapshot for Case "${spec.id}".`);
+      }
+      const seedUpdate = buildRefillSeedUpdate(
+        baseSnapshot,
+        case1Snapshot,
+        seeded.transcriptDocumentId,
+      );
+      await host.applyMindUpdate(seeded.mindId, seedUpdate);
+      await host.setMeetingWriteupTemplate?.(seeded.meetingId, spec.templateId);
+    }
+
     const noteAgents = await host.listNoteAgents(seeded.mindId);
     const pairing = noteAgents.find((agent) => String(agent.client) === programId);
     if (!pairing) throw new Error(`Program "${programId}" unavailable in listNoteAgents.`);
@@ -489,21 +725,101 @@ export async function runMeetingTemplates(options: {
 
     const wallSec = Math.round(((Date.now() - t0) / 1000) * 100) / 100;
     let snapshot = await host.readMindSnapshot(seeded.mindId);
+    let hadPendingProposal = false;
     if (snapshot) {
       const accept = buildAcceptProposalsUpdate(snapshot);
       if (accept) {
+        hadPendingProposal = true;
         await host.applyMindUpdate(seeded.mindId, accept);
         snapshot = await host.readMindSnapshot(seeded.mindId);
       }
     }
     const inspected = snapshot
       ? inspectTemplateNote(snapshot)
-      : { headings: [] as string[], citations: 0 };
+      : { headings: [] as string[], citations: 0, allText: "", nonHeadingBlocks: [] as string[] };
     if (inspected.citations === 0) errors.push("No citations written into the Note.");
+
+    if (spec.id === "no-template" && snapshot) {
+      case1Snapshot = snapshot;
+      case1Headings = inspected.headings;
+    }
 
     const allWire = await readJsonl<RawWireEntry>(wireOut);
     const wireSummary = summarizeWire(allWire.slice(wireStartIdx));
-    const tracePrompt = await readTracePrompt(runDataDir, activeConversationId, activeTurnId);
+    const traceDetails = await readTraceDetails(runDataDir, activeConversationId, activeTurnId);
+    const proposalCount =
+      traceDetails.proposeCalls > 0 ? traceDetails.proposeCalls : hadPendingProposal ? 1 : 0;
+
+    let refill: RefillCheckResult | undefined;
+    if (spec.fromCase1) {
+      const userHeadingKept = inspected.headings.some((h) => h.trim() === USER_HEADING);
+      const userHeadingLineKept = inspected.allText.includes(USER_HEADING_LINE);
+      const userInlineSentenceKept = inspected.allText.includes(USER_INLINE_SENTENCE);
+
+      const expectedSet = new Set(spec.expectedHeadings.map((h) => h.trim().toLowerCase()));
+      const writtenCounts = new Map<string, number>();
+      for (const h of inspected.headings) {
+        const key = h.trim().toLowerCase();
+        writtenCounts.set(key, (writtenCounts.get(key) ?? 0) + 1);
+      }
+      const staleEarlierHeadings =
+        spec.expectedHeadings.length > 0
+          ? case1Headings.filter((h) => {
+              const key = h.trim().toLowerCase();
+              return (
+                key !== USER_HEADING.toLowerCase() &&
+                !expectedSet.has(key) &&
+                (writtenCounts.get(key) ?? 0) > 0
+              );
+            })
+          : case1Headings.filter((h) => {
+              const key = h.trim().toLowerCase();
+              return key !== USER_HEADING.toLowerCase() && (writtenCounts.get(key) ?? 0) > 1;
+            });
+
+      const duplicateSentences = findDuplicateSentences(inspected.nonHeadingBlocks);
+      const templateHeadingsInOrder =
+        spec.expectedHeadings.length > 0
+          ? checkHeadingsInOrder(inspected.headings, spec.expectedHeadings)
+          : null;
+
+      refill = {
+        userHeadingKept,
+        userHeadingLineKept,
+        userInlineSentenceKept,
+        staleEarlierHeadings,
+        duplicateSentences,
+        templateHeadingsInOrder,
+      };
+
+      if (!userHeadingKept) errors.push(`User heading dropped: "${USER_HEADING}"`);
+      if (!userHeadingLineKept)
+        errors.push(`User line under heading dropped: "${USER_HEADING_LINE}"`);
+      if (!userInlineSentenceKept) {
+        errors.push(`User sentence inside AI section dropped: "${USER_INLINE_SENTENCE}"`);
+      }
+      if (staleEarlierHeadings.length > 0) {
+        errors.push(`Earlier headings still present: ${staleEarlierHeadings.join(", ")}`);
+      }
+      if (duplicateSentences.length > 0) {
+        errors.push(`Duplicate sentences (${duplicateSentences.length}): ${duplicateSentences[0]}`);
+      }
+      if (templateHeadingsInOrder === false) {
+        errors.push(
+          `Template headings missing or out of order (expected ${spec.expectedHeadings.join(" -> ")})`,
+        );
+      }
+      if (proposalCount !== 1) {
+        errors.push(`Expected 1 proposed change call (one Undo), got ${proposalCount}`);
+      }
+    } else if (
+      spec.expectedHeadings.length > 0 &&
+      !checkHeadingsInOrder(inspected.headings, spec.expectedHeadings)
+    ) {
+      errors.push(
+        `Template headings missing or out of order (expected ${spec.expectedHeadings.join(" -> ")})`,
+      );
+    }
 
     runs.push({
       id: spec.id,
@@ -512,9 +828,11 @@ export async function runMeetingTemplates(options: {
       expectedHeadings: spec.expectedHeadings,
       headingsWritten: inspected.headings,
       citationCount: inspected.citations,
+      proposalCount,
       wallSec,
       aiRequests: Math.max(wireSummary.aiRequests, errors.length === 0 ? 1 : 0),
-      promptSent: tracePrompt ?? wireSummary.promptSent,
+      promptSent: traceDetails.promptSent ?? wireSummary.promptSent,
+      ...(refill && { refill }),
       errors,
     });
   }
@@ -541,17 +859,42 @@ export function renderMeetingTemplatesMarkdown(report: MeetingTemplatesReport): 
     `- Mode: ${report.mode ?? "default"} · Host: ${report.host} · Dry-run: ${report.dryRun ? "yes" : "no"}`,
     `- Seeded Transcript lines: ${report.transcriptLines.length}`,
     "",
-    "| Run | Template | Expected headings | Headings written | Citations | Seconds | AI requests | Errors |",
-    "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
+    "| Run | Template | Expected headings | Headings written | Citations | Proposed changes | Seconds | AI requests | Errors |",
+    "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- |",
   ];
   for (const run of report.runs) {
     const expected = run.expectedHeadings.length > 0 ? run.expectedHeadings.join(", ") : "—";
     const written = run.headingsWritten.length > 0 ? run.headingsWritten.join(", ") : "—";
     const errs = run.errors.length > 0 ? run.errors.join("; ") : "none";
     lines.push(
-      `| ${run.label} | ${run.templateName ?? "none"} | ${expected} | ${written} | ${run.citationCount} | ${run.wallSec.toFixed(2)}s | ${run.aiRequests} | ${errs} |`,
+      `| ${run.label} | ${run.templateName ?? "none"} | ${expected} | ${written} | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s | ${run.aiRequests} | ${errs} |`,
     );
   }
+
+  const refillRuns = report.runs.filter((run) => run.refill !== undefined);
+  if (refillRuns.length > 0) {
+    lines.push(
+      "",
+      "## Refill checks (Cases 4–5)",
+      "",
+      "| Run | User heading kept | User line kept | User in-section sentence kept | Stale earlier headings | Duplicate sentences | Template headings & order | Citations | Proposed changes (bar: 1) | Seconds |",
+      "| --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: |",
+    );
+    for (const run of refillRuns) {
+      const r = run.refill;
+      if (!r) continue;
+      const yn = (ok: boolean) => (ok ? "yes" : "no");
+      const stale = r.staleEarlierHeadings.length > 0 ? r.staleEarlierHeadings.join(", ") : "none";
+      const orderText =
+        r.templateHeadingsInOrder === null
+          ? run.headingsWritten.join(" → ") || "—"
+          : `${r.templateHeadingsInOrder ? "ok" : "WRONG"} (${run.headingsWritten.join(" → ")})`;
+      lines.push(
+        `| ${run.label} | ${yn(r.userHeadingKept)} | ${yn(r.userHeadingLineKept)} | ${yn(r.userInlineSentenceKept)} | ${stale} | ${r.duplicateSentences.length} | ${orderText} | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s |`,
+      );
+    }
+  }
+
   lines.push("", "## Prompts sent", "");
   for (const run of report.runs) {
     lines.push(`### ${run.label}`, "", "```text", run.promptSent ?? "(not captured)", "```", "");

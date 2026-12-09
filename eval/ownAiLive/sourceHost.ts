@@ -294,6 +294,8 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     },
     listSkills: () => core.listSkills(),
     createSkill: (input) => core.createSkill(input),
+    setMeetingWriteupTemplate: (meetingId, templateId) =>
+      core.setMeetingWriteupTemplate(meetingId, templateId),
     async seedStoppedMeeting({ folderId, lines, theirLines }) {
       if (!fakeCapture) throw new Error("sourceHost was opened without enableSeededMeetings.");
       seededLines.lines = [...lines];

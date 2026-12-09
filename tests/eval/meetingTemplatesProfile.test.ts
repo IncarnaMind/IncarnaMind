@@ -1,142 +1,199 @@
-/**
- * Smoke test for `npm run eval:live:profile -- --program <id> --shapes meeting-templates --dry-run`
- * (#4270): runs completely offline against the scripted own-AI stand-in and asserts all three runs
- * (no template, built-in Team sync, custom customer-review) write the expected headings with
- * Citations and record seconds, AI request counts, and exact prompts sent.
- */
-import { execFile } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import type { MeetingTemplatesReport } from "../../eval/ownAiLive/meetingTemplates";
 
-const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(__dirname, "../..");
 
+const createdDirs: string[] = [];
+
+afterEach(async () => {
+  while (createdDirs.length > 0) {
+    const dir = createdDirs.pop();
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+async function runDryProfile(
+  program: "claude-code" | "antigravity",
+  extraEnv?: Record<string, string>,
+): Promise<{
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  report: MeetingTemplatesReport;
+  markdown: string;
+}> {
+  const dir = await mkdtemp(join(tmpdir(), `meeting-templates-eval-${program}-`));
+  createdDirs.push(dir);
+  const outMd = join(dir, "report.md");
+  const outJson = join(dir, "report.json");
+  const res = spawnSync(
+    process.execPath,
+    [
+      "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+      "--import",
+      "./eval/ownAiLive/tsLoader.mjs",
+      "eval/ownAiLive/profile.ts",
+      "--program",
+      program,
+      "--shapes",
+      "meeting-templates",
+      "--dry-run",
+      "--out",
+      outMd,
+    ],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      timeout: 120_000,
+      env: { ...process.env, ...extraEnv },
+    },
+  );
+  let rawJson: string;
+  try {
+    rawJson = await readFile(outJson, "utf8");
+  } catch (error) {
+    throw new Error(
+      `Failed to read ${outJson} (status=${res.status}):\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`,
+      { cause: error },
+    );
+  }
+  const report = JSON.parse(rawJson) as MeetingTemplatesReport;
+  const markdown = await readFile(outMd, "utf8");
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr, report, markdown };
+}
+
 describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
-  // protects=the meeting-templates live profiler shape runs offline against the stand-in for no template, a built-in template, and a custom template on one seeded Transcript, reporting headings written, seconds, AI requests, and prompts sent; fails_when=any run fails, omits template headings, writes zero citations, or drops the prompt sent
-  it("runs no-template and two templates against the claude-code stand-in with no network", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "im-mt-"));
-    const outMd = join(temp, "report.md");
-    const outJson = join(temp, "report.json");
-    try {
-      const { stdout } = await execFileAsync(
-        process.execPath,
-        [
-          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
-          "--import",
-          "./eval/ownAiLive/tsLoader.mjs",
-          "eval/ownAiLive/profile.ts",
-          "--program",
-          "claude-code",
-          "--shapes",
-          "meeting-templates",
-          "--dry-run",
-          "--data-dir",
-          temp,
-          "--out",
-          outMd,
-        ],
-        { cwd: REPO_ROOT, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 },
-      );
+  test("runs all 5 cases including refills with User edits against claude-code stand-in with no network", async () => {
+    const { status, stdout, stderr, report, markdown } = await runDryProfile("claude-code");
+    expect(status, `stdout:\n${stdout}\nstderr:\n${stderr}`).toBe(0);
+    expect(report.program).toBe("claude-code");
+    expect(report.dryRun).toBe(true);
+    expect(report.transcriptLines.length).toBe(8);
+    expect(
+      report.transcriptLines.every(
+        (line) =>
+          !/^(Progress update|Decision|Blocker|Next step|Customer priority|Open commitment|Risk):/i.test(
+            line,
+          ),
+      ),
+    ).toBe(true);
+    expect(report.runs.map((run) => run.id)).toEqual([
+      "no-template",
+      "team-sync",
+      "custom-template",
+      "refill-team-sync",
+      "fill-again-same-template",
+    ]);
 
-      expect(stdout).toContain("Meeting Templates Profile — Claude Code");
-      const markdown = await readFile(outMd, "utf8");
-      const report = JSON.parse(await readFile(outJson, "utf8")) as MeetingTemplatesReport;
+    const [noTemplate, teamSync, customTemplate, refillTeam, fillAgain] = report.runs;
+    expect(noTemplate?.errors).toEqual([]);
+    expect(noTemplate?.citationCount).toBeGreaterThan(0);
+    expect(noTemplate?.promptSent).not.toContain("A Meeting template was chosen.");
 
-      expect(report.program).toBe("claude-code");
-      expect(report.dryRun).toBe(true);
-      expect(report.runs.map((run) => run.id)).toEqual([
-        "no-template",
-        "team-sync",
-        "custom-template",
-      ]);
+    expect(teamSync?.errors).toEqual([]);
+    expect(teamSync?.headingsWritten).toEqual([
+      "Progress",
+      "Decisions",
+      "Blockers",
+      "Next steps with owners",
+    ]);
+    expect(teamSync?.citationCount).toBeGreaterThan(0);
+    expect(teamSync?.promptSent).toContain("A Meeting template was chosen.");
 
-      for (const run of report.runs) {
-        expect(run.errors, `${run.id} errors`).toEqual([]);
-        expect(run.wallSec, `${run.id} wallSec`).toBeGreaterThanOrEqual(0);
-        expect(run.aiRequests, `${run.id} aiRequests`).toBeGreaterThanOrEqual(1);
-        expect(run.citationCount, `${run.id} citations`).toBeGreaterThanOrEqual(1);
-        expect(run.promptSent, `${run.id} promptSent`).toBeTruthy();
-      }
+    expect(customTemplate?.errors).toEqual([]);
+    expect(customTemplate?.headingsWritten).toEqual([
+      "Customer priorities",
+      "Open commitments",
+      "Risks",
+    ]);
+    expect(customTemplate?.citationCount).toBeGreaterThan(0);
 
-      const byId = Object.fromEntries(report.runs.map((run) => [run.id, run]));
-      expect(byId["no-template"]?.promptSent).not.toContain("A Meeting template was chosen.");
-      expect(byId["team-sync"]?.headingsWritten).toEqual([
-        "Progress",
-        "Decisions",
-        "Blockers",
-        "Next steps with owners",
-      ]);
-      expect(byId["team-sync"]?.promptSent).toContain("A Meeting template was chosen.");
-      expect(byId["custom-template"]?.headingsWritten).toEqual([
-        "Customer priorities",
-        "Open commitments",
-        "Risks",
-      ]);
-      expect(byId["custom-template"]?.promptSent).toContain("Customer priorities");
-      expect(markdown).toContain("## Prompts sent");
-    } finally {
-      await rm(temp, { recursive: true, force: true });
-    }
+    expect(refillTeam?.errors).toEqual([]);
+    expect(refillTeam?.proposalCount).toBe(1);
+    expect(refillTeam?.refill).toEqual({
+      userHeadingKept: true,
+      userHeadingLineKept: true,
+      userInlineSentenceKept: true,
+      staleEarlierHeadings: [],
+      duplicateSentences: [],
+      templateHeadingsInOrder: true,
+    });
+
+    expect(fillAgain?.errors).toEqual([]);
+    expect(fillAgain?.proposalCount).toBe(1);
+    expect(fillAgain?.refill).toEqual({
+      userHeadingKept: true,
+      userHeadingLineKept: true,
+      userInlineSentenceKept: true,
+      staleEarlierHeadings: [],
+      duplicateSentences: [],
+      templateHeadingsInOrder: null,
+    });
+
+    expect(markdown).toContain("# Meeting Templates Profile");
+    expect(markdown).toContain("## Refill checks (Cases 4–5)");
   }, 120_000);
 
-  // protects=the meeting-templates live profiler shape also dry-runs offline for an ACP program (antigravity) with no network; fails_when=the ACP stand-in drops template headings or fails any run
-  it("runs no-template and two templates for an ACP program (antigravity) with no network", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "im-mt-acp-"));
-    const outMd = join(temp, "report.md");
-    const outJson = join(temp, "report.json");
-    try {
-      const { stdout } = await execFileAsync(
-        process.execPath,
-        [
-          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
-          "--import",
-          "./eval/ownAiLive/tsLoader.mjs",
-          "eval/ownAiLive/profile.ts",
-          "--program",
-          "antigravity",
-          "--mode",
-          "acts",
-          "--shapes",
-          "meeting-templates",
-          "--dry-run",
-          "--data-dir",
-          temp,
-          "--out",
-          outMd,
-        ],
-        { cwd: REPO_ROOT, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 },
-      );
-
-      expect(stdout).toContain("Meeting Templates Profile — Antigravity CLI");
-      const report = JSON.parse(await readFile(outJson, "utf8")) as MeetingTemplatesReport;
-      expect(report.runs.map((run) => run.id)).toEqual([
-        "no-template",
-        "team-sync",
-        "custom-template",
-      ]);
-      const byId = Object.fromEntries(report.runs.map((run) => [run.id, run]));
-      for (const run of report.runs) {
-        expect(run.errors, `${run.id} errors`).toEqual([]);
-        expect(run.citationCount, `${run.id} citations`).toBeGreaterThanOrEqual(1);
-        expect(run.promptSent, `${run.id} promptSent`).toBeTruthy();
-      }
-      expect(byId["team-sync"]?.headingsWritten).toEqual([
-        "Progress",
-        "Decisions",
-        "Blockers",
-        "Next steps with owners",
-      ]);
-      expect(byId["custom-template"]?.headingsWritten).toEqual([
-        "Customer priorities",
-        "Open commitments",
-        "Risks",
-      ]);
-    } finally {
-      await rm(temp, { recursive: true, force: true });
+  test("runs all 5 cases for an ACP program (antigravity) with no network", async () => {
+    const { status, stdout, stderr, report } = await runDryProfile("antigravity");
+    expect(status, `stdout:\n${stdout}\nstderr:\n${stderr}`).toBe(0);
+    expect(report.runs).toHaveLength(5);
+    for (const run of report.runs) {
+      expect(run.errors).toEqual([]);
+      expect(run.citationCount).toBeGreaterThan(0);
+      expect(run.proposalCount).toBe(1);
+      expect(run.promptSent).toBeTruthy();
     }
+    expect(report.runs[3]?.refill).toEqual({
+      userHeadingKept: true,
+      userHeadingLineKept: true,
+      userInlineSentenceKept: true,
+      staleEarlierHeadings: [],
+      duplicateSentences: [],
+      templateHeadingsInOrder: true,
+    });
+    expect(report.runs[4]?.refill).toEqual({
+      userHeadingKept: true,
+      userHeadingLineKept: true,
+      userInlineSentenceKept: true,
+      staleEarlierHeadings: [],
+      duplicateSentences: [],
+      templateHeadingsInOrder: null,
+    });
+  }, 120_000);
+
+  test("goes red when a stand-in appends instead of replacing earlier notes", async () => {
+    const { status, report } = await runDryProfile("claude-code", {
+      EVAL_MEETING_TEMPLATES_FAULT: "append-only",
+    });
+    expect(status).toBe(1);
+    const refillTeam = report.runs.find((run) => run.id === "refill-team-sync");
+    const fillAgain = report.runs.find((run) => run.id === "fill-again-same-template");
+    expect(refillTeam?.refill?.staleEarlierHeadings.length).toBeGreaterThan(0);
+    expect(refillTeam?.refill?.duplicateSentences.length).toBeGreaterThan(0);
+    expect(refillTeam?.errors.length).toBeGreaterThan(0);
+    expect(fillAgain?.refill?.duplicateSentences.length).toBeGreaterThan(0);
+    expect(fillAgain?.errors.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  test("goes red when a stand-in drops the User's heading and sentences", async () => {
+    const { status, report } = await runDryProfile("claude-code", {
+      EVAL_MEETING_TEMPLATES_FAULT: "drop-user",
+    });
+    expect(status).toBe(1);
+    const refillTeam = report.runs.find((run) => run.id === "refill-team-sync");
+    const fillAgain = report.runs.find((run) => run.id === "fill-again-same-template");
+    expect(refillTeam?.refill?.userHeadingKept).toBe(false);
+    expect(refillTeam?.refill?.userHeadingLineKept).toBe(false);
+    expect(refillTeam?.refill?.userInlineSentenceKept).toBe(false);
+    expect(refillTeam?.errors.length).toBeGreaterThan(0);
+    expect(fillAgain?.refill?.userHeadingKept).toBe(false);
+    expect(fillAgain?.refill?.userHeadingLineKept).toBe(false);
+    expect(fillAgain?.refill?.userInlineSentenceKept).toBe(false);
+    expect(fillAgain?.errors.length).toBeGreaterThan(0);
   }, 120_000);
 });

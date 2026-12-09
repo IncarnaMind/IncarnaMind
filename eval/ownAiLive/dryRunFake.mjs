@@ -260,7 +260,17 @@ async function handleRecordedMeetingPrompt(session, sessionId, mindId, promptTex
   const handles = [];
   if (documentId) {
     const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
-    handles.push(...extractHandles(read.passages ?? []));
+    const seenQuotes = new Set();
+    for (const h of extractHandles(read.passages ?? [])) {
+      const key = String(h.text ?? "")
+        .replace(/\s+/g, " ")
+        .replace(/[.!?。！？]+$/u, "")
+        .trim()
+        .toLowerCase();
+      if (!key || seenQuotes.has(key)) continue;
+      seenQuotes.add(key);
+      handles.push(h);
+    }
   }
   const sectionMatch = promptText.match(
     /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,
@@ -282,15 +292,47 @@ async function handleRecordedMeetingPrompt(session, sessionId, mindId, promptTex
     for (let s = 0; s < active.length; s += 1) {
       if (s > 0) lines.push("");
       lines.push(`## ${active[s]}`, "");
-      for (const h of buckets[s]) lines.push(`- ${h.text} ${h.token}`);
+      for (const h of buckets[s]) {
+        const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
+        lines.push(`- ${clean} ${h.token}.`);
+      }
     }
   } else {
     lines.push("## Meeting notes", "");
-    for (const h of handles) lines.push(`- ${h.text} ${h.token}`);
+    for (const h of handles) {
+      const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
+      lines.push(`- ${clean} ${h.token}.`);
+    }
   }
+  const readNote = await session.mcp.callTool("read_mind", { mindId, named: true });
+  const markdown = String(readNote?.markdown ?? "");
+  const hasExisting = /¶1\b/.test(markdown);
+  const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
+  const allParas = [];
+  const aiParas = [];
+  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
+  if (hasExisting) {
+    for (const rawLine of markdown.split(/\r?\n/)) {
+      const match = /^¶([1-9]\d*)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+      if (!match) continue;
+      const para = `¶${match[1]}`;
+      allParas.push(para);
+      if (!userMarker.test(match[2])) aiParas.push(para);
+    }
+  }
+  const replaceParas = fault === "append-only" ? [] : fault === "drop-user" ? allParas : aiParas;
+  const body = lines.join("\n");
+  const changes =
+    replaceParas.length > 0
+      ? [
+          { paragraph: replaceParas[0], text: body },
+          ...replaceParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
+        ]
+      : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
   await session.mcp.callTool("propose_changes", {
     mindId,
-    changes: [{ paragraph: "¶0+", text: lines.join("\n") }],
+    ...(readNote?.version ? { version: readNote.version } : {}),
+    changes,
   });
   sendUpdate(sessionId, {
     sessionUpdate: "agent_message_chunk",

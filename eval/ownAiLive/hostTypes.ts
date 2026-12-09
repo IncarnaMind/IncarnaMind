@@ -95,5 +95,6 @@ export interface LiveCoreHost {
     lines: readonly string[];
     theirLines?: readonly string[];
   }): Promise<{ meetingId: string; mindId: string; transcriptDocumentId: string }>;
+  setMeetingWriteupTemplate?(meetingId: string, templateId: string | null): Promise<unknown>;
   close(): Promise<void>;
 }

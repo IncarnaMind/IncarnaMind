@@ -473,8 +473,20 @@ export async function runMeetingFill({
   const handles = documentId
     ? await collectTranscriptHandles(callTool, documentId, Math.max(targetCitations * 2, 16))
     : [];
-  const substantive = handles.filter((h) => isSubstantiveQuote(h.quote));
-  const pool = substantive.length > 0 ? substantive : handles;
+  const seenQuotes = new Set();
+  const uniqueHandles = [];
+  for (const h of handles) {
+    const key = String(h.quote ?? "")
+      .replace(/\s+/g, " ")
+      .replace(/[.!?。！？]+$/u, "")
+      .trim()
+      .toLowerCase();
+    if (!key || seenQuotes.has(key)) continue;
+    seenQuotes.add(key);
+    uniqueHandles.push(h);
+  }
+  const substantive = uniqueHandles.filter((h) => isSubstantiveQuote(h.quote));
+  const pool = substantive.length > 0 ? substantive : uniqueHandles;
 
   const userRequest =
     prompt.match(/the User's request:\s*([^\n]*)/)?.[1] ?? prompt.trim().split("\n").at(-1) ?? "";
@@ -561,7 +573,12 @@ export async function runMeetingFill({
     }
   } else {
     lines.push(zh ? "## 会议笔记" : "## Meeting notes", "");
-    totalItems = pool.length > 0 ? targetCitations : 0;
+    totalItems =
+      pool.length > 0
+        ? explicitTarget !== null
+          ? explicitTarget
+          : Math.min(targetCitations, pool.length)
+        : 0;
     for (let i = 0; i < totalItems; i++) {
       const item = pool[i % pool.length];
       const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
@@ -570,14 +587,24 @@ export async function runMeetingFill({
   }
 
   const read = await callTool("read_mind", { mindId, named: true });
-  const hasExisting = /¶1\b/.test(String(read?.markdown ?? ""));
-  const aiParas = hasExisting ? earlierAiParagraphs(read?.markdown) : [];
+  const markdown = String(read?.markdown ?? "");
+  const hasExisting = /¶1\b/.test(markdown);
+  const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
+  const allParas = hasExisting
+    ? markdown
+        .split(/\r?\n/)
+        .map((line) => /^¶([1-9]\d*)(?:[✓✗])?\s+/u.exec(line.trim()))
+        .filter(Boolean)
+        .map((match) => `¶${match[1]}`)
+    : [];
+  const aiParas = hasExisting ? earlierAiParagraphs(markdown) : [];
+  const replaceParas = fault === "append-only" ? [] : fault === "drop-user" ? allParas : aiParas;
   const body = lines.join("\n");
   const changes =
-    aiParas.length > 0
+    replaceParas.length > 0
       ? [
-          { paragraph: aiParas[0], text: body },
-          ...aiParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
+          { paragraph: replaceParas[0], text: body },
+          ...replaceParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
         ]
       : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
   await streamAndPropose({
