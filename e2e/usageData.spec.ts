@@ -1,9 +1,10 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { COMMON_FIELDS, SENDER_FIELDS, USAGE_EVENTS } from "../src/core/usageEvents";
 import { expectNoteCount } from "./all";
 import {
-  askInAssistant,
-  assistantAnswers,
   closeSettings,
   createDataFolder,
   examplesMenu,
@@ -18,24 +19,36 @@ import {
   type SentEvent,
   showSettingsPage,
   startFakePostHog,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 type FakePostHog = Awaited<ReturnType<typeof startFakePostHog>>;
 
 let dataDir: string;
 /** A home folder for the app, so nothing it writes there is the User's. */
 let home: string;
+let binDir: string;
+let scenarioDir: string;
 let posthog: FakePostHog;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
   posthog = await startFakePostHog();
 });
 test.afterEach(async () => {
   await posthog.close();
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 /** Each event holds exactly its declared fields, the common ones and PostHog's own, and nothing of the User's. */
@@ -51,38 +64,63 @@ function expectOnlyDeclared(events: readonly SentEvent[]) {
   expect(JSON.stringify(events)).not.toContain(dataDir);
 }
 
-/** Asks the failing Question, then a real one: only the Answer that arrives counts. */
+/** Asks a failing request, then a real one on the User's own AI: only the reply that lands counts. */
 async function askOwnQuestion(window: Page, card: Locator): Promise<void> {
-  await window.getByTestId("mind-editor").click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type("Send a blank reply");
-  await window.keyboard.press("Enter");
-  await expect(assistantAnswers(window).last()).toHaveAttribute("data-status", "failed", {
-    timeout: 15_000,
-  });
+  await writeOwnAiScenario(scenarioDir, { mode: "service-error" });
+  const input = window.getByTestId("note-ask-input");
+  await expect(input).toBeVisible();
+  const mindId = await window.evaluate(
+    () =>
+      document
+        .querySelector<HTMLElement>(
+          '[data-testid="tab-group"][data-focused] [data-testid="mind-pane"]',
+        )
+        ?.getAttribute("data-mind-id") ??
+      document
+        .querySelector<HTMLElement>('[data-testid="mind-pane"]')
+        ?.getAttribute("data-mind-id") ??
+      null,
+  );
+  await input.click();
+  await input.fill("Send a failing reply");
+  await input.press("Enter");
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async (id) => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const convId = id ? await core.latestNoteConversation(id) : null;
+          if (!convId) return "none";
+          return (await core.noteConversation(convId)).at(-1)?.outcome ?? "none";
+        }, mindId),
+      { timeout: 30_000 },
+    )
+    .toBe("failed");
   await expect(card).toBeHidden();
-  await askInAssistant(window, "Where does tea come from?");
+  await rm(join(scenarioDir, "scenario.json"), { force: true });
+  await askNoteOwnAi(window, "Where does tea come from?");
   await expect(card).toBeHidden();
   await leaveFirstOpen(window);
 }
 
-const releaseOptions = () => ({
+const releaseOptions = (ownAi: string) => ({
   home,
+  ownAi,
+  extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   usageData: { host: posthog.host },
   examples: true,
-  fakeChat: true,
 });
 
-test("a release build asks after the first Answer to the User's own Question, sends nothing when declined, and only what is declared once allowed", async () => {
-  const { app, window } = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
+test("a release build asks after the first own-AI reply to the User's own request, sends nothing when declined, and only what is declared once allowed", async () => {
+  const shim = await installOwnAiDriverShim(binDir);
+  const { app, window } = await launchApp(dataDir, releaseOptions(shim));
   await openExample(window);
 
-  // A first run asks nothing before the example, nor does an Answer that fails.
+  // A first run asks nothing before the example, nor does a request that fails.
   const card = window.getByTestId("usage-data-card");
   await expect(window.getByTestId("example-line")).toBeVisible();
   await expect(card).toBeHidden();
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await askOwnQuestion(window, card);
 
   // Asked in the sidebar, under Get started, with what is sent in place.
@@ -111,10 +149,10 @@ test("a release build asks after the first Answer to the User's own Question, se
   expect(posthog.requests).toEqual([]);
   await app.close();
 
-  // Asked once: not again, even after another Answer.
-  const second = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
+  // Asked once: not again, even after another reply.
+  const second = await launchApp(dataDir, releaseOptions(shim));
   await expectNoteCount(second.window, 1);
-  await askInAssistant(second.window, "Where does tea come from?");
+  await askNoteOwnAi(second.window, "Where does tea come from?");
   await expect(second.window.getByTestId("usage-data-card")).toBeHidden();
   await flushUsageData(second.app);
   expect(posthog.requests).toEqual([]);
@@ -156,30 +194,32 @@ test("a release build asks after the first Answer to the User's own Question, se
 });
 
 test("a release waits for the first open: while it goes on the card comes at the next launch (#123)", async () => {
-  const first = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
+  const shim = await installOwnAiDriverShim(binDir);
+  const first = await launchApp(dataDir, releaseOptions(shim));
   await openExample(first.window);
-  await useLocalChatModel(first.window);
-  await askInAssistant(first.window, "Where does tea come from?");
+  await connectOwnAiStandIn(first.window);
+  await askNoteOwnAi(first.window, "Where does tea come from?");
   await expect(first.window.getByTestId("example-line")).toBeVisible();
   await expect(first.window.getByTestId("usage-data-card")).toBeHidden();
   await flushUsageData(first.app);
   expect(posthog.requests).toEqual([]);
   await first.app.close();
 
-  const again = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
+  const again = await launchApp(dataDir, releaseOptions(shim));
   await expect(again.window.getByTestId("usage-data-card")).toBeVisible();
   await again.app.close();
 });
 
 test("nothing is sent or kept to send before Send; after it, an example opened carries its group only", async () => {
-  const { app, window } = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
+  const shim = await installOwnAiDriverShim(binDir);
+  const { app, window } = await launchApp(dataDir, releaseOptions(shim));
   const card = window.getByTestId("usage-data-card");
 
   // An example opened before the question: its event is neither sent nor kept.
   const examples = await examplesMenu(window);
   await pointAndClick(window, examples.locator('[data-group="meetings"]'));
   await expectNoteCount(window, 2);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await askOwnQuestion(window, card);
   await expect(card).toBeVisible();
   await flushUsageData(app);
@@ -210,8 +250,8 @@ test("a test build says so from the first run, in the sidebar, with the switch, 
     home,
     usageData: { host: posthog.host, testerBuild: true },
     examples: true,
-    assistantPanel: true,
   });
+  await assertNoBuiltInChatModel(window);
   await openExample(window);
 
   const card = window.getByTestId("usage-data-card");
@@ -250,7 +290,6 @@ test("a test build says so from the first run, in the sidebar, with the switch, 
     home,
     usageData: { host: posthog.host, testerBuild: true },
     examples: true,
-    assistantPanel: true,
   });
   await expect(again.window.getByTestId("example-line")).toBeVisible();
   await expect(again.window.getByTestId("usage-data-card")).toBeHidden();

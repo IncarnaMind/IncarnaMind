@@ -6,8 +6,10 @@
  * was kept, against the Document as it is then.
  */
 import { randomUUID } from "node:crypto";
-import type { Citation, CitationLocation } from "../api";
+import { citedTextKept } from "../../shared/citations";
+import type { Citation, CitationLocation, KeptCitationText } from "../api";
 import type { Database } from "../storage";
+import type { AgentCheckedCitation } from "./access";
 
 /** Lower-case letters and digits that can't be misread (no 0, 1, l or o): 5 bits each. */
 export const CITE_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
@@ -234,3 +236,40 @@ export function createAgentCitations(db: Database, now: () => string) {
 }
 
 export type AgentCitations = ReturnType<typeof createAgentCitations>;
+
+/**
+ * When a cited Document is no longer live (unlinked Linked folder vs deleted), keeps its
+ * Citation found whenever its quoted text was retained on unlink (#4256).
+ */
+export function unlinkedReplyCitationState(
+  citation: Pick<Citation, "documentId" | "contentHash" | "pageFrom" | "pageTo">,
+  keptTexts: readonly KeptCitationText[],
+  previouslyFound = true,
+): { check: "found" | "cant-check"; checkReason: "document-removed" | null } {
+  return previouslyFound && citedTextKept(citation, keptTexts)
+    ? { check: "found", checkReason: null }
+    : { check: "cant-check", checkReason: "document-removed" };
+}
+
+/** Builds the report and Citation for a reply token whose Document is no longer live (#4256). */
+export function unlinkedReplyCitationEntry(
+  token: string,
+  citation: Omit<Citation, "check" | "checkReason">,
+  documentName: string,
+  locationText: string | null,
+  keptTexts: readonly KeptCitationText[],
+  previouslyFound = true,
+): { report: AgentCheckedCitation; citation: Citation } {
+  const state = unlinkedReplyCitationState(citation, keptTexts, previouslyFound);
+  return {
+    report: {
+      cite: citeTag(token),
+      check: state.check,
+      document: documentName,
+      location: locationText,
+      quote: citation.quote,
+      changed: false,
+    },
+    citation: { ...citation, ...state },
+  };
+}

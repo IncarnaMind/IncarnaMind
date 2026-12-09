@@ -65,6 +65,8 @@ export interface LaunchOptions {
   examples?: boolean;
   /** Test-only switch (#4255): show the retired assistant panel for audits that still exercise it. */
   assistantPanel?: boolean;
+  /** Path to a scripted stand-in CLI for the User's own AI (#4256). */
+  ownAi?: string;
   /** Wait for this test id before returning (default "plus-menu"); null: don't wait. */
   readyTestId?: string | null;
   /** More environment variables, e.g. NODE_OPTIONS for the startup hook. */
@@ -86,6 +88,7 @@ export async function launch(
     fakeChat = false,
     examples = false,
     assistantPanel = false,
+    ownAi,
     readyTestId = "plus-menu",
     extraEnv = {},
     appPath = appDir,
@@ -96,6 +99,7 @@ export async function launch(
   const env = launchEnvironment({
     INCARNAMIND_TEST_EXAMPLES: examples ? "1" : undefined,
     INCARNAMIND_FAKE_CHAT: fakeChat ? "1" : undefined,
+    INCARNAMIND_TEST_OWN_AI: ownAi,
     INCARNAMIND_DATA_DIR: dataDir,
     INCARNAMIND_TEST_HOOKS: "1",
     ...standIns(),

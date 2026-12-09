@@ -17,11 +17,11 @@ import {
 } from "../tests/helpers/word";
 import { documentInAll, openAll } from "./all";
 import {
-  askInAssistant,
   closeSettings,
   coreOf,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   expectReadyDocuments,
   exportFromMenu,
   frontMindName,
@@ -39,9 +39,15 @@ import {
   savedLine,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Importing a Word file as a Mind (#104): from the "+" menu and by a drop on a
@@ -58,15 +64,18 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 let dataDir: string;
 let home: string;
 let files: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
   files = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
   await removeDataFolder(files);
+  await removeDataFolder(scenarioDir);
 });
 
 async function screenshot(target: Page | Locator, name: string): Promise<void> {
@@ -118,7 +127,8 @@ function memo(): Buffer {
 test("Import a Word file… asks whose it is, then opens the Mind with what is kept as is in place", async () => {
   const path = join(files, "Market entry memo (Velomark).docx");
   await writeFile(path, memo());
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
 
@@ -213,7 +223,8 @@ test("someone else's tracked changes wait in place with who made them and when: 
   const { file, kept } = redline();
   const path = join(files, "Lease redline.docx");
   await writeFile(path, file);
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1600, 660);
   await dismissChatSetup(window);
   const output = join(files, "Exports");
@@ -337,7 +348,8 @@ test("deleting a section break asks nothing, and ⌘Z brings it back", async () 
       ].join(""),
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
   const dialog = await importWordFromMenu(window);
@@ -371,7 +383,8 @@ test("deleting a section break asks nothing, and ⌘Z brings it back", async () 
 test("a file that can't be imported says why, and no Mind is made", async () => {
   const path = join(files, "Old minutes.doc");
   await writeFile(path, "not really a Word 97 file");
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
   const minds = async () =>
@@ -393,7 +406,8 @@ test("a file that can't be imported says why, and no Mind is made", async () => 
 test("a Word file dropped on a Mind opens the import screen, which can add it as a Document instead", async () => {
   const path = join(files, "Dropped memo.docx");
   await writeFile(path, wordFile({ body: paragraph("Dropped on a Mind.") }));
-  const { window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-new-mind").click();
@@ -461,7 +475,8 @@ test("Export writes back into the Word file: the User's edits tracked under thei
       comments: comment.comment,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   const output = join(files, "Exports");
   await mkdir(output);
@@ -585,7 +600,8 @@ test("a test launch names Test Author, in Settings and on the edits it exports",
     path,
     wordFile({ body: [kept, paragraph(`${run("First sales in ")}${run("spring.")}`)].join("") }),
   );
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   const output = join(files, "Exports");
   await mkdir(output);
@@ -639,9 +655,12 @@ function contract(): Buffer {
 test("the original is also a Document: an Answer beside the Mind cites its clause, which opens there, and each finds the other", async () => {
   const path = join(files, "Supply agreement.docx");
   await writeFile(path, contract());
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1440, 860);
   await interceptOpenDialog(app, path);
 
@@ -657,6 +676,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await expect(dialog).toBeHidden();
   await expect(frontMindName(window)).toHaveText("Supply agreement");
   await expectReadyDocuments(window, 1);
+  const docId = await documentIdOf(window, "Supply agreement");
 
   // "From Supply agreement.docx", in the page's ⋯ menu, opens the original beside the Mind.
   const from = (await openPageMenu(window)).getByTestId("page-from");
@@ -666,7 +686,19 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await expect(window.getByTestId("mind-pane")).toBeVisible();
 
   // A Question beside the Mind cites the clause, by its section.
-  const answer = await askInAssistant(window, "Is total liability capped?");
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [
+      {
+        docId,
+        quoteMatch: "total liability is capped",
+        text: "Total liability is capped at twelve months' fees {{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "Is total liability capped?", { openReply: true });
+  const answer = window.getByTestId("note-column-reply").last();
   const chip = answer.getByTestId("citation-chip");
   await expect(chip).toHaveAttribute(
     "aria-label",
@@ -717,47 +749,12 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await app.close();
 });
 
-test("asked “这份简历讲了什么？” and “What is this résumé about?” beside an imported résumé, an Answer cites the original (#1036)", async () => {
-  const path = join(files, "ZW-2026.docx");
-  await writeFile(
-    path,
-    wordFile({
-      body: [
-        paragraph("张伟", { style: "Title" }),
-        paragraph("工作经历", { style: "Heading1" }),
-        paragraph("2019 年至今在北京一家物流公司担任数据分析师，负责运输成本模型和周报。"),
-        paragraph("教育背景", { style: "Heading1" }),
-        paragraph("2015 年至 2019 年就读于武汉大学统计学专业，获学士学位。"),
-      ].join(""),
-    }),
-  );
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await setWindowSize(app, window, 1440, 860);
-  await interceptOpenDialog(app, path);
-  const dialog = await importWordFromMenu(window);
-  await dialog.getByTestId("word-import-confirm").click();
-  await expect(dialog).toBeHidden();
-  await expectReadyDocuments(window, 1);
-
-  for (const question of ["这份简历讲了什么？", "What is this résumé about?"]) {
-    const answer = await askInAssistant(window, question);
-    await expect(answer.getByTestId("citation-chip")).toHaveAttribute(
-      "aria-label",
-      /ZW-2026.*Quote found/,
-    );
-    await expect(answer.getByTestId("answer-steps")).not.toContainText("no sources");
-  }
-  await screenshot(window, "working-copy-cited");
-  await app.close();
-});
-
 test("an original the Library can't take is said at the top of the page, and Add to Library takes it once it can", async () => {
   test.skip(process.platform === "win32" || process.getuid?.() === 0, "needs file permissions");
   const path = join(files, "Supply agreement.docx");
   await writeFile(path, contract());
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1200, 800);
   await interceptOpenDialog(app, path);
@@ -817,7 +814,8 @@ test("From {file} in the page's ⋯ menu opens the original beside the Mind at t
       ].join(""),
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await interceptOpenDialog(app, path);
@@ -864,7 +862,8 @@ test("From {file} in the page's ⋯ menu opens the original beside the Mind at t
 test("unticked, the Word file is imported as a Mind alone", async () => {
   const path = join(files, "Supply agreement.docx");
   await writeFile(path, contract());
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await interceptOpenDialog(app, path);
 
@@ -897,7 +896,8 @@ test("the User's own comments in someone else's Word file are off in Export opti
       comments: comment.comment,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1800, 900);
   await dismissChatSetup(window);
   // A test name in Settings, so the screenshots don't show the account the build machine runs as.

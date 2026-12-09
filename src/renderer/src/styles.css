@@ -3649,6 +3649,9 @@
     &:hover:not(:disabled) {
       background: var(--color-ink-strong);
     }
+    &:active:not(:disabled) {
+      transform: scale(0.98);
+    }
     &:disabled {
       background: var(--color-frame);
       color: var(--color-ink-placeholder);
@@ -8115,9 +8118,11 @@
   }
   /*
    * The space an outside agent writes before a marker would stand alone before punctuation once
-   * the marker hides (#4155, #4295). Marks on the preceding words (AI text, bold, checks) wrap
-   * `.citation-lead-space` inside their spans while `.node-citation` sits outside, so match both
-   * a direct sibling and a lead space at the trailing edge of nested mark wrappers.
+   * the marker hides (#4155, #4295), and with the editor's fixed line height a zero-size inline
+   * box still sits on the baseline and pushes the next line down (#4298). Marks on the preceding
+   * words (AI text, bold, checks) wrap `.citation-lead-space` inside their spans while
+   * `.node-citation` sits outside, so match both a direct sibling and a lead space at the trailing
+   * edge of nested mark wrappers.
    */
   .citation-lead-space:has(+ .node-citation .citation-marker--hidden),
   :has(+ .node-citation .citation-marker--hidden) > .citation-lead-space:last-child,
@@ -8138,6 +8143,7 @@
     > :last-child
     > .citation-lead-space:last-child {
     font-size: 0;
+    line-height: 0;
   }
   /* The words a press opens a card for, under the pointer; a hidden Citation's, with its focus. */
   ::highlight(cited-words) {

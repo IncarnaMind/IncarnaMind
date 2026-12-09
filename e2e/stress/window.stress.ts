@@ -49,6 +49,7 @@ import {
   waitForHelpersToEnd,
   windowsOf,
 } from "../lifecycle";
+import { assertNoBuiltInChatModel } from "../ownAiStandIn";
 import { startAnotherCopy } from "../secondCopy";
 import {
   type CaseMetric,
@@ -1223,7 +1224,6 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       usageData: { host: usageOrigin },
       sentryDsn,
       ollama: ollamaOrigin,
-      fakeChat: true,
       switches: spyArgs,
       extraEnv: { ...spyEnv, INCARNAMIND_TEST_HOOKS: "0" },
     });
@@ -1241,29 +1241,26 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       usageData: { host: usageOrigin },
       sentryDsn,
       ollama: ollamaOrigin,
-      fakeChat: true,
       switches: spyArgs,
       extraEnv: spyEnv,
     });
     app = launched.app;
     const { window } = launched;
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1600, 900);
 
-    // Enable a local model & add one Connector so all 6 Settings pages are offered in Settings nav.
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.saveChatProvider({ kind: "ollama", modelId: "test-model" });
-      await bridge.addConnector({ name: "Demo Connector", command: "echo", args: ["ok"] });
-    });
-
+    // With no built-in model set up (#3537, #4256), Settings offers the 4 User's-own-AI pages and
+    // holds back Connectors and Skills.
     const settingsCopy: Record<"en" | "zh-CN", Record<string, string[]>> = { en: {}, "zh-CN": {} };
-    const pages = ["general", "ai", "meetings", "connectors", "skills", "privacy"] as const;
+    const pages = ["general", "ai", "meetings", "privacy"] as const;
     const rawKeyPattern =
       /\b(?:settings|privacy|error|palette|home|all|usageData)\.[a-z][a-zA-Z0-9._-]+/;
     const placeholderPattern = /\{\{[^}]+\}\}/;
 
     const settings = await openSettings(window, "general");
+    await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
+    await expect(settings.getByTestId("settings-nav-skills")).toHaveCount(0);
     for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       for (const page of pages) {
@@ -1489,7 +1486,6 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       usageData: { host: usageOrigin },
       sentryDsn,
       ollama: ollamaOrigin,
-      fakeChat: true,
       switches: spyArgs,
       extraEnv: { ...spyEnv, INCARNAMIND_TEST_HOOKS: "0" },
     });
@@ -1550,7 +1546,6 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
 
     // 1. First Run Your AI step with 6 programs found
     const firstRun = await launchApp(aiDataDir, {
-      fakeChat: true,
       firstRunSetup: true,
       home,
       agentApps: [appsDir],
@@ -1675,7 +1670,6 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
 
       // State: not-found (empty appsDir) -> assert 0 detected programs
       const notFoundLaunch = await launchApp(aiSettingsData, {
-        fakeChat: true,
         home,
         agentApps: [emptyAppsDir],
       });
@@ -1703,7 +1697,6 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       await rm(clineSettingsFile, { recursive: true, force: true });
       await mkdir(clineSettingsFile, { recursive: true });
       const normalLaunch = await launchApp(aiSettingsData, {
-        fakeChat: true,
         home,
         agentApps: [appsDir],
       });

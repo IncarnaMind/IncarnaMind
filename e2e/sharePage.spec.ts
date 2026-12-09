@@ -7,12 +7,11 @@ import { openDatabase } from "../src/core/storage";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   blocksUpdate,
   capture,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   film,
   launchApp,
   type MindChild,
@@ -28,9 +27,15 @@ import {
   runFromPalette,
   savedPath,
   setLanguage,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 const core = (window: Page) => ({
   documents: () =>
@@ -83,21 +88,25 @@ let dataDir: string;
 let sources: string;
 let home: string;
 let out: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
   home = await createDataFolder();
   out = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
   await removeDataFolder(home);
   await removeDataFolder(out);
+  await removeDataFolder(scenarioDir);
 });
 
 test("a web page to share: the sheet offers it, and the file loads nothing and opens each Citation's card by keyboard and as a sheet at 375px", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");
@@ -316,9 +325,12 @@ test("page pictures: the sheet says what goes in the file and updates as a Docum
       { lines: ["Felixstowe", "The Felixstowe gauges recorded the highest readings of the year."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [
     join(library, "Coastal Flood Risk Review.docx"),
     join(library, deck),
@@ -326,18 +338,28 @@ test("page pictures: the sheet says what goes in the file and updates as a Docum
     join(library, "Orders.csv"),
     join(library, "Tide Gauges.pdf"),
   ]);
+  const docNames = [
+    "Coastal Flood Risk Review",
+    "Quarterly Research Update",
+    "Regional Revenue",
+    "Orders",
+    "Tide Gauges",
+  ] as const;
+  const docIds = await Promise.all(docNames.map((name) => documentIdOf(window, name)));
   await newMind(window);
   await nameMind(window, "Gauges");
-  await addToNote(
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: docNames.map((name, idx) => ({
+      docId: docIds[idx],
+      ...(name === "Tide Gauges" ? { quoteMatch: "Felixstowe" } : {}),
+      text: `${name} note {{H}}.`,
+    })),
+  });
+  await askNoteOwnAi(
     window,
-    await askInAssistant(
-      window,
-      "Compare each: the western fastest growth, the barrier crest halves damage, and West totals in rows.",
-    ),
-  );
-  await addToNote(
-    window,
-    await askInAssistant(window, "Which gauges recorded the highest readings?"),
+    "Compare each: the western fastest growth, the barrier crest halves damage, West totals in rows, and the highest tide gauge readings.",
   );
   await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(5);
   await expect
@@ -433,7 +455,8 @@ test("page pictures: the sheet says what goes in the file and updates as a Docum
 
 test("the share sheet keeps its title, ×, switch, its line and Cancel and Save in view at 1,100 px, in English and Chinese", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");
@@ -623,7 +646,8 @@ test("the share sheet keeps its title, ×, switch, its line and Cancel and Save 
 });
 
 test("the shared page's Notes list is compact and each line links back to its Citation, in English and Chinese, and holds at 375 px", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");

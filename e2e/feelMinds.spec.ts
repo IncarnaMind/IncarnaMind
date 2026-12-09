@@ -1,35 +1,50 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openFromAll } from "./all";
 import {
   addDocuments,
-  askInAssistant,
   checkCard,
   createDataFolder,
   dismissChatSetup,
+  expectReadyDocuments,
   mindWrittenBefore,
   noteCheck,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
   showCountWhileWriting,
-  startSamples,
-  stopSamples,
-  useLocalChatModel,
 } from "./app";
 import { endFeel, startFeel } from "./feel";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let homeDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  homeDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(homeDir);
+  await removeDataFolder(scenarioDir);
 });
 
 const editorOf = (window: import("@playwright/test").Page) =>
@@ -49,16 +64,26 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
       },
     ]),
   );
-  const run = await startFeel(dataDir, "first-open", { fakeChat: true, assistantPanel: true });
+  const shim = await installOwnAiDriverShim(binDir);
+  const run = await startFeel(dataDir, "first-open", {
+    home: homeDir,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   const { app, window, feel } = run;
   await setWindowSize(app, window, 1440, 900);
 
-  await feel.step("choose a model", async () => {
+  await feel.step("connect own AI", async () => {
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
   });
   await feel.step("add a Document", async () => {
     await addDocuments(window, [join(sources, "Tides.pdf")]);
+    await expectReadyDocuments(window, 1);
+  });
+  const docId = await window.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await core.listDocuments())[0]?.id ?? "";
   });
   await feel.step("new Mind", async () => {
     await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -73,12 +98,26 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
     await expect(editorOf(window)).toContainText("every 6 months");
   });
 
-  let answer = window.getByTestId("assistant-answer");
-  await feel.step("ask a Question", async () => {
-    answer = await askInAssistant(window, "When do harbours publish the times of high water?");
-    await expect(answer.getByTestId("citation-chip").first()).toBeVisible();
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [
+      {
+        docId,
+        quoteMatch: "every 12 months",
+        text: "Harbours publish the times of high water every 12 months {{H}}.",
+      },
+    ],
   });
-  const chip = answer.getByTestId("citation-chip").first();
+  await feel.step("ask a Question", async () => {
+    await askNoteOwnAi(window, "When do harbours publish the times of high water?", {
+      openReply: true,
+    });
+    await expect(
+      window.getByTestId("note-column-reply").getByTestId("citation-chip").first(),
+    ).toBeVisible();
+  });
+  const chip = window.getByTestId("note-column-reply").getByTestId("citation-chip").first();
   await feel.step("open a Citation", async () => {
     await pointAndClick(window, chip);
     await expect(window.getByTestId("citation-card")).toBeVisible();
@@ -88,8 +127,18 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
     await expect(window.getByTestId("citation-card")).toBeHidden();
   });
   // A clicked chip leaves focus where it was (CitationView), so closing finds it there still.
-  await feel.expectFocus("close the Citation", window.getByTestId("composer-input"));
+  await feel.expectFocus("close the Citation", window.getByTestId("note-ask-input"));
 
+  await writeOwnAiCheckConfig(scenarioDir, {
+    truth: [
+      {
+        match: "every 6 months",
+        verdict: "contradicted",
+        sourceQuote: "Harbours publish the times of high water every 12 months.",
+        explanation: "Tides.pdf states every 12 months, not every 6 months.",
+      },
+    ],
+  });
   await feel.step("check the Mind", async () => {
     await pointAndClick(window, editorOf(window));
     await window.keyboard.press("ControlOrMeta+k");
@@ -119,11 +168,11 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
 
 test("typing in a long Mind, its count shown", async () => {
   test.setTimeout(150_000);
-  const run = await startFeel(dataDir, "typing-long-mind", { fakeChat: true });
+  const run = await startFeel(dataDir, "typing-long-mind");
   const { app, window, feel } = run;
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   const paragraph = (index: number) =>
     `Paragraph ${index}: ${Array.from({ length: 48 }, (_, word) => ["harbour", "tide", "cargo", "pier", "weather", "arrival"][word % 6]).join(" ")}.`;
   await mindWrittenBefore(
@@ -171,16 +220,18 @@ test("typing in a long Mind, its count shown", async () => {
   await endFeel(run);
 });
 
-test("the assistant writes into the Mind, then Undo", async () => {
+test("the User's own AI writes into the Mind, then Undo", async () => {
   test.setTimeout(150_000);
-  const run = await startFeel(dataDir, "assistant-writes", {
-    fakeChat: true,
-    assistantPanel: true,
+  const shim = await installOwnAiDriverShim(binDir);
+  const run = await startFeel(dataDir, "own-ai-writes", {
+    home: homeDir,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
   const { app, window, feel } = run;
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await mindWrittenBefore(window, "Q3 review", [
     { heading: "Summary" },
     { note: "The quarter was good. Sales rose and the margin held." },
@@ -188,61 +239,18 @@ test("the assistant writes into the Mind, then Undo", async () => {
   await openFromAll(window, "Q3 review", false);
   await expect(editorOf(window)).toContainText("The quarter was good.");
 
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "propose-existing",
+    changes: [{ paragraph: "¶end+", text: "## Risks\n\nThe supplier is late." }],
+  });
   await feel.step("ask for a section", async () => {
-    await askInAssistant(window, "Add a section on the risks");
-    await expect(editorOf(window)).toContainText("The supplier is late.");
+    await askNoteOwnAi(window, "Add a section on the risks");
+    await expect(editorOf(window)).toContainText("The supplier is late.", { timeout: 20_000 });
   });
   await feel.step("Undo in the Mind", async () => {
     await pointAndClick(window, editorOf(window).getByText("The quarter was good."));
     await window.keyboard.press("ControlOrMeta+z");
     await expect(editorOf(window)).not.toContainText("The supplier is late.");
-  });
-
-  await endFeel(run);
-});
-
-test("an Answer with a table wider than the panel, written to the end", async () => {
-  test.setTimeout(150_000);
-  await writeFile(
-    join(sources, "Tides.pdf"),
-    buildPdf([{ lines: ["Harbour times", "Spring tides come at new moon and at full moon."] }]),
-  );
-  const run = await startFeel(dataDir, "assistant-table", { fakeChat: true, assistantPanel: true });
-  const { app, window, feel } = run;
-  await setWindowSize(app, window, 1440, 760);
-  await feel.step("set up", async () => {
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
-    await addDocuments(window, [join(sources, "Tides.pdf")]);
-    await pointAndClick(window, window.getByTestId("plus-menu"));
-    await pointAndClick(window, window.getByTestId("plus-new-mind"));
-    await expect(editorOf(window)).toBeFocused();
-  });
-  // The thread has to be full first: in a short one the Question rises as each Answer grows (#1330).
-  await feel.step("fill the thread", async () => {
-    for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday"]) {
-      await askInAssistant(window, `What do tides do on ${day}`);
-    }
-  });
-
-  await feel.step("ask for a table", async () => {
-    const answer = await askInAssistant(window, "What do tides do in nine rows");
-    await expect(answer.locator("table tr")).toHaveCount(10);
-    const expand = answer.getByTestId("answer-open-table");
-    await expect(expand).toBeVisible();
-    await expect(expand).not.toHaveAttribute("aria-disabled", "true");
-  });
-
-  await feel.step("ask for a table that widens as it is written", async () => {
-    await startSamples(window);
-    const answer = await askInAssistant(window, "What do tides do, narrow then wide");
-    await expect(answer.locator("table tr")).toHaveCount(8);
-    await expect(answer.getByTestId("answer-open-table")).toBeVisible();
-    // The check's sum also holds the columns re-fitting sideways as the table widens: the table
-    // itself, frame by frame, must stay where it is.
-    const samples = await stopSamples(window);
-    expect(samples.some((sample) => sample.button === null)).toBe(true);
-    expect(new Set(samples.map((sample) => Math.round(sample.top))).size).toBe(1);
   });
 
   await endFeel(run);
