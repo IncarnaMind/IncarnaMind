@@ -9,8 +9,15 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
-import { offeredSettingsPages, settingsPages } from "../../src/renderer/src/settingsPages";
+import { pagesOffered, settingsPages } from "../../src/renderer/src/settingsPages";
 import type { TestHooks } from "../../src/shared/testHooks";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
 import { writeFixtures } from "./fixtures";
 import {
   allItemNamed,
@@ -171,23 +178,6 @@ async function states(window: Page, target: Locator) {
   return { rest, hover, active };
 }
 
-async function chooseFakeModel(window: Page) {
-  await window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
-  });
-}
-
-/** Writes a Question in the composer (⌘J), asks it with Enter, and waits for its Answer in the assistant. */
-async function ask(window: Page, question: string, index: number) {
-  await window.keyboard.press("ControlOrMeta+j");
-  await typeLike(window, question, 45);
-  await window.keyboard.press("Enter");
-  const answer = window.getByTestId("assistant-answer").nth(index);
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 30_000 });
-  return answer;
-}
-
 /** Puts the cursor at the end of the Mind, on a fresh line. */
 async function endOfMind(window: Page) {
   const editor = window.getByTestId("mind-editor");
@@ -213,12 +203,20 @@ test("A1 first run: the example Mind and its Citation card", async () => {
   const T = "A1";
   const dataDir = tempDir("data");
   const root = tempDir("fixtures");
+  const binDir = tempDir("bin");
+  const scenarioDir = tempDir("scenario");
+  const shim = await installOwnAiDriverShim(binDir);
   const fixtures = writeFixtures(root, 0);
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
+    app = await launch(dataDir, {
+      examples: true,
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     const { window } = app;
     await sealShell(app.app);
+    await assertNoBuiltInChatModel(window);
     await step(T, "example mind", async () => {
       await click(
         window,
@@ -233,23 +231,22 @@ test("A1 first run: the example Mind and its Citation card", async () => {
       await shot(window, "A01-first-run-example-mind");
       await scan(window, "A01-first-run-example-mind");
     });
-    await step(T, "hover a citation marker", async () => {
-      const chip = window.getByTestId("citation-chip").first();
-      await glide(window, chip);
+    await step(T, "hover a claim mark", async () => {
+      const mark = window.getByTestId("claim-mark").first();
+      await glide(window, mark);
       await window.waitForTimeout(300);
-      await shot(window, "A02-citation-marker-hover");
+      await shot(window, "A02-claim-mark-hover");
     });
-    await step(T, "citation card from keyboard focus", async () => {
-      await window.mouse.move(700, 400, { steps: 6 });
-      await window.getByTestId("citation-chip").first().focus();
-      const card = window.getByTestId("citation-card");
+    await step(T, "claim card from click and Escape", async () => {
+      await click(window, window.getByTestId("claim-mark").first());
+      const card = window.getByTestId("claim-card");
       await expect(card).toBeVisible();
       await window.waitForTimeout(250);
-      await shot(window, "A03-citation-card");
-      await scan(window, "A03-citation-card");
+      await shot(window, "A03-claim-card");
+      await scan(window, "A03-claim-card");
       await window.keyboard.press("Escape");
       await window.waitForTimeout(250);
-      record("walk.escape.citationCard", { closes: !(await card.isVisible()) });
+      record("walk.escape.claimCard", { closes: !(await card.isVisible()) });
     });
     await step(T, "the example's line above its foot", async () => {
       const line = window.getByTestId("example-line");
@@ -262,8 +259,8 @@ test("A1 first run: the example Mind and its Citation card", async () => {
       record("walk.focus.exampleMind", stops);
     });
     // A folder linked from the example's line, as a first run does; asked about those Documents
-    // the assistant needs a model, so the scripted one is chosen.
-    await step(T, "a Question about the folder linked: the assistant with its Answer", async () => {
+    // on the User's own AI stand-in.
+    await step(T, "a Question about the folder linked: the own-AI reply", async () => {
       await window.keyboard.press("Escape");
       await answerOpenDialog((app as Launched).app, fixtures.formats);
       await click(window, window.getByTestId("example-add-own"));
@@ -273,12 +270,14 @@ test("A1 first run: the example Mind and its Citation card", async () => {
       await click(window, dialog.getByTestId("link-folder-confirm"));
       await expect(dialog).toBeHidden();
       await documentsSettled(window, 14);
-      await chooseFakeModel(window);
-      await window.keyboard.press("ControlOrMeta+j");
-      await window.keyboard.type("What do my files say about the budget?");
-      await window.keyboard.press("Enter");
-      const answer = window.getByTestId("assistant-answer").last();
-      await expect(answer).toHaveAttribute("data-status", "done", { timeout: 30_000 });
+      await connectOwnAiStandIn(window);
+      await click(window, window.getByTestId("plus-menu"));
+      await click(window, window.getByTestId("plus-new-mind"));
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "plain",
+        reply: "The linked files outline the harbour budget and seasonal survey costs.",
+      });
+      await askNoteOwnAi(window, "What do my files say about the budget?", { openReply: true });
       await window.waitForTimeout(300);
       await shot(window, "A06-own-question");
     });
@@ -286,6 +285,8 @@ test("A1 first run: the example Mind and its Citation card", async () => {
     if (app) await close(app);
     removeDir(dataDir);
     removeDir(root);
+    removeDir(binDir);
+    removeDir(scenarioDir);
   }
 });
 
@@ -294,9 +295,10 @@ test("A2 first run without examples: the line to connect an AI, the empty Mind, 
   const dataDir = tempDir("data");
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { assistantPanel: true });
+    app = await launch(dataDir);
     const { window } = app;
     await sealShell(app.app);
+    await assertNoBuiltInChatModel(window);
     // No chat model is set up in the interface (#3767): a first own Note says asking needs
     // the User's AI, and ⌘J goes to its Connect your AI.
     await step(T, "the line to connect an AI at the first own Note", async () => {
@@ -305,7 +307,6 @@ test("A2 first run without examples: the line to connect an AI, the empty Mind, 
       await window.getByTestId("mind-editor").click();
       await window.keyboard.press("ControlOrMeta+j");
       await expect(window.getByTestId("note-ask-connect")).toBeFocused({ timeout: 15_000 });
-      await expect(window.getByTestId("assistant")).toBeHidden();
       await shot(window, "A10-connect-your-ai");
       await scan(window, "A10-connect-your-ai");
       const stops = await focusWalk(window, 14, "focus/A10");
@@ -366,21 +367,26 @@ test("A2 first run without examples: the line to connect an AI, the empty Mind, 
   }
 });
 
-test("A3 a working session: a Linked folder, Answers with Citations, the viewer, Library, Tags, export, states", async () => {
+test("A3 a working session: a Linked folder, own-AI replies with Citations, the viewer, Library, Tags, export, states", async () => {
   test.setTimeout(25 * 60_000);
   const T = "A3";
   const dataDir = tempDir("data");
   const root = tempDir("fixtures");
+  const binDir = tempDir("bin");
+  const scenarioDir = tempDir("scenario");
+  const shim = await installOwnAiDriverShim(binDir);
   const fixtures = writeFixtures(root, 0);
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { fakeChat: true, assistantPanel: true });
+    app = await launch(dataDir, {
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     const { window } = app;
     await sealShell(app.app);
-    await chooseFakeModel(window);
+    await connectOwnAiStandIn(window);
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const provider = await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
       for (const [name, description] of [
         ["Field research", "Field notes, surveys and measurements"],
         ["Reports", "Reports and reviews for a board or a client"],
@@ -391,11 +397,6 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
           description: description as string,
         });
       }
-      await bridge.saveLibrarySettings({
-        classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "fake-model" } },
-        automatic: true,
-        turnOn: true,
-      });
     });
 
     await step(T, "link a folder", async () => {
@@ -419,7 +420,7 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
       await window.waitForTimeout(1500);
       await shot(window.getByTestId("sidebar"), "A22-sidebar-folders");
       // The Linked folder is a Folder of its own, with its mark, in the one list of Folders.
-      const sources = window.locator("[data-linked-folder-id]").first();
+      const sources = window.getByTestId("sidebar-folder").first();
       await sources.scrollIntoViewIfNeeded();
       await expect(sources).toBeVisible();
       await window.waitForTimeout(300);
@@ -443,33 +444,48 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
         25,
       );
       await window.keyboard.press("Enter");
-      // The first Question: answered with one Citation.
-      await window.keyboard.press("ControlOrMeta+j");
-      await typeLike(window, "When do spring tides happen?", 50);
-      await window.keyboard.press("Enter");
-      const first = window.getByTestId("assistant-answer").first();
-      await expect(first).toHaveAttribute("data-status", "streaming", { timeout: 15_000 });
+      const firstDocId = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await bridge.listDocuments()).find((d) => d.status === "ready")?.id ?? "";
+      });
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "reply",
+        entries: [{ docId: firstDocId, text: "Spring tides occur twice a month {{H}}." }],
+      });
       const stop = await startFrames(window);
-      await window.waitForTimeout(500);
-      await shot(window, "A24-answer-streaming");
-      await expect(first).toHaveAttribute("data-status", "done", { timeout: 30_000 });
-      record("walk.fakeStreaming.frames", await stop());
-      await window.waitForTimeout(800);
+      await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+      record("walk.ownAi.frames", await stop());
+      await window.waitForTimeout(300);
       await shot(window, "A25-answer-with-citation");
       await scan(window, "A25-answer-with-citation");
     });
-    await step(T, "more Questions: many Citations, a misquote", [MIND], async () => {
-      await endOfMind(window);
-      await ask(window, "What does each document say about tides and the harbour?", 1);
-      await endOfMind(window);
-      await ask(window, "Find a misquote about spring tides", 2);
-      await window.waitForTimeout(800);
+    await step(T, "more Questions: many Citations", [MIND], async () => {
+      const readyIds = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await bridge.listDocuments())
+          .filter((d) => d.status === "ready")
+          .slice(0, 3)
+          .map((d) => d.id);
+      });
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "reply",
+        entries: readyIds.map((docId, idx) => ({
+          docId,
+          text: `Document ${idx + 1} harbour finding {{H}}.`,
+        })),
+      });
+      await askNoteOwnAi(window, "What does each document say about tides and the harbour?", {
+        openReply: true,
+      });
+      await window.waitForTimeout(400);
       await shot(window, "A26-answers-many-citations");
       await shot(window, "A26-answers-many-citations-full", true);
       await scan(window, "A26-answers-many-citations");
     });
     await step(T, "the Citation card and its page", [MIND], async () => {
-      const chip = window.getByTestId("assistant-answer").first().getByTestId("citation-chip");
+      const chip = window.getByTestId("note-column-reply").first().getByTestId("citation-chip");
       await glide(window, chip);
       const card = window.getByTestId("citation-card");
       await expect(card).toBeVisible();
@@ -486,10 +502,18 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
       await scan(window, "A28-viewer-from-citation");
     });
     await step(T, "Escape closes the viewer", ["the Citation card and its page"], async () => {
-      await glide(window, window.getByTestId("viewer"));
+      await click(window, window.getByTestId("viewer"));
       await window.keyboard.press("Escape");
       await window.waitForTimeout(400);
       record("walk.escape.viewer", { closes: !(await window.getByTestId("viewer").isVisible()) });
+      const fold = window.getByTestId("note-ask-fold");
+      if (await fold.isVisible()) await click(window, fold);
+      if (
+        (await window.getByTestId("sidebar-panel").getAttribute("data-hidden")) === "true" &&
+        (await window.getByTestId("sidebar-toggle").isVisible())
+      ) {
+        await click(window, window.getByTestId("sidebar-toggle"));
+      }
     });
 
     const formats: [string, string, string][] = [
@@ -522,7 +546,9 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
     record("walk.viewerOpenMs", viewerOpen);
 
     await step(T, "viewer controls: hover and states", ["viewer pdf"], async () => {
-      const header = window.getByTestId("viewer-header");
+      const header = window
+        .locator('[data-testid="tab-group"][data-focused] [data-testid="viewer-header"]')
+        .first();
       const buttons = header.locator("button");
       const out: unknown[] = [];
       for (let i = 0; i < Math.min(await buttons.count(), 6); i++) {
@@ -547,8 +573,17 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
       await shot(window, "A33-document-more-menu");
       await window.keyboard.press("Escape");
       await window.waitForTimeout(200);
-      await glide(window, row);
-      await click(window, row.getByTestId("document-tags-menu"));
+      // Close any leftover viewer tabs so the Document opens in a wide pane with its Tags button visible.
+      const openDocs = window.getByTestId("document-tab");
+      while (await openDocs.count()) {
+        await click(window, openDocs.first().getByTestId("tab-close"));
+      }
+      const mdRow = await allItemNamed(window, fixtures.names.md);
+      await click(window, mdRow.getByTestId("all-open"));
+      const focusedHeader = window
+        .locator('[data-testid="tab-group"][data-focused] [data-testid="viewer-header"]')
+        .first();
+      await click(window, focusedHeader.getByTestId("document-tags-menu"));
       await window.waitForTimeout(250);
       await shot(window, "A34-document-tags-popover");
       await scan(window, "A34-document-tags-popover");
@@ -688,7 +723,9 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
         .evaluateAll((all) =>
           all.map((each) => (each.getAttribute("data-testid") ?? "").replace("settings-nav-", "")),
         );
-      for (const page of offeredSettingsPages.filter((each) => listed.includes(each))) {
+      for (const page of pagesOffered({ noModel: true, connectorsOn: false }).filter((each) =>
+        listed.includes(each),
+      )) {
         await click(window, settings.getByTestId(`settings-nav-${page}`));
         await window.waitForTimeout(600);
         await shot(window, `A45-zh-settings-${page}`);
@@ -747,90 +784,30 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
     if (app) await close(app);
     removeDir(dataDir);
     removeDir(root);
+    removeDir(binDir);
+    removeDir(scenarioDir);
   }
 });
 
-test("A4 approvals and consent", async () => {
-  const T = "A4";
-  const dataDir = tempDir("data");
-  let app: Launched | undefined;
-  try {
-    app = await launch(dataDir, { fakeChat: true, assistantPanel: true });
-    const { window } = app;
-    await sealShell(app.app);
-    await chooseFakeModel(window);
-    await window.evaluate(
-      async ({ node, server }) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const connector = await bridge.addConnector({
-          name: "Tides",
-          command: node,
-          args: [server],
-        });
-        for (let tries = 0; tries < 300; tries++) {
-          const found = (await bridge.listConnectors()).find((each) => each.id === connector.id);
-          if (found?.state === "ready") break;
-          await new Promise((done) => setTimeout(done, 100));
-        }
-        // Adding it allowed its Tool calls (ADR-0022); the step shows the dialog that asks.
-        await bridge.revokeConsent("connectors", `connector:${connector.id}`);
-      },
-      {
-        node: process.execPath,
-        server: join(__dirname, "..", "..", "tests", "fixtures", "mcp-server.mjs"),
-      },
-    );
-    await step(T, "approval card", async () => {
-      await click(window, window.getByTestId("plus-menu"));
-      await click(window, window.getByTestId("plus-new-mind"));
-      await click(window, window.getByTestId("mind-editor"));
-      await window.keyboard.press("ControlOrMeta+j");
-      await typeLike(window, "Please book_boat from Dover", 45);
-      await window.keyboard.press("Enter");
-      const card = window.getByTestId("approval-card");
-      await expect(card).toBeVisible({ timeout: 20_000 });
-      await window.waitForTimeout(400);
-      await shot(window, "A60-approval-card");
-      await scan(window, "A60-approval-card");
-      await shot(window.getByTestId("assistant"), "A61-assistant-waiting-dot");
-      await click(window, card.getByTestId("approval-allow-once"));
-      const consent = window.getByTestId("consent-dialog");
-      await expect(consent).toBeVisible({ timeout: 10_000 });
-      await window.waitForTimeout(300);
-      await shot(window, "A62-consent-dialog");
-      await scan(window, "A62-consent-dialog");
-      await click(window, consent.getByTestId("consent-allow"));
-      await window.waitForTimeout(3000);
-      await shot(window, "A63-after-approval");
-    });
-    await step(T, "connectors settings", async () => {
-      await click(window, window.getByRole("button", { name: "Settings", exact: true }));
-      await click(window, window.getByTestId("settings-nav-connectors"));
-      await window.waitForTimeout(800);
-      await shot(window, "A64-settings-connectors-with-one");
-      await click(window, window.getByTestId("settings-nav-privacy"));
-      await window.getByTestId("approvals").scrollIntoViewIfNeeded();
-      await window.waitForTimeout(600);
-      await shot(window, "A65-settings-approvals");
-      await window.keyboard.press("Escape");
-    });
-  } finally {
-    if (app) await close(app);
-    removeDir(dataDir);
-  }
-});
-
-test("A6 window sizes, the three steps, the @ and / menus, hover states", async () => {
+test("A6 window sizes, the three steps, the / menu, hover states", async () => {
   test.setTimeout(8 * 60_000);
   const T = "A6";
   const dataDir = tempDir("data");
   const root = tempDir("fixtures");
+  const binDir = tempDir("bin");
+  const scenarioDir = tempDir("scenario");
+  const shim = await installOwnAiDriverShim(binDir);
   const fixtures = writeFixtures(root, 0);
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
+    app = await launch(dataDir, {
+      examples: true,
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     const { window } = app;
     await sealShell(app.app);
+    await assertNoBuiltInChatModel(window);
     await step(T, "an empty Mind (Get started showing)", async () => {
       await click(
         window,
@@ -848,31 +825,24 @@ test("A6 window sizes, the three steps, the @ and / menus, hover states", async 
       await shot(window, "A80-empty-mind");
       await scan(window, "A80-empty-mind");
     });
-    await chooseFakeModel(window);
+    await connectOwnAiStandIn(window);
     await window.evaluate(async (folder) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.addLinkedFolder(folder);
     }, fixtures.formats);
     await documentsSettled(window, 16);
-    await step(T, "the / menu and the @ scope picker", async () => {
+    await step(T, "the / menu", async () => {
       await click(window, window.getByTestId("mind-editor"));
       await window.keyboard.type("/", { delay: 80 });
       await window.waitForTimeout(400);
       await shot(window, "A81-slash-menu");
       await window.keyboard.press("Escape");
       await window.keyboard.press("Backspace");
-      await window.keyboard.press("ControlOrMeta+j");
-      await typeLike(window, "What do the reports say ", 40);
-      await window.keyboard.type("@", { delay: 80 });
-      await window.waitForTimeout(500);
-      await shot(window, "A82-scope-picker");
-      await scan(window, "A82-scope-picker");
-      await window.keyboard.press("Escape");
     });
-    await step(T, "hover states: tabs, Ask, rows", async () => {
-      // The composer's Ask button, with something written to ask.
-      await window.getByTestId("composer-input").fill("When do spring tides happen?");
-      const ask = window.getByTestId("composer-ask");
+    await step(T, "hover states: tabs, Send, rows", async () => {
+      // The Note's own-AI Send button, with something written to ask.
+      await window.getByTestId("note-ask-input").fill("When do spring tides happen?");
+      const ask = window.getByTestId("note-ask-send");
       record("walk.states.ask", await states(window, ask));
       const tab = window.getByTestId("mind-tab").first();
       record("walk.states.tab", await states(window, tab));
@@ -908,10 +878,11 @@ test("A6 window sizes, the three steps, the @ and / menus, hover states", async 
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveText(
         "Draft: credit committee paper",
       );
-      await click(window, window.getByTestId("citation-chip").first());
-      await window.waitForTimeout(600);
-      const open = window.getByTestId("citation-card").getByTestId("citation-open");
-      if (await open.isVisible()) await click(window, open);
+      await click(window, window.getByTestId("claim-mark").first());
+      await window.waitForTimeout(400);
+      const open = window.getByTestId("claim-card").getByTestId("claim-open-quote").first();
+      await expect(open).toBeVisible();
+      await click(window, open);
       await expect(window.getByTestId("viewer")).toBeVisible();
       const screen = await (app as Launched).app.evaluate(
         ({ screen: s }) => s.getPrimaryDisplay().workAreaSize,
@@ -961,6 +932,8 @@ test("A6 window sizes, the three steps, the @ and / menus, hover states", async 
     if (app) await close(app);
     removeDir(dataDir);
     removeDir(root);
+    removeDir(binDir);
+    removeDir(scenarioDir);
   }
 });
 
@@ -970,6 +943,7 @@ test("A7 what the window shows while it starts", async () => {
   try {
     // A data folder from an earlier run, as on any later start.
     const first = await launch(dataDir, { readyTestId: "plus-menu" });
+    await assertNoBuiltInChatModel(first.window);
     await close(first);
     app = await launch(dataDir, { readyTestId: null });
     const frames: { ms: number; blank: boolean }[] = [];
@@ -985,46 +959,6 @@ test("A7 what the window shows while it starts", async () => {
       if (!blank && i > 3) break;
     }
     record("walk.startupFrames", frames);
-  } finally {
-    if (app) await close(app);
-    removeDir(dataDir);
-  }
-});
-
-test("A5 offline: the chat model can't be reached", async () => {
-  const T = "A5";
-  const dataDir = tempDir("data");
-  let app: Launched | undefined;
-  try {
-    app = await launch(dataDir, { assistantPanel: true });
-    const { window } = app;
-    await sealShell(app.app);
-    // An Ollama on a closed local port: nothing leaves the machine.
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.saveChatProvider({
-        kind: "ollama",
-        modelId: "qwen3:0.6b",
-        baseUrl: "http://127.0.0.1:9",
-      } as never);
-    });
-    await step(T, "an Answer that errors", async () => {
-      await click(window, window.getByTestId("plus-menu"));
-      await click(window, window.getByTestId("plus-new-mind"));
-      await click(window, window.getByTestId("mind-editor"));
-      await window.waitForTimeout(500);
-      await shot(window, "A70-model-unreachable-notice");
-      await window.keyboard.press("ControlOrMeta+j");
-      await typeLike(window, "What is in my documents?", 45);
-      await window.keyboard.press("Enter");
-      await window.waitForTimeout(6000);
-      await shot(window, "A71-answer-error");
-      await scan(window, "A71-answer-error");
-      record("walk.offline", {
-        answerError: await window.getByTestId("answer-error").allTextContents(),
-        readiness: await window.getByTestId("chat-readiness").allTextContents(),
-      });
-    });
   } finally {
     if (app) await close(app);
     removeDir(dataDir);
