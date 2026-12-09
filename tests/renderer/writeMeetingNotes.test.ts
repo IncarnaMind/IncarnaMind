@@ -60,6 +60,13 @@ vi.mock("../../src/renderer/src/askYourAi", () => ({
   askFirstAgent: link,
 }));
 vi.mock("../../src/renderer/src/mindCheck", () => ({ checkFromAssistant: check }));
+vi.mock("../../src/renderer/src/askedChanges", () => ({
+  followedOf: () => null,
+  useAskedChanges: {
+    getState: () => ({ outcomes: {} }),
+    subscribe: () => () => undefined,
+  },
+}));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => ({ reportError }) },
 }));

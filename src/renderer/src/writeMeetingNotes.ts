@@ -46,35 +46,37 @@ function followTemplateUndo(meetingId: string, mindId: string, turnId: string): 
     cancelled = true;
     unsub?.();
   });
-  void import("./askedChanges").then(({ followedOf, useAskedChanges }) => {
-    if (cancelled) return;
-    let stopFollowed: (() => void) | null = null;
-    let currentFollowed: ReturnType<typeof followedOf> = null;
-    let lastUndone = false;
-    const sync = () => {
-      const followed = followedOf(turnId, mindId);
-      if (followed !== currentFollowed) {
+  void import("./askedChanges")
+    .then(({ followedOf, useAskedChanges }) => {
+      if (cancelled) return;
+      let stopFollowed: (() => void) | null = null;
+      let currentFollowed: ReturnType<typeof followedOf> = null;
+      let lastUndone = false;
+      const sync = () => {
+        const followed = followedOf(turnId, mindId);
+        if (followed !== currentFollowed) {
+          stopFollowed?.();
+          currentFollowed = followed;
+          stopFollowed = followed ? followed.observe(sync) : null;
+        }
+        const outcome = useAskedChanges.getState().outcomes[turnId]?.[mindId];
+        const state = followed?.state();
+        const undone = outcome === "undone" || state === "undone";
+        if (undone === lastUndone) return;
+        if (!undone && outcome !== "applied" && state !== "done") return;
+        lastUndone = undone;
+        void core
+          .followMeetingFillUndo({ meetingId, undone })
+          .catch(useAppStore.getState().reportError);
+      };
+      const stopStore = useAskedChanges.subscribe(sync);
+      unsub = () => {
+        stopStore();
         stopFollowed?.();
-        currentFollowed = followed;
-        stopFollowed = followed ? followed.observe(sync) : null;
-      }
-      const outcome = useAskedChanges.getState().outcomes[turnId]?.[mindId];
-      const state = followed?.state();
-      const undone = outcome === "undone" || state === "undone";
-      if (undone === lastUndone) return;
-      if (!undone && outcome !== "applied" && state !== "done") return;
-      lastUndone = undone;
-      void core
-        .followMeetingFillUndo({ meetingId, undone })
-        .catch(useAppStore.getState().reportError);
-    };
-    const stopStore = useAskedChanges.subscribe(sync);
-    unsub = () => {
-      stopStore();
-      stopFollowed?.();
-    };
-    sync();
-  });
+      };
+      sync();
+    })
+    .catch(useAppStore.getState().reportError);
 }
 
 /**
