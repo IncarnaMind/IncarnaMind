@@ -14,6 +14,81 @@ export interface LeaseGrantEntry {
   markToolsListed?: (outcome: AgentToolsListOutcome) => void;
 }
 
+/** Waits for `task` to settle or `signal` to abort, cleaning up the abort listener either way. */
+export function waitOrAbort(task: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void task.finally(done);
+  });
+}
+
+/**
+ * Combines any already-retiring warm-process close for `key` with a new close `task`, keeping
+ * `pending` updated until the combined promise settles.
+ */
+export function trackRetiring(
+  pending: Map<string, Promise<void>>,
+  key: string,
+  task: Promise<void> | null,
+): Promise<void> | null {
+  const prior = pending.get(key) ?? null;
+  if (!prior && !task) return null;
+  const combined =
+    prior && task ? Promise.all([prior, task]).then(() => undefined) : (task ?? prior);
+  if (!combined) return null;
+  pending.set(key, combined);
+  void combined.finally(() => {
+    if (pending.get(key) === combined) pending.delete(key);
+  });
+  return combined;
+}
+
+export interface ScopedWarmLease {
+  pairingId: string;
+  client: string;
+  conversationId: string;
+  mindId: string;
+  inUse: boolean;
+}
+
+/**
+ * Retires idle leases left by other Notes on the same conversation and tracks the combined close
+ * promise in `pending` until it settles. Returns `busy: true` if another Note's lease is active.
+ */
+export function retireStaleWarmLeases<T extends ScopedWarmLease>(
+  leases: Iterable<T>,
+  pending: Map<string, Promise<void>>,
+  target: { pairingId: string; client: string; conversationId: string; mindId: string },
+  closeEntry: (entry: T) => Promise<void>,
+  closeWarm: () => Promise<void>,
+): { busy: true } | { busy: false; retiring: Promise<void> | null } {
+  const stale: T[] = [];
+  for (const each of leases) {
+    if (
+      each.pairingId === target.pairingId &&
+      each.client === target.client &&
+      each.conversationId === target.conversationId &&
+      each.mindId !== target.mindId
+    ) {
+      if (each.inUse) return { busy: true };
+      stale.push(each);
+    }
+  }
+  const task =
+    stale.length > 0
+      ? Promise.all([...stale.map(closeEntry), closeWarm().catch(() => {})]).then(() => undefined)
+      : null;
+  return {
+    busy: false,
+    retiring: trackRetiring(pending, `${target.client}\0${target.conversationId}`, task),
+  };
+}
+
 export interface ConversationLeaseDeps {
   newId(): string;
   newToken(): string;
