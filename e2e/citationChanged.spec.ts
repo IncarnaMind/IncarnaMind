@@ -4,7 +4,6 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CitationLocation, CoreBridge } from "../src/core/api";
 import {
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -17,8 +16,13 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A Citation made before its Document changed (#99, first slice): its card and
@@ -91,13 +95,20 @@ async function screenshot(window: Page, name: string): Promise<void> {
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await realpath(await createDataFolder());
+  binDir = await realpath(await createDataFolder());
+  scenarioDir = await realpath(await createDataFolder());
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
-  await removeDataFolder(dataDir);
-  await removeDataFolder(sources);
+  for (const dir of [dataDir, sources, binDir, scenarioDir]) {
+    await removeDataFolder(dir);
+  }
 });
 
 /** The version of the Document at `path` that is indexed, through the core's bridge. */
@@ -105,6 +116,12 @@ const contentHashOf = (window: Page, path: string) =>
   window.evaluate(async (wanted) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     return (await bridge.listDocuments()).find((each) => each.path === wanted)?.contentHash;
+  }, path);
+
+const documentIdOf = (window: Page, path: string) =>
+  window.evaluate(async (wanted) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listDocuments()).find((each) => each.path === wanted)?.id;
   }, path);
 
 /** When the file at `path` was last changed, as the indexed Document has it, through the core's bridge. */
@@ -140,11 +157,11 @@ async function writeVersion(
 }
 
 /**
- * Waits until the page of the Answer's first Citation is saved (#133), which the
- * cited version shows: its picture is drawn in the background after the Answer.
+ * Waits until the page of the reply's first Citation is saved (#133), which the
+ * cited version shows: its picture is drawn in the background after the reply.
  */
-async function waitForSavedPage(window: Page, answer: Locator): Promise<void> {
-  const [place] = await answer.getByTestId("assistant-answer-text").evaluate((dom) => {
+async function waitForSavedPage(window: Page, editor: Locator): Promise<void> {
+  const [place] = await editor.evaluate((dom) => {
     const found: {
       documentId: string | null;
       contentHash: string | null;
@@ -183,9 +200,9 @@ async function waitForSavedPage(window: Page, answer: Locator): Promise<void> {
     .toBe(true);
 }
 
-/** The version each Citation of the Answer stores: what it quotes. */
-const storedVersions = (answer: Locator) =>
-  answer.getByTestId("assistant-answer-text").evaluate((dom) => {
+/** The version each Citation of the Note stores: what it quotes. */
+const storedVersions = (editor: Locator) =>
+  editor.evaluate((dom) => {
     const versions: string[] = [];
     (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
       if (node.type.name === "citation" && typeof node.attrs.contentHash === "string") {
@@ -201,24 +218,41 @@ test("a Citation's card says its Document changed, and its viewer opens the vers
   const note = join(library, "Versioned note.md");
   await writeFile(note, VERSION_A);
   await utimes(note, MADE_A, MADE_A);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   try {
     await linkFolderFromSidebar(app, window, library);
     await expectReadyDocuments(window, 1);
     await newMind(window);
     await pointAndClick(window, window.getByTestId("mind-editor"));
+    const docId = await documentIdOf(window, note);
+    if (!docId) throw new Error("Versioned note not indexed.");
 
-    const answer = await askInAssistant(window, QUESTION);
-    const chip = answer.getByTestId("citation-chip");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId,
+          quoteMatch: "GBP 80,000",
+          text: "Version A: the approved refurbishment budget is GBP 80,000 {{H}}.",
+        },
+      ],
+    });
+    await askNoteOwnAi(window, QUESTION);
+    const editor = window.getByTestId("mind-editor");
+    const chip = editor.getByTestId("citation-chip");
     await expect(chip).toHaveAttribute("data-check", "found");
-    const cited = await storedVersions(answer);
+    const cited = await storedVersions(editor);
     expect(cited).toEqual([await contentHashOf(window, note)]);
     const [citedVersion] = cited;
     if (citedVersion === undefined) throw new Error("The Citation stores no version.");
-    await waitForSavedPage(window, answer);
+    await waitForSavedPage(window, editor);
 
     const card = window.getByTestId("citation-card");
     const changed = window.getByTestId("citation-changed");
@@ -253,7 +287,7 @@ test("a Citation's card says its Document changed, and its viewer opens the vers
 
     // The same file on disk, edited: indexed again as a new version. The Citation keeps the one it quotes.
     const versionB = await writeVersion(window, note, VERSION_B, CHANGED_B, citedVersion);
-    expect(await storedVersions(answer)).toEqual(cited);
+    expect(await storedVersions(editor)).toEqual(cited);
 
     // The open viewer shows the version the Citation was made from, marked as cited (#2159):
     // the page saved then, so how it looked, with its quote washed where it stood.
@@ -284,8 +318,7 @@ test("a Citation's card says its Document changed, and its viewer opens the vers
     await expect(changedWords.locator("del")).toHaveText(["A", "80,000"]);
     await expect(changedWords.locator("ins")).toHaveText(["B", "65,000"]);
     await screenshot(window, "card-after-en");
-    await card.getByTestId("citation-open").click();
-    await expect(card).toHaveCount(0);
+    await chip.click();
     await expect(asCited).toContainText("As cited, 20 Oct 2026");
     await expect(viewer.getByTestId("viewer-cited-says")).toContainText("GBP 80,000");
 
@@ -310,7 +343,7 @@ test("a Citation's card says its Document changed, and its viewer opens the vers
     await expect(changedDate).toHaveText("This Document changed on 22 Oct 2026.");
     await expect(changedWords.locator("ins")).toHaveText(["B", "65,000"]);
     await expect(changedQuote).toHaveCount(0);
-    await card.getByTestId("citation-open").click();
+    await chip.click();
     await expect(asCited).toContainText("As cited, 20 Oct 2026");
     await expect(citedView.locator("[data-quote-highlight]").first()).toBeVisible();
     await expect(viewer.getByTestId("viewer-cited-says")).toContainText("GBP 80,000");
@@ -330,12 +363,14 @@ test("a Citation's card says its Document changed, and its viewer opens the vers
     await writeVersion(window, note, VERSION_D, CHANGED_D, versionC);
     await expect(asCited).toContainText("As cited, 20 Oct 2026");
     await expect(viewer.getByTestId("viewer-cited-says")).toContainText("GBP 80,000");
+    await window.getByTestId("mind-tab").first().click();
     await showCard();
     await expect(changedDate).toHaveText("This Document changed on 23 Oct 2026.");
     await expect(changed).toContainText("The Document changed after this was cited.");
     await expect(changedQuote).toHaveText("The quote is still here.");
     await screenshot(window, "card-still-here-en");
     await hideCard();
+    await window.getByRole("tab", { name: "Versioned note" }).click();
     await viewer.getByTestId("viewer-open-current").click();
     await expect(viewer.getByTestId("viewer-text")).toContainText("Reviewed on 1 November 2026");
     await expect(viewer.getByTestId("viewer-citation-changed")).toContainText(
