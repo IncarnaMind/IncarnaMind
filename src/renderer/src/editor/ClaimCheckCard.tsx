@@ -765,8 +765,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               },
             }}
             onCheckAgain={(allDocuments) => {
-              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments);
-              done();
+              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments, place);
             }}
             onUseWording={(part) => {
               applyDocumentWording(editor, currentClaim(), part);

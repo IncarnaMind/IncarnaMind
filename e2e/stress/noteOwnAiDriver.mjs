@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { runSealedCheck } from "./checkDriverHelper.mjs";
 
 const args = process.argv.slice(2);
 const scenarioDir = process.env.INCARNAMIND_STRESS_SCENARIO_DIR ?? "";
@@ -305,6 +306,13 @@ async function runTurn(message) {
   };
 
   const targetMindId = scenario.targetMindId || frontMindId;
+
+  // Sealed Check turn (--restricted with MCP) started by core.checkItem / Check button (#4256).
+  if (args.includes("--restricted")) {
+    await runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish });
+    await agent.close();
+    return;
+  }
 
   // Stage-gated stop before first word (N9a) or kill mid-run (N14)
   if (scenario.mode === "gate-before-first-word") {

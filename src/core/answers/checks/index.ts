@@ -127,13 +127,9 @@ import {
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { createFastPaths } from "./fastPaths";
 import { withFileChecks } from "./fileChecks";
-import {
-  type CheckDraw,
-  type CheckShare,
-  createJudgedOutside,
-  retainedEvidenceOf,
-} from "./judgedOutside";
+import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
+import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import {
   judgeResolvedRecordCites,
@@ -372,6 +368,8 @@ export interface ChecksOptions
   /** How far the check of what the assistant wrote is (./written). */
   writtenProgress: WrittenCheckOptions["progress"];
   engine: AnswerEngine;
+  ownAiCheckSentences?: OwnAiNarrowRunner;
+  ownAiCheckRunning?(mindId: string): boolean;
   retention: Pick<VersionRetention, "retain" | "retainedBy">;
   now(): Date;
 }
@@ -1333,12 +1331,47 @@ export function createChecks(given: ChecksOptions) {
       });
     }
 
+    if (options.ownAiCheckRunning?.(mindId)) return { kind: "cancelled" };
     const { empty, check } = scopeOf(mindId, input.allDocuments);
     if (empty) return empty;
     const { scope: evidenceScope, marked: scope } = check;
 
     const ready = await prepare(input.model ?? options.defaultModel());
-    if (!ready.ok) return ready.result;
+    if (!ready.ok) {
+      const { ownAiCheckSentences } = options;
+      if (
+        !input.model &&
+        ready.result.kind === "not-ready" &&
+        ready.result.readiness.reason === "no-provider" &&
+        ownAiCheckSentences
+      ) {
+        if (signal.aborted) return { kind: "cancelled" };
+        if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
+        return runNarrowCheckOnOwnAi({
+          content,
+          input,
+          scope,
+          unread: options.unread(check.wanted),
+          signal,
+          select: (blocks) => selectedSentences(blocks, stretches),
+          ownerOf: (blocks) => (input.part ? partOwner(blocks, input.part) : null),
+          removeOpinion,
+          recordOpinions: (blocks) => recordOpinions(blocks, []),
+          recordUnread,
+          framingOf: framingReader(titleOf(mindId)),
+          settleChecking,
+          failChecking: (blocks, id, reason, at) =>
+            updateCheck(blocks, id, (e) =>
+              notCheckedMark(e, blocks, { withResult: noteResult, mindId, at }, reason, null),
+            ),
+          retainEvidence,
+          now: options.now,
+          run: ownAiCheckSentences,
+          fallback: ready.result,
+        });
+      }
+      return ready.result;
+    }
     if (signal.aborted) return { kind: "cancelled" };
     if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
 
@@ -1943,49 +1976,16 @@ export function createChecks(given: ChecksOptions) {
     checkMind: (input: unknown) => mindCheck.checkMind(input),
     checkMindOutside: (mindId: string, reach: ReadonlySet<string>, outsideLists?: LibraryLists) =>
       mindCheck.checkOutside(mindId, reach, outsideLists),
-    checkTaskOutside: (
-      mindId: string,
-      reach: ReadonlySet<string>,
-      every = false,
-      agentLibraryVersion?: string | null,
-      draw?: CheckDraw,
-      peek = false,
-      runKey?: string,
-      apart?: string,
-    ) =>
-      withScopeMind(mindId, () =>
-        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey, apart),
-      ),
+    checkTaskOutside: (...args: Parameters<typeof judgedOutside.task>) =>
+      withScopeMind(args[0], () => judgedOutside.task(...args)),
     checkSheetsOutside: (
       mindId: string,
       reach: ReadonlySet<string>,
       agentLibraryVersion?: string | null,
     ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
     sheetDeliveryOutside: judgedOutside.sheetDelivery,
-    landJudgedOutside: (
-      mindId: string,
-      reach: ReadonlySet<string>,
-      agent: string,
-      task: string,
-      judged: Parameters<typeof judgedOutside.land>[4],
-      agentLibraryVersion?: string | null,
-      share?: CheckShare,
-      runKey?: string,
-      sessionReadIds?: readonly string[] | null,
-    ) =>
-      withScopeMind(mindId, () =>
-        judgedOutside.land(
-          mindId,
-          reach,
-          agent,
-          task,
-          judged,
-          agentLibraryVersion,
-          share,
-          runKey,
-          sessionReadIds,
-        ),
-      ),
+    landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) =>
+      withScopeMind(args[0], () => judgedOutside.land(...args)),
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),

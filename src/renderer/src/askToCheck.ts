@@ -1,14 +1,54 @@
+import type { CheckMindMode } from "../../core/api";
 import { heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
+import { checkSentences, useChecks } from "./checks";
 import { core } from "./core";
+import { shownClaims } from "./editor/claimChecks";
+import { mindEditor } from "./editor/openEditors";
+import { editorDoc } from "./editor/proposalReview";
 import { useAppStore } from "./store";
+
+async function recheckAddedOnOwnAi(mindId: string): Promise<boolean> {
+  const editor = mindEditor(mindId);
+  const doc = editor && editorDoc(editor);
+  if (!editor || editor.isDestroyed || !doc) return false;
+  const added = await core.documentsAddedSinceChecks(mindId);
+  const ids = new Set(added.map((each) => each.checkId));
+  if (ids.size === 0) return false;
+  const scoped = shownClaims(editor.state).filter(
+    (each) => ids.has(each.check.id) && !each.check.scope.widened,
+  );
+  const hasWidened = shownClaims(editor.state).some(
+    (each) => ids.has(each.check.id) && each.check.scope.widened,
+  );
+  if (scoped.length === 0 && !hasWidened) return false;
+  if (scoped.length > 0) {
+    await checkSentences(editor, mindId, doc, "check-against-documents", {
+      ranges: scoped.map(({ from, to }) => ({ from, to })),
+      allDocuments: false,
+    });
+  }
+  if (hasWidened && !editor.isDestroyed && !useChecks.getState().problems[mindId]) {
+    const widened = shownClaims(editor.state).filter(
+      (each) => ids.has(each.check.id) && each.check.scope.widened,
+    );
+    if (widened.length > 0) {
+      await checkSentences(editor, mindId, doc, "check-against-documents", {
+        ranges: widened.map(({ from, to }) => ({ from, to })),
+        allDocuments: true,
+      });
+    }
+  }
+  return true;
+}
 
 /**
  * A Check with no model set up goes to the User's own AI at once (#3587): in the background where
  * their command-line AI can run it (#3606), else by the link. Whether it went.
  */
-export async function askToCheck(mindId: string): Promise<boolean> {
+export async function askToCheck(mindId: string, mode?: CheckMindMode): Promise<boolean> {
   try {
+    if (mode === "added" && (await recheckAddedOnOwnAi(mindId))) return true;
     const start = await core.checkItem({ item: { kind: "note", mindId } });
     if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start)) return true;
   } catch (error) {

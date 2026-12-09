@@ -3723,6 +3723,8 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.othersHoldTerms(text, except, documentIds, leftOut),
     },
     engine: answerEngine,
+    ownAiCheckSentences: (input) => ownAiChecks.checkNarrowed(input),
+    ownAiCheckRunning: (mindId) => ownAiChecks.isRunning(mindId),
     retention,
     recheckCitation: (citation) => recheckCitation(documents, citation),
     estimateRead(model, read) {
@@ -7689,33 +7691,11 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey, apart) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey, apart),
+      checkTask: (...args) => checks.checkTaskOutside(...args),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (
-        mindId,
-        documentIds,
-        agent,
-        task,
-        judged,
-        libVersion,
-        share,
-        runKey,
-        sessionReadIds,
-      ) =>
-        checks.landJudgedOutside(
-          mindId,
-          documentIds,
-          agent,
-          task,
-          judged,
-          libVersion,
-          share,
-          runKey,
-          sessionReadIds,
-        ),
+      landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),

@@ -7,7 +7,6 @@
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
-import { recordCheckRead } from "../../../shared/checkRead";
 import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
@@ -77,6 +76,14 @@ import {
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
+import {
+  isLineSkipped,
+  isNarrowLine,
+  narrowLinesOf,
+  narrowPendingId,
+  recordOutsideCheckRead,
+  type SingleSentenceCheckScope,
+} from "./narrowCheck";
 import {
   claimTextOf,
   everySentence,
@@ -225,6 +232,8 @@ export interface CheckDraw {
   numbering?: CheckNumbering;
   /** Explicit task-id suffix so an unheld offer draw never collides with a live share's task ids (#4213). */
   taskSuffix?: string;
+  /** Narrows the draw and scope to specific sentence(s) from a card or selection (#4265). */
+  narrow?: SingleSentenceCheckScope;
 }
 
 export interface CheckShare {
@@ -980,18 +989,6 @@ const resolvedIn = (
   return bases ? resolveBases(bases, skipped) : undefined;
 };
 
-const isLineSkipped = (
-  sentence: Line,
-  skipped: ReadonlySet<string>,
-  resolvedBasis?: ResolvedWorkbookBasis,
-): boolean => {
-  if (sentence.always) return false;
-  if (sentence.inWorkbookCell && resolvedBasis) {
-    return resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text);
-  }
-  return skipped.has(sentence.key);
-};
-
 /**
  * The sheet parts each workbook task's connection was given, which its report waits on (#3974):
  * the newest {@link TASKS_KEPT}, never dropping the task a connection holds while it can be kept.
@@ -1313,11 +1310,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     mindId: string,
     reach: ReadonlySet<string>,
     agentLibraryVersion?: string | null,
+    allDocuments = false,
   ) => {
-    const { empty, check, folderId } = options.scopeOf(mindId, false);
+    const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading")
       return { ok: false as const, reason: "reading" as const };
-    if (empty || check.marked.widened)
+    if (empty || (!allDocuments && check.marked.widened))
       return { ok: false as const, reason: "no-documents" as const };
     // A scope the User chose is the User's to check: an agent would learn from it what it may not read.
     const read = check.marked.chosen ? null : readsWithin(check.scope, reach, options.searched);
@@ -1349,7 +1347,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       apart?: string,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      const narrow = draw?.narrow;
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion, narrow?.allDocuments);
       // A sentence whose evidence couldn't be kept is done for the rest of its run; a later run
       // retries it (#3961).
       const endedInRun = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
@@ -1366,9 +1365,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (draw && every && !peek) draw.share.everyParties.add(partyKey);
         const allAgain = every || (draw?.share.everyParties.has(partyKey) ?? false);
         const open = (
-          allAgain
-            ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
-            : pending(blocks, lines, skipped, scope.reader, resolvedBasis)
+          narrow
+            ? narrowLinesOf(lines, narrow)
+            : allAgain
+              ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
+              : pending(blocks, lines, skipped, scope.reader, resolvedBasis)
         ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
         if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
         const unheld = draw
@@ -1797,9 +1798,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       share?: CheckShare,
       runKey?: string,
       sessionReadIds?: readonly string[] | null,
+      narrow?: SingleSentenceCheckScope,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion, narrow?.allDocuments);
       if (!scope.ok) return scope;
       const effectiveRunKey = runKey ?? mindId;
       const userLibraryVersion = options.libraryLists
@@ -1844,7 +1846,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           task,
           mindId,
           lines,
-          () => lines.filter(isOpen),
+          () => (narrow ? narrowLinesOf(lines, narrow) : lines.filter(isOpen)),
           liveResolved,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
           share !== undefined && kept?.conversation === true && verification === null,
@@ -2164,7 +2166,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             continue;
           }
           if (each.verdict === "nothing-to-check") {
-            if (sentence.always) {
+            if (sentence.always || narrow?.part) {
               unconfirmed.push(each.n);
               runPrevInvalid?.delete(id);
             } else {
@@ -2198,7 +2200,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
           for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
           const mark: ClaimCheckAttributes = {
-            id: randomUUID(),
+            id: narrowPendingId(sentence, narrow),
             request,
             action: "check-against-documents",
             state: "checking",
@@ -2456,14 +2458,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           runPrevInvalid?.delete(item.id);
         }
 
-        if (marked > 0 && blocks.doc && sessionReadIds != null) {
-          const liveOutsideRequests = new Set(
-            markedSentences(blocks)
-              .filter(({ check }) => check.outside === true && check.providerId === null)
-              .map(({ check }) => check.request),
-          );
-          recordCheckRead(blocks.doc, request, sessionReadIds, liveOutsideRequests);
-        }
+        if (marked > 0) recordOutsideCheckRead(blocks, request, sessionReadIds);
 
         if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);
         if (unrepaired && unrepaired.size === 0) unrepairedByRun.delete(effectiveRunKey);
@@ -2622,38 +2617,39 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           remainingUnmarkedBlockIds: remainingIds,
         };
       });
-      content.editSettings(mindId, (settings) => {
-        const previous = readMindCheck(settings);
-        const unchecked = fileCheck
-          ? []
-          : [
-              ...new Set([
-                ...(previous?.unchecked ?? []).filter((key) => pendingUnmarkedKeys.has(key)),
-                ...unsettledTaskKeys,
-              ]),
-            ];
-        const uncheckedBlocks = fileCheck
-          ? []
-          : [
-              ...new Set([
-                ...(previous?.uncheckedBlocks ?? []).filter((id) =>
-                  taskBlockIds.has(id)
-                    ? unsettledTaskBlockIds.has(id) || uncoveredAiBlockIds.has(id)
-                    : remainingUnmarkedBlockIds.has(id),
-                ),
-                ...(previous === null || previous.stop !== null ? uncoveredAiOwnBlockIds : []),
-              ]),
-            ];
-        writeMindCheck(settings, {
-          at,
-          sentences,
-          stop: null,
-          skipped: [...skipped].filter((key) => keys.has(key)),
-          unexamined: (previous?.unexamined ?? []).filter((key) => keys.has(key)),
-          ...(unchecked.length > 0 && { unchecked }),
-          ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
+      if (!narrow)
+        content.editSettings(mindId, (settings) => {
+          const previous = readMindCheck(settings);
+          const unchecked = fileCheck
+            ? []
+            : [
+                ...new Set([
+                  ...(previous?.unchecked ?? []).filter((key) => pendingUnmarkedKeys.has(key)),
+                  ...unsettledTaskKeys,
+                ]),
+              ];
+          const uncheckedBlocks = fileCheck
+            ? []
+            : [
+                ...new Set([
+                  ...(previous?.uncheckedBlocks ?? []).filter((id) =>
+                    taskBlockIds.has(id)
+                      ? unsettledTaskBlockIds.has(id) || uncoveredAiBlockIds.has(id)
+                      : remainingUnmarkedBlockIds.has(id),
+                  ),
+                  ...(previous === null || previous.stop !== null ? uncoveredAiOwnBlockIds : []),
+                ]),
+              ];
+          writeMindCheck(settings, {
+            at,
+            sentences,
+            stop: null,
+            skipped: [...skipped].filter((key) => keys.has(key)),
+            unexamined: (previous?.unexamined ?? []).filter((key) => keys.has(key)),
+            ...(unchecked.length > 0 && { unchecked }),
+            ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
+          });
         });
-      });
       // As `task` would read the Note next: with the skips just written, and without what this
       // run ended unkept.
       const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));
@@ -2673,7 +2669,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             pending: () =>
               content.read(mindId, (blocks) => {
                 const open = isPending(blocks, skippedNow, scope.reader, resolvedNow);
-                const left = (each: Line) => open(each) && notEnded(each);
+                const left = (each: Line) =>
+                  isNarrowLine(each, narrow) && open(each) && notEnded(each);
                 // Sentences are drawn in the Note's order: what is left is most likely after these.
                 const last = drawn.at(-1);
                 const after = last ? lines.indexOf(last) + 1 : 0;

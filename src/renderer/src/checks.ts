@@ -33,7 +33,6 @@ import { citationInsertionPoint } from "./editor/citationInsertion";
 import type { NumberedCitation } from "./editor/citationNumbers";
 import {
   canBeCited,
-  claimSpansIn,
   foundElsewhere,
   placeInSentence,
   type ShownClaim,
@@ -43,6 +42,7 @@ import {
 import { asOneStep } from "./editor/editorUndo";
 import { selectionForEdit } from "./editor/editSelection";
 import { addMarkAllowed } from "./editor/figurePlaces";
+import { checkAgainRanges, followClaimCard, isNoteCheckBusy } from "./editor/followClaimCheck";
 import { keptPlace } from "./editor/keptPlace";
 import { useEdits } from "./editWithAi";
 import { modelInUseOf } from "./modelInUse";
@@ -330,10 +330,12 @@ export async function checkSentences(
     ranges,
     allDocuments = false,
     part,
+    followPlace,
   }: {
     ranges?: readonly { from: number; to: number }[];
     allDocuments?: boolean;
     part?: { id: string; span: ClaimPartSpan };
+    followPlace?: string;
   } = {},
 ): Promise<void> {
   // An older version's mark says "find-support", or names a Document read whole: each is Check
@@ -342,7 +344,7 @@ export async function checkSentences(
     asked === "find-support" || asked === "check-against-document"
       ? "check-against-documents"
       : asked;
-  if (editor.isDestroyed || useChecks.getState().running[mindId]) return;
+  if (editor.isDestroyed || isNoteCheckBusy(useChecks.getState().running, mindId)) return;
   const stretches = (ranges ?? [editor.state.selection]).flatMap((range) => {
     const read = selectionForEdit(editor.state, range);
     return read ? [read] : [];
@@ -357,6 +359,8 @@ export async function checkSentences(
     );
   }
   const requestId = crypto.randomUUID();
+  const retryRanges = stretches.map((each) => each.range);
+  const stopFollowing = followClaimCard(editor, followPlace, requestId, setOpenClaim);
   setFor("problems", mindId, null);
   setCheckRunning(mindId, { requestId, action });
   let result: CheckSentencesResult | Extract<CheckProblem, { kind: "failed" }>;
@@ -378,7 +382,7 @@ export async function checkSentences(
       error,
       retry: () =>
         void checkSentences(editor, mindId, doc, action, {
-          ranges: stretches.map((each) => each.range),
+          ranges: retryRanges,
           allDocuments,
           part,
         }),
@@ -389,6 +393,7 @@ export async function checkSentences(
   const waiting =
     result.kind === "waiting" || result.kind === "checked" ? result.waiting : undefined;
   if (waiting && !editor.isDestroyed) {
+    stopFollowing(false);
     setFor("problems", mindId, {
       kind: "waiting",
       changeIds: waiting.changeIds,
@@ -399,6 +404,7 @@ export async function checkSentences(
     result.kind !== "cancelled" &&
     result.kind !== "waiting"
   ) {
+    stopFollowing(true);
     setFor(
       "problems",
       mindId,
@@ -406,19 +412,19 @@ export async function checkSentences(
         result,
         () =>
           void checkSentences(editor, mindId, doc, "check-against-documents", {
-            ranges: stretches.map((each) => each.range),
+            ranges: retryRanges,
             allDocuments: true,
             part,
           }),
       ),
     );
-  }
+  } else stopFollowing(false);
   if (result.kind === "checked") setFor("smallModel", mindId, result.smallModel ? true : null);
 }
 
 /** Whether no edit or check is running in the Mind, so one of its fixes can change it. */
 export const fixesFree = (mindId: string): boolean =>
-  !useEdits.getState().pending[mindId] && !useChecks.getState().running[mindId];
+  !useEdits.getState().pending[mindId] && !isNoteCheckBusy(useChecks.getState().running, mindId);
 
 /**
  * What puts back the check a fix takes the sentence's mark from, once Undo has brought its words
@@ -509,26 +515,13 @@ export function checkAgain(
   doc: Y.Doc,
   claim: ShownClaim,
   allDocuments = claim.check.scope.widened,
+  followPlace?: string,
 ): Promise<void> {
   return checkSentences(editor, mindId, doc, claim.check.action, {
-    ranges: waitsForConsent(claim)
-      ? waitingWith(editor, claim)
-      : [{ from: claim.from, to: claim.to }],
+    ranges: checkAgainRanges(editor, claim),
     allDocuments,
+    ...(followPlace && { followPlace }),
   });
-}
-
-const waitsForConsent = ({ check }: Pick<ShownClaim, "check">) =>
-  check.state === "not-checked" && check.reason === "consent-widened";
-
-/**
- * The sentences of the write `claim` is in that wait, as it does, for the User to allow what
- * checks send now: once they allow it, the write is checked whole (#2525).
- */
-function waitingWith(editor: Editor, claim: ShownClaim): { from: number; to: number }[] {
-  return claimSpansIn(editor.state)
-    .filter((each) => each.check.request === claim.check.request && waitsForConsent(each))
-    .map(({ from, to }) => ({ from, to }));
 }
 
 /** Takes a sentence's check mark off, leaving the sentence: one step for ⌘Z. */

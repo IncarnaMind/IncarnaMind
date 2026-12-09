@@ -96,6 +96,7 @@ import type {
 } from "../answers/checks/judgedOutside";
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
+import { narrowOf, narrowRulesNote } from "../answers/checks/narrowCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -158,6 +159,7 @@ import {
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
+  type SingleSentenceCheckScope,
 } from "./askedChecks";
 import {
   type AgentCanvasListed,
@@ -1893,6 +1895,7 @@ export interface AgentAccessDeps {
     share?: CheckShare,
     runKey?: string,
     sessionReadIds?: readonly string[] | null,
+    narrow?: SingleSentenceCheckScope,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -3614,7 +3617,8 @@ export function createAgentAccess(
             rows: need.rows || last.rows,
           }
         : need;
-    const how = rulesText(sent);
+    const narrowNote = narrowRulesNote(narrowOf(grant));
+    const how = narrowNote ? `${rulesText(sent)}\n${narrowNote}` : rulesText(sent);
     return {
       how: covers && way === "handed" ? `${t("agents.check.rulesRepeated")}\n${how}` : how,
       sent,
@@ -6420,7 +6424,9 @@ export function createAgentAccess(
     mind: Mind,
   ): { text: string | null; ids: string[] } => {
     const scopedIds =
-      mind.folderId !== null ? scopeOf(pairing, [mind.folderId]) : scopeOf(pairing, undefined);
+      mind.folderId !== null && !narrowOf(grant)?.allDocuments
+        ? scopeOf(pairing, [mind.folderId])
+        : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
     return {
       text: notReadSummary(partials),
@@ -7322,11 +7328,13 @@ export function createAgentAccess(
       }
     }
 
+    const narrow = narrowOf(grant);
     const take = (count: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
         share,
         most: count,
         ...(party !== undefined && { party }),
+        ...(narrow && { narrow }),
       });
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
@@ -14604,7 +14612,7 @@ export function createAgentAccess(
                   mind.id,
                   {
                     given: !isConversation,
-                    folderId: mind.folderId,
+                    folderId: narrowOf(grant)?.allDocuments ? null : mind.folderId,
                     ...holds,
                     notRead: checkNotRead !== null,
                   },
@@ -15245,6 +15253,7 @@ export function createAgentAccess(
                   share,
                   reportRunKey,
                   reportedReadIds,
+                  narrowOf(grant),
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.

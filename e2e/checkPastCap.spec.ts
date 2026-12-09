@@ -1,9 +1,11 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
   createDataFolder,
@@ -15,21 +17,27 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /**
  * A sentence past the most one write checks says why in its card, and Check checks it alone.
  */
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const QUOTE_ONE = "QN methods are much faster than GD algorithms";
@@ -38,9 +46,14 @@ const UNCITED = "Penguins nest on the harbour cliffs.";
 test("a sentence past the most one write checks says why, in English and Chinese, and Check checks it alone", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tutorial one.md"), `# One\n\n${QUOTE_ONE} in practice.\n`);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1600, 900);
   await addDocuments(window, [join(sources, "Tutorial one.md")]);
   const documentIds = await window.evaluate(async () =>
@@ -131,10 +144,25 @@ test("a sentence past the most one write checks says why, in English and Chinese
   }
 
   await motionSettled(window);
+  const holdFile = join(scenarioDir, "hold-past-cap");
+  const readyFile = join(scenarioDir, "ready-past-cap");
+  const logFile = join(scenarioDir, "log-past-cap.jsonl");
+  await writeFile(holdFile, "hold");
+  await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile, logFile });
   await openCardFor();
   await pointAndClick(window, card.getByTestId("claim-check-now"));
+  // The card stays open and shows running on this sentence alone; no whole-Note check starts (#4265).
+  await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute("data-check", "checking");
+  await expect(window.getByTestId("check-card")).toHaveCount(0);
+  await expect(marks.last()).toHaveAttribute("data-claim", "past-2");
+  await expect(marks.last()).toHaveAttribute("data-check", "not-checked");
+  await rm(holdFile, { force: true });
   await expect(marks.first()).not.toHaveAttribute("data-claim", "past-1");
-  await expect(marks.first()).toHaveAttribute("data-check", "unsupported");
+  await expect(marks.first()).toHaveAttribute("data-check", "unsupported", { timeout: 30_000 });
+  await expect(card).toBeVisible();
+  await expect(card).toHaveAttribute("data-check", "unsupported");
   await expect(marks.last()).toHaveAttribute("data-claim", "past-2");
   await expect(marks.last()).toHaveAttribute("data-check", "not-checked");
   await app.close();

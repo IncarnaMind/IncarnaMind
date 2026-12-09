@@ -1,0 +1,351 @@
+// Sealed Check handler (--restricted) for e2e/stress/noteOwnAiDriver.mjs (#4256).
+// Drives IncarnaMind's real MCP server (check_mind_yourself, search, report_check) with
+// deterministic judgment matching the repo's scripted check rules, plus optional scenario
+// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth).
+
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
+const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe)\b|我们认为|我认为/i;
+const ABOUT_THE_NOTE = /^This note\b|^这份笔记/;
+const SAYS_MORE_THAN_ITS_LINE = /\bscaling constraint\b/;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const readJsonOr = (path, fallback) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return fallback;
+  }
+};
+
+const isChinese = (text) => {
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return han > 0 && han >= (text.match(/\p{Script=Latin}+/gu)?.length ?? 0);
+};
+
+const checkWords = (text) => [...(text.toLowerCase().match(/[a-z]{4,}|\d+(?:[.,]\d+)?/g) ?? [])];
+
+const numbersOf = (text) => text.match(/\d+(?:[.,]\d+)?/g) ?? [];
+
+const hanBigrams = (text) => {
+  const runs = text.match(/\p{Script=Han}+/gu) ?? [];
+  const out = new Set();
+  for (const run of runs) {
+    for (let i = 0; i + 1 < run.length; i += 1) out.add(run.slice(i, i + 2));
+  }
+  return out;
+};
+
+const statesNothing = (text) => {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (/\p{L}{2}/u.test(trimmed) && /\p{N}/u.test(trimmed)) return false;
+  const words = trimmed.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const han = trimmed.match(/\p{Script=Han}/gu)?.length ?? 0;
+  if (han >= 6) return false;
+  return words.length < 4 && !/[.!?。！？]$/.test(trimmed);
+};
+
+/** Splits passage texts into `{ handle, line }` pairs using the real `[:P.Sxx]` handles. */
+function linesWithHandles(passages, preferredRefs) {
+  const map = new Map();
+  for (const passage of Array.isArray(passages) ? passages : []) {
+    if (passage?.ref && typeof passage.text === "string") map.set(passage.ref, passage.text);
+  }
+  const ordered =
+    Array.isArray(preferredRefs) && preferredRefs.length > 0
+      ? preferredRefs.map((ref) => map.get(ref)).filter(Boolean)
+      : [...map.values()];
+  // Fall back to all passages in the batch if preferredRefs yielded none.
+  const texts = ordered.length > 0 ? ordered : [...map.values()];
+  const entries = [];
+  for (const text of texts) {
+    const matches = [...text.matchAll(HANDLE_RE)];
+    for (let i = 0; i < matches.length; i += 1) {
+      const m = matches[i];
+      const handle = m[0];
+      const start = (m.index ?? 0) + handle.length;
+      const end = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
+      const line = text.slice(start, end).replace(/\s+/g, " ").trim();
+      if (line) entries.push({ handle, line });
+    }
+  }
+  return entries;
+}
+
+function bestMatchFor(sentenceText, entries) {
+  const words = checkWords(sentenceText);
+  const sentNums = numbersOf(sentenceText);
+  const sentHan = hanBigrams(sentenceText);
+  let best = null;
+
+  for (const entry of entries) {
+    const lineWords = checkWords(entry.line);
+    const sharedWords = lineWords.filter((word) => words.includes(word)).length;
+    const lineHan = hanBigrams(entry.line);
+    let sharedHan = 0;
+    for (const bg of sentHan) {
+      if (lineHan.has(bg)) sharedHan += 1;
+    }
+    const score = Math.max(sharedWords, sharedHan);
+    const numTie = sentNums.some((num) => numbersOf(entry.line).includes(num)) ? 1 : 0;
+    if (
+      score > 0 &&
+      (!best || score > best.score || (score === best.score && numTie > best.numTie))
+    ) {
+      best = { ...entry, score, sharedWords, sharedHan, numTie };
+    }
+  }
+  return best;
+}
+
+function judgeWithEntries(sentence, entries, rule, forceJudge = false) {
+  const text = String(sentence.text ?? "");
+  const zh = isChinese(text);
+  const existingCites = Array.isArray(sentence.cited) ? sentence.cited.filter(Boolean) : [];
+
+  if (rule) {
+    const verdict = rule.verdict;
+    let cite = existingCites[0] ?? null;
+    if (!cite && rule.sourceQuote) {
+      const hit = entries.find(
+        (e) => e.line.includes(rule.sourceQuote) || rule.sourceQuote.includes(e.line),
+      );
+      cite = hit?.handle ?? null;
+    }
+    if (!cite && (verdict === "supported" || verdict === "contradicted")) {
+      cite = bestMatchFor(text, entries)?.handle ?? entries[0]?.handle ?? null;
+    }
+    const out = {
+      n: sentence.n,
+      verdict,
+      ...(cite ? { cites: [cite] } : {}),
+      ...(verdict === "contradicted" && cite ? { otherwise: [cite] } : {}),
+      ...(rule.explanation ? { explanation: rule.explanation } : {}),
+      ...(rule.change ? { change: rule.change } : {}),
+    };
+    return out;
+  }
+
+  if (
+    !forceJudge &&
+    (/[?？]$|thank|谢/i.test(text) || ABOUT_THE_NOTE.test(text) || statesNothing(text))
+  ) {
+    return { n: sentence.n, verdict: "nothing to check" };
+  }
+
+  if (/\bno reason\b/i.test(text) || SAYS_MORE_THAN_ITS_LINE.test(text)) {
+    return {
+      n: sentence.n,
+      verdict: "not found",
+      explanation: zh ? "文档没有支撑这一说法。" : "No Document backs this claim.",
+    };
+  }
+
+  const best = bestMatchFor(text, entries);
+  const enough =
+    best !== null && (best.sharedWords >= 3 || (zh && best.sharedHan >= 2) || best.score >= 3);
+  if (!enough) {
+    if (!forceJudge && SAYS_A_VIEW.test(text)) {
+      return {
+        n: sentence.n,
+        verdict: "own view",
+        explanation: zh ? "这是作者自己的看法。" : "This is the writer's own view.",
+      };
+    }
+    return {
+      n: sentence.n,
+      verdict: "not found",
+      explanation: zh ? "文档没有提到这一点。" : "No Document states this.",
+    };
+  }
+
+  const cite = best.handle || existingCites[0];
+  const lineNumbers = numbersOf(best.line);
+  const sentNumbers = numbersOf(text);
+  const from = sentNumbers.find((num) => !lineNumbers.includes(num));
+  const to = lineNumbers[0];
+  if (from && to) {
+    return {
+      n: sentence.n,
+      verdict: "contradicted",
+      cites: [cite],
+      otherwise: [cite],
+      explanation: zh ? `文档写的是：${best.line}` : `The Document says: ${best.line}`,
+      change: { replace: from, with: to },
+    };
+  }
+  return {
+    n: sentence.n,
+    verdict: "supported",
+    cites: [cite],
+    explanation: zh ? "文档是这样写的。" : "The Document says so.",
+  };
+}
+
+/** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
+export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
+  const readCfg = () => {
+    const fromFile = scenarioDir ? readJsonOr(join(scenarioDir, "check.json"), null) : null;
+    return fromFile ?? scenario ?? {};
+  };
+
+  const cfg0 = readCfg();
+  if (cfg0.mode === "signed-out") {
+    say({
+      type: "assistant",
+      error: "authentication_failed",
+      message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] },
+    });
+    finish("Not logged in · Please run /login", true);
+    return;
+  }
+  if (cfg0.mode === "limit") {
+    finish("You've hit your limit · resets 2am", true);
+    return;
+  }
+  if (cfg0.mode === "error") {
+    finish("API Error: 503 Service temporarily overloaded", true);
+    return;
+  }
+  if (cfg0.mode === "wait") {
+    while (readCfg().mode === "wait") await sleep(80);
+  }
+
+  let mindId =
+    prompt.match(/mindId:\s*([^\s)]+)/i)?.[1] ??
+    prompt.match(/mindId["':\s]+([^\s"`.,;)]+)/i)?.[1] ??
+    "";
+  if (!mindId) {
+    const listed = await callTool("list_minds", {});
+    mindId = listed?.minds?.[0]?.id ?? "";
+  }
+  if (!mindId) {
+    finish("No Note found to check.");
+    return;
+  }
+
+  let batch = await callTool("check_mind_yourself", { mindId });
+  let nextSheet = batch?.sheetsNext;
+  while (typeof nextSheet === "number") {
+    const page = await callTool("check_mind_yourself", { mindId, sheetsFrom: nextSheet });
+    nextSheet = page?.sheetsNext;
+  }
+
+  const drawIfWaiting = async (current) => {
+    let cur = current;
+    for (let hops = 0; hops < 4; hops += 1) {
+      if (!cur?.task || (Array.isArray(cur.sentences) && cur.sentences.length > 0) || !cur.waits) {
+        break;
+      }
+      cur = await callTool("check_mind_yourself", { mindId, task: cur.task });
+    }
+    return cur;
+  };
+
+  const readTextOr = (path, fallback) => {
+    try {
+      return readFileSync(path, "utf8").trim() || fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
+  batch = await drawIfWaiting(batch);
+  let totalMarked = 0;
+  let steppedCount = 0;
+
+  for (let round = 0; round < 60; round += 1) {
+    const sentences = Array.isArray(batch?.sentences) ? batch.sentences : [];
+    const task = typeof batch?.task === "string" ? batch.task : "";
+    if (sentences.length === 0 || !task) break;
+
+    const cfg = readCfg();
+    if (cfg.logFile) {
+      appendFileSync(
+        cfg.logFile,
+        `${JSON.stringify({ round, count: sentences.length, texts: sentences.map((s) => s.text) })}\n`,
+      );
+    }
+    if (cfg.readyFile) {
+      writeFileSync(cfg.readyFile, `${round + 1}\n`);
+    }
+    if (cfg.mode === "wait") {
+      while (readCfg().mode === "wait") await sleep(80);
+    }
+    if (cfg.holdFile) {
+      while (existsSync(cfg.holdFile)) await sleep(60);
+    }
+    if (typeof cfg.batchDelayMs === "number" && cfg.batchDelayMs > 0) {
+      await sleep(cfg.batchDelayMs);
+    }
+
+    const forceJudge = typeof batch?.how === "string" && batch.how.includes("pressed Check anyway");
+    const truth = Array.isArray(cfg.truth) ? cfg.truth : [];
+    const results = [];
+    for (const sentence of sentences) {
+      const text = String(sentence.text ?? "");
+      const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+      let entries = linesWithHandles(batch.passages, sentence.passages);
+      let result = judgeWithEntries(sentence, entries, rule, forceJudge);
+
+      // If batch passages didn't match, try one real MCP search (cited: true) for the sentence.
+      if (
+        !rule &&
+        result.verdict === "not found" &&
+        !/\bno reason\b/i.test(text) &&
+        !SAYS_MORE_THAN_ITS_LINE.test(text)
+      ) {
+        const searched = await callTool("search", { query: text.slice(0, 120), cited: true });
+        const foundEntries = linesWithHandles(searched?.passages ?? [], []);
+        if (foundEntries.length > 0) {
+          entries = [...entries, ...foundEntries];
+          result = judgeWithEntries(sentence, entries, rule, forceJudge);
+        }
+      }
+      results.push(result);
+    }
+
+    let reported;
+    const stepFile = readCfg().stepFile;
+    if (stepFile) {
+      let idx = 0;
+      while (idx < results.length) {
+        const raw = readTextOr(stepFile, "0");
+        if (raw === "all") {
+          reported = await callTool("report_check", {
+            mindId,
+            task,
+            results: results.slice(idx),
+          });
+          totalMarked += Number(reported?.marked ?? results.length - idx);
+          idx = results.length;
+          break;
+        }
+        const allowed = Number(raw);
+        if (Number.isFinite(allowed) && allowed > steppedCount) {
+          reported = await callTool("report_check", {
+            mindId,
+            task,
+            results: [results[idx]],
+          });
+          totalMarked += Number(reported?.marked ?? 1);
+          steppedCount += 1;
+          idx += 1;
+          continue;
+        }
+        await sleep(50);
+      }
+    } else {
+      reported = await callTool("report_check", { mindId, task, results });
+      totalMarked += Number(reported?.marked ?? results.length);
+    }
+    if (!reported?.task) break;
+    batch = await drawIfWaiting(reported);
+  }
+
+  finish(`Checked ${totalMarked} sentence(s).`);
+}
