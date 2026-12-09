@@ -1,13 +1,16 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { writeLockedPdf } from "../tests/helpers/lockedPdf";
 import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   acceptPlainTextKeys,
-  askInAssistant,
-  useLocalChatModel as connectLocalChatModel,
+  checkCard,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
+  enterContent,
   launchApp,
   newMind,
   openDocumentMenu,
@@ -15,26 +18,41 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * A password-protected PDF (#763): its row offers Unlock…, which opens it in
  * the viewer with the password asked for in place. A wrong password says so
  * under the field, its text kept and selected; the right one opens the pages
- * and reads the PDF. Its row then offers Forget password. Beside an Answer,
- * it says it is locked and offers Unlock… too. In English and Chinese.
+ * and reads the PDF. Its row then offers Forget password. In a Note Check's
+ * unread-files line, it says it is locked and offers Unlock… too. In English
+ * and Chinese.
  */
 
 const PASSWORD = "tide-tables-7Q!";
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 test("a locked PDF is unlocked in place: a wrong password says so, the right one opens its pages and reads it, and Forget password lets it go, in English and Chinese", async () => {
@@ -44,9 +62,10 @@ test("a locked PDF is unlocked in place: a wrong password says so, the right one
     ["Harbour accounts 2025", "The harbour office opens on Mondays at 8am."],
     PASSWORD,
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await window.getByTestId("add-documents-input").setInputFiles([path]);
   await openAll(window);
   const item = documentsInAll(window);
@@ -128,24 +147,35 @@ test("a locked PDF is unlocked in place: a wrong password says so, the right one
   await app.close();
 });
 
-test("beside an Answer, a locked PDF says so and offers Unlock…, which opens it where its password is asked for, in English and Chinese", async () => {
+test("in a Note check's unread files line, a locked PDF says so and offers Unlock…, which opens it where its password is asked for, in English and Chinese", async () => {
   const path = await writeLockedPdf(
     sources,
     "Harbour accounts.pdf",
     ["Harbour accounts"],
     PASSWORD,
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const readable = join(sources, "Harbour notes.md");
+  await writeFile(readable, "# Harbour notes\n\nThe ferry leaves at dawn.\n");
+  const claude = await installOwnAiDriverShim(bin);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await connectLocalChatModel(window);
-  await window.getByTestId("add-documents-input").setInputFiles([path]);
-  await expectDocumentStatus(window, undefined, "failed");
+  await connectOwnAiStandIn(window);
+  await window.getByTestId("add-documents-input").setInputFiles([readable, path]);
+  await expectDocumentStatus(window, "Harbour notes", "ready");
+  await expectDocumentStatus(window, "Harbour accounts", "failed");
   await newMind(window);
+  await enterContent(window);
+  await window.keyboard.type("The harbour office opens on Mondays at 8am.");
+  await checkNote(window);
 
-  const answer = await askInAssistant(window, "When does the harbour office open?");
-  const line = answer.getByTestId("unread-files");
-  await line.getByTestId("unread-files-show").click();
+  const card = await checkCard(window);
+  const line = card.getByTestId("checks-unread");
+  await line.getByTestId("checks-unread-show").click();
   const row = line.getByTestId("unread-file");
   await expect(row).toHaveAttribute("data-reason", "password");
   await expect(row).toContainText("Harbour accounts.pdf: Locked with a password.");

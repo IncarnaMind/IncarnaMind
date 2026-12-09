@@ -18,8 +18,8 @@ import {
   openDocumentAt,
   removeDataFolder,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const QUOTE = "The deposit is returned within fourteen days of the end of the tenancy.";
 
@@ -72,9 +72,9 @@ for (const [name, file] of [
   test(`${name}: opening the Citation washes the quote and brings it into view`, async () => {
     const path = join(sources, "Reference form.docx");
     await writeFile(path, file());
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1600, 900);
     await addDocuments(window, [path]);
 
