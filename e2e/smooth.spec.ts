@@ -5,7 +5,6 @@ import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openAll } from "./all";
 import {
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -15,8 +14,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Nothing moves that the User didn't move (DESIGN.md › Feel): adding Documents,
@@ -176,10 +175,10 @@ for (const language of ["en", "zh-CN"] as const) {
     test(`adding six Documents moves no item of All, through their processing; a status shows only after 300 ms and stays 500 ms, and a name keeps its width once read (${language}, ${width}px)`, async () => {
       test.setTimeout(120_000);
       const paths = await someDocuments();
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+      const { app, window } = await launchApp(dataDir);
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      await assertNoBuiltInChatModel(window);
       await newMind(window);
       await setLanguage(window, language);
       // The line that says a Mind was made goes by itself, and with it the footer's place moves.
@@ -225,10 +224,10 @@ for (const count of [3, 4, 5]) {
   test(`a status for ${count} Documents is shown for 500 ms or not at all, however long their work lasts`, async () => {
     test.setTimeout(120_000);
     const paths = await someDocuments(count);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await newMind(window);
     await expect(window.getByTestId("undo-line").getByTestId("undo-message")).toHaveCount(0, {
       timeout: 15_000,
@@ -263,14 +262,12 @@ test("a status the first open held back shows after 300 ms and stays 500 ms from
   const picture = await readFile(join(__dirname, "../tests/fixtures/scans/en-clean.jpg"));
   const { app, window } = await launchApp(dataDir, {
     examples: true,
-    fakeChat: true,
     scans: script,
     scansAtOnce: 1,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   await watchAll(window);
   // A file of the User's own ends the quiet first open; what it holds back is the example's own
   // work, so the scan is read as one of the example's, in its Linked folder (#3791).
@@ -304,48 +301,5 @@ test("a status the first open held back shows after 300 ms and stays 500 ms from
   await untilSettled(window);
   const seen = await watched(window);
   expect(shownTooShort(seen.frames, 480), "a status shown for under 500 ms").toEqual([]);
-  await app.close();
-});
-
-test("the Question doesn't jump when its Answer starts", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await setWindowSize(app, window, 1440, 900);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await newMind(window);
-  await window.evaluate(() => {
-    const frames: { question: number | null; answer: boolean }[] = [];
-    (globalThis as unknown as { frames: typeof frames }).frames = frames;
-    const tick = () => {
-      const question = document.querySelector('[data-testid="assistant-question"]');
-      frames.push({
-        question: question ? question.getBoundingClientRect().top : null,
-        answer: document.querySelector('[data-testid="assistant-answer"]') !== null,
-      });
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type("When do spring tides happen?");
-  await window.keyboard.press("Enter");
-  await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "done", {
-    timeout: 30_000,
-  });
-  const frames = await window.evaluate(
-    () =>
-      (globalThis as unknown as { frames: { question: number | null; answer: boolean }[] }).frames,
-  );
-  const starts = frames.findIndex((frame) => frame.answer);
-  expect(starts).toBeGreaterThan(0);
-  // Drawn in the same frame as the Answer, as a busy computer can, the Question has nowhere to jump from.
-  const drawn = frames.findIndex((frame) => frame.question !== null);
-  if (drawn < starts) {
-    const before = frames[starts - 1]?.question;
-    const after = frames[starts]?.question;
-    expect(before).not.toBeNull();
-    expect(Math.abs((after ?? 0) - (before ?? 0))).toBeLessThanOrEqual(1);
-  }
   await app.close();
 });

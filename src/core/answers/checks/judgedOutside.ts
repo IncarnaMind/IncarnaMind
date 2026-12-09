@@ -1321,10 +1321,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading")
       return { ok: false as const, reason: "reading" as const };
-    if (empty || (!allDocuments && check.marked.widened))
-      return { ok: false as const, reason: "no-documents" as const };
+    if (empty) return { ok: false as const, reason: "no-documents" as const };
     // A scope the User chose is the User's to check: an agent would learn from it what it may not read.
     const read = check.marked.chosen ? null : readsWithin(check.scope, reach, options.searched);
+    if (!allDocuments && check.marked.widened && read === null)
+      return { ok: false as const, reason: "no-documents" as const };
     if (read === null) return { ok: false as const, reason: "beyond-reach" as const };
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),

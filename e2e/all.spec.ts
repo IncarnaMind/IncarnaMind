@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -22,7 +22,6 @@ import {
 import {
   addDocuments,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -34,6 +33,7 @@ import {
   writeNote,
 } from "./app";
 import { callTool, connectCanvasAgent, publishCanvas } from "./canvases";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /*
  * All (#4169): every Document, Note, meeting and page in one list, each opened by the one opener
@@ -44,15 +44,21 @@ import { callTool, connectCanvasAgent, publishCanvas } from "./canvases";
 let dataDir: string;
 let home: string;
 let sources: string;
+let bin: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenario);
 });
 
 const selectedTab = (window: Page) =>
@@ -518,11 +524,16 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`All shows each item's Check state from checkStates on grid cards and list rows (${language})`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+    const claudeBin = await installOwnAiDriverShim(bin);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+    });
     try {
       await setWindowSize(app, window, 1100, 800);
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
 
       const tides = join(sources, "Tides.pdf");
@@ -578,12 +589,25 @@ for (const language of ["en", "zh-CN"] as const) {
       );
 
       // One file checked with a contradicted claim (#4170).
+      await writeOwnAiCheckConfig(scenario, {
+        truth: [
+          {
+            match: "every 6 months",
+            verdict: "contradicted",
+            sourceQuote: "Harbours publish the times of high water every 12 months.",
+          },
+        ],
+      });
       await openDocumentFromAll(window, "Harbour report");
       const fileCheck = window.getByTestId("file-check").getByTestId("note-check");
       await pointAndClick(window, fileCheck);
       await expect(fileCheck).toHaveAttribute("data-state", "look", { timeout: 30_000 });
 
       // One Note checked live, held mid-run so core.checkStates reports "checking".
+      const holdFile = join(scenario, "hold");
+      const readyFile = join(scenario, "ready");
+      await writeFile(holdFile, "1");
+      await writeOwnAiCheckConfig(scenario, { holdFile, readyFile });
       const liveNoteId = await writeNote(window, "Live check memo", [
         { text: "Harbours publish the times of high water every 12 months." },
         { text: "Spring tides happen at new moon and at full moon." },
@@ -598,11 +622,6 @@ for (const language of ["en", "zh-CN"] as const) {
           }),
         liveNoteId,
       );
-      await app.evaluate(() => {
-        const slow = (globalThis as { incarnamindSlowCheck?: { hold: boolean } })
-          .incarnamindSlowCheck;
-        if (slow) slow.hold = true;
-      });
       await checkNote(window);
       await expect(window.getByTestId("note-check").first()).toHaveAttribute(
         "data-state",
@@ -614,7 +633,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(allItem(window, "Tides").getByTestId("all-check")).toHaveCount(0);
         await expect(allItem(window, "Draft memo").getByTestId("all-check")).toHaveCount(0);
         const liveChip = allItem(window, "Live check memo").getByTestId("all-check");
-        await expect(liveChip).toHaveText(t("all.check.checking", { done: 0, total: 2 }));
+        await expect(liveChip).toHaveText(t("all.check.checking.uncounted"));
         await expect(liveChip).toHaveAttribute("data-tone", "checking");
         const verifiedChip = allItem(window, "Verified memo").getByTestId("all-check");
         await expect(verifiedChip).toHaveText(t("all.check.checked"));
@@ -654,14 +673,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(allItem(window, "Tides").getByTestId("all-folder")).toHaveText("");
       await expect(allItem(window, "Draft memo").getByTestId("all-folder")).toHaveText("");
 
-      await app.evaluate(() => {
-        const slow = (globalThis as { incarnamindSlowCheck?: { hold: boolean; release(): void } })
-          .incarnamindSlowCheck;
-        if (slow) {
-          slow.hold = false;
-          slow.release();
-        }
-      });
+      await rm(holdFile, { force: true });
       await expect(allItem(window, "Live check memo").getByTestId("all-check")).toHaveText(
         t("all.check.checked"),
         { timeout: 30_000 },
