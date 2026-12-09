@@ -87,7 +87,11 @@ export function HomeNextStep({ step }: { step: Step }) {
         case "ask":
           // With only their own AI, it is asked about the Documents, and the question typed there (#3612).
           if (hiddenForOwnAiNow())
-            await askFirstAgent(null, { kind: "question", text: "" }, { onScreen: [] });
+            await askFirstAgent(
+              null,
+              { kind: "question", text: "" },
+              { onScreen: [], reportNone: true },
+            );
           else await commands.run("composer.focus");
           break;
         case "write": {

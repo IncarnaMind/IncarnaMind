@@ -16,7 +16,6 @@ import {
   nameMind,
   newMind,
   noteCheck,
-  placeAssistant,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -483,7 +482,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await setWindowSize(app, window, 1600, 900);
       await noteToCheck(window, language);
       await setSidebarShown(window, false);
-      await placeAssistant(window, { dock: "bottom", folded: true });
       const groups = window.getByTestId("tab-group");
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
       await expect(groups).toHaveCount(2);

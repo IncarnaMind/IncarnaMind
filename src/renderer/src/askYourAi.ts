@@ -400,8 +400,9 @@ export async function askAgent(
 
 /**
  * Hands `ask` to the User's own AI the Ask pill asks, connected or used last, among those that can
- * read the Note, or the Document (`documentId`). "none": no AI of theirs reads it; "failed": the
- * notice says why.
+ * read the Note, or the Document (`documentId`). "none": no AI of theirs reads it (when
+ * `reportNone` is set, shows "Asking needs your AI · Connect your AI"); "failed": the notice says
+ * why.
  */
 export async function askFirstAgent(
   mindId: string | null,
@@ -410,11 +411,25 @@ export async function askFirstAgent(
     documentId,
     scope,
     onScreen,
-  }: { documentId?: string; scope?: SearchScope; onScreen?: readonly string[] } = {},
+    reportNone = false,
+  }: {
+    documentId?: string;
+    scope?: SearchScope;
+    onScreen?: readonly string[];
+    reportNone?: boolean;
+  } = {},
 ): Promise<"asked" | "failed" | "none"> {
   try {
     const [agent] = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
-    if (!agent) return "none";
+    if (!agent) {
+      if (reportNone) {
+        useNotices.getState().showError(new TranslatableError({ key: "noteAsk.noAi" }), {
+          label: (t) => t("agents.install.connectYourAi"),
+          run: () => useAppStore.getState().openSettings("ai"),
+        });
+      }
+      return "none";
+    }
     return (await askAgent(agent, mindId, ask, scope, { onScreen })) ? "asked" : "failed";
   } catch (error) {
     useAppStore.getState().reportError(error);
@@ -440,20 +455,16 @@ export const askOnPill = (
 
 /**
  * Ask about these Documents or this Folder, for a User with only their own AI (#3612): the line
- * names them, one Document as the one in front, and the User types their question there. With no
- * AI of theirs that reads the one Document, a notice says so.
+ * names them, one Document as the one in front, and the User types their question there.
  */
 export async function askOwnAiAbout(scope: SearchScope): Promise<void> {
   const [only, ...more] = scope.documentIds;
   const one = only !== undefined && more.length === 0 && scope.folderIds.length === 0;
-  const went = await askFirstAgent(
+  await askFirstAgent(
     null,
     { kind: "question", text: "" },
-    one ? { documentId: only, onScreen: [only] } : { scope, onScreen: [] },
+    one
+      ? { documentId: only, onScreen: [only], reportNone: true }
+      : { scope, onScreen: [], reportNone: true },
   );
-  if (went === "none" && one) {
-    useAppStore
-      .getState()
-      .reportError(new TranslatableError({ key: "error.agent.cantAskDocument" }));
-  }
 }

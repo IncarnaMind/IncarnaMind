@@ -2352,7 +2352,6 @@ export async function placeAssistant(window: Page, place: Partial<AssistantPlace
     await bridge.changeLayout("main", { type: "assistant", place: given });
   }, place);
   const assistant = window.getByTestId("assistant");
-  if (place.folded === true && (await assistant.count()) === 0) return;
   if (place.dock) await expect(assistant).toHaveAttribute("data-chosen-dock", place.dock);
   if (place.folded !== undefined) {
     if (place.folded) await expect(assistant).toHaveAttribute("data-folded", "true");

@@ -63,6 +63,8 @@ export interface Launched {
 export interface LaunchOptions {
   fakeChat?: boolean;
   examples?: boolean;
+  /** Test-only switch (#4255): show the retired assistant panel for audits that still exercise it. */
+  assistantPanel?: boolean;
   /** Wait for this test id before returning (default "plus-menu"); null: don't wait. */
   readyTestId?: string | null;
   /** More environment variables, e.g. NODE_OPTIONS for the startup hook. */
@@ -83,6 +85,7 @@ export async function launch(
   {
     fakeChat = false,
     examples = false,
+    assistantPanel = false,
     readyTestId = "plus-menu",
     extraEnv = {},
     appPath = appDir,
@@ -104,7 +107,13 @@ export async function launch(
 
   const launchMs = Date.now();
   const app = await electron.launch({
-    args: [...KEYCHAIN_ARGS, ...extraArgs, appPath, ...APP_ARGS],
+    args: [
+      ...KEYCHAIN_ARGS,
+      ...extraArgs,
+      appPath,
+      ...APP_ARGS,
+      ...(assistantPanel ? ["--incarnamind-test-assistant-panel"] : []),
+    ],
     env,
   });
   const window = await app.firstWindow();

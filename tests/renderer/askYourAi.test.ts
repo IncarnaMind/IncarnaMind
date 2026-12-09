@@ -159,12 +159,15 @@ const { askInAssistant } = await import("../../src/renderer/src/conversations");
 const {
   askAgent,
   askedAbout,
+  askFirstAgent,
+  askOwnAiAbout,
   preloadAgentsToAsk,
   useAgentsToAsk,
   useAgentsToAskRead,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
+const { comparisonCommands } = await import("../../src/renderer/src/commands/comparisons");
 const { composerKey } = await import("../../src/renderer/src/composer");
 const { useFoldForOwnAi, useHiddenForOwnAi, useOwnAiPillAt } = await import(
   "../../src/renderer/src/ownAiPanel"
@@ -1236,5 +1239,70 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("asks with no connected AI say Asking needs your AI · Connect your AI (#4255)", () => {
+  test.each([
+    ["with a model and no AI", MODEL],
+    ["with neither model nor AI", NO_MODEL],
+  ] as const)(
+    "Folder, two Documents, one Document and Search the web all show the connect-AI notice (%s)",
+    async (_label, readiness) => {
+      user(readiness, []);
+      const openSettings = vi.fn();
+      useAppStore.setState({ openSettings } as never);
+      const cases: readonly [string, () => Promise<unknown>][] = [
+        ["Folder", () => askOwnAiAbout({ folderIds: ["folder-1"], documentIds: [], tagIds: [] })],
+        [
+          "two Documents",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+        ],
+        [
+          "one Document",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] }),
+        ],
+        [
+          "Search the web",
+          () =>
+            askFirstAgent(
+              MIND,
+              { kind: "question", text: "Search the web for this claim." },
+              { reportNone: true },
+            ),
+        ],
+      ];
+      for (const [name, run] of cases) {
+        useNotices.setState({ errors: [], confirmation: null });
+        openSettings.mockClear();
+        await run();
+        const errors = useNotices.getState().errors;
+        expect(errors, name).toHaveLength(1);
+        expect(errors[0]?.wording, name).toEqual({ key: "noteAsk.noAi" });
+        expect(
+          errors[0]?.action?.label((key, params) => translate("en", key, params)),
+          name,
+        ).toBe("Connect your AI");
+        expect(
+          errors[0]?.action?.label((key, params) => translate("zh-CN", key, params)),
+          name,
+        ).toBe("连接你的 AI");
+        await errors[0]?.action?.run();
+        expect(openSettings, name).toHaveBeenCalledWith("ai");
+      }
+    },
+  );
+
+  test("Compare Documents is not offered in the palette for a profile with a model unless the test panel switch is on", () => {
+    const compare = comparisonCommands.find((each) => each.id === "comparison.start");
+    if (!compare) throw new Error("comparison.start command not found.");
+    user(MODEL, []);
+    Object.assign(view, { location: { search: "" } });
+    expect(compare.when?.({} as never)).toBe(false);
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+    expect(compare.when?.({} as never)).toBe(true);
+    user(NO_MODEL, []);
+    expect(compare.when?.({} as never)).toBe(false);
+    Object.assign(view, { location: { search: "" } });
   });
 });

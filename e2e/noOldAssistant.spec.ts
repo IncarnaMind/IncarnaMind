@@ -1,23 +1,36 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
-import { openFromAllByKey } from "./all";
+import {
+  allItem,
+  fromFolderMenu,
+  openAll,
+  openFolderInAll,
+  openFromAllByKey,
+  showAllAs,
+} from "./all";
 import {
   acceptPlainTextKeys,
+  addDocuments,
+  checkNote,
+  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   frontMind,
   launchApp,
   newMind,
+  openCardMenu,
   openProviderRow,
   openSettings,
+  paletteOffers,
+  pointAndClick,
   removeDataFolder,
   saveProvider,
   setLanguage,
   setWindowSize,
   useCloudChatModel,
-  useLocalChatModel,
   writeNote,
 } from "./app";
 
@@ -145,13 +158,15 @@ test("a profile with a model keeps it and can remove it, sees no old assistant, 
   const launched = await launchApp(dataDir, { fakeChat: true });
   app = launched.app;
   const window = launched.window;
-  await useLocalChatModel(window);
+  await connectLocalChatModel(window);
   await newMind(window);
   // Even with a model set up (#4255), the old assistant panel is never shown and the Note says what asking needs.
   await noOldAssistant(window);
   await expect(noteFoot(window)).toHaveText(/^Asking needs your AI\s*·\s*Connect your AI$/);
   await window.keyboard.press("ControlOrMeta+j");
   await noOldAssistant(window);
+  // Compare Documents is not offered in the palette for a profile with a model either.
+  expect(await paletteOffers(window, "comparison.start", "Compare Documents")).toBe(0);
 
   // Home also shows "Asking needs your AI · Connect your AI" with no old assistant panel.
   await window.getByTestId("sidebar-home").click();
@@ -196,7 +211,7 @@ test("saved layout with the old panel open restores without column or divider at
   const first = await launchApp(dataDir, { fakeChat: true });
   app = first.app;
   const w1 = first.window;
-  await useLocalChatModel(w1);
+  await connectLocalChatModel(w1);
   const firstMind = await writeNote(w1, "Harbour crossing", [
     { text: "The 07:40 crossing leaves late on weekdays." },
   ]);
@@ -231,7 +246,7 @@ test("saved layout with the old panel open restores without column or divider at
       .toBeGreaterThanOrEqual(expectedWidth - 12);
   };
 
-  for (const dock of ["right", "left", "bottom", "float"] as const) {
+  for (const dock of ["left", "bottom", "float", "right"] as const) {
     await window.evaluate(async (chosen) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.changeLayout("main", {
@@ -241,6 +256,11 @@ test("saved layout with the old panel open restores without column or divider at
     }, dock);
     await noOldAssistant(window);
   }
+
+  // Saved right-docked panel takes zero room from the sidebar's maximum width (480 px at 900 px;
+  // without the assistantBeside guard, room drops by 284 px to 300 px).
+  await setWindowSize(second.app, window, 900, 760);
+  await expect(window.getByTestId("sidebar-resize")).toHaveAttribute("aria-valuemax", "480");
 
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
@@ -403,4 +423,129 @@ test("with a Claude model, an OpenAI key added for transcription leaves the Ques
   // The Questions picker still lists Claude's models alone, and Claude still answers.
   await expect.poll(answerValues).toEqual(before);
   await expect(answers).toHaveValue(new RegExp(`^${claude}\\n`));
+});
+
+test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the web show Asking needs your AI · Connect your AI for profiles with a model and with neither (#4255)", async () => {
+  test.setTimeout(120_000);
+  const sources = await mkdtemp(join(tmpdir(), "incarnamind-4255-asks-"));
+  try {
+    const firstDoc = join(sources, "Harbour.txt");
+    const secondDoc = join(sources, "Estuary.txt");
+    await writeFile(firstDoc, "The 07:40 ferry runs daily from the north pier.\n");
+    await writeFile(secondDoc, "Tidal gates close at 19:00 during spring tides.\n");
+
+    const launched = await launchApp(dataDir, { fakeChat: true });
+    app = launched.app;
+    const window = launched.window;
+    await setWindowSize(launched.app, window, 1280, 820);
+    await connectLocalChatModel(window);
+    await addDocuments(window, [firstDoc, secondDoc]);
+
+    // Put both Documents in a Folder and create an unsupported claim mark on a Note.
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Harbour pack", description: "" });
+      const docs = await bridge.listDocuments();
+      await bridge.moveToFolder({
+        documentIds: docs.map((each) => each.id),
+        folderId: folder.id,
+      });
+    });
+    const noteId = await writeNote(window, "Claim check note", [
+      { text: "Penguins nest on the Moon every autumn." },
+    ]);
+    await openFromAllByKey(window, `mind:${noteId}`);
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteId);
+    await checkNote(window);
+    await expect(window.getByTestId("claim-mark").first()).toBeVisible({ timeout: 30_000 });
+    await window.keyboard.press("Escape");
+
+    const expectConnectAiNotice = async (openAndCloseSettings = false) => {
+      const notice = window.getByTestId("error-notice").last();
+      await expect(notice).toBeVisible();
+      await expect(notice.getByTestId("error-notice-message")).toContainText(
+        "Asking needs your AI",
+      );
+      await expect(notice.getByTestId("error-notice-message")).not.toContainText(
+        "That agent can’t read this Document now.",
+      );
+      const action = notice.getByTestId("error-notice-action");
+      await expect(action).toHaveText("Connect your AI");
+      if (openAndCloseSettings) {
+        await pointAndClick(window, action);
+        await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
+        await window.keyboard.press("Escape");
+        await expect(window.getByTestId("settings")).toBeHidden();
+      } else {
+        await pointAndClick(window, notice.getByTestId("error-notice-dismiss"));
+      }
+      await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    };
+
+    const verifyAllFourAsks = async () => {
+      // 1. Folder: Ask about this Folder.
+      await openAll(window);
+      await showAllAs(window, "list");
+      await openFolderInAll(window, "Harbour pack");
+      await fromFolderMenu(window, "folder.ask");
+      await expectConnectAiNotice(true);
+
+      // 2. Two Documents: Ask about these 2 Documents.
+      await openAll(window);
+      await openFolderInAll(window, "Harbour pack");
+      await window.keyboard.press("Escape");
+      for (const name of ["Harbour", "Estuary"]) {
+        await pointAndClick(window, allItem(window, name).getByTestId("all-open"), {
+          modifiers: ["ControlOrMeta"],
+        });
+      }
+      await pointAndClick(window, allItem(window, "Harbour").getByTestId("all-open"), {
+        button: "right",
+      });
+      const manyAsk = window
+        .getByTestId("document-file-actions")
+        .filter({ visible: true })
+        .getByTestId("document.ask");
+      await expect(manyAsk).toHaveText("Ask about these 2 Documents");
+      await manyAsk.click();
+      await expectConnectAiNotice();
+
+      // 3. One Document: Ask about this Document.
+      await pointAndClick(window, window.getByRole("button", { name: "Clear selection" }));
+      await pointAndClick(window, allItem(window, "Harbour").getByTestId("all-open"), {
+        button: "right",
+      });
+      const oneAsk = window
+        .getByTestId("document-file-actions")
+        .filter({ visible: true })
+        .getByTestId("document.ask");
+      await expect(oneAsk).toHaveText("Ask about this Document");
+      await oneAsk.click();
+      await expectConnectAiNotice();
+
+      // 4. Claim card: Search the web.
+      await openFromAllByKey(window, `mind:${noteId}`);
+      await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteId);
+      await pointAndClick(window, window.getByTestId("claim-mark").first());
+      const card = window.getByTestId("claim-card");
+      await expect(card).toBeVisible();
+      const more = await openCardMenu(window, card);
+      await pointAndClick(window, more.getByTestId("claim-search-web"));
+      await expectConnectAiNotice(true);
+    };
+
+    // Profile with a model and no own AI.
+    await verifyAllFourAsks();
+
+    // Remove the in-app model so the same checks run for a profile with neither model nor AI.
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      for (const provider of await bridge.listChatProviders()) {
+        await bridge.deleteChatProvider(provider.id);
+      }
+    });
+    await verifyAllFourAsks();
+  } finally {
+    await rm(sources, { recursive: true, force: true });
+  }
 });
