@@ -960,6 +960,241 @@ async function runTurn(message) {
     return;
   }
 
+  // Update the sentence for a stale Citation (#4285): triggered automatically by the update prompt
+  // (or explicitly via scenario.mode === "update-citation"), supporting noop/fail/gate modes.
+  const isUpdateCitation =
+    scenario.mode === "update-citation" ||
+    /The Document cited by this sentence in my note changed\.|我笔记里这句话引用的文档已更新。/.test(
+      prompt,
+    );
+  if (isUpdateCitation) {
+    const updateMode = scenario.updateMode ?? "update";
+    if (updateMode === "fail") {
+      await agent.close();
+      finish("Update citation request failed (simulated).", true);
+      return;
+    }
+    if (updateMode === "noop") {
+      const msg = scenario.lang === "zh" ? "未修改笔记。" : "No change made to the Note.";
+      sayText(msg);
+      await agent.close();
+      finish(msg);
+      return;
+    }
+    if (updateMode === "gate") {
+      markStage(key, "update-waiting");
+      await waitGate(key, 1);
+      await agent.close();
+      finish("Released after gate.");
+      return;
+    }
+    const zhPrompt = /我笔记里这句话引用的文档已更新。/.test(prompt);
+    const docMatch = prompt.match(/new version of [“"]([^”"]+)[”"]|新版《([^》]+)》/);
+    const docName = (docMatch?.[1] ?? docMatch?.[2] ?? "").trim();
+    const quoteMatch = prompt.match(/(?:The new version says:|新版本写的是：)\s*[“"]([^”"]+)[”"]/);
+    const newQuote = quoteMatch?.[1]?.trim() ?? null;
+    const afterPrompt = prompt.split(
+      /The Document cited by this sentence in my note changed\.[^\n]*\n+|我笔记里这句话引用的文档已更新。[^\n]*\n+/,
+    )[1];
+    const firstBlock = (afterPrompt ?? "").split(/\n\n/)[0]?.trim() ?? "";
+    const oldSentence = firstBlock.replace(/^[“"]|[”"]$/g, "").trim();
+
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    const markdown = String(read?.markdown ?? "");
+    const lines = markdown.split("\n");
+    const stripCiteTokens = (s) =>
+      s
+        .replace(/\[(?:cite|kept|note|figure):[^\]]*\]/g, "")
+        .replace(/\[:[^\]]+\]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const norm = (s) => stripCiteTokens(s).replace(/\s+([.,;!?。！？，；])/g, "$1");
+    const wantedNorm = norm(oldSentence);
+
+    let matchedPara = null;
+    let matchedBody = "";
+    for (const line of lines) {
+      const m = line.match(/^(¶\d+)\s+(.*)$/);
+      if (!m) continue;
+      const bodyNorm = norm(m[2]);
+      if (
+        wantedNorm &&
+        (bodyNorm.includes(wantedNorm) ||
+          (wantedNorm.length >= 16 && bodyNorm.includes(wantedNorm.slice(0, 24))))
+      ) {
+        matchedPara = m[1];
+        matchedBody = m[2];
+        break;
+      }
+    }
+
+    if (!matchedPara) {
+      const msg = "Could not locate the sentence to update.";
+      sayText(msg);
+      await agent.close();
+      finish(msg);
+      return;
+    }
+
+    let handle = "";
+    if (newQuote) {
+      const found = await callTool("search", { query: newQuote, cited: true });
+      const passages = Array.isArray(found?.passages) ? found.passages : [];
+      const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+      for (const p of passages) {
+        const text = String(p.text ?? "");
+        if (text.includes(newQuote)) {
+          const before = text.slice(0, text.indexOf(newQuote));
+          const allBefore = before.match(handleRe);
+          handle = allBefore?.at(-1) ?? "";
+          if (handle) break;
+        }
+      }
+      if (!handle && passages[0]) {
+        const readDoc = await callTool("read_passages", {
+          documentId: passages[0].documentId,
+          cited: true,
+        });
+        for (const p of readDoc?.passages ?? []) {
+          const text = String(p.text ?? "");
+          if (text.includes(newQuote)) {
+            const before = text.slice(0, text.indexOf(newQuote));
+            handle = before.match(handleRe)?.at(-1) ?? "";
+            if (handle) break;
+          }
+        }
+      }
+    }
+
+    const replacement = newQuote
+      ? `${newQuote}${handle ? ` ${handle}` : ""}`
+      : (scenario.removedReplacement ??
+        (zhPrompt
+          ? `新版《${docName || "文档"}》已不再包含该条款。`
+          : `The new version of ${docName || "the document"} no longer includes this clause.`));
+
+    // Replace only the targeted sentence (plus its immediately following citation token(s)) when
+    // the paragraph holds other sentences, or replace the whole paragraph if it is a single sentence.
+    const escapedOld = oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const sentenceWithCites = new RegExp(
+      `${escapedOld}(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*`,
+    );
+    const updatedBody = sentenceWithCites.test(matchedBody)
+      ? matchedBody.replace(sentenceWithCites, replacement)
+      : replacement;
+
+    await callTool("propose_changes", {
+      mindId: targetMindId,
+      version: read.version,
+      changes: [{ paragraph: matchedPara, text: updatedBody }],
+    });
+    const doneMsg = zhPrompt
+      ? "已根据新版本更新这句话。"
+      : "Updated the sentence to the new version.";
+    sayText(doneMsg);
+    await agent.close();
+    finish(doneMsg);
+    return;
+  }
+
+  // Generic scripted citation writer / replier for #4256 e2e specs
+  if (scenario.mode === "cite-script") {
+    const entries = Array.isArray(scenario.entries) ? scenario.entries : [];
+    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+    const stripHandles = (line) => line.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "").trim();
+    const readAllPassages = async (docId) => {
+      const out = [];
+      let from;
+      for (let page = 0; page < 40; page += 1) {
+        const read = await callTool("read_passages", {
+          documentId: docId,
+          cited: true,
+          ...(from !== undefined ? { from } : {}),
+        });
+        const passages = Array.isArray(read?.passages) ? read.passages : [];
+        out.push(...passages);
+        if (!read?.next || passages.length === 0) break;
+        from = read.next;
+      }
+      return out;
+    };
+    const parts = [];
+    for (const entry of entries) {
+      let token = "";
+      if (entry.docId) {
+        const passages = await readAllPassages(entry.docId);
+        const passage =
+          (entry.quoteMatch
+            ? passages.find((p) => String(p.text ?? "").includes(entry.quoteMatch))
+            : null) ??
+          passages[0] ??
+          null;
+        if (passage && (entry.citeQuote || entry.rowSpan)) {
+          let quote = entry.citeQuote ?? "";
+          if (!quote && entry.rowSpan) {
+            const lines = String(passage.text ?? "")
+              .split("\n")
+              .map(stripHandles)
+              .filter(Boolean);
+            const at = entry.quoteMatch
+              ? lines.findIndex((line) => line.includes(entry.quoteMatch))
+              : 0;
+            const start = at >= 0 ? at : 0;
+            quote = lines.slice(start, start + entry.rowSpan).join("\n");
+          }
+          const cited = await callTool("cite", {
+            citations: [{ passageId: passage.passageId, quote }],
+          });
+          const first = Array.isArray(cited?.citations) ? cited.citations[0] : null;
+          token = first?.cite ? String(first.cite) : "";
+        } else if (passage && entry.rawPassageQuote) {
+          token = `[cite:${passage.passageId}: ${entry.rawPassageQuote}]`;
+        } else if (passage) {
+          const text = String(passage.text ?? "");
+          if (entry.quoteMatch && text.includes(entry.quoteMatch)) {
+            const before = text.slice(0, text.indexOf(entry.quoteMatch));
+            const allBefore = before.match(handleRe);
+            token = allBefore?.at(-1) ?? "";
+          }
+          if (!token) {
+            const match = text.match(handleRe);
+            token = match?.[0] ?? "";
+          }
+        }
+      }
+      if (typeof entry.text === "string") {
+        parts.push(entry.text.replaceAll("{{H}}", token));
+      } else {
+        parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
+      }
+    }
+    const sep = scenario.join === "inline" ? "" : "\n\n";
+    const assembled = parts.join(sep);
+    const target = scenario.target ?? "note";
+    if (target === "note" || target === "both") {
+      const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+      const hasContent = Array.isArray(read?.paragraphs) && read.paragraphs.length > 0;
+      await callTool("propose_changes", {
+        mindId: targetMindId,
+        ...(read?.version ? { version: read.version } : {}),
+        changes: [
+          {
+            paragraph: scenario.paragraph ?? (hasContent ? "¶end+" : "¶0+"),
+            text: assembled,
+          },
+        ],
+      });
+    }
+    const replyText =
+      target === "reply" || target === "both"
+        ? assembled
+        : (scenario.reply ?? "Added to the Note.");
+    if (target === "reply" || target === "both") sayText(replyText);
+    await agent.close();
+    finish(replyText);
+    return;
+  }
+
   // Meeting Note fill via Write notes or explicit meeting-fill scenario mode (#4256)
   if (
     scenario.mode === "meeting-fill" ||

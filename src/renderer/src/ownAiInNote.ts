@@ -165,6 +165,7 @@ export interface NoteAsk {
 export interface EndedNoteTurn {
   state: Exclude<NoteTurnEvent["state"], "working">;
   changed: number;
+  waiting?: true;
 }
 
 export const useNoteAsks = create<{
@@ -675,7 +676,13 @@ function heard(event: NoteTurnEvent): void {
     useNoteAsks.setState((state) => ({
       endedByTurn: {
         ...state.endedByTurn,
-        [event.turnId]: { state: endedState, changed: changedHere },
+        [event.turnId]: {
+          state: endedState,
+          changed: changedHere,
+          ...(event.waiting.some((each) => each.mindId === event.mindId && each.count > 0) && {
+            waiting: true as const,
+          }),
+        },
       },
     }));
   }

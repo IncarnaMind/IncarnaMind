@@ -23,6 +23,10 @@ export const messages = {
   "agents.ask.inNote.fixAll":
     "我笔记里有 {count} 句需要留意。请根据我的文档逐句改正，删去文档里没有的内容，其他内容不要改动：\n\n{sentences}",
   "agents.ask.inNote.quote": "\n\n我的文档写的是：{quote}",
+  "agents.ask.inNote.updateCitation":
+    "我笔记里这句话引用的文档已更新。请只修改这句话，使它与新版{document}一致，改用新版本的引用，其他内容不要改动：\n\n{sentence}\n\n新版本写的是：{quote}",
+  "agents.ask.inNote.updateCitation.noQuote":
+    "我笔记里这句话引用的文档已更新。请查看新版{document}，只修改或删去这句话，使它与新版本一致（若新版本仍支持则改用新版本的引用），其他内容不要改动：\n\n{sentence}",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.ask.line.check": "对照我在 IncarnaMind 中的文档，核对笔记{title}。",
   "agents.ask.line.deckEdit":

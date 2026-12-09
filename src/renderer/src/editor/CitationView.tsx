@@ -49,9 +49,10 @@ import {
 } from "../../../shared/locations";
 import { checkedByMe } from "../../../shared/signOffs";
 import { useAnswers } from "../answers";
+import { useNoModel } from "../askYourAi";
 import { CallStartsContext, OtherCallsContext, useTranscriptStart } from "../callStarts";
 import { useMindFormatting } from "../citationFormatting";
-import { followNewVersion } from "../citationUpdate";
+import { citationQuoteGone, followNewVersion, openUpdatedCitationTarget } from "../citationUpdate";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { applyCitationWording, citationWordingFix } from "../citationWording";
 import { citationHandle } from "../commands/handles";
@@ -558,34 +559,46 @@ export function CitationView({
     offerEditorUndo(editor, (t) => t("citation.keptOld"));
     if (!groupsMerged()) editor.view.focus();
   };
+  const noModelNow = useNoModel();
+  const quoteGone = citationQuoteGone(attributes, recheck, lookedAt);
   const wordsChanged =
-    lookedAt !== null && recheck !== null && recheck !== "failed" && !!recheck.changed;
+    quoteGone ||
+    (lookedAt !== null && recheck !== null && recheck !== "failed" && !!recheck.changed);
   const updateSentence = () => {
     const documentId = state.documentId ?? attributes.documentId;
-    if (!newVersion || !documentId) return;
-    const moved = { ...attributes, ...newVersion, documentId };
+    if ((!newVersion && !(noModelNow && quoteGone)) || !documentId) return;
     const at = getPos();
     const sentence = at === undefined ? null : sentenceAround(editor.state.doc, at);
+    const openNewVersion = () =>
+      openUpdatedCitationTarget({
+        attributes,
+        newVersion,
+        documentId,
+        lookedAt,
+        origin,
+        number,
+        from: place?.groupId,
+        speakers,
+        t,
+      });
     followNewVersion({
       editor,
       mindId,
       range: sentence,
       wordsChanged,
+      dismissCard: dismiss,
+      openNewVersion,
+      ownAi: {
+        documentId,
+        documentName: shown.documentName ?? attributes.documentName ?? "",
+        newQuote: newVersion?.quote ?? null,
+      },
       switchCitation: () => {
+        if (!newVersion) return;
         dismiss();
         asOneStep(editor, () => updateAttributes(newVersion));
         offerEditorUndo(editor, (t) => t("citation.updated"));
-        // The Note stays in front, in a window of one group too: the new words are one tab away.
-        openCitedPlace(moved, {
-          origin,
-          check: moved.check,
-          withQuote: true,
-          number,
-          label: moved.location ? formatLocation(moved.location, t, { speakers }) : null,
-          from: place?.groupId,
-          keep: true,
-          stay: true,
-        });
+        openNewVersion();
         const chain = editor.chain().focus();
         (sentence ? chain.setTextSelection(sentence) : chain).run();
       },
@@ -651,7 +664,7 @@ export function CitationView({
     },
   });
   const choices = {
-    update: recheckAsked && newVersion ? updateSentence : null,
+    update: recheckAsked && (newVersion || (noModelNow && quoteGone)) ? updateSentence : null,
     keepOld: recheckAsked && lookedAt ? keepOldVersion : null,
     pageChecked: pageCheck,
     useDocumentWording,
