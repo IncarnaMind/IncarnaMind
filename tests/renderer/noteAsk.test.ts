@@ -113,6 +113,7 @@ const {
   askedFromTurn,
   askFromSelection,
   askFromStoredTurn,
+  askFromUnseenTurn,
   askInNote,
   deleteNoteConversation,
   editRequest,
@@ -463,15 +464,83 @@ describe("the input at a Note's foot (#3627)", () => {
     expect(askFromStoredTurn(storedTurn, "c1", "Claude Code", "p1").asked.purpose).toEqual(purpose);
 
     // Simulate a failure from another window (ask.asked.words === "") falling back to stored turn.
-    tell(event({ turnId: "t-other-window", state: "failed", problem: "timeout" }));
-    const fromOtherWindow = ask();
+    tell(
+      event({
+        conversationId: "c-other-window",
+        turnId: "t-other-window",
+        state: "failed",
+        problem: "timeout",
+      }),
+    );
+    const fromOtherWindow = ask("c-other-window");
     if (!fromOtherWindow) throw new Error("Expected failed ask");
+    expect(fromOtherWindow.asked.words).toBe("");
     expect(askedAgain(fromOtherWindow, storedTurn)).toEqual({
       words: "Write the notes from the call",
       quote: "",
       selection: null,
       purpose,
     });
+
+    // askFromUnseenTurn routes through askedFromTurn so OtherNoteActivityLine carries purpose.
+    const unseenWrite = askFromUnseenTurn({
+      conversationId: "c-unseen",
+      turnId: "t-unseen",
+      mindId: "m1",
+      mindTitle: "Meeting",
+      pairingId: "p1",
+      agent: "Claude Code",
+      state: "failed",
+      request: "Write the notes from the call",
+      quote: "",
+      purpose,
+      reply: "",
+      problem: "timeout",
+      changed: 0,
+      waiting: [],
+      made: [],
+      at: "2026-12-08T10:00:00.000Z",
+    });
+    expect(unseenWrite.asked).toEqual({
+      words: "Write the notes from the call",
+      quote: "",
+      selection: null,
+      purpose,
+    });
+    const unseenQuoted = askFromUnseenTurn({
+      conversationId: "c-unseen-quote",
+      turnId: "t-unseen-quote",
+      mindId: "m1",
+      mindTitle: "Meeting",
+      pairingId: "p1",
+      agent: "Claude Code",
+      state: "failed",
+      request: "Tighten this paragraph",
+      quote: "Selected sentence.",
+      reply: "",
+      problem: "timeout",
+      changed: 0,
+      waiting: [],
+      made: [],
+      at: "2026-12-08T10:00:00.000Z",
+    });
+    expect(unseenQuoted.asked.words).toBe("");
+
+    // Not-sent Send on a turn asked about selected words still sends its words, as on main (#4267).
+    bridge.asked.length = 0;
+    await sendUnsent("c1", "m1", {
+      id: "t-unsent-quoted",
+      request: "Tighten this paragraph",
+      quote: "Selected sentence.",
+    });
+    expect(bridge.asked).toEqual([
+      {
+        mindId: "m1",
+        conversationId: "c1",
+        words: "Tighten this paragraph",
+        clientId,
+      },
+    ]);
 
     bridge.asked.length = 0;
     await allowAndAskAgain("m1", "c-missing", storedTurn, "p1");

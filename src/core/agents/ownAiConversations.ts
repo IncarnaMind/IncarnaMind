@@ -5447,8 +5447,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
     unseenTurns(): NoteUnseenTurn[] {
       const rows = db.all<TurnRow & { pairing_id: string }>(
-        `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
-                t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
+        `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.purpose,
+                t.reply, t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
                 t.result_meta, t.seen_at, t.mode, t.changed_count, t.ended_at_ask, t.created_at,
                 c.pairing_id
          FROM own_ai_turns t
@@ -5487,6 +5487,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }));
         const state: NoteUnseenTurn["state"] =
           row.outcome === "landed" ? "landed" : row.outcome === "stopped" ? "stopped" : "failed";
+        const purpose = noteAskPurpose.parseStoredNoteRequestPurpose(row.purpose);
         out.push({
           conversationId: row.conversation_id,
           turnId: row.id,
@@ -5498,6 +5499,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           state,
           request: row.request,
           quote: row.selection,
+          ...(purpose && { purpose }),
           reply: row.reply,
           ...(meta.newest !== undefined && { newest: meta.newest }),
           problem: (row.problem as NoteTurnProblem | null) ?? null,

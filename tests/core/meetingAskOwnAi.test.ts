@@ -739,4 +739,83 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       started.core.close();
     }
   });
+
+  // protects=failed Write notes unseen notices (meeting and voice memo) carry their stored purpose through noteUnseenTurns(), so Try again from another Note sends the Transcript and meeting/memo instructions (#4267); fails_when=unseenTurns omits purpose or retrying from another Note drops the Transcript
+  for (const kind of ["meeting", "memo"] as const) {
+    test(`noteUnseenTurns preserves Write notes purpose for a failed ${kind} and retrying from it carries the Transcript`, async () => {
+      let attempt = 0;
+      const runner = ownAi(async () => {
+        attempt += 1;
+        if (attempt === 1) return { kind: "failed", reason: "timeout" };
+        return { kind: "finished", reply: "Done." };
+      });
+      const started = await startLiveAgentMeeting(
+        vi.fn<Summarize>(),
+        false,
+        [monday, friday],
+        "claude-code",
+        { ownAi: runner.adapter },
+      );
+      try {
+        let target = started.meeting;
+        if (kind === "memo") {
+          await started.core.stopMeeting(started.meeting.id);
+          const [folderId] = started.pairing.folderIds;
+          target = await started.core.recordMemo(folderId ? { folderId } : undefined);
+          started.push(2500, "microphone");
+        } else {
+          started.push(4500);
+        }
+        await until(started.core, target.id, (state) => state.lines >= 1);
+        await started.core.stopMeeting(target.id);
+        const saved = await until(
+          started.core,
+          target.id,
+          (state) => state.state === "saved" && !!state.documentId,
+        );
+        const request = translate(
+          "en",
+          kind === "memo" ? "meetings.memo.writeNotesRequest" : "meetings.foot.writeNotesRequest",
+        );
+        const { ended: firstEnded } = turnsOf(started.core);
+        const first = await started.core.askInNote({
+          mindId: target.mindId,
+          words: request,
+          purpose: { kind: "meeting-notes" },
+        });
+        expect(first).toMatchObject({ kind: "started" });
+        await firstEnded();
+
+        const unseen = await started.core.noteUnseenTurns();
+        const notice = unseen.find((each) => each.mindId === target.mindId);
+        expect(notice).toMatchObject({
+          state: "failed",
+          problem: "timeout",
+          request,
+          purpose: { kind: "meeting-notes" },
+        });
+        if (!notice) throw new Error("Expected failed unseen notice");
+
+        const { ended: retryEnded } = turnsOf(started.core);
+        const retry = await started.core.askInNote({
+          mindId: notice.mindId,
+          conversationId: notice.conversationId,
+          words: notice.request,
+          ...(notice.purpose && { purpose: notice.purpose }),
+        });
+        expect(retry).toMatchObject({ kind: "started" });
+        await retryEnded();
+
+        const retryPrompt = runner.runs[1]?.prompt ?? "";
+        expect(retryPrompt).toContain(
+          kind === "memo"
+            ? "This note is for a voice memo. Its Transcript is"
+            : "This note is for a recorded meeting. Its Transcript is",
+        );
+        expect(retryPrompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
+      } finally {
+        started.core.close();
+      }
+    });
+  }
 });

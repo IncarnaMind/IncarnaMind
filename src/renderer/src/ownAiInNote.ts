@@ -1267,10 +1267,14 @@ export type StoredTurnAsk = Pick<NoteTurn, "request" | "quote" | "purpose">;
 /**
  * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `purpose`).
  * Turns asked about selected words keep only the quote, not where they sit in the Note, so they
- * cannot be re-sent as a whole-Note request (`null`).
+ * cannot be re-asked as a whole-Note request (`null`) unless `allowQuoted` is set (unsent Send).
  */
-export function askedFromTurn(turn: StoredTurnAsk | null | undefined): NoteAsked | null {
-  if (!turn || turn.request === "" || turn.quote !== "") return null;
+export function askedFromTurn(
+  turn: StoredTurnAsk | null | undefined,
+  options?: { allowQuoted?: boolean },
+): NoteAsked | null {
+  if (!turn || turn.request === "") return null;
+  if (!options?.allowQuoted && turn.quote !== "") return null;
   return {
     words: turn.request,
     quote: "",
@@ -1291,11 +1295,14 @@ export async function sendUnsent(
   if (resending.has(turn.id)) return;
   resending.add(turn.id);
   try {
-    const asked = askedFromTurn({
-      request: turn.request,
-      quote: turn.quote ?? "",
-      ...(turn.purpose && { purpose: turn.purpose }),
-    });
+    const asked = askedFromTurn(
+      {
+        request: turn.request,
+        quote: turn.quote ?? "",
+        ...(turn.purpose && { purpose: turn.purpose }),
+      },
+      { allowQuoted: true },
+    );
     if (asked && (await askAgainInNote(mindId, asked, conversationId))) {
       await discardInNote(conversationId, turn.id);
     }
@@ -1392,7 +1399,12 @@ export function askFromUnseenTurn(notice: NoteUnseenTurn): NoteAsk {
     queued: [],
     held: [],
     ...(notice.endedAtAsk && { endedAtAsk: true }),
-    asked: { words: notice.request, quote: notice.quote, selection: null },
+    asked: askedFromTurn(notice) ?? {
+      words: "",
+      quote: notice.quote,
+      selection: null,
+      ...(notice.purpose && { purpose: notice.purpose }),
+    },
   };
 }
 

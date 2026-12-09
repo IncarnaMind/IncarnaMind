@@ -14186,6 +14186,7 @@ export interface NoteUnseenTurn {
   state: "landed" | "stopped" | "failed";
   request: string;
   quote: string;
+  purpose?: NoteRequestPurpose;
   reply: string;
   newest?: string;
   problem: NoteTurnProblem | null;
