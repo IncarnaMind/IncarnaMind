@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
 import { openAppHost } from "./appHost";
+import { renderCheckOneMarkdown, runCheckOne } from "./checkOne";
 import {
   LIVE_CASES,
   type LiveProgramId,
@@ -48,6 +49,7 @@ import type { CheckCounts } from "./table";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const WIRE_TAP = join(HERE, "wireTap.mjs");
 const DRY_RUN_FAKE = join(HERE, "dryRunFake.mjs");
+const OWN_AI_CHECK_DRIVER = resolve(HERE, "../../e2e/stress/noteOwnAiDriver.mjs");
 
 interface CustomRequestCase {
   id: string;
@@ -222,14 +224,17 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
       out.shapes = next()
         .split(",")
         .map((v) => v.trim().toLowerCase())
-        .filter((v): v is PromptShape => v === "question" || v === "summary" || v === "check");
+        .filter(
+          (v): v is PromptShape =>
+            v === "question" || v === "summary" || v === "check" || v === "check-one",
+        );
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
   }
   if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
-      throw new Error("--shapes must include at least one of: question, summary, check");
+      throw new Error("--shapes must include at least one of: question, summary, check, check-one");
     }
     if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
       throw new Error(
@@ -1059,14 +1064,14 @@ async function main() {
         "  npm run eval:live:profile -- --program <antigravity|goose|...> --home <dir> [options]",
         "",
         "Options:",
-        "  --program <id>      antigravity | goose | custom-acp | gemini-cli | cursor-cli | copilot-cli",
+        "  --program <id>      claude-code | codex | opencode | qwen-code | antigravity | goose | custom-acp | gemini-cli | cursor-cli | copilot-cli",
         "  --home <dir>        HOME passed ONLY to the target program env (required unless --dry-run)",
         "  --model <name>      Model override (for Goose, sets GOOSE_MODEL in both Note and standalone)",
         "  --mode <asks|acts>  Conversation permission mode before turn 1 (Note only: asks=Asks first, acts=On its own)",
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
-        "  --shapes <list>     Comma-separated shapes: question,summary,check (default: all three)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one (default: question,summary,check)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1120,12 +1125,22 @@ async function main() {
       docPaths.push(filePath);
     }
 
+    const isCheckOne = !customRequests && args.shapes.includes("check-one");
+
     let targetCommand: string;
     let prefixArgs: string[] = [];
     let standaloneArgs: readonly string[] = spec.acpArgs;
+    const envOverrides: Record<string, string> = {};
     if (args.dryRun) {
       targetCommand = process.execPath;
-      prefixArgs = [DRY_RUN_FAKE];
+      if (isCheckOne && spec.sealedCheck) {
+        const scenarioDir = join(workspaceDir, "check-one-scenario");
+        await mkdir(scenarioDir, { recursive: true });
+        prefixArgs = [OWN_AI_CHECK_DRIVER];
+        envOverrides.INCARNAMIND_STRESS_SCENARIO_DIR = scenarioDir;
+      } else {
+        prefixArgs = [DRY_RUN_FAKE];
+      }
       if (spec.id === "custom-acp") standaloneArgs = [];
     } else if (spec.id === "custom-acp") {
       if (!args.command) throw new Error('custom-acp requires --command "<binary> [args...]"');
@@ -1144,7 +1159,6 @@ async function main() {
       targetCommand = found;
     }
 
-    const envOverrides: Record<string, string> = {};
     if (args.model && spec.id === "goose") {
       envOverrides.GOOSE_MODEL = args.model;
     }
@@ -1187,6 +1201,54 @@ async function main() {
     );
 
     const timeoutMs = args.timeoutSec * 1000;
+    if (isCheckOne) {
+      const runDataDir = join(workspaceDir, "data-check-one");
+      const runAppHome = join(workspaceDir, "app-home-check-one");
+      const host = args.appPath
+        ? await openAppHost({
+            appPath: args.appPath,
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapBinDir,
+            tapCommand: tapShim,
+          })
+        : await openSourceHost({
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapCommand: tapShim,
+            timeoutMs,
+          });
+      try {
+        const report = await runCheckOne({
+          host,
+          programId: spec.id,
+          programTitle: spec.title,
+          sealedCheck: Boolean(spec.sealedCheck),
+          hostKind: args.appPath ? "app" : "source",
+          dryRun: args.dryRun,
+          docsDir,
+          docPaths,
+          runDataDir,
+          wireOut,
+          ...(args.mode && { mode: args.mode }),
+          ...(args.model && { model: args.model }),
+          timeoutMs,
+        });
+        const markdown = renderCheckOneMarkdown(report);
+        await writeFile(outPath, markdown, "utf8");
+        await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+        if (report.steps.some((step) => step.errors.length > 0)) {
+          process.exitCode = 1;
+        }
+      } finally {
+        await host.close().catch(() => {});
+      }
+      return;
+    }
+
     const profiles: RequestProfile[] = [];
     let noteModelUsed: string | null = spec.id === "goose" ? (args.model ?? null) : null;
     let allNoteApplied = true;

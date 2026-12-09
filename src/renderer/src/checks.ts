@@ -15,7 +15,6 @@ import {
   type CitationAttributes,
   CLAIM_CHECK_MARK,
   type ClaimCheckAction,
-  type ClaimCheckAttributes,
   type ClaimCheckPart,
   type ClaimPartSpan,
   type NoteCheckRunningEvent,
@@ -24,8 +23,6 @@ import {
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { parseQuotedWords, type QuotedWordsOnPage, quotedWordsAt } from "../../shared/citations";
-import { storedCheck } from "../../shared/claimChecks";
-import { INLINE_NODE } from "../../shared/sentences";
 import { endOwnedCheckHold, isCheckHoldOwned, resetCheckHolds } from "./checkHoldSync";
 import { core } from "./core";
 import { citationDecision, citationsOf, partDecisions } from "./editor/alreadyCited";
@@ -33,7 +30,6 @@ import { citationInsertionPoint } from "./editor/citationInsertion";
 import type { NumberedCitation } from "./editor/citationNumbers";
 import {
   canBeCited,
-  claimSpansIn,
   foundElsewhere,
   placeInSentence,
   type ShownClaim,
@@ -42,16 +38,29 @@ import {
 } from "./editor/claimChecks";
 import { asOneStep } from "./editor/editorUndo";
 import { selectionForEdit } from "./editor/editSelection";
-import { addMarkAllowed } from "./editor/figurePlaces";
-import { keptPlace } from "./editor/keptPlace";
+import {
+  checkAgainRanges,
+  checkRestorer,
+  followClaimCard,
+  isNoteCheckBusy,
+  reportOwnAiNarrowProblem,
+  restoreCheckAt,
+  setOwnAiClaimProblem,
+} from "./editor/followClaimCheck";
 import { useEdits } from "./editWithAi";
 import { modelInUseOf } from "./modelInUse";
+
+export { checkRestorer, restoreCheckAt };
 
 /** Why a check gave no marks, or what it left out, for the check badge's card. */
 export type CheckProblem =
   | Exclude<
       CheckSentencesResult,
-      { kind: "checked" } | { kind: "cancelled" } | { kind: "waiting" } | { kind: "no-documents" }
+      | { kind: "checked" }
+      | { kind: "cancelled" }
+      | { kind: "waiting" }
+      | { kind: "no-documents" }
+      | { kind: "own-ai-problem" }
     >
   /** `checkAll`: the same check in every Document, when the Mind's own scope is what held none. */
   | (Extract<CheckSentencesResult, { kind: "no-documents" }> & { checkAll?: () => void })
@@ -330,10 +339,12 @@ export async function checkSentences(
     ranges,
     allDocuments = false,
     part,
+    followPlace,
   }: {
     ranges?: readonly { from: number; to: number }[];
     allDocuments?: boolean;
     part?: { id: string; span: ClaimPartSpan };
+    followPlace?: string;
   } = {},
 ): Promise<void> {
   // An older version's mark says "find-support", or names a Document read whole: each is Check
@@ -342,7 +353,7 @@ export async function checkSentences(
     asked === "find-support" || asked === "check-against-document"
       ? "check-against-documents"
       : asked;
-  if (editor.isDestroyed || useChecks.getState().running[mindId]) return;
+  if (editor.isDestroyed || isNoteCheckBusy(useChecks.getState().running, mindId)) return;
   const stretches = (ranges ?? [editor.state.selection]).flatMap((range) => {
     const read = selectionForEdit(editor.state, range);
     return read ? [read] : [];
@@ -357,7 +368,17 @@ export async function checkSentences(
     );
   }
   const requestId = crypto.randomUUID();
+  const retryRanges = stretches.map((each) => each.range);
+  const watchOpen = followPlace
+    ? {
+        get: () => useChecks.getState().openClaim[followPlace] ?? null,
+        subscribe: (fn: (id: string | null) => void) =>
+          useChecks.subscribe((s) => fn(s.openClaim[followPlace] ?? null)),
+      }
+    : undefined;
+  const stopFollowing = followClaimCard(editor, followPlace, requestId, setOpenClaim, watchOpen);
   setFor("problems", mindId, null);
+  setOwnAiClaimProblem(mindId, null);
   setCheckRunning(mindId, { requestId, action });
   let result: CheckSentencesResult | Extract<CheckProblem, { kind: "failed" }>;
   try {
@@ -378,7 +399,7 @@ export async function checkSentences(
       error,
       retry: () =>
         void checkSentences(editor, mindId, doc, action, {
-          ranges: stretches.map((each) => each.range),
+          ranges: retryRanges,
           allDocuments,
           part,
         }),
@@ -388,7 +409,11 @@ export async function checkSentences(
   }
   const waiting =
     result.kind === "waiting" || result.kind === "checked" ? result.waiting : undefined;
-  if (waiting && !editor.isDestroyed) {
+  if (result.kind === "own-ai-problem") {
+    stopFollowing(false);
+    reportOwnAiNarrowProblem(mindId, followPlace, result);
+  } else if (waiting && !editor.isDestroyed) {
+    stopFollowing(false);
     setFor("problems", mindId, {
       kind: "waiting",
       changeIds: waiting.changeIds,
@@ -399,6 +424,7 @@ export async function checkSentences(
     result.kind !== "cancelled" &&
     result.kind !== "waiting"
   ) {
+    stopFollowing(true);
     setFor(
       "problems",
       mindId,
@@ -406,72 +432,19 @@ export async function checkSentences(
         result,
         () =>
           void checkSentences(editor, mindId, doc, "check-against-documents", {
-            ranges: stretches.map((each) => each.range),
+            ranges: retryRanges,
             allDocuments: true,
             part,
           }),
       ),
     );
-  }
+  } else stopFollowing(false);
   if (result.kind === "checked") setFor("smallModel", mindId, result.smallModel ? true : null);
 }
 
 /** Whether no edit or check is running in the Mind, so one of its fixes can change it. */
 export const fixesFree = (mindId: string): boolean =>
-  !useEdits.getState().pending[mindId] && !useChecks.getState().running[mindId];
-
-/**
- * What puts back the check a fix takes the sentence's mark from, once Undo has brought its words
- * back: every check over the sentence goes, as the re-check's may run past where the earlier one
- * ended. Made before the fix writes, it finds the sentence where it is at Undo, as others' writes
- * may move it, and puts the check back only while the sentence reads as it did, so another
- * sentence never takes it.
- */
-export function checkRestorer(
-  editor: Editor,
-  claim: ShownClaim,
-  earlier: ClaimCheckAttributes,
-): () => void {
-  const from = Math.min(claim.from, claim.sentence.from);
-  const to = Math.max(claim.to, claim.sentence.to);
-  const words = editor.state.doc.textBetween(from, to, "\n", INLINE_NODE);
-  const start = keptPlace(editor, from);
-  const end = keptPlace(editor, to);
-  return () => {
-    const at = { from: start(), to: end() };
-    if (
-      at.from !== null &&
-      at.to !== null &&
-      at.from < at.to &&
-      editor.state.doc.textBetween(at.from, at.to, "\n", INLINE_NODE) === words
-    )
-      restoreCheckAt(editor, { from: at.from, to: at.to }, earlier);
-  };
-}
-
-/** Puts back `earlier` over the words from `from` to `to`, as Undo has brought them back. */
-export function restoreCheckAt(
-  editor: Editor,
-  range: { from: number; to: number },
-  earlier: ClaimCheckAttributes,
-): void {
-  if (editor.isDestroyed) return;
-  const type = editor.state.schema.marks[CLAIM_CHECK_MARK];
-  if (!type) return;
-  const from = Math.max(0, range.from);
-  const to = Math.min(editor.state.doc.content.size, range.to);
-  if (from >= to) return;
-  const tr = editor.state.tr;
-  editor.state.doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isText) return true;
-    if (node.marks.some((mark) => mark.type === type))
-      tr.removeMark(Math.max(from, pos), Math.min(to, pos + node.nodeSize), type);
-    return true;
-  });
-  addMarkAllowed(tr, from, to, type.create(storedCheck(earlier)));
-  tr.setMeta("addToHistory", false);
-  editor.view.dispatch(tr);
-}
+  !useEdits.getState().pending[mindId] && !isNoteCheckBusy(useChecks.getState().running, mindId);
 
 /** Stops the Mind's check, or every check there of what the assistant wrote: the sentences not checked yet say "stopped". */
 export function stopCheck(mindId: string): void {
@@ -509,26 +482,13 @@ export function checkAgain(
   doc: Y.Doc,
   claim: ShownClaim,
   allDocuments = claim.check.scope.widened,
+  followPlace?: string,
 ): Promise<void> {
   return checkSentences(editor, mindId, doc, claim.check.action, {
-    ranges: waitsForConsent(claim)
-      ? waitingWith(editor, claim)
-      : [{ from: claim.from, to: claim.to }],
+    ranges: checkAgainRanges(editor, claim),
     allDocuments,
+    ...(followPlace && { followPlace }),
   });
-}
-
-const waitsForConsent = ({ check }: Pick<ShownClaim, "check">) =>
-  check.state === "not-checked" && check.reason === "consent-widened";
-
-/**
- * The sentences of the write `claim` is in that wait, as it does, for the User to allow what
- * checks send now: once they allow it, the write is checked whole (#2525).
- */
-function waitingWith(editor: Editor, claim: ShownClaim): { from: number; to: number }[] {
-  return claimSpansIn(editor.state)
-    .filter((each) => each.check.request === claim.check.request && waitsForConsent(each))
-    .map(({ from, to }) => ({ from, to }));
 }
 
 /** Takes a sentence's check mark off, leaving the sentence: one step for ⌘Z. */

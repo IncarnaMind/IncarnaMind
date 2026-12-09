@@ -135,7 +135,7 @@ const sessions = new Map();
 
 function extractHandles(passages) {
   const handles = [];
-  const pattern = /(\[:\d+\.\d+[a-z]{2}\]|\[cite:[^\]]+\])\s*([^\n[]+)/g;
+  const pattern = /(\[:[^\]]+\]|\[cite:[^\]]+\])\s*([^\n[]+)/g;
   for (const p of passages ?? []) {
     const text = typeof p.text === "string" ? p.text : "";
     let match = pattern.exec(text);
@@ -179,7 +179,96 @@ function isChinese(text) {
   return /营收、营业利润率|三点摘要|核对这篇笔记|核对你刚才写的三点摘要/.test(text);
 }
 
+function judgeSentenceFromHandles(sentenceText, handles) {
+  const words = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9.%$]+/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+  const nums = (s) => [...s.matchAll(/\$?\d[\d.,]*%?/g)].map((m) => m[0]);
+  const sWords = new Set(words(sentenceText));
+  const sNums = nums(sentenceText);
+  let best = null;
+  let bestScore = 0;
+  for (const h of handles) {
+    const hWords = words(h.text);
+    const score = hWords.filter((w) => sWords.has(w)).length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = h;
+    }
+  }
+  if (best && bestScore >= 3) {
+    const hNums = nums(best.text);
+    const mismatch = sNums.length > 0 && hNums.length > 0 && sNums.some((n) => !hNums.includes(n));
+    if (mismatch) {
+      return {
+        verdict: "contradicted",
+        cites: [best.token],
+        explanation: `The Document states: ${best.text}`,
+      };
+    }
+    return { verdict: "supported", cites: [best.token] };
+  }
+  return {
+    verdict: "not found",
+    explanation: "No shared Document in scope states this claim.",
+  };
+}
+
+async function handlePreloadedCheckPrompt(session, sessionId, preloaded) {
+  const mindId = preloaded.mindId;
+  let task = preloaded.task;
+  let sentences = preloaded.sentences ?? [];
+  let passages = preloaded.passages ?? [];
+  let totalMarked = 0;
+  let turns = 0;
+  while (sentences.length > 0 && task && turns < 20) {
+    turns += 1;
+    const byRef = new Map(passages.map((p) => [p.ref, p]));
+    const allHandles = extractHandles(passages);
+    const results = [];
+    for (const s of sentences) {
+      const ownPassages = (s.passages ?? []).map((ref) => byRef.get(ref)).filter(Boolean);
+      const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
+      let judged = judgeSentenceFromHandles(s.text, handles);
+      if (judged.verdict === "not found") {
+        const found = await session.mcp
+          .callTool("search", { query: s.text.slice(0, 80), cited: true })
+          .catch(() => null);
+        const extra = extractHandles(found?.passages ?? []);
+        if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, extra);
+      }
+      results.push({ n: s.n, ...judged });
+    }
+    const reported = await session.mcp.callTool("report_check", { mindId, task, results });
+    totalMarked += reported.marked ?? 0;
+    task = reported.task ?? "";
+    sentences = reported.sentences ?? [];
+    passages = reported.passages ?? [];
+  }
+  sendUpdate(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: `Checked ${totalMarked} sentence(s).` },
+  });
+}
+
 async function handleNotePrompt(session, sessionId, promptText) {
+  const preloadedMatch = promptText.match(
+    /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
+  );
+  if (preloadedMatch?.[1]) {
+    try {
+      const preloaded = JSON.parse(preloadedMatch[1]);
+      if (preloaded && typeof preloaded.mindId === "string" && typeof preloaded.task === "string") {
+        await handlePreloadedCheckPrompt(session, sessionId, preloaded);
+        return;
+      }
+    } catch {
+      // Fall through to standard Note handling.
+    }
+  }
   const zh = isChinese(promptText);
   const shape = detectShape(promptText);
   const mindMatch = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
