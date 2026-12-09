@@ -10,9 +10,6 @@ name: Stress
 # because the hosted VM's virtual display steps at 30 Hz even with zero animations; strict display
 # frame bounds remain enforced off CI on a real Mac display.
 on:
-  push:
-    branches:
-      - feat/4262-stress-schedule
   schedule:
     # Nightly (04:17 UTC, after Nightly at 02:23 UTC and Nightly real models at 03:47 UTC).
     - cron: "17 4 * * *"
@@ -49,7 +46,7 @@ concurrency:
 jobs:
   stress-window:
     name: "Stress: window"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'window')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'window')) }}
     runs-on: macos-latest
     timeout-minutes: 10
     outputs:
@@ -68,7 +65,7 @@ jobs:
 
   stress-note:
     name: "Stress: note"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'note')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'note')) }}
     runs-on: macos-latest
     timeout-minutes: 15
     outputs:
@@ -86,7 +83,7 @@ jobs:
 
   stress-check:
     name: "Stress: check"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check')) }}
     runs-on: macos-latest
     timeout-minutes: 20
     outputs:
@@ -104,7 +101,7 @@ jobs:
 
   stress-check-export:
     name: "Stress: check export"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check-export')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check-export')) }}
     runs-on: macos-latest
     timeout-minutes: 10
     outputs:
@@ -122,7 +119,7 @@ jobs:
 
   stress-check-motion:
     name: "Stress: check motion"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check-motion')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'check-motion')) }}
     runs-on: macos-latest
     timeout-minutes: 8
     outputs:
@@ -140,7 +137,7 @@ jobs:
 
   stress-library:
     name: "Stress: library"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'library')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'library')) }}
     runs-on: macos-latest
     timeout-minutes: 15
     outputs:
@@ -159,7 +156,7 @@ jobs:
 
   stress-meetings:
     name: "Stress: meetings"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'meetings')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 4 * * *') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'nightly' || inputs.suite == 'all' || inputs.suite == 'meetings')) }}
     runs-on: macos-latest
     timeout-minutes: 25
     outputs:
@@ -178,7 +175,7 @@ jobs:
 
   stress-meetings-duration:
     name: "Stress: meetings duration"
-    if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '17 5 * * 0') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'meetings-duration')) }}
+    if: ${{ (github.event_name == 'schedule' && github.event.schedule == '17 5 * * 0') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'meetings-duration')) }}
     runs-on: macos-latest
     timeout-minutes: 65
     outputs:
