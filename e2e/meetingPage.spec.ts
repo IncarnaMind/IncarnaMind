@@ -531,8 +531,8 @@ for (const language of ["en", "zh-CN"] as const) {
     if (!otherId) throw new Error("Expected the Note's second copy.");
     const other = window.locator(`[id="${otherId}"]`).getByTestId("mind-editor");
     await expect(other).toBeVisible();
-    const card = panel.getByTestId("applied-change-card");
-    await expect(card.getByTestId("applied-card-undo")).toBeVisible({ timeout: 15_000 });
+    const undo = panel.getByTestId("note-ask-undo");
+    await expect(undo).toBeVisible({ timeout: 15_000 });
 
     // Words typed into a Block the own AI wrote, in the second copy.
     const blockText = (copy: Locator) =>
@@ -561,9 +561,14 @@ for (const language of ["en", "zh-CN"] as const) {
     const typedInFill = language === "en" ? " Dana agreed" : "小王同意了";
     await window.keyboard.insertText(typedInFill);
     await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
-    await expect(card.getByTestId("applied-card-edited-since")).toBeVisible();
-    await expect(card.getByTestId("applied-card-undo")).toHaveCount(0);
+    await expect(undo).toHaveCount(0);
+
+    // ⌘Z in the first copy leaves them, and the written notes' own words, in both.
+    await pointAndClick(window, editor.locator("p").first());
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
     await expect.poll(() => blockText(other)).toBe(`${before}${typedInFill}`);
+    await expect(undo).toHaveCount(0);
     await app.close();
   });
 
@@ -617,8 +622,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(editor.locator("p").filter({ hasText: words.overview })).toHaveCount(1, {
         timeout: 15_000,
       });
-      const applied = panel.getByTestId("applied-change-card");
-      await expect(applied).toBeVisible({ timeout: 15_000 });
+      const undo = panel.getByTestId("note-ask-undo");
+      await expect(undo).toBeVisible({ timeout: 15_000 });
       // Nothing above the notes or over the control: no bar, no Transcript or audio line, no details.
       const page = panel.getByTestId("mind-pane");
       await expect(panel.getByTestId("meeting-bar")).toHaveCount(0);
@@ -683,7 +688,7 @@ for (const language of ["en", "zh-CN"] as const) {
             ),
           )
           .toBe(filledJson);
-        await pointAndClick(window, applied.getByTestId("applied-card-undo"));
+        await pointAndClick(window, undo);
         await expect
           .poll(() =>
             editor.evaluate((element) =>

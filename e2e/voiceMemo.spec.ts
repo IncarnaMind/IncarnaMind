@@ -168,9 +168,9 @@ for (const [language, width] of [
       });
       await expectNote(window, words.title);
 
-      const applied = window.getByTestId("applied-change-card");
-      await expect(applied).toBeVisible({ timeout: 15_000 });
-      await pointAndClick(window, applied.getByTestId("applied-card-undo"));
+      const undo = window.getByTestId("note-ask-undo");
+      await expect(undo).toBeVisible({ timeout: 15_000 });
+      await pointAndClick(window, undo);
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveCount(0);
       await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(0);
     } finally {
