@@ -204,7 +204,7 @@ export function AnalysisTableView({
               }
             />
           </Popover>,
-          editor.view.dom.ownerDocument.body,
+          marker.current.closest("dialog[open]") ?? editor.view.dom.ownerDocument.body,
         )}
     </NodeViewWrapper>
   );
