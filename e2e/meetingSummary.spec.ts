@@ -2,9 +2,9 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { ALL_SHARED_ID } from "../src/core/api";
 import { readVtt, writeVtt } from "../src/core/documents/formats/vtt";
 import { translate } from "../src/shared/i18n";
-import { meetingSummaryModelRoute } from "../src/shared/meetingSummary";
 import { meetingWords } from "../tests/fixtures/meetingSummaryWords";
 import {
   acceptPlainTextKeys,
@@ -22,7 +22,6 @@ import {
   recordMeeting,
   removeDataFolder,
   runCommand,
-  useLocalChatModel as selectLocalChatModel,
   setLanguage,
   setWindowSize,
   slideSelect,
@@ -31,6 +30,12 @@ import {
   turnOf,
 } from "./app";
 import { encode, film } from "./feel";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiControl,
+} from "./ownAiStandIn";
 
 const screenshots = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -122,20 +127,20 @@ function redrawAfterDocumentMove(editor: Locator, key: string) {
   }, key);
 }
 
-async function chooseSummaryModel(window: Page, route: Locator, modelId?: string): Promise<string> {
-  await selectLocalChatModel(window, modelId);
-  const ready = await (await coreOf(window)).evaluate((core) => core.getChatReadiness());
-  if (!ready.ready) throw new Error("Expected the configured AI to be ready.");
-  const value = meetingSummaryModelRoute(
-    { modelId: ready.modelId, providerId: ready.provider.id },
-    ready.provider.service?.id ?? null,
-  );
+async function chooseSummaryAgent(window: Page, route: Locator, pairingId: string): Promise<void> {
   const current = await (await coreOf(window)).evaluate(
     async (core) => (await core.getSettings()).device.meetingSummaryRoute,
   );
-  await route.selectOption(value);
-  if (current !== value) await pointAndClick(window, window.getByTestId("meeting-summary-allow"));
-  return value;
+  await route.selectOption(pairingId);
+  if (current !== pairingId)
+    await pointAndClick(window, window.getByTestId("meeting-summary-allow"));
+  await expect
+    .poll(async () =>
+      (await coreOf(window)).evaluate(
+        async (core) => (await core.getSettings()).device.meetingSummaryRoute,
+      ),
+    )
+    .toBe(pairingId);
 }
 
 async function settleFirstFill(window: Page) {
@@ -179,8 +184,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const words = meetingWords[language];
     let running: Awaited<ReturnType<typeof launchApp>> | null = null;
     try {
-      running = await launchApp(dir, {
-        fakeChat: true,
+      running = await launchWithOwnAi(dir, {
         computerSound: "silent",
         transcriber: {
           live: true,
@@ -190,7 +194,6 @@ for (const language of ["en", "zh-CN"] as const) {
             words.closing,
           ],
         },
-        assistantPanel: true,
       });
       const { app, window } = running;
       if (screenshots) await window.emulateMedia({ reducedMotion: "reduce" });
@@ -217,56 +220,68 @@ for (const language of ["en", "zh-CN"] as const) {
         });
       };
       await acceptPlainTextKeys(window);
-      const agents = await bridge.evaluate(async (core) => {
+      const agents = await bridge.evaluate(async (core, allShared) => {
         await core.setAgentsEnabled(true);
-        const codex = await core.connectAgent({ name: "My Codex", client: "codex" });
-        const claude = await core.connectAgent({ name: "My Claude Code", client: "claude-code" });
+        const codex = await core.connectAgent({
+          name: "My Codex",
+          client: "codex",
+          folderIds: [allShared],
+        });
+        const claude = await core.connectAgent({
+          name: "My Claude Code",
+          client: "claude-code",
+          folderIds: [allShared],
+        });
         const vscode = await core.connectAgent({ name: "My VS Code", client: "vscode" });
         return { codex: codex.pairing.id, claude: claude.pairing.id, vscode: vscode.pairing.id };
-      });
+      }, ALL_SHARED_ID);
       const settings = await openSettings(window, "meetings");
       const route = settings.getByTestId("meeting-summary-route");
       const notes = settings.getByLabel("AI for meeting notes");
       const readRoute = () =>
         bridge.evaluate(async (core) => (await core.getSettings()).device.meetingSummaryRoute);
+      const readNotesAgent = () =>
+        bridge.evaluate(async (core) => (await core.getSettings()).device.meetingNotesAgentId);
       const help = settings.getByTestId("call-help-agent-route");
       await expect(help).toHaveValue("");
       await expect(help.locator(`option[value="${agents.vscode}"]`)).toHaveCount(0);
-      await help.selectOption(agents.claude);
-      await expect(notes).toHaveValue("");
+      await expect(notes).toHaveValue(agents.claude);
+      await help.selectOption(agents.codex);
+      await expect(notes).toHaveValue(agents.claude);
+      expect(await readNotesAgent()).toBeNull();
       await expect(route).toHaveValue("");
       await help.selectOption("");
       await expect(route.locator(`option[value="${agents.vscode}"]`)).toHaveCount(0);
       await expect(route.locator(`option[value="${agents.codex}"]`)).toHaveText("My Codex");
       await expect(route.locator(`option[value="${agents.claude}"]`)).toHaveText("My Claude Code");
-      await route.selectOption(agents.claude);
-      await expect(settings.getByTestId("meeting-summary-consent")).toContainText("My Claude Code");
+      await route.selectOption(agents.codex);
+      await expect(settings.getByTestId("meeting-summary-consent")).toContainText("My Codex");
       expect(await readRoute()).toBeNull();
       await pointAndClick(window, settings.getByTestId("meeting-summary-cancel"));
       await expect(route).toHaveValue("");
       expect(await readRoute()).toBeNull();
-      await route.selectOption(agents.claude);
+      await route.selectOption(agents.codex);
       await pointAndClick(window, settings.getByTestId("meeting-summary-allow"));
-      await expect.poll(readRoute).toBe(agents.claude);
-      await expect(notes).toHaveValue(agents.claude);
-      await bridge.evaluate((core, pairingId) => core.disconnectAgent(pairingId), agents.claude);
+      await expect.poll(readRoute).toBe(agents.codex);
+      await expect(notes).toHaveValue(agents.codex);
+      await bridge.evaluate((core, pairingId) => core.disconnectAgent(pairingId), agents.codex);
       await expect(
-        route.locator("option:not([disabled])").filter({ hasText: "My Claude Code" }),
+        route.locator("option:not([disabled])").filter({ hasText: "My Codex" }),
       ).toHaveCount(0);
-      await expect(route.locator(`option[value="${agents.claude}"][disabled]`)).toContainText(
-        "My Claude Code",
+      await expect(route.locator(`option[value="${agents.codex}"][disabled]`)).toContainText(
+        "My Codex",
       );
       await expect(settings.getByTestId("meeting-summary-unavailable")).toBeVisible();
-      const builtin = await chooseSummaryModel(window, route);
-      await expect.poll(readRoute).toBe(builtin);
-      await expect(notes).toHaveValue("");
+      await chooseSummaryAgent(window, route, agents.claude);
+      await expect(notes).toHaveValue(agents.claude);
       if (language === "en") {
-        await selectLocalChatModel(window, "replacement-model");
-        await expect(route.locator("option").filter({ hasText: /replacement/i })).toHaveJSProperty(
-          "selected",
-          false,
-        );
-        await chooseSummaryModel(window, route);
+        await bridge.evaluate(async (core) => {
+          await core.connectAgent({ name: "Replacement Claude", client: "claude-code" });
+        });
+        await expect(
+          route.locator("option").filter({ hasText: /Replacement Claude/i }),
+        ).toHaveJSProperty("selected", false);
+        expect(await readRoute()).toBe(agents.claude);
       }
       await closeSettings(window);
       await setLanguage(window, language);
@@ -301,8 +316,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(transcriptLines).toBeVisible();
       await expect(transcriptLines).toContainText(/\S/);
       await expect(transcript.getByTestId("meeting-summary")).toHaveCount(0);
-      if (screenshots && language === "zh-CN")
-        await pointAndClick(window, window.getByTestId("assistant-fold"));
       await afterShot("transcript");
       await foldSheet(window, transcript);
 
@@ -362,6 +375,8 @@ for (const language of ["en", "zh-CN"] as const) {
       const noteItems = window.getByTestId("meeting-summary-items");
       if ((await noteItems.getAttribute("open")) === null)
         await pointAndClick(window, noteItems.locator("summary"));
+      if (await launchItem.getByTestId("meeting-summary-item-sources").isVisible())
+        await pointAndClick(window, launchItem.getByTestId("meeting-summary-item-original"));
       await expectSummaryItems(noteItems, words);
       await expect(editor).toContainText(myText);
       await expect(editor.getByTestId("meeting-summary-text")).toHaveCount(0);
@@ -480,7 +495,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await app.close();
       running = null;
-      const reopened = await launchApp(dir, { fakeChat: true, assistantPanel: true });
+      const reopened = await launchWithOwnAi(dir);
       running = reopened;
       await setWindowSize(reopened.app, reopened.window, language === "en" ? 1280 : 900, 660);
       const persisted = await (await coreOf(reopened.window)).evaluate(async (core, id) => {
@@ -575,11 +590,11 @@ for (const language of ["en", "zh-CN"] as const) {
 // fails_when=either copy raises its Transcript or a menu at the fill, or My notes in one copy changes the other
 test("the first fill in a split meeting opens nothing, and My notes shows in the focused copy only", async () => {
   const dir = await createDataFolder();
-  const { app, window } = await launchApp(dir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dir);
   try {
     await setWindowSize(app, window, 1600, 660);
     await dismissChatSetup(window);
-    await selectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await recordMeeting(window);
     await firstTranscriptLine(window);
     await runCommand(window, "tab.split", "Split to the Right");
@@ -592,6 +607,11 @@ test("the first fill in a split meeting opens nothing, and My notes shows in the
     for (const pane of [original, copy])
       await expect(pane.getByTestId("meeting-foot")).toHaveAttribute("data-status", "stopped");
     await settleFirstFill(window);
+    await pointAndClick(window, copy.getByTestId("meeting-write-notes"));
+    await expect(
+      original.getByTestId("mind-editor").locator(".generated-text").first(),
+    ).toBeVisible({ timeout: 45_000 });
+    await expect(window.locator('[role="menu"]:visible')).toHaveCount(0);
     for (const pane of [original, copy]) {
       await expect(pane.getByTestId("meeting-sheet")).toHaveCount(0);
       await expect(pane.getByTestId("meeting-foot-transcript")).toHaveAttribute(
@@ -616,15 +636,16 @@ test("the first fill in a split meeting opens nothing, and My notes shows in the
 // fails_when=a provider failure produces a blank result or hides the meeting's words
 test("a failed automatic meeting summary shows a problem, and the Transcript still shows", async () => {
   const dir = await createDataFolder();
-  const { app, window } = await launchApp(dir, { fakeChat: true, assistantPanel: true });
+  const scenarioDir = await createDataFolder();
+  await writeOwnAiControl(scenarioDir, { summaryFail: true });
+  const { app, window } = await launchWithOwnAi(dir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   try {
     await dismissChatSetup(window);
+    const agentId = await connectOwnAiStandIn(window);
     const settings = await openSettings(window, "meetings");
-    await chooseSummaryModel(
-      window,
-      settings.getByTestId("meeting-summary-route"),
-      "fake-model-claims-not-found",
-    );
+    await chooseSummaryAgent(window, settings.getByTestId("meeting-summary-route"), agentId);
     await closeSettings(window);
     await recordMeeting(window);
     await firstTranscriptLine(window);
@@ -647,6 +668,7 @@ test("a failed automatic meeting summary shows a problem, and the Transcript sti
   } finally {
     await app.close();
     await removeDataFolder(dir);
+    await removeDataFolder(scenarioDir);
   }
 });
 
@@ -664,8 +686,7 @@ for (const [language, request, reply] of [
     const dir = await createDataFolder();
     let running: Awaited<ReturnType<typeof launchApp>> | null = null;
     try {
-      running = await launchApp(dir, {
-        fakeChat: true,
+      running = await launchWithOwnAi(dir, {
         computerSound: "silent",
         transcriber: {
           live: true,
@@ -676,13 +697,13 @@ for (const [language, request, reply] of [
             meetingWords[language].closing,
           ],
         },
-        assistantPanel: true,
       });
       const { app, window } = running;
       await setWindowSize(app, window, language === "en" ? 1280 : 900, 660);
       await dismissChatSetup(window);
+      const agentId = await connectOwnAiStandIn(window);
       const settings = await openSettings(window, "meetings");
-      await chooseSummaryModel(window, settings.getByTestId("meeting-summary-route"));
+      await chooseSummaryAgent(window, settings.getByTestId("meeting-summary-route"), agentId);
       await closeSettings(window);
       await setLanguage(window, language);
       await recordMeeting(window);
@@ -769,7 +790,7 @@ for (const [language, request, reply] of [
 
       await running.app.close();
       running = null;
-      running = await launchApp(dir, { fakeChat: true, assistantPanel: true });
+      running = await launchWithOwnAi(dir);
       const snapshot = await (await coreOf(running.window)).evaluate(async (core) => {
         const [meeting] = await core.listMeetings();
         if (!meeting) throw new Error("Missing stopped meeting.");
@@ -816,13 +837,13 @@ for (const language of ["en", "zh-CN"] as const) {
       running = await launchApp(dir, {
         computerSound: "silent",
         transcriber: { live: true, lines: [firstQuote, secondQuote] },
-        assistantPanel: true,
       });
       const { app, window } = running;
       const bridge = await coreOf(window);
       const width = language === "en" ? 1440 : 900;
       await setWindowSize(app, window, width, 720);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await recordMeeting(window);
       await firstTranscriptLine(window);
@@ -1026,11 +1047,11 @@ for (const language of ["en", "zh-CN"] as const) {
     const app = await launchApp(dir, {
       computerSound: "silent",
       transcriber: { live: true, lines: [text] },
-      assistantPanel: true,
     });
     try {
       const { window } = app;
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await recordMeeting(window);
       await firstTranscriptLine(window);

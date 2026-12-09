@@ -23,6 +23,7 @@ import { expect, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../../src/core/api";
 import { HELP_SHORTCUTS } from "../../src/shared/meetingHelp";
 import { createDataFolder, launchApp, removeDataFolder, setLanguage, urlsOpened } from "../app";
+import { assertNoBuiltInChatModel } from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
 import { atSurface, type Box, claudeCode, film, pointer, SURFACE, sleep } from "./agentTake";
 import { connectCall, learnLines, sayLine, speech } from "./call";
@@ -130,6 +131,7 @@ test(`records a take of the film's meeting part in ${language}`, async () => {
   let stopFilm: (() => Promise<void>) | undefined;
   try {
     await atSurface(app, window);
+    await assertNoBuiltInChatModel(window);
     if (language !== "en") await setLanguage(window, language);
 
     const credit = await writeNorthwindPapers(papers, language);
