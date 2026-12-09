@@ -1,0 +1,105 @@
+import type * as Y from "yjs";
+import { readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
+import type { RunGrant, SingleSentenceCheckScope } from "../../agents/askedChecks";
+import { narrowOf, narrowRulesNote } from "./narrowCheck";
+
+export const CHECK_ANYWAY_REFUSAL_LINE =
+  "The User pressed Check anyway on this sentence and asked for a check against the Documents; report one of: supported, contradicted, overstated, partly supported, or not found.";
+
+export function appendCheckAnywayWorkings(
+  workings: { n: number; problem: string }[],
+  refused: readonly number[] | undefined,
+): void {
+  for (const n of refused ?? []) workings.push({ n, problem: CHECK_ANYWAY_REFUSAL_LINE });
+}
+
+export function withNarrowRules(base: string, grant: RunGrant | undefined): string {
+  const note = narrowRulesNote(narrowOf(grant));
+  return note ? `${base}\n${note}` : base;
+}
+
+export function createCheckAnywayTracker() {
+  const refusedByRun = new Map<string, Set<string>>();
+  return {
+    classify<T extends { verdict: string }>(
+      runKey: string,
+      sentenceId: string,
+      entry: T,
+      always: boolean,
+      narrow: SingleSentenceCheckScope | undefined,
+    ): { kind: "refuse"; checkAnyway: boolean } | { kind: "unmark" } | { kind: "judge"; entry: T } {
+      if (narrow?.part && (entry.verdict === "nothing-to-check" || entry.verdict === "own-view")) {
+        let set = refusedByRun.get(runKey);
+        if (set?.has(sentenceId)) {
+          set.delete(sentenceId);
+          if (set.size === 0) refusedByRun.delete(runKey);
+          return { kind: "judge", entry: { ...entry, verdict: "not-found" } };
+        }
+        if (!set) {
+          if (refusedByRun.size >= 200) {
+            const oldest = refusedByRun.keys().next().value;
+            if (oldest !== undefined) refusedByRun.delete(oldest);
+          }
+          set = new Set();
+          refusedByRun.set(runKey, set);
+        }
+        set.add(sentenceId);
+        return { kind: "refuse", checkAnyway: true };
+      }
+      refusedByRun.get(runKey)?.delete(sentenceId);
+      if (entry.verdict === "nothing-to-check") {
+        return always ? { kind: "refuse", checkAnyway: false } : { kind: "unmark" };
+      }
+      return { kind: "judge", entry };
+    },
+  };
+}
+
+export function updateOutsideMindCheck(
+  settings: Y.Map<unknown>,
+  input: {
+    fileCheck: boolean;
+    at: string;
+    sentences: number;
+    skipped: ReadonlySet<string>;
+    keys: ReadonlySet<string>;
+    pendingUnmarkedKeys: ReadonlySet<string>;
+    unsettledTaskKeys: readonly string[];
+    taskBlockIds: ReadonlySet<string>;
+    unsettledTaskBlockIds: ReadonlySet<string>;
+    uncoveredAiBlockIds: ReadonlySet<string>;
+    remainingUnmarkedBlockIds: ReadonlySet<string>;
+    uncoveredAiOwnBlockIds: Iterable<string>;
+  },
+): void {
+  const previous = readMindCheck(settings);
+  const unchecked = input.fileCheck
+    ? []
+    : [
+        ...new Set([
+          ...(previous?.unchecked ?? []).filter((key) => input.pendingUnmarkedKeys.has(key)),
+          ...input.unsettledTaskKeys,
+        ]),
+      ];
+  const uncheckedBlocks = input.fileCheck
+    ? []
+    : [
+        ...new Set([
+          ...(previous?.uncheckedBlocks ?? []).filter((id) =>
+            input.taskBlockIds.has(id)
+              ? input.unsettledTaskBlockIds.has(id) || input.uncoveredAiBlockIds.has(id)
+              : input.remainingUnmarkedBlockIds.has(id),
+          ),
+          ...(previous === null || previous.stop !== null ? input.uncoveredAiOwnBlockIds : []),
+        ]),
+      ];
+  writeMindCheck(settings, {
+    at: input.at,
+    sentences: input.sentences,
+    stop: null,
+    skipped: [...input.skipped].filter((key) => input.keys.has(key)),
+    unexamined: (previous?.unexamined ?? []).filter((key) => input.keys.has(key)),
+    ...(unchecked.length > 0 && { unchecked }),
+    ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
+  });
+}

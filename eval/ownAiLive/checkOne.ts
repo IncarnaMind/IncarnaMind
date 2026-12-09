@@ -606,6 +606,7 @@ export async function runCheckOne(options: {
   host: LiveCoreHost;
   programId: LiveProgramId;
   programTitle: string;
+  sealedCheck: boolean;
   hostKind: "source" | "app";
   dryRun: boolean;
   docsDir: string;
@@ -716,40 +717,97 @@ export async function runCheckOne(options: {
 
   const steps: CheckOneStepReport[] = [];
 
-  // Step 1: Whole-Note check (as the Check button does)
+  // Step 1: Whole-Note check (sealed Check button for sealedCheck programs; Note conversation check for ACP programs)
   {
     const wireStart = (await readWireLines(wireOut)).length;
     const sinceIso = new Date().toISOString();
     const t0 = Date.now();
     const errors: string[] = [];
-    let endResolve!: (end: OwnAiCheckEnd) => void;
-    const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
-      endResolve = resolve;
-    });
-    const unsub = await host.onOwnCheck((end) => {
-      if (end.mindId === mindId) endResolve(end);
-    });
-    try {
-      const start = await host.checkItem({ item: { kind: "note", mindId } });
-      if (start.kind !== "own-ai" || start.start.kind !== "started") {
-        errors.push(`Whole-Note checkItem did not start own-AI run: ${JSON.stringify(start)}`);
+    if (options.sealedCheck) {
+      let endResolve!: (end: OwnAiCheckEnd) => void;
+      const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
+        endResolve = resolve;
+      });
+      const unsub = await host.onOwnCheck((end) => {
+        if (end.mindId === mindId) endResolve(end);
+      });
+      try {
+        const start = await host.checkItem({ item: { kind: "note", mindId } });
+        if (start.kind !== "own-ai" || start.start.kind !== "started") {
+          errors.push(`Whole-Note checkItem did not start own-AI run: ${JSON.stringify(start)}`);
+        } else {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const end = await Promise.race([
+            endPromise,
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), timeoutMs);
+            }),
+          ]).finally(() => {
+            if (timer !== undefined) clearTimeout(timer);
+          });
+          if (!end)
+            errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
+          else if (end.outcome !== "landed") {
+            errors.push(
+              `Whole-Note check ended with outcome=${end.outcome} problem=${end.problem}`,
+            );
+          }
+        }
+      } finally {
+        unsub();
+      }
+    } else {
+      const agents = await host.listNoteAgents(mindId);
+      const pairing = agents.find((a) => a.client === options.programId) ?? agents[0];
+      if (!pairing) {
+        errors.push(`No hosted Note agent found for ${options.programId}`);
       } else {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const end = await Promise.race([
-          endPromise,
-          new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), timeoutMs);
-          }),
-        ]).finally(() => {
-          if (timer !== undefined) clearTimeout(timer);
+        let convId: string | null = null;
+        let doneResolve!: (problem: string | null) => void;
+        const donePromise = new Promise<string | null>((resolve) => {
+          doneResolve = resolve;
         });
-        if (!end) errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
-        else if (end.outcome !== "landed") {
-          errors.push(`Whole-Note check ended with outcome=${end.outcome} problem=${end.problem}`);
+        const answered = new Set<string>();
+        const unsub = await host.onNoteTurn((ev) => {
+          if (convId && ev.conversationId !== convId) return;
+          if (ev.state === "working") {
+            for (const q of ev.questions) {
+              if (!answered.has(q.id)) {
+                answered.add(q.id);
+                void host.answerInNote(ev.conversationId, q.id, "once").catch(() => {});
+              }
+            }
+          }
+          if (ev.state === "landed" || ev.state === "failed" || ev.state === "stopped") {
+            doneResolve(ev.state === "landed" ? null : ev.state);
+          }
+        });
+        try {
+          const started = await host.askInNote({
+            mindId,
+            pairingId: pairing.id,
+            words:
+              "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.",
+          });
+          if (started.kind !== "started") {
+            errors.push(`Whole-Note askInNote did not start: ${JSON.stringify(started)}`);
+          } else {
+            convId = started.conversationId;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const status = await Promise.race([
+              donePromise,
+              new Promise<string>((resolve) => {
+                timer = setTimeout(() => resolve("timeout"), timeoutMs);
+              }),
+            ]).finally(() => {
+              if (timer !== undefined) clearTimeout(timer);
+            });
+            if (status !== null) errors.push(`Whole-Note ACP conversation check ended: ${status}`);
+          }
+        } finally {
+          unsub();
         }
       }
-    } finally {
-      unsub();
     }
     const wallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
     await delay(100);
@@ -812,6 +870,28 @@ export async function runCheckOne(options: {
     const landed = snap
       ? readSentenceMark(snap, config.sentenceText, docs, folderA)
       : { summary: "missing", details: {} };
+    const preloadedMatch = stats.userPrompt?.match(
+      /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
+    );
+    let checkTaskSentences = trace.sentences;
+    let checkTaskHowTail = trace.howTail;
+    if (!checkTaskSentences && preloadedMatch?.[1]) {
+      try {
+        const parsed = JSON.parse(preloadedMatch[1]) as {
+          sentences?: { n: number; text: string }[];
+          how?: string;
+        };
+        if (Array.isArray(parsed.sentences)) {
+          checkTaskSentences = parsed.sentences.map(({ n, text }) => ({ n, text }));
+        }
+        if (typeof parsed.how === "string") {
+          const lines = parsed.how.split("\n").filter((l) => l.trim().length > 0);
+          checkTaskHowTail = lines.slice(-3).join("\n");
+        }
+      } catch {
+        // ignore
+      }
+    }
     steps.push({
       id: config.id,
       label: config.label,
@@ -825,8 +905,8 @@ export async function runCheckOne(options: {
       prompt: {
         systemPrompt: stats.systemPrompt,
         userPrompt: stats.userPrompt,
-        checkTaskSentences: trace.sentences,
-        checkTaskHowTail: trace.howTail,
+        checkTaskSentences,
+        checkTaskHowTail,
       },
       errors,
     });

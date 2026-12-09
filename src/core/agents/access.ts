@@ -96,7 +96,7 @@ import type {
 } from "../answers/checks/judgedOutside";
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
-import { narrowOf, narrowRulesNote } from "../answers/checks/narrowCheck";
+import * as narrowCheck from "../answers/checks/narrowCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -3617,8 +3617,7 @@ export function createAgentAccess(
             rows: need.rows || last.rows,
           }
         : need;
-    const narrowNote = narrowRulesNote(narrowOf(grant));
-    const how = narrowNote ? `${rulesText(sent)}\n${narrowNote}` : rulesText(sent);
+    const how = narrowCheck.withNarrowRules(rulesText(sent), grant);
     return {
       how: covers && way === "handed" ? `${t("agents.check.rulesRepeated")}\n${how}` : how,
       sent,
@@ -6424,7 +6423,7 @@ export function createAgentAccess(
     mind: Mind,
   ): { text: string | null; ids: string[] } => {
     const scopedIds =
-      mind.folderId !== null && !narrowOf(grant)?.allDocuments
+      mind.folderId !== null && !narrowCheck.narrowOf(grant)?.allDocuments
         ? scopeOf(pairing, [mind.folderId])
         : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
@@ -6998,6 +6997,12 @@ export function createAgentAccess(
           ? (grant.checkRunPrefix ?? "conversation")
           : undefined;
 
+    const narrow = narrowCheck.narrowOf(grant);
+    const sharedTask = {
+      share,
+      ...(party !== undefined && { party }),
+      ...(narrow && { narrow }),
+    };
     if (conversation) {
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
@@ -7010,10 +7015,9 @@ export function createAgentAccess(
           every,
           libraryVersionOf(pairing, scopeMindId),
           {
-            share,
+            ...sharedTask,
             most: Number.MAX_SAFE_INTEGER,
             ...(prioritize && { prioritize }),
-            ...(party !== undefined && { party }),
             ...(numbering && { numbering }),
             ...(conversation?.offer && { taskSuffix: conversation.offer.taskSuffix }),
           },
@@ -7109,10 +7113,9 @@ export function createAgentAccess(
             every,
             libraryVersionOf(pairing, scopeMindId),
             {
-              share,
+              ...sharedTask,
               most: longIds.size,
               onlyIds: longIds,
-              ...(party !== undefined && { party }),
               ...(numbering && { numbering }),
             },
           );
@@ -7220,11 +7223,10 @@ export function createAgentAccess(
           every,
           libraryVersionOf(pairing, scopeMindId),
           {
-            share,
+            ...sharedTask,
             most: keptIds.length,
             ...(prioritize && { prioritize }),
             onlyIds: keptSet,
-            ...(party !== undefined && { party }),
             ...(numbering && { numbering }),
             ...(conversation?.offer && { taskSuffix: conversation.offer.taskSuffix }),
           },
@@ -7328,13 +7330,10 @@ export function createAgentAccess(
       }
     }
 
-    const narrow = narrowOf(grant);
     const take = (count: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
-        share,
+        ...sharedTask,
         most: count,
-        ...(party !== undefined && { party }),
-        ...(narrow && { narrow }),
       });
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
@@ -14612,7 +14611,7 @@ export function createAgentAccess(
                   mind.id,
                   {
                     given: !isConversation,
-                    folderId: narrowOf(grant)?.allDocuments ? null : mind.folderId,
+                    folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
                     ...holds,
                     notRead: checkNotRead !== null,
                   },
@@ -15253,7 +15252,7 @@ export function createAgentAccess(
                   share,
                   reportRunKey,
                   reportedReadIds,
-                  narrowOf(grant),
+                  narrowCheck.narrowOf(grant),
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
@@ -15283,6 +15282,7 @@ export function createAgentAccess(
             rowsNotAnswered = [],
             rowExample,
           } = landed.value;
+          narrowCheck.appendCheckAnywayWorkings(workings, landed.value.checkAnywayRefused);
           const told = (rows: readonly string[]) =>
             rows.slice(0, ROWS_NOT_GIVEN).map((row) => clip(row, ROW_NAME_CHARS));
           const rowsNotMap =
@@ -15690,7 +15690,7 @@ export function createAgentAccess(
                     mind.id,
                     {
                       given: !isConversation,
-                      folderId: mind.folderId,
+                      folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
                       ...holds,
                       notRead: checkNotRead !== null,
                     },

@@ -211,6 +211,8 @@ export interface ConversationHears {
     CallHears,
     "stopped" | "signal" | "unshared" | "peekShare" | "checkNumbering"
   >;
+  /** Narrows check_mind_yourself, preloadCheckTask, and report_check to specific sentence(s) (#4265). */
+  narrow?: SingleSentenceCheckScope;
 }
 
 /** What a conversation's run hears of one call it started. */

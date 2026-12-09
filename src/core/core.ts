@@ -97,6 +97,7 @@ import {
   HOSTED_FLOW_SENDS,
   serviceOf,
 } from "./agents";
+import { createAcpNarrowChecks } from "./agents/acpNarrowCheck";
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
@@ -3723,8 +3724,12 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.othersHoldTerms(text, except, documentIds, leftOut),
     },
     engine: answerEngine,
-    ownAiCheckSentences: (input) => ownAiChecks.checkNarrowed(input),
-    ownAiCheckRunning: (mindId) => ownAiChecks.isRunning(mindId),
+    ownAiCheckSentences: async (input) => {
+      const sealed = await ownAiChecks.checkNarrowed(input);
+      return sealed.kind === "no-own-ai" ? acpNarrowChecks.checkNarrowed(input) : sealed;
+    },
+    ownAiCheckRunning: (mindId) =>
+      ownAiChecks.isRunning(mindId) || acpNarrowChecks.isRunning(mindId),
     retention,
     recheckCitation: (citation) => recheckCitation(documents, citation),
     estimateRead(model, read) {
@@ -6615,6 +6620,7 @@ export function createCore(adapters: CoreAdapters): Core {
   }
   /** See `OwnAiConversations.runsOn`; set once the Notes' conversations are. */
   let ownAiRunsOn = async (_mindId: string): Promise<AgentPairing | null> => null;
+  let isConversationRunning = (_mindId: string): boolean => false;
   // After Stop, the notes filled in from the Transcript (#142), on the Answers route.
   const meetingFill = createMeetingFill({
     localOnly: () => embedding.localOnly(),
@@ -8224,6 +8230,19 @@ export function createCore(adapters: CoreAdapters): Core {
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
+  const acpNarrowChecks = createAcpNarrowChecks({
+    runner: adapters.ownAi,
+    ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    ensureReachable: () => agents.ensureReachable(),
+    conversationGrant: agents.conversationGrant,
+    titleOf: hostedTitleOf,
+    language: () => settings.get().language,
+    consent,
+    localOnly: () => embedding.localOnly(),
+    isBusy: (mindId) => ownAiChecks.isRunning(mindId) || isConversationRunning(mindId),
+    log: adapters.log ?? silentLogger,
+  });
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const checkItems = createCheckItems({
@@ -8523,6 +8542,8 @@ export function createCore(adapters: CoreAdapters): Core {
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
+  isConversationRunning = (mindId) =>
+    ownAiConversations.runningTurns().some((turn) => turn.mindId === mindId);
   const invalidateClientPreflight = (client?: string | null) => {
     if (client === undefined || client === null) {
       ownAiConversations.invalidatePreflight();

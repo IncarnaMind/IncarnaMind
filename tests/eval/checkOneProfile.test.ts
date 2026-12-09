@@ -86,4 +86,64 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
       await rm(temp, { recursive: true, force: true });
     }
   }, 120_000);
+
+  // protects=the check-one live profiler shape also runs offline for an ACP-only program (Antigravity) through the narrowed preloaded check offer; fails_when=Antigravity fails any of the five check-one steps or sends more than 1 sentence in a one-sentence step
+  it("runs all five check-one steps for an ACP program (antigravity) against dryRunFake with no network", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "im-co-acp-"));
+    const outMd = join(temp, "report.md");
+    const outJson = join(temp, "report.json");
+    try {
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+          "--import",
+          "./eval/ownAiLive/tsLoader.mjs",
+          "eval/ownAiLive/profile.ts",
+          "--program",
+          "antigravity",
+          "--shapes",
+          "check-one",
+          "--dry-run",
+          "--data-dir",
+          temp,
+          "--out",
+          outMd,
+        ],
+        { cwd: REPO_ROOT, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 },
+      );
+
+      expect(stdout).toContain("One-sentence Check Profile — Antigravity CLI");
+      const report = JSON.parse(await readFile(outJson, "utf8")) as CheckOneReport;
+      expect(report.program).toBe("antigravity");
+      expect(report.noteSentenceCount).toBe(30);
+      expect(report.steps.map((step) => step.id)).toEqual([
+        "whole-note",
+        "check-now",
+        "search-all",
+        "check-anyway",
+        "use-wording",
+      ]);
+      for (const step of report.steps) {
+        expect(step.errors, `${step.id} errors`).toEqual([]);
+        expect(step.aiRequests, `${step.id} aiRequests`).toBeGreaterThanOrEqual(1);
+        expect(step.mark, `${step.id} mark`).not.toBe("unmarked");
+      }
+      const byId = Object.fromEntries(report.steps.map((step) => [step.id, step]));
+      expect(byId["whole-note"]?.markDetails.total).toBe(30);
+      expect(byId["check-now"]?.markDetails.state).toBe("supported");
+      expect(byId["search-all"]?.markDetails.state).toBe("supported");
+      expect(byId["search-all"]?.markDetails.widened).toBe(true);
+      expect(byId["check-anyway"]?.markDetails.state).toBe("unsupported");
+      expect(byId["use-wording"]?.markDetails.state).toBe("supported");
+      for (const id of ["check-now", "search-all", "check-anyway", "use-wording"] as const) {
+        expect(byId[id]?.prompt?.userPrompt, `${id} userPrompt`).toContain(
+          "<preloaded-check-data>",
+        );
+        expect(byId[id]?.prompt?.checkTaskSentences, `${id} checkTaskSentences`).toHaveLength(1);
+      }
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

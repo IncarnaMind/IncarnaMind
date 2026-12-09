@@ -19,6 +19,13 @@ import type {
 import type { MindContent } from "../../mindContent";
 import { markedSentences, markSentence, type SelectedSentence } from "./sentences";
 
+export {
+  appendCheckAnywayWorkings,
+  CHECK_ANYWAY_REFUSAL_LINE,
+  createCheckAnywayTracker,
+  updateOutsideMindCheck,
+  withNarrowRules,
+} from "./checkAnywayPolicy";
 export type { SingleSentenceCheckScope };
 
 export type OwnAiNarrowOutcome =
@@ -36,7 +43,7 @@ export type OwnAiNarrowRunner = (input: {
 }) => Promise<OwnAiNarrowOutcome>;
 
 export const narrowOf = (grant: RunGrant | undefined): SingleSentenceCheckScope | undefined =>
-  grant?.kind === "check" ? grant.narrow : undefined;
+  grant?.kind === "check" || grant?.kind === "conversation" ? grant.narrow : undefined;
 
 /** Matches a Note line against the target sentence(s) of a narrowed single-sentence check (#4265). */
 export function findNarrowTarget(

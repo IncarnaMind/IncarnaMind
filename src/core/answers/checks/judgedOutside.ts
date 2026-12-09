@@ -18,7 +18,7 @@ import {
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
 import { perNote } from "../../../shared/memo";
-import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
+import { readMindCheck, sentenceKey } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
 import { isClaim } from "../../../shared/sentences";
@@ -77,12 +77,14 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import {
+  createCheckAnywayTracker,
   isLineSkipped,
   isNarrowLine,
   narrowLinesOf,
   narrowPendingId,
   recordOutsideCheckRead,
   type SingleSentenceCheckScope,
+  updateOutsideMindCheck,
 } from "./narrowCheck";
 import {
   claimTextOf,
@@ -440,6 +442,8 @@ export interface LandedCheck {
   verdicts?: CheckVerdictEntry[];
   /** Supported or contradicted on no Citation IncarnaMind could confirm: marked Not checked. */
   unconfirmed: number[];
+  /** Check anyway sentences first reported as own-view or nothing-to-check and refused (#4265). */
+  checkAnywayRefused?: number[];
   unreported: number[];
   /** Sentences whose text or framing changed before this report, left unmarked. */
   changed: number[];
@@ -1154,6 +1158,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const sheetDelivery = createSheetDeliveryStore(workbookTasks);
   /** Per-run back-to-back invalid-evidence refusal tracking: runKey -> (sentenceId -> reason) (#3961). */
   const prevInvalidByRun = new Map<string, Map<string, string>>();
+  const checkAnywayTracker = createCheckAnywayTracker();
   interface PendingUnkept {
     mindId: string;
     sentence: GivenSentence;
@@ -1974,6 +1979,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // its mark; an explanation in another language is asked for again once in a check (#3886).
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
         const unconfirmed: number[] = [];
+        const checkAnywayRefused: number[] = [];
         const changed: number[] = [...missingNumbers];
         const unknownCitesSet = new Set<number>();
         const changedCitesSet = new Set<number>();
@@ -2165,26 +2171,34 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             runPrevInvalid?.delete(id);
             continue;
           }
-          if (each.verdict === "nothing-to-check") {
-            if (sentence.always || narrow?.part) {
+          const decision = checkAnywayTracker.classify(
+            effectiveRunKey,
+            id,
+            each,
+            sentence.always,
+            narrow,
+          );
+          if (decision.kind !== "judge") {
+            if (decision.kind === "unmark") planned.push({ kind: "unmark", each, sentence, id });
+            else {
               unconfirmed.push(each.n);
+              if (decision.checkAnyway) checkAnywayRefused.push(each.n);
               runPrevInvalid?.delete(id);
-            } else {
-              planned.push({ kind: "unmark", each, sentence, id });
             }
             continue;
           }
+          const item = decision.entry;
           // A file cited by path is evidence for the sentence that cites it alone (#3509).
           const citesItself = new Set(sentence.cited.map((quote) => quote.documentId));
-          const evidence = each.evidence.filter(
+          const evidence = item.evidence.filter(
             (citation) =>
               scope.documentIds.has(citation.documentId) ||
               (citesItself.has(citation.documentId) && options.citedOutside(citation.documentId)),
           );
           const values = sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
           const result = worked
-            ? workedResult(each, worked, evidence, sentence.said.length, values, libraryVersions)
-            : reportedResult(each, evidence, sentence.said.length, values, libraryVersions);
+            ? workedResult(item, worked, evidence, sentence.said.length, values, libraryVersions)
+            : reportedResult(item, evidence, sentence.said.length, values, libraryVersions);
           const workbookItem =
             sentence.inWorkbookCell && handoutEval
               ? handoutEval.items.get(
@@ -2238,7 +2252,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }
               : { framing: framing(sentence.element) },
           };
-          const givenChangeVal = changeOf(each, result, sentence.text, values !== null);
+          const givenChangeVal = changeOf(item, result, sentence.text, values !== null);
           const change =
             givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
           const otherwise =
@@ -2522,6 +2536,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             marked,
             verdicts,
             unconfirmed,
+            ...(checkAnywayRefused.length > 0 && { checkAnywayRefused }),
             unreported,
             changed,
             ...(unknownCites.length > 0 && { unknownCites }),
@@ -2618,38 +2633,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         };
       });
       if (!narrow)
-        content.editSettings(mindId, (settings) => {
-          const previous = readMindCheck(settings);
-          const unchecked = fileCheck
-            ? []
-            : [
-                ...new Set([
-                  ...(previous?.unchecked ?? []).filter((key) => pendingUnmarkedKeys.has(key)),
-                  ...unsettledTaskKeys,
-                ]),
-              ];
-          const uncheckedBlocks = fileCheck
-            ? []
-            : [
-                ...new Set([
-                  ...(previous?.uncheckedBlocks ?? []).filter((id) =>
-                    taskBlockIds.has(id)
-                      ? unsettledTaskBlockIds.has(id) || uncoveredAiBlockIds.has(id)
-                      : remainingUnmarkedBlockIds.has(id),
-                  ),
-                  ...(previous === null || previous.stop !== null ? uncoveredAiOwnBlockIds : []),
-                ]),
-              ];
-          writeMindCheck(settings, {
+        content.editSettings(mindId, (settings) =>
+          updateOutsideMindCheck(settings, {
+            fileCheck,
             at,
             sentences,
-            stop: null,
-            skipped: [...skipped].filter((key) => keys.has(key)),
-            unexamined: (previous?.unexamined ?? []).filter((key) => keys.has(key)),
-            ...(unchecked.length > 0 && { unchecked }),
-            ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
-          });
-        });
+            skipped,
+            keys,
+            pendingUnmarkedKeys,
+            unsettledTaskKeys,
+            taskBlockIds,
+            unsettledTaskBlockIds,
+            uncoveredAiBlockIds,
+            remainingUnmarkedBlockIds,
+            uncoveredAiOwnBlockIds,
+          }),
+        );
       // As `task` would read the Note next: with the skips just written, and without what this
       // run ended unkept.
       const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));

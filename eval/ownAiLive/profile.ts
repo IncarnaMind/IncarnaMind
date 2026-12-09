@@ -1126,11 +1126,6 @@ async function main() {
     }
 
     const isCheckOne = !customRequests && args.shapes.includes("check-one");
-    if (isCheckOne && !spec.sealedCheck) {
-      throw new Error(
-        `--shapes check-one drives whole-Note and single-sentence Checks through ownRun.ts, which ${spec.id} does not support (it hands Check over by link and returns not-ready for single-sentence checks). Use --program claude-code (or codex, opencode, qwen-code).`,
-      );
-    }
 
     let targetCommand: string;
     let prefixArgs: string[] = [];
@@ -1138,7 +1133,7 @@ async function main() {
     const envOverrides: Record<string, string> = {};
     if (args.dryRun) {
       targetCommand = process.execPath;
-      if (isCheckOne) {
+      if (isCheckOne && spec.sealedCheck) {
         const scenarioDir = join(workspaceDir, "check-one-scenario");
         await mkdir(scenarioDir, { recursive: true });
         prefixArgs = [OWN_AI_CHECK_DRIVER];
@@ -1230,6 +1225,7 @@ async function main() {
           host,
           programId: spec.id,
           programTitle: spec.title,
+          sealedCheck: Boolean(spec.sealedCheck),
           hostKind: args.appPath ? "app" : "source",
           dryRun: args.dryRun,
           docsDir,
