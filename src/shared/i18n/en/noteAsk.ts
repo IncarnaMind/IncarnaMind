@@ -11,10 +11,28 @@ export const messages = {
   "noteAsk.cantRead.one": "{agent} can’t read this note",
   "noteAsk.cantReadDocument": "Your AI wasn’t given this Document",
   "noteAsk.cantReadDocument.one": "{agent} wasn’t given this Document",
+  "noteAsk.cantReadDocument.walled":
+    "Your AI can’t read this Document: its Folder keeps its work inside it.",
+  "noteAsk.cantReadDocument.walled.one":
+    "{agent} can’t read this Document: its Folder keeps its work inside it.",
   "noteAsk.cantReadDocuments": "Your AI wasn’t given these Documents",
   "noteAsk.cantReadDocuments.one": "{agent} wasn’t given these Documents",
+  "noteAsk.cantReadDocuments.walled":
+    "Your AI can’t read these Documents: their Folder keeps its work inside it.",
+  "noteAsk.cantReadDocuments.walled.one":
+    "{agent} can’t read these Documents: their Folder keeps its work inside it.",
   "noteAsk.cantReadFolder": "Your AI wasn’t given this Folder",
   "noteAsk.cantReadFolder.one": "{agent} wasn’t given this Folder",
+  "noteAsk.cantReadFolder.walled": "Your AI can’t read this Folder: it keeps its work inside it.",
+  "noteAsk.cantReadFolder.walled.one":
+    "{agent} can’t read this Folder: it keeps its work inside it.",
+  "noteAsk.paused.consent": "Your AI is paused: its permission was turned off in Privacy.",
+  "noteAsk.paused.consent.one": "{agent} is paused: its permission was turned off in Privacy.",
+  "noteAsk.paused.localMode": "Your AI is paused: “Keep everything on this computer” is on.",
+  "noteAsk.paused.off": "Your AI is paused: “Connect AI agents” is off.",
+  "noteAsk.paused.unavailable": "Your AI isn’t available on this computer right now.",
+  "noteAsk.paused.unavailable.one": "{agent} isn’t available on this computer right now.",
+  "noteAsk.settingsPrivacy": "Settings › Privacy",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.connect": "Connect",
   "noteAsk.connectToAsk": "Connect your AI to ask",

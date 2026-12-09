@@ -133,6 +133,7 @@ import {
   withMeetingTemplate,
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
+import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
@@ -282,7 +283,7 @@ interface ConversationTurnGrant {
   end(): Promise<void>;
 }
 
-export interface OwnAiConversationsOptions {
+export interface OwnAiConversationsOptions extends NoteScopeReaders {
   runner: OwnAiRunner | undefined;
   requestTraces?: RequestTraceStore;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode. */
@@ -2062,7 +2063,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (asker !== null) askers.set(turnId, asker);
       toldHeld(conversationId);
       options.changed?.(conversationId);
-      return { kind: "sent", pairing, conversationId, turnId, model: queuedModel ?? null };
+      const outside = options.noteScopeOutside?.(pairing.id, mindId);
+      return noteStartResult("sent", pairing, conversationId, turnId, queuedModel ?? null, outside);
     };
     const runOnMind = (id: string): Running | undefined => {
       for (const each of running.values()) {
@@ -2751,13 +2753,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       if (stopped.signal.aborted) run.stop.abort();
       options.changed?.(conversation.id);
-      return {
-        kind: "started",
+      const outside = options.noteScopeOutside?.(pairing.id, mindId);
+      return noteStartResult(
+        "started",
         pairing,
-        conversationId: conversation.id,
+        conversation.id,
         turnId,
-        model: effectiveModel ?? null,
-      };
+        effectiveModel ?? null,
+        outside,
+      );
     } catch (error) {
       if (stopped.signal.aborted) return stopPreflight();
       failPreflight("failed");
@@ -3018,7 +3022,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(entry.purpose)) ?? null,
         entry.meetingTemplate,
       );
-      notePromptDisclosures(conversation.id, meeting);
+      const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
+      notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
       return promptOf(
         options.titleOf(mindId),
         mindId,
@@ -3031,6 +3036,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         null,
         options.noteEmpty?.(mindId) ?? false,
         isSealedCheckClient(client),
+        undefined,
+        s.searchScope,
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
@@ -4818,14 +4825,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) ?? null,
         resolvedMeetingTemplate,
       );
-      const folderParts =
-        options.noteFolderParts?.(
-          pairing.id,
-          mindId,
-          grant.programVersion?.(),
-          !resume && !fallbackPartBound.has(conversation.id),
-        ) ?? null;
-      notePromptDisclosures(conversation.id, meeting, folderParts);
+      const ok = !resume && !fallbackPartBound.has(conversation.id);
+      const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
+      notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
       return promptOf(
         options.titleOf(mindId),
         mindId,
@@ -4835,11 +4837,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
-        folderParts,
+        s.folderParts,
         options.noteEmpty?.(mindId) ?? false,
         sealedCheck,
         preloadedCheckTask &&
           (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
+        s.searchScope,
       );
     };
     const runOnce = async (resume: boolean, sid: string) => {

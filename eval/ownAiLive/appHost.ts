@@ -195,8 +195,10 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
     listNoteAgents: (mindId) => callBridge<AgentPairing[]>("listNoteAgents", [mindId]),
     noteModels: (mindId, conversationId) =>
       callBridge<NoteModels>("noteModels", [mindId, conversationId ?? null]),
-    async createMind(title, folderId) {
-      const mind = await callBridge<{ id: string }>("createMind", [{ title, folderId }]);
+    async createMind(title, folderId, scope) {
+      const mind = await callBridge<{ id: string }>("createMind", [
+        { title, folderId, ...(scope ? { scope } : {}) },
+      ]);
       return mind.id;
     },
     chooseNoteMode: (mindId, conversationId, mode) =>

@@ -133,8 +133,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
 
   test("is a way to the User's own AI, which leads the page, so a new one has to say where it goes", () => {
     expect(naming(/(openSettings|showSettingsPage|showPage)\(\s*["']ai["']\s*\)/)).toEqual([
-      // Library/Viewer/Claim-card asks with no AI connected: Connect your AI (#4255).
-      "askYourAi.ts",
+      // Library/Viewer/Claim-card asks with no AI connected or paused: Connect your AI / Settings › AI (#4255, #4275).
+      "askScopeReach.ts",
       // One-press Claude Code install from empty states and ⌘K (#3638).
       "claudeCodeInstall.ts",
       // ⌘J with no AI app connected and no model leads to Connect your AI (#3819).
