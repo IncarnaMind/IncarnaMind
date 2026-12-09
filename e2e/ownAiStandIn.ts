@@ -125,12 +125,13 @@ export async function writeOwnAiCheckConfig(
   await writeFile(target, JSON.stringify(config));
 }
 
-/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`, `summaryFail`, `callHelpFail`, `callHelpEmpty`). */
+/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`, `version`, `summaryFail`, `callHelpFail`, `callHelpEmpty`). */
 export async function writeOwnAiControl(
   scenarioDir: string,
   control: {
     signedOut?: boolean;
     versionFail?: boolean;
+    version?: string;
     summaryFail?: boolean;
     callHelpFail?: boolean;
     callHelpEmpty?: boolean;
