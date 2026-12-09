@@ -471,38 +471,21 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
         const lags: number[] = [];
         let active = true;
         let expected = performance.now() + STEP_MS;
-        let timerId: number | null = null;
+        let timerId: ReturnType<typeof setTimeout> | null = null;
         const tick = () => {
           if (!active) return;
           const now = performance.now();
           lags.push(Math.max(0, now - expected));
           expected = now + STEP_MS;
-          timerId = window.setTimeout(tick, STEP_MS);
+          timerId = globalThis.setTimeout(tick, STEP_MS);
         };
-        timerId = window.setTimeout(tick, STEP_MS);
+        timerId = globalThis.setTimeout(tick, STEP_MS);
 
-        const longTasks: number[] = [];
-        let observer: PerformanceObserver | null = null;
-        if (PerformanceObserver.supportedEntryTypes.includes("longtask")) {
-          observer = new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-              longTasks.push(entry.duration);
-            }
-          });
-          observer.observe({ type: "longtask", buffered: false });
-        }
-
-        (window as unknown as Record<string, unknown>).__streamLag = {
+        (globalThis as unknown as Record<string, unknown>).__streamLag = {
           stop: () => {
             active = false;
-            if (timerId !== null) clearTimeout(timerId);
-            if (observer) {
-              for (const entry of observer.takeRecords()) {
-                longTasks.push(entry.duration);
-              }
-              observer.disconnect();
-            }
-            return { lags, longTaskCount: longTasks.length };
+            if (timerId !== null) globalThis.clearTimeout(timerId);
+            return lags;
           },
         };
       });
@@ -511,24 +494,19 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply.locator("tbody tr")).toHaveCount(501, { timeout: 30_000 });
 
       const stats = await reply.evaluate((el) => {
-        const api = (
-          window as unknown as {
-            __streamLag?: { stop: () => { lags: number[]; longTaskCount: number } };
-          }
-        ).__streamLag;
-        const raw = api?.stop() ?? { lags: [], longTaskCount: 0 };
-        const lags = raw.lags.slice().sort((a, b) => a - b);
-        const at = (p: number) =>
-          lags[Math.min(lags.length - 1, Math.floor(lags.length * p))] ?? Number.POSITIVE_INFINITY;
+        const api = (globalThis as unknown as { __streamLag?: { stop: () => number[] } })
+          .__streamLag;
+        const lags = (api?.stop() ?? []).slice().sort((a, b) => a - b);
+        const p75 =
+          lags[Math.min(lags.length - 1, Math.floor(lags.length * 0.75))] ??
+          Number.POSITIVE_INFINITY;
         const firstRowStillSame = el
           .querySelectorAll("tbody tr")[1]
           ?.getAttribute("data-preserved-row");
         const textLen = (el.textContent ?? "").length;
         return {
           count: lags.length,
-          p50: at(0.5),
-          p75: at(0.75),
-          longTaskCount: raw.longTaskCount,
+          p75,
           firstRowStillSame,
           textLen,
         };
@@ -538,9 +516,6 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       expect(stats.firstRowStillSame).toBe("yes");
       expect(stats.textLen).toBeGreaterThan(25_000);
       p75LagSamples.push(stats.p75);
-      console.log(
-        `[chatReplyStreaming sample=${sample + 1}] ticks=${stats.count} p50=${stats.p50.toFixed(1)}ms p75=${stats.p75.toFixed(1)}ms longTasks=${stats.longTaskCount}`,
-      );
 
       await stepTo(2);
       await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
