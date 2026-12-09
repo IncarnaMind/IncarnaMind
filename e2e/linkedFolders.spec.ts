@@ -15,8 +15,6 @@ import {
   sidebarFolder,
 } from "./all";
 import {
-  addToNote,
-  askInAssistant,
   clickNow,
   confirmLink,
   createDataFolder,
@@ -40,8 +38,14 @@ import {
   setSidebarShown,
   setWindowSize,
   showSourceLocations,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Linked folders (ADR-0010): "Add folder…" previews what linking takes before
@@ -58,13 +62,22 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 let dataDir: string;
 /** Where the Linked folders are made: outside the data folder. */
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await realpath(await createDataFolder());
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 /** The Documents All shows, filtered to a Linked folder's Folder as linking it leaves All (#4169). */
@@ -176,8 +189,9 @@ test("a linked folder's files become Documents, and follow edits and deletions o
   );
   await writeFile(report, "Revenue grew by ten percent.\n");
 
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   // "Add folder…" asks with the system's folder picker, which the test answers, then the link dialog.
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
@@ -230,7 +244,7 @@ test("Add folder… shows what linking would take, then the folder's line in All
   // iCloud Drive's stubs for two files that aren't downloaded: never read, only counted.
   await writeTree(library, [".Remote paper.pdf.icloud", "2026/.Remote notes.md.icloud"], "plist");
 
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await interceptShowItemInFolder(app);
   const dialog = await previewLink(app, window, library);
@@ -296,7 +310,7 @@ test("pausing a Linked folder holds its indexing until it is resumed", async () 
     Array.from({ length: 5 }, (_, index) => `Paper ${index + 1}.txt`),
     LONG_TEXT,
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
@@ -331,7 +345,7 @@ test("a Linked folder of one-file folders is a flat list, in its one Folder", as
     storage,
     Array.from({ length: 20 }, (_, index) => `KEY${1000 + index}/Paper ${index + 1}.txt`),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   const dialog = await previewLink(app, window, storage);
   await confirmLink(dialog);
@@ -365,7 +379,7 @@ test("two files with one name show where each is, and a Linked folder's row show
   ]);
   const other = join(sources, "Other");
   await writeTree(other, ["Budget.md"]);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, awkward);
   await linkFolderFromSidebar(app, window, other);
@@ -434,7 +448,7 @@ test("a long place gives way before the name in All's list", async () => {
     "二〇二五年第三季度董事会与审计委员会联席会议资料汇编/会议纪要.md",
     "二〇二六年第一季度董事会与薪酬委员会联席会议资料汇编/会议纪要.md",
   ]);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1100, 760);
   await linkFolderFromSidebar(app, window, minutes);
@@ -468,7 +482,7 @@ test("a long place gives way before the name in All's list", async () => {
 test("a small library of one-file folders keeps its folders", async () => {
   const library = join(sources, "Reading");
   await writeTree(library, ["Week 1/Notes.txt", "Week 2/Notes.txt", "Week 3/Notes.txt"]);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   const dialog = await previewLink(app, window, library);
   await confirmLink(dialog);
@@ -508,7 +522,7 @@ test("a small library of one-file folders keeps its folders", async () => {
 test("a file deleted on disk shows as missing, still opens, and can be removed from IncarnaMind", async () => {
   const library = join(sources, "Library");
   await writeTree(library, ["Kept.txt", "Deleted later.txt"]);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await interceptOpenPath(app);
   await interceptShowItemInFolder(app);
@@ -560,7 +574,7 @@ test("unlinking asks first, and leaves the folder on disk exactly as it was", as
   const library = join(sources, "Library");
   await writeTree(library, ["Paper.txt", "Notes/Reading notes.md", "Notes/Deep/Draft.txt"]);
   const before = await snapshot(library);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
@@ -599,18 +613,39 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   const library = join(sources, "Library");
   await mkdir(library, { recursive: true });
   await writeFile(join(library, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claudeBin = await installOwnAiDriverShim(bin);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await linkFolderFromSidebar(app, window, library);
   await showSourceLocations(window);
   const row = linkedFolderRow(window, "Library");
   await expectLinkedState(row, "idle");
 
+  const tidesDocId = await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listDocuments()).find((each) => each.name === "Tides")?.id;
+  });
+  expect(tidesDocId).toBeTruthy();
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [
+      {
+        docId: tidesDocId,
+        quoteMatch: "Spring tides happen at new moon and at full moon.",
+        citeQuote: "Spring tides happen at new moon and at full moon.",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
   await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "When do spring tides happen?");
-  const citation = answer.getByTestId("citation");
+  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+  const citation = window.getByTestId("note-column-reply").getByTestId("citation").first();
   await expect(citation).toHaveAttribute("data-check", "found");
 
   await openLinkedFolder(window, "Library");
@@ -620,6 +655,13 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   await expect(row).toHaveCount(0);
   await expect(linkedRows(window)).toHaveCount(0);
   await window.getByTestId("mind-tab").first().click();
+  if ((await window.getByTestId("note-column-reply").count()) === 0) {
+    await window
+      .getByTestId("note-ask-pill-open")
+      .or(window.getByTestId("note-ask-handle-toggle"))
+      .first()
+      .click();
+  }
 
   // The page it quotes is kept, so its check stands.
   await expect(citation).toHaveAttribute("data-check", "found");
@@ -645,6 +687,13 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   await expectLinkedState(linkedFolderRow(window, "Library"), "idle");
   await expect(linkedRows(window)).toHaveCount(1);
   await window.getByTestId("mind-tab").first().click();
+  if ((await window.getByTestId("note-column-reply").count()) === 0) {
+    await window
+      .getByTestId("note-ask-pill-open")
+      .or(window.getByTestId("note-ask-handle-toggle"))
+      .first()
+      .click();
+  }
   await citation.getByTestId("citation-chip").click();
   await expect(window.getByTestId("citation-badge")).toHaveText("Quote found on p. 2");
   await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
@@ -655,7 +704,7 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
 test("a Linked folder that can't be reached shows as unavailable, and so do its Documents", async () => {
   const drive = join(sources, "Drive");
   await writeTree(drive, ["Field notes.txt", "Survey.md"]);
-  let running = await launchApp(dataDir, { assistantPanel: true });
+  let running = await launchApp(dataDir);
   await dismissChatSetup(running.window);
   await linkFolderFromSidebar(running.app, running.window, drive);
   await showSourceLocations(running.window);
@@ -664,7 +713,7 @@ test("a Linked folder that can't be reached shows as unavailable, and so do its 
 
   // The drive is unplugged while the app is closed.
   await rename(drive, join(sources, "Drive (unplugged)"));
-  running = await launchApp(dataDir, { assistantPanel: true });
+  running = await launchApp(dataDir);
   const { window } = running;
   await showSourceLocations(window);
   await openLinkedFolder(window, "Drive");
@@ -705,17 +754,36 @@ test("a Linked folder that moved is located from its menu, and its Document and 
   const library = join(sources, "Library");
   await mkdir(library, { recursive: true });
   await writeFile(join(library, "Tides.pdf"), TIDES);
-  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claudeBin = await installOwnAiDriverShim(bin);
+  const first = await launchApp(dataDir, {
+    home,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
   await dismissChatSetup(first.window);
-  await useLocalChatModel(first.window);
+  await connectOwnAiStandIn(first.window);
   await linkFolderFromSidebar(first.app, first.window, library);
   await showSourceLocations(first.window);
   await expectLinkedState(linkedFolderRow(first.window, "Library"), "idle");
+  const tidesDocId = await first.window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listDocuments()).find((each) => each.name === "Tides")?.id;
+  });
+  expect(tidesDocId).toBeTruthy();
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId: tidesDocId,
+        quoteMatch: "Spring tides happen at new moon and at full moon.",
+        citeQuote: "Spring tides happen at new moon and at full moon.",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
   await newMind(first.window);
-  await first.window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(first.window, "When do spring tides happen?");
-  await expect(answer.getByTestId("citation")).toHaveAttribute("data-check", "found");
-  await addToNote(first.window, answer);
+  await askNoteOwnAi(first.window, "When do spring tides happen?");
   await expect(first.window.getByTestId("mind-editor").getByTestId("citation")).toHaveAttribute(
     "data-check",
     "found",
@@ -730,7 +798,12 @@ test("a Linked folder that moved is located from its menu, and its Document and 
   const moved = join(sources, "Archive", "Library 2026");
   await mkdir(dirname(moved));
   await rename(library, moved);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
+  await assertNoBuiltInChatModel(window);
   await showSourceLocations(window);
   await openLinkedFolder(window, "Library");
   const row = linkedFolderRow(window, "Library");
@@ -787,7 +860,7 @@ test("in Chinese a folder that doesn't hold the Linked folder's files is refused
   const empty = join(sources, "Empty");
   await mkdir(empty);
   await writeTree(library, ["Tides.md"], "Spring tides happen at new moon and at full moon.\n");
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 900, 660);
@@ -826,7 +899,7 @@ test("in Chinese a folder that doesn't hold the Linked folder's files is refused
 test("an empty Linked folder says so, in its Folder, which comes with it", async () => {
   const empty = join(sources, "Projects");
   await mkdir(empty);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
 
   // Nothing yet: All says what to do next, and the sidebar lists no Folder (#763, #4169).
@@ -858,7 +931,7 @@ test("linking a folder that overlaps a Linked folder says what happens: they mer
     "2026/Drafts/Draft.txt",
     "2027/Scaling.txt",
   ]);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, join(papers, "2026"));
   await showSourceLocations(window);

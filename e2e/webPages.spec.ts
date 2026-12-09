@@ -6,7 +6,6 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { allItem, openAll, openAllItemMenu, openFolderInAll } from "./all";
 import {
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   interceptOpenExternal,
@@ -15,8 +14,14 @@ import {
   removeDataFolder,
   setLanguage,
   urlsOpened,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Web pages saved as Documents (#261), from a local test server: added from
@@ -31,6 +36,8 @@ const TITLE = "Tea - The Open Encyclopedia";
 
 let dataDir: string;
 let home: string;
+let bin: string;
+let scenario: string;
 let server: Server;
 let site: string;
 /** The server's port: it stands in for the web too, so a page's pictures are asked of it (#756). */
@@ -40,6 +47,8 @@ let hits: string[];
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
+  bin = await createDataFolder();
+  scenario = await createDataFolder();
   hits = [];
   server = createServer((request, response) => {
     hits.push(decodeURIComponent(request.url ?? ""));
@@ -60,6 +69,8 @@ test.afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenario);
 });
 
 async function screenshot(target: Page | Locator, name: string): Promise<void> {
@@ -130,8 +141,9 @@ const dragLink = (target: Locator, address: string, drop = true) =>
   );
 
 test("a web page added from the + menu is a Document named by its title, opened as its snapshot; one that can't be fetched says why", async () => {
-  const { app, window } = await launchApp(dataDir, { home, web: port, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home, web: port });
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await interceptOpenExternal(app);
 
   const dialog = await addWebPages(window, [`${site}/tea`, `${site}/gone`]);
@@ -178,7 +190,7 @@ test("a web page added from the + menu is a Document named by its title, opened 
 });
 
 test("a link pasted or dropped on a Folder in All is saved there; one that can't be fetched says why below", async () => {
-  const { app, window } = await launchApp(dataDir, { home, web: port, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home, web: port });
   await dismissChatSetup(window);
   await window.evaluate(() =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.createLibraryGroup({
@@ -242,7 +254,7 @@ test("a link pasted or dropped on a Folder in All is saved there; one that can't
 });
 
 test("with “Keep everything on this computer” on, a link pasted in All isn't fetched either: the status says so, in both languages, and Fetch this page once adds it", async () => {
-  const { app, window } = await launchApp(dataDir, { home, web: port, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home, web: port });
   await dismissChatSetup(window);
   await window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -270,29 +282,42 @@ test("with “Keep everything on this computer” on, a link pasted in All isn't
   await app.close();
 });
 
-test("an Answer cites a web page by section and paragraph; its card says the site and when it was fetched, and opens the snapshot at the quote", async () => {
+test("an own-AI reply cites a web page by section and paragraph; its card says the site and when it was fetched, and opens the snapshot at the quote", async () => {
+  const claudeBin = await installOwnAiDriverShim(bin);
   const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
     home,
     web: port,
-    assistantPanel: true,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
   });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await interceptOpenExternal(app);
   await expect(await addWebPages(window, [`${site}/tea`])).toBeHidden();
   await expect.poll(() => statusOf(window, TITLE)).toBe("ready");
+  const webDocId = await window.evaluate(async (title) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listDocuments()).find((each) => each.name === title)?.id;
+  }, TITLE);
+  expect(webDocId).toBeTruthy();
 
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId: webDocId,
+        quoteMatch: "Dutch East India Company",
+        citeQuote:
+          "In the early 17th century, a ship of the Dutch East India Company brought the first green tea leaves to Amsterdam from China.",
+        text: "A ship of the Dutch East India Company brought the first green tea leaves to Amsterdam {{H}}.",
+      },
+    ],
+  });
   await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("Who first brought tea to Amsterdam?");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
+  await askNoteOwnAi(window, "Who first brought tea to Amsterdam?");
 
-  const citation = answer.getByTestId("citation");
+  const citation = window.getByTestId("mind-editor").getByTestId("citation").first();
   await expect(citation).toHaveAttribute("data-check", "found");
   await citation.getByTestId("citation-chip").click();
   const card = window.getByTestId("citation-card");
@@ -312,7 +337,7 @@ test("an Answer cites a web page by section and paragraph; its card says the sit
 });
 
 test("with “Keep everything on this computer” on, a web page by address isn't fetched: one line says it would contact the site, and Fetch this page once adds it with the setting still on", async () => {
-  const { app, window } = await launchApp(dataDir, { home, web: port, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home, web: port });
   await dismissChatSetup(window);
   await window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;

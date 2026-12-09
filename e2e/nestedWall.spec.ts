@@ -16,8 +16,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /**
  * A Folder keeping its work inside it, inside another that does, is a wall of its own (#246): a
@@ -62,9 +62,9 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a Citation in a Note behind an inner wall says the outer wall keeps its Document (${language})`, async () => {
     const w = WORDS[language];
     await writeFile(join(sources, w.file), `${QUOTE}\n`);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 900, 800);
     await addDocuments(window, [join(sources, w.file)]);

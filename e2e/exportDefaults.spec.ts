@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge, Document } from "../src/core/api";
 import { footnotesOf, paragraphsOf, part, unzip } from "../tests/helpers/docx";
 import {
   addDocuments,
-  assistantAnswers,
   blocksUpdate,
   createDataFolder,
   dismissChatSetup,
@@ -24,10 +23,10 @@ import {
   savedLine,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
   useOutputLocation,
   WINDOW_SIZE,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * The first export asks nothing (#1945): Word marks the text IncarnaMind wrote, Citations are
@@ -175,9 +174,9 @@ for (const [language, width] of [
 
   test(`a fresh note exports with no question, the Saved line says what was chosen, and Change exports again with Undo (${language}, ${width}px)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, width, WINDOW_SIZE.height);
     await useOutputLocation(window, out);
@@ -250,9 +249,9 @@ for (const [language, width] of [
 
   test(`the Saved line counts the footnotes the file has, not the Citations it was made from (${language}, ${width}px)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, width, WINDOW_SIZE.height);
     await useOutputLocation(window, out);
@@ -275,9 +274,9 @@ for (const [language, width] of [
 
 test("a note is named after its title, in Chinese and with what a file name can't hold taken out", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
   await setWindowSize(app, window, 900, WINDOW_SIZE.height);
   await useOutputLocation(window, out);
@@ -301,33 +300,11 @@ test("a note is named after its title, in Chinese and with what a file name can'
   await app.close();
 });
 
-test("the assistant's export asks nothing either, and marks the text IncarnaMind wrote", async () => {
-  test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await useOutputLocation(window, out);
-  await noteCiting(window, "Deal notes");
-
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("Export this Mind as Word");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-  await expect(window.getByTestId("task-tray").getByTestId("question-card")).toHaveCount(0);
-  await expect(answer.getByTestId("command-changes-title")).toHaveText(
-    `Saved “Deal notes.docx” in “${basename(out)}”`,
-  );
-  await expect.poll(async () => [...(await readdir(out))].sort()).toEqual(["Deal notes.docx"]);
-  expect(await commentsOf("Deal notes.docx")).toContain("Written by IncarnaMind");
-  await app.close();
-});
-
 test("a note with nothing to check says nothing about checks; a sentence it holds makes the line say Not checked (#1915)", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setLanguage(window, "en");
   await useOutputLocation(window, out);
   await newMind(window);
@@ -357,9 +334,9 @@ test("a note with nothing to check says nothing about checks; a sentence it hold
 
 test("Change is on a PDF's Saved line too, even for a note with no Citations, and writes the file again", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setLanguage(window, "en");
   await useOutputLocation(window, out);
   await newMind(window);
@@ -391,9 +368,9 @@ test("Change is on a PDF's Saved line too, even for a note with no Citations, an
 
 test("a non-Office export of a Numbered note has no Change, and ⌘K offers none (en)", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setLanguage(window, "en");
   await useOutputLocation(window, out);
   await noteCiting(window, "Tides");

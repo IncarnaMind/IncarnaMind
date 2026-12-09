@@ -4,24 +4,22 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
+  checkNote,
   createDataFolder,
   DEFAULT_FOLDER_ZH,
   dismissChatSetup,
   documentIdOf,
   exportFromMenu,
-  launchApp,
   motionSettled,
   nameMind,
   newMind,
   openDocumentAt,
-  placeAssistant,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /** Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots. */
 async function screenshot(target: Page | Locator, name: string): Promise<void> {
@@ -94,13 +92,10 @@ async function addComment(window: Page): Promise<void> {
   const editor = window.getByTestId("mind-editor");
   await editor.click();
   await window.keyboard.type(WRONG);
-  const line = editor.locator(":scope > p").first();
-  await slideSelect(window, line, "Harbours", { line, words: "months." });
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
-  await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted");
+  await checkNote(window);
+  await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted", {
+    timeout: 30_000,
+  });
 }
 
 for (const beside of [false, true]) {
@@ -109,10 +104,10 @@ for (const beside of [false, true]) {
   }, in English and Chinese`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     await setWindowSize(app, window, 1440, 760);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
     await newMind(window);
     await nameMind(window, CHINESE);
@@ -134,8 +129,6 @@ for (const beside of [false, true]) {
     for (const width of beside ? [1440, 1100, 900] : [900, 1100, 1440]) {
       await setWindowSize(app, window, width, 760);
       if (beside && width === 1100) {
-        // Two groups need a card of 736px, which the assistant on the right leaves only at 1,440.
-        await placeAssistant(window, { folded: true });
         await expect(window.getByTestId("tab-group")).toHaveCount(2);
       }
       for (const title of [WITH_COMMENT, PLAIN, CHINESE]) {
