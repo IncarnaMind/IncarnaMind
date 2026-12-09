@@ -39,6 +39,10 @@ export async function connectOwnAiStandIn(
   return window.evaluate(
     async ({ ids }) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const secrets = await core.getSecretStorage();
+      if (secrets.protection === "plain-text" && !secrets.plainTextAccepted) {
+        await core.acceptPlainTextSecretStorage();
+      }
       await core.setAgentsEnabled(true);
       const existing = (await core.getAgents()).pairings.find((p) => p.client === "claude-code");
       if (existing) {

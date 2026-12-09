@@ -1,7 +1,7 @@
 import type * as Y from "yjs";
 import { recordCheckRead } from "../../../shared/checkRead";
 import { recordCheckUnread } from "../../../shared/unreadFiles";
-import type { SearchScope, UnreadFile } from "../../api";
+import { MIND_CHECK_UNREAD_FIELD, type SearchScope, type UnreadFile } from "../../api";
 import { markedSentences } from "./sentences";
 
 export type UnreadInScope = (scope: SearchScope | null) => UnreadFile[];
@@ -12,7 +12,12 @@ export function recordUnreadForBlocks(
   files: readonly UnreadFile[],
 ): void {
   if (!blocks.doc) return;
-  const requests = new Set(markedSentences(blocks).map(({ check }) => check.request));
+  const unreadMap = blocks.doc.getMap(MIND_CHECK_UNREAD_FIELD);
+  const needsPrune = [...unreadMap.keys()].some((key) => key !== request);
+  if (files.length === 0 && !needsPrune) return;
+  const requests = needsPrune
+    ? new Set(markedSentences(blocks).map(({ check }) => check.request))
+    : new Set<string>();
   recordCheckUnread(blocks.doc, request, files, requests);
 }
 
@@ -27,16 +32,21 @@ export function recordOutsideMeta(
   unread?: readonly UnreadFile[],
 ): void {
   if (!blocks.doc) return;
-  const marks = markedSentences(blocks);
-  if (unread !== undefined) {
+  const unreadMap = blocks.doc.getMap(MIND_CHECK_UNREAD_FIELD);
+  const needsPrune = unread !== undefined && [...unreadMap.keys()].some((key) => key !== request);
+  const needsUnread = unread !== undefined && (unread.length > 0 || needsPrune);
+  const needsRead = sessionReadIds != null;
+  if (!needsUnread && !needsRead) return;
+  const marks = needsPrune || needsRead ? markedSentences(blocks) : null;
+  if (needsUnread) {
     recordCheckUnread(
       blocks.doc,
       request,
       unread,
-      new Set(marks.map(({ check }) => check.request)),
+      marks ? new Set(marks.map(({ check }) => check.request)) : new Set(),
     );
   }
-  if (sessionReadIds == null) return;
+  if (!needsRead || !marks) return;
   const liveOutside = new Set(
     marks
       .filter(({ check }) => check.outside === true && check.providerId === null)

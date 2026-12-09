@@ -20,6 +20,7 @@ const pressed = vi.hoisted(() => ({
   check: vi.fn(() => Promise.resolve()),
 }));
 vi.mock("../../src/renderer/src/mindCheck", () => ({
+  startCheckAsking: pressed.check,
   useMindCheck: () => pressed.unchanged.value,
   useMindCheckRun: () => null,
 }));
@@ -228,7 +229,7 @@ test("once done, a quiet Check again, or Check N new", async () => {
   expect(again?.textContent).toBe("claim.checkAgain");
   expect(again?.className).toBe("check-card-again");
   await act(() => again?.click());
-  expect(pressed.check).toHaveBeenCalledWith({ kind: "note", mindId: "mind" });
+  expect(pressed.check).toHaveBeenCalledWith("mind");
 
   await render(planned, 2);
   expect(container.querySelector('[data-testid="check-card-again"]')?.textContent).toBe(
