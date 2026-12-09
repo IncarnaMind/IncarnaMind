@@ -97,7 +97,7 @@ test.afterEach(async () => {
 });
 
 test("a web page to share: the sheet offers it, and the file loads nothing and opens each Citation's card by keyboard and as a sheet at 375px", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");
@@ -316,7 +316,7 @@ test("page pictures: the sheet says what goes in the file and updates as a Docum
       { lines: ["Felixstowe", "The Felixstowe gauges recorded the highest readings of the year."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [
@@ -433,7 +433,7 @@ test("page pictures: the sheet says what goes in the file and updates as a Docum
 
 test("the share sheet keeps its title, ×, switch, its line and Cancel and Save in view at 1,100 px, in English and Chinese", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");
@@ -623,7 +623,7 @@ test("the share sheet keeps its title, ×, switch, its line and Cancel and Save 
 });
 
 test("the shared page's Notes list is compact and each line links back to its Citation, in English and Chinese, and holds at 375 px", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");

@@ -43,6 +43,7 @@ for (const language of ["en", "zh-CN"] as const) {
       fakeChat: true,
       scriptedTasks: true,
       home: folder,
+      assistantPanel: true,
     });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);

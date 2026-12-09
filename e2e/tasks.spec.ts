@@ -161,7 +161,7 @@ async function startSlowComparison(window: Page, sources: string): Promise<Locat
 
 test("a comparison table keeps filling as a Task: closing its Mind and force-quitting don't stop it, and it goes on at the next start", async () => {
   test.setTimeout(150_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -229,7 +229,7 @@ test("a comparison table keeps filling as a Task: closing its Mind and force-qui
 
   // Force-quit halfway; at the next start it goes on by itself.
   await forceQuit(app);
-  const again = await launchApp(dataDir, { fakeChat: true });
+  const again = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(again.app, again.window, 1440, 860);
   await expect
     .poll(async () => (await tasksOf(again.window)).find((each) => each.id === halfway?.id)?.status)
@@ -285,7 +285,7 @@ test("a Task waiting for approval comes back paused after a quit: â€œNeeds youâ€
   test.setTimeout(120_000);
   const folder = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { scriptedTasks: true });
+    const { app, window } = await launchApp(dataDir, { scriptedTasks: true, assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -340,7 +340,7 @@ test("a Task waiting for approval comes back paused after a quit: â€œNeeds youâ€
     await expect(ask.getByTestId("task-ask-count")).toHaveText("2 of 2");
     await app.close();
 
-    const again = await launchApp(dataDir, { scriptedTasks: true });
+    const again = await launchApp(dataDir, { scriptedTasks: true, assistantPanel: true });
     await setWindowSize(again.app, again.window, 1440, 860);
     await pointAndClick(
       again.window,
@@ -407,7 +407,7 @@ test("a Task waiting for approval comes back paused after a quit: â€œNeeds youâ€
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Task's progress head keeps within its row at the narrowest assistant, and wraps between its parts, never at a dot (${language})`, async () => {
     test.setTimeout(150_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await useLocalChatModel(window);
@@ -438,7 +438,10 @@ test("Stop in a Task's progress, reached by keyboard, leaves the focus in the co
   const folder = await createDataFolder();
   try {
     for (const language of ["en", "zh-CN"] as const) {
-      const { app, window } = await launchApp(dataDir, { scriptedTasks: true });
+      const { app, window } = await launchApp(dataDir, {
+        scriptedTasks: true,
+        assistantPanel: true,
+      });
       await dismissChatSetup(window);
       await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
       await setWindowSize(app, window, 1440, 860);
@@ -466,7 +469,7 @@ test("Stop in a Task's progress, reached by keyboard, leaves the focus in the co
 test("Stop in a Task's progress ends it and withdraws its ask; the progress fits the assistant's 320px in Chinese, under a header with no chat icon", async () => {
   const folder = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { scriptedTasks: true });
+    const { app, window } = await launchApp(dataDir, { scriptedTasks: true, assistantPanel: true });
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await setWindowSize(app, window, 1440, 860);

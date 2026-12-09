@@ -56,7 +56,7 @@ async function newMind(window: Page, title: string): Promise<void> {
 }
 
 test("the Mind sits in a card 8px from the sidebar and the window's edges, with its band inside", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   // With no model and no AI there is no assistant (#3767).
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -121,7 +121,7 @@ test("the Mind sits in a card 8px from the sidebar and the window's edges, with 
 });
 
 test("every pane header's contents sit on the band's centre line and their rules level, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   await newMind(window, "Reading notes");
@@ -173,7 +173,7 @@ test("every pane header's contents sit on the band's centre line and their rules
 });
 
 test("the divider in the gap before the card is grabbed with the mouse and moved with the arrow keys", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const rod = window.getByTestId("sidebar-resize");
   const sidebar = window.getByTestId("sidebar");
@@ -201,7 +201,7 @@ test("the divider in the gap before the card is grabbed with the mouse and moved
 });
 
 test("the + menu in the sidebar header offers New note, Add Documents…, New Folder, Record a meeting, Voice memo and More, with the rest under More, by mouse and by keyboard", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const plus = window.getByTestId("plus-menu");
   const menu = window.getByRole("menu", { name: "New or add" });
@@ -307,7 +307,7 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
 });
 
 test("the + menu and the shell speak Chinese too", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;

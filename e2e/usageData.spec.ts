@@ -75,7 +75,7 @@ const releaseOptions = () => ({
 });
 
 test("a release build asks after the first Answer to the User's own Question, sends nothing when declined, and only what is declared once allowed", async () => {
-  const { app, window } = await launchApp(dataDir, releaseOptions());
+  const { app, window } = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
   await openExample(window);
 
   // A first run asks nothing before the example, nor does an Answer that fails.
@@ -112,7 +112,7 @@ test("a release build asks after the first Answer to the User's own Question, se
   await app.close();
 
   // Asked once: not again, even after another Answer.
-  const second = await launchApp(dataDir, releaseOptions());
+  const second = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
   await expectNoteCount(second.window, 1);
   await askInAssistant(second.window, "Where does tea come from?");
   await expect(second.window.getByTestId("usage-data-card")).toBeHidden();
@@ -156,7 +156,7 @@ test("a release build asks after the first Answer to the User's own Question, se
 });
 
 test("a release waits for the first open: while it goes on the card comes at the next launch (#123)", async () => {
-  const first = await launchApp(dataDir, releaseOptions());
+  const first = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
   await openExample(first.window);
   await useLocalChatModel(first.window);
   await askInAssistant(first.window, "Where does tea come from?");
@@ -166,13 +166,13 @@ test("a release waits for the first open: while it goes on the card comes at the
   expect(posthog.requests).toEqual([]);
   await first.app.close();
 
-  const again = await launchApp(dataDir, releaseOptions());
+  const again = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
   await expect(again.window.getByTestId("usage-data-card")).toBeVisible();
   await again.app.close();
 });
 
 test("nothing is sent or kept to send before Send; after it, an example opened carries its group only", async () => {
-  const { app, window } = await launchApp(dataDir, releaseOptions());
+  const { app, window } = await launchApp(dataDir, { ...releaseOptions(), assistantPanel: true });
   const card = window.getByTestId("usage-data-card");
 
   // An example opened before the question: its event is neither sent nor kept.
@@ -210,6 +210,7 @@ test("a test build says so from the first run, in the sidebar, with the switch, 
     home,
     usageData: { host: posthog.host, testerBuild: true },
     examples: true,
+    assistantPanel: true,
   });
   await openExample(window);
 
@@ -249,6 +250,7 @@ test("a test build says so from the first run, in the sidebar, with the switch, 
     home,
     usageData: { host: posthog.host, testerBuild: true },
     examples: true,
+    assistantPanel: true,
   });
   await expect(again.window.getByTestId("example-line")).toBeVisible();
   await expect(again.window.getByTestId("usage-data-card")).toBeHidden();

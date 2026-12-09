@@ -21,6 +21,7 @@ import {
   takeKeyLatency,
 } from "./app";
 import { INPUT_CEILING_MS } from "./feel";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A Note of bullet points the User's own AI wrote from ten interview transcripts, each sentence
@@ -515,6 +516,7 @@ for (const size of [30, 110, 200])
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, 1440, 900);
       await installKeyLatency(window);
       const { launch, folderId } = await library(window);
@@ -711,10 +713,11 @@ for (const size of [30, 110, 200])
  */
 test("a realistic Note with paragraphs, bullets and checked tables types, pastes and scrolls with a card open", async () => {
   test.setTimeout(600_000);
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { home });
   try {
     await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await installKeyLatency(window);
     const { launch, folderId } = await library(window);

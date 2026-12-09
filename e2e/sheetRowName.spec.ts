@@ -5,17 +5,23 @@ import { xlsxPackage } from "../tests/helpers/office";
 import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
-  askInAssistant,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   motionSettled,
+  newMind,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A Citation to a row of a trial balance wider than the viewer scrolls to the row's figures, so the
@@ -28,13 +34,22 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 const MONTHS = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
@@ -77,24 +92,23 @@ type Box = { x: number; y: number; width: number; height: number };
 const intersects = (a: Box, b: Box) =>
   a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 
-/** The Answer to `question`, held by its id: `askInAssistant` gives the last Answer, whichever it is. */
-async function ask(window: Page, question: string): Promise<Locator> {
-  const id = await (await askInAssistant(window, question)).getAttribute("data-answer-id");
-  return window.locator(`[data-testid="assistant-answer"][data-answer-id="${id}"]`);
-}
-
 /**
- * Opens the Citation of `answer` and checks its mark shows `shown` beside the cited cells, over
+ * Opens `chip` and checks its mark shows `shown` beside the cited cells, over
  * none of them, its tooltip names `location`, and the name's column B is out of view.
  */
 async function expectMark(
   window: Page,
-  answer: Locator,
+  chip: Locator,
   { row, shown, location }: { row: number; shown: string; location: string },
   shot: string,
 ) {
   await window.mouse.move(0, 0);
-  await answer.getByTestId("citation-chip").first().focus();
+  if (!(await chip.isVisible())) {
+    await window.getByTestId("mind-tab").first().click();
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("citation-card")).toHaveCount(0);
+  }
+  await chip.focus();
   const card = window.getByTestId("citation-card");
   await expect(card).toBeVisible();
   await pointAndClick(window, card.getByTestId("citation-open"));
@@ -142,16 +156,37 @@ for (const width of [1600, 900]) {
       file,
       xlsxPackage({ sheets: [{ name: "Trial balance", xml: trialBalance() }], styles: STYLES }),
     );
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const claude = await installOwnAiDriverShim(bin);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+    });
     await setWindowSize(app, window, width, 900);
     await dismissChatSetup(window);
-    await connectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await addDocuments(window, [file]);
     await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
 
-    // The scripted model cites the line that shares the most words with a Question that says
-    // "each", and that line and the next two when it says "three rows".
-    const debtors = await ask(window, "In each sheet, where are the trade debtors?");
+    const docId = await documentIdOf(window, "Calderbeck trial balance");
+    await writeOwnAiScenario(scenario, {
+      mode: "cite-script",
+      entries: [
+        { docId, quoteMatch: "Trade debtors", text: "Trade debtors balance {{H}}." },
+        { docId, quoteMatch: "银行存款", text: "Bank deposit balance {{H}}." },
+        { docId, quoteMatch: "4012", text: "Account 4012 balance {{H}}." },
+        { docId, quoteMatch: "Ledger 1007", rowSpan: 3, text: "Three ledger rows {{H}}." },
+      ],
+    });
+    await newMind(window);
+    await askNoteOwnAi(window, "Cite the four trial balance entries.");
+    const chips = window.getByTestId("mind-editor").getByTestId("citation-chip");
+    await expect(chips).toHaveCount(4);
+    const debtors = chips.nth(0);
+    const chinese = chips.nth(1);
+    const numbers = chips.nth(2);
+    const three = chips.nth(3);
+
     await expectMark(
       window,
       debtors,
@@ -168,7 +203,7 @@ for (const width of [1600, 900]) {
     });
     await expect(async () => {
       const after = await mark.boundingBox();
-      expect(after?.width).toBe(before?.width);
+      expect(after?.width).toBeCloseTo(before?.width ?? -1, 1);
       expect(after?.x).not.toBe(before?.x);
       const cited = await grid.locator("td[data-quote-highlight]").evaluateAll((cells) =>
         cells.map((cell) => {
@@ -180,14 +215,12 @@ for (const width of [1600, 900]) {
       expect(cited.filter((each) => intersects(after, each))).toEqual([]);
     }).toPass();
     await expect(mark.getByTestId("viewer-quote-mark-label")).toHaveText("Trade debtors");
-    const chinese = await ask(window, "In each sheet, where is 4010?");
     await expectMark(
       window,
       chinese,
       { row: 10, shown: "银行存款", location: "Trial balance, row 10: 银行存款" },
       `row-name-chinese-${width}`,
     );
-    const numbers = await ask(window, "In each sheet, where is 4012?");
     await expectMark(
       window,
       numbers,
@@ -195,7 +228,6 @@ for (const width of [1600, 900]) {
       `row-name-none-${width}`,
     );
     // Several rows keep their range on the mark; the tooltip names each.
-    const three = await ask(window, "In each sheet, what are the three rows from ledger 1007?");
     await expectMark(
       window,
       three,

@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useConnectedAgentsRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
+import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useExports } from "../../exports";
 import { useHomeView, useMindNoteStates, useOwnMinds } from "../../home";
 import { useMinuteClock } from "../../minuteClock";
+import { useOwnAiOnly } from "../../ownAiPanel";
 import { rowsIn, useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { useHomeNextStep } from "../../useHomeNextStep";
@@ -30,8 +31,8 @@ export function HomePane() {
   const next = useHomeNextStep(minds, notes, exported, saved);
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
-  const noModel = useNoModel();
-  const asksHere = (agents?.length ?? 0) > 0 || noModel;
+  const ownAiOnly = useOwnAiOnly() === true;
+  const asksHere = (agents?.length ?? 0) > 0 || ownAiOnly;
   // Nothing of their own yet: Home's next step is adding files, or asking about them (#3767).
   const starting = next?.kind === "add" || next?.kind === "ask";
   const scroller = useRef<HTMLDivElement>(null);

@@ -6,7 +6,7 @@ import {
   NOT_IN_A_FOLDER_ID,
 } from "../../../../core/api";
 import { foldersReached } from "../../agentFolders";
-import { useConnectedAgentsRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
+import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { useNoAiForNote, useOwnAiOnly, useOwnAiPillAt } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
@@ -39,7 +39,6 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const pill = useOwnAiPillAt(mindId);
   const noAi = useNoAiForNote(mindId);
   const only = useOwnAiOnly();
-  const noModel = useNoModel();
   useReadAgentsToAsk(null);
   const connected = useConnectedAgentsRead(null);
   const agents = useConnectedAgentsRead(mindId);
@@ -81,7 +80,7 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   }
   if (connected === null) return null;
   // The example's own line says it, in the same block (ExampleLine).
-  if (example && noAiFor(noModel, connected)) return null;
+  if (example && noAiFor(only === true, connected)) return null;
   if (!noAi) return null;
   if (connected.length > 0) {
     return (

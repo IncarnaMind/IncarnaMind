@@ -134,6 +134,7 @@ async function start(
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ...(options.examples && { examples: true }),
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -380,7 +381,7 @@ async function startWithMinuteHistory(model?: string) {
   }
   await first.app.close();
   await answersTookAboutAMinute(dataDir);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await setSilentWaitMs(window, 600);
   await openFirstNote(window);
@@ -774,7 +775,7 @@ test("in Chinese, the line and the timeline; after a restart the steps are still
   const summary = await timeline.getByTestId("answer-reasoning").textContent();
   await first.app.close();
 
-  const second = await launchApp(dataDir, { fakeChat: true });
+  const second = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   window = second.window;
   await setWindowSize(second.app, window, 1440, 900);
   await openFirstNote(window);

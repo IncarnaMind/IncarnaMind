@@ -49,7 +49,11 @@ const WRONG = "Harbours publish the times of high water every 6 months.";
 test("a Contradicted sentence goes into a Word file as a comment and the line says so; a PDF, or Word with the option off, says it went out unmarked, in English and Chinese", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

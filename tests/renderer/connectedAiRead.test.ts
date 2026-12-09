@@ -354,8 +354,13 @@ describe("seven AI readers: merged read for non-meeting surfaces, outside-only f
       pillShown = useAskPillShown();
       return null;
     };
-    render(createElement(PillProbe));
-    expect(pillShown).toBe(true);
+    Object.assign(window, { location: { search: "?testAssistantPanel=1" } });
+    try {
+      render(createElement(PillProbe));
+      expect(pillShown).toBe(true);
+    } finally {
+      Object.assign(window, { location: { search: "" } });
+    }
 
     storeState.chatReadiness = { ready: false, reason: "no-provider" };
     render(createElement(ChatReadinessNotice, { mindId }));
@@ -381,15 +386,21 @@ describe("seven AI readers: merged read for non-meeting surfaces, outside-only f
     it(`state=${scenario.kind}: non-meeting readers follow merged list; meeting readers stay outside-only`, async () => {
       const { mindId, meeting, tickedId, outsideId } = await seedCoreState(scenario.kind);
 
-      // 1. quietAssistant (useAskPillShown): with a chat model ready, hides floating Ask pill when any merged AI exists.
+      // 1. quietAssistant (useAskPillShown): with a chat model ready and the test panel switch on,
+      // hides floating Ask pill when any merged AI exists.
       storeState.chatReadiness = { ready: true };
       let pillShown: boolean | null = null;
       const PillProbe = () => {
         pillShown = useAskPillShown();
         return null;
       };
-      render(createElement(PillProbe));
-      expect(pillShown).toBe(!scenario.nonMeetingSeesAi);
+      Object.assign(window, { location: { search: "?testAssistantPanel=1" } });
+      try {
+        render(createElement(PillProbe));
+        expect(pillShown).toBe(!scenario.nonMeetingSeesAi);
+      } finally {
+        Object.assign(window, { location: { search: "" } });
+      }
 
       // 2. ChatReadinessNotice: hides stale setup notice when any merged AI exists.
       storeState.chatReadiness = { ready: false, reason: "no-provider" };

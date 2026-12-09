@@ -6,7 +6,7 @@ export const messages = {
   "meetings.notesAgent.disconnectedNamed": "{ai}（未连接）",
   "meetings.notesAgent.needsAccess": "{agent} 需要能读取会议笔记和转写稿各自所在的文件夹。",
   "meetings.notesAgent.noneReady": "暂无可用 AI",
-  "meetings.notesAgent.open": "用 {agent} 整理会议笔记",
+  "meetings.notesAgent.open": "用 {agent} 整理笔记",
   "meetings.notesAgent.perNote": "随笔记而定",
   "meetings.notesAgent.ready": "会议转写稿已就绪。",
   "meetings.notesAgent.setting": "整理会议笔记的 AI",

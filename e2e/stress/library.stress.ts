@@ -70,7 +70,13 @@ import {
   setMotionMode,
   worktreeTempDir,
 } from "./libraryHarness";
-import { type MotionRecord, measureMotionMedian } from "./windowHarness";
+import {
+  assertDisplayFrameBudget,
+  isHostedVirtualDisplay,
+  type MotionRecord,
+  measureMotionMedian,
+  recordMotionMetricsSummary,
+} from "./windowHarness";
 
 const median = (values: number[]): number => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -284,12 +290,14 @@ async function runLibraryMotionProbes(
   // Bound: 0 dropped frames on small content; <= 2 across the 7 round-trip moments at 2,000 items
   // because Chromium's first style/composite pass when opening a popover over a large grid can take one frame > 32 ms.
   const maxDroppedFramesBound = scaleLabel === "small" ? 0 : 2;
+  const frameBoundChecked = !isHostedVirtualDisplay();
   const pass =
     !anyLayoutAnimated &&
-    totalDroppedFrames <= maxDroppedFramesBound &&
+    (!frameBoundChecked || totalDroppedFrames <= maxDroppedFramesBound) &&
     idle.runningLoopAnimations.length === 0;
   recordResult(`Motion-${scaleLabel}`, {
     pass,
+    frameBoundChecked,
     momentCount: records.length,
     totalDroppedFrames,
     maxDroppedFramesBound,
@@ -301,13 +309,27 @@ async function runLibraryMotionProbes(
     idle,
     moments: records,
   });
+  recordMotionMetricsSummary(
+    `Motion (stress:library ${scaleLabel})`,
+    records.map((r) => ({
+      moment: r.moment,
+      scale: r.scale,
+      p95Ms: r.p95Ms,
+      maxMs: r.maxDeltaMs,
+      droppedFrames: r.droppedFrames,
+      longTasks: r.longTasks,
+      longTaskTotalMs: r.longTaskTotalMs,
+    })),
+  );
   expect.soft(anyLayoutAnimated, `Motion-${scaleLabel}: no layout property animated`).toBe(false);
-  expect
-    .soft(
-      totalDroppedFrames,
-      `Motion-${scaleLabel}: dropped frames within bound (${maxDroppedFramesBound})`,
-    )
-    .toBeLessThanOrEqual(maxDroppedFramesBound);
+  assertDisplayFrameBudget(() => {
+    expect
+      .soft(
+        totalDroppedFrames,
+        `Motion-${scaleLabel}: dropped frames within bound (${maxDroppedFramesBound})`,
+      )
+      .toBeLessThanOrEqual(maxDroppedFramesBound);
+  });
   expect
     .soft(
       idle.runningLoopAnimations.length,

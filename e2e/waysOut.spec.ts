@@ -100,7 +100,11 @@ async function ask(window: Page, question: string): Promise<Locator> {
 }
 
 test("a refused key: Check the key opens its field with the refusal, and once a new key is saved the Question is asked again", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   // Linux in CI has no keyring: keys are kept in plain text there, once accepted.
@@ -171,7 +175,11 @@ test("a model that can't add Citations says so under its Answer, and Choose anot
     join(sources, "Tides.md"),
     "# Tides\n\nSpring tides happen at new moon and at full moon.\n",
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await saveProvider(window, { kind: "ollama", modelId: "tiny-no-tools" });
@@ -197,7 +205,11 @@ test("a model that can't add Citations says so under its Answer, and Choose anot
 });
 
 test("a choice that can't be used right now says why, with its next step: in local mode a saved hosted provider, a saved plan and the model menu; English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await acceptPlainTextKeys(window);
@@ -265,7 +277,11 @@ test("a choice that can't be used right now says why, with its next step: in loc
 
 test("the default model's failure line is about the model in use: another model of the same provider doesn't show a model's failure; English and Chinese", async () => {
   const unknown = "claude-haiku-5-5-not-found";
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await acceptPlainTextKeys(window);
@@ -303,7 +319,11 @@ test("the default model's failure line is about the model in use: another model 
 
 test("signing in again to a plan clears its failure line before anything is asked again, and so does an Answer that works", async () => {
   const github = await createFakeGitHub();
-  const { app, window } = await launchApp(dataDir, { copilot: github.origin, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    copilot: github.origin,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   try {
     await interceptOpenExternal(app);
     await setWindowSize(app, window, 1440, 900);
@@ -370,7 +390,11 @@ test("signing in again to a plan clears its failure line before anything is aske
 });
 
 test("with local mode on, a saved hosted provider's key can still be changed: its field stays usable beside the line", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await acceptPlainTextKeys(window);

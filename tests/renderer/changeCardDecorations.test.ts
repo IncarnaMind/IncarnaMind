@@ -8,7 +8,12 @@ import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../
 import {
   ChangeCardMarks,
   changeCardMarksKey,
+  selectedCardIdsIn,
+  setSelectedCardIds,
+  setShortcutTargetIds,
   setSteppedCardIds,
+  shortcutProposalIdsIn,
+  shortcutTargetIdsIn,
 } from "../../src/renderer/src/editor/changeCardDecorations";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { ProposalReview, pendingIn } from "../../src/renderer/src/editor/proposalReview";
@@ -173,5 +178,122 @@ describe("ChangeCardMarks with Yjs updates", () => {
     expect(editor.state.selection.from).toBe(1);
     setSteppedCardIds(editor, []);
     expect(editor.view.dom.querySelectorAll(".proposal-current")).toHaveLength(0);
+  });
+
+  // protects=at a shared boundary only one change is drawn `.proposal-current` and targeted by keyboard shortcuts — matching selectedIds, steppedIds, shortcutTargetIds (surviving foot-bar hide), or the first card on hand-placed caret — while non-empty range selections still resolve every touched proposal (#4243); fails_when=two adjacent changes look current at once, clearing steppedIds drops shortcutTargetIds, or a hand-placed boundary caret resolves both adjacent changes
+  test("highlights and targets only one change at a shared boundary across stepped, hidden-bar, and hand-placed caret states", () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+    const tr = editor.state.tr
+      .insert(1, editor.schema.text("AAA", [insertMark.create({ id: "a", request: "req-a" })]))
+      .insert(4, editor.schema.text("BBB", [insertMark.create({ id: "b", request: "req-b" })]))
+      .insert(7, editor.schema.text("CCC", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 4)));
+
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+
+    // 1. Hand-placed caret at A|B: only A is drawn current and targeted by shortcut.
+    expect(currentTexts()).toEqual(["AAA"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a"]);
+
+    // 2. Hand-placed caret at B|C: only B is drawn current and targeted by shortcut.
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 7)));
+    expect(currentTexts()).toEqual(["BBB"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["b"]);
+
+    // 3. Explicit selectedIds alone at B|C narrows to C (wide margin card click / Undo).
+    setSelectedCardIds(editor, ["c"]);
+    expect(currentTexts()).toEqual(["CCC"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+    setSelectedCardIds(editor, []);
+
+    // 4. Explicit steppedIds alone at B|C narrows to C (narrow foot bar step).
+    setSteppedCardIds(editor, ["c"]);
+    expect(currentTexts()).toEqual(["CCC"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+
+    // 5. Narrow foot bar hides with shortcutTargetIds pinned -> steppedIds clears, shortcutTargetIds keeps ONLY C current & targeted.
+    setShortcutTargetIds(editor, ["c"]);
+    setSteppedCardIds(editor, []);
+    expect([...shortcutTargetIdsIn(editor.state)]).toEqual(["c"]);
+    expect(currentTexts()).toEqual(["CCC"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+
+    // 5. User moves caret away -> shortcutTargetIds clears automatically.
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2)));
+    expect([...shortcutTargetIdsIn(editor.state)]).toEqual([]);
+    expect(currentTexts()).toEqual(["AAA"]);
+
+    // 6. Non-empty range selection across A and B still targets both (range review).
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2, 6)),
+    );
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a", "b"]);
+  });
+
+  // protects=a remote Yjs update (whose restoreRelativeSelection dispatches tr.setSelection with isChangeOrigin) keeps wide selectedIds and shortcutTargetIds on the narrowed boundary change (#4243); fails_when=a remote edit clears selectedIds/shortcutTargetIds and flips current and Cmd+Enter onto the preceding adjacent change
+  test("a remote plain-text Yjs update keeps wide selectedIds, shortcutTargetIds, and current highlight at a shared boundary", async () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+    const tr = editor.state.tr
+      .insert(1, editor.schema.text("AAA", [insertMark.create({ id: "a", request: "req-a" })]))
+      .insert(4, editor.schema.text("BBB", [insertMark.create({ id: "b", request: "req-b" })]))
+      .insert(7, editor.schema.text("CCC", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 7)));
+    setSelectedCardIds(editor, ["c"]);
+    setShortcutTargetIds(editor, ["c"]);
+
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+    expect(currentTexts()).toEqual(["CCC"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+
+    const update = remoteBlockAndSettingsUpdate(doc, "Typed in another window", "far", {});
+    Y.applyUpdate(doc, update, "remote");
+    await Promise.resolve();
+
+    expect([...selectedCardIdsIn(editor.state)]).toEqual(["c"]);
+    expect([...shortcutTargetIdsIn(editor.state)]).toEqual(["c"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+    expect(currentTexts()).toEqual(["CCC"]);
+  });
+
+  // protects=in narrow mode with the foot bar hidden ([Word][!] touching after rejecting the middle change), a remote Yjs update keeps shortcutTargetIds and current highlight on "!" instead of flipping to "Word" (#4243); fails_when=remote Yjs sync clears shortcutTargetIds and makes "Word" current
+  test("a remote plain-text Yjs update keeps narrow hidden-bar shortcutTargetIds and current highlight at a boundary", async () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+    const tr = editor.state.tr
+      .insert(
+        1,
+        editor.schema.text("Word", [insertMark.create({ id: "word:1", request: "req-word" })]),
+      )
+      .insert(5, editor.schema.text("!", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 5)));
+    setSteppedCardIds(editor, ["c"]);
+    setShortcutTargetIds(editor, ["c"]);
+    setSteppedCardIds(editor, []);
+
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+    expect(currentTexts()).toEqual(["!"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+
+    const update = remoteBlockAndSettingsUpdate(doc, "Typed in another window", "far-narrow", {});
+    Y.applyUpdate(doc, update, "remote");
+    await Promise.resolve();
+
+    expect([...shortcutTargetIdsIn(editor.state)]).toEqual(["c"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+    expect(currentTexts()).toEqual(["!"]);
   });
 });

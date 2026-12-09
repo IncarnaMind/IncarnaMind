@@ -80,7 +80,7 @@ const chipNames = (composer: Locator) =>
   composer.getByTestId("scope-chip").locator(".truncate").allTextContents();
 
 test("the + opens its menu above it by mouse and by keyboard, in order with its keys; Esc closes the innermost menu and gives the focus back to +, twice in a row", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1600, 900);
@@ -162,7 +162,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`Research…, a Skill, Manage Skills…, Add a note or Document and Compare Documents… each do what "/" or ⌘K does (${language})`, async () => {
     await writeFile(join(sources, "Tides.txt"), "Spring tides follow the new moon.\n");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -284,7 +284,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("with no Skill turned on, Skills holds only Manage Skills…", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1600, 900);
@@ -307,7 +307,7 @@ test("Add files… from the + and from ⌘K makes the picked files Documents and
   const leases = await pdf("Lease", "The break clause is on 1 June.");
   const notes = join(sources, "notes.xyz");
   await writeFile(notes, "A file IncarnaMind doesn't read.\n");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1600, 900);
@@ -359,7 +359,7 @@ test("Add files… from the + and from ⌘K makes the picked files Documents and
 
 test("behind a Folder wall, Add files… files the new Documents in that Folder, which the Question already searches, and adds no chip", async () => {
   const lease = await pdf("Lease", "The break clause is on 1 June.");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1600, 900);
@@ -393,7 +393,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`behind a Folder wall, a picked file that is a Document outside it is named in the box as not searched, and is not moved (${language})`, async () => {
     const lease = await pdf("Lease", "The break clause is on 1 June.");
     const charter = await pdf("Charter", "The laytime is 72 hours.");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -487,7 +487,7 @@ async function lineIsUp(app: ElectronApplication, window: Page) {
 }
 
 test("the line for a file outside the wall goes when the Question is asked", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const { composer, line } = await lineIsUp(app, window);
@@ -500,7 +500,7 @@ test("the line for a file outside the wall goes when the Question is asked", asy
 });
 
 test("the line for a file outside the wall goes on the next Add files…", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const { line, pick } = await lineIsUp(app, window);
@@ -510,7 +510,7 @@ test("the line for a file outside the wall goes on the next Add files…", async
 });
 
 test("the line for a file outside the wall goes when the box moves to another note behind the same Folder", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const { composer, line, notes, open } = await lineIsUp(app, window);
@@ -521,7 +521,7 @@ test("the line for a file outside the wall goes when the box moves to another no
 });
 
 test("the line for a file outside the wall does not follow the box into a note behind a different Folder", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const { composer, line, notes, open } = await lineIsUp(app, window);
@@ -533,7 +533,7 @@ test("the line for a file outside the wall does not follow the box into a note b
 
 test("the line for a file outside the wall goes when the walled Folder the Library shows changes", async () => {
   const lease = await pdf("Lease", "The break clause is on 1 June.");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1600, 900);
@@ -560,7 +560,7 @@ test("the line for a file outside the wall goes when the walled Folder the Libra
 
 test("with no Note open, the walled Folder the Library shows is the Folder Add files… files into, not the wall of the conversation it joins", async () => {
   const lease = await pdf("Lease", "The break clause is on 1 June.");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1600, 900);
@@ -597,7 +597,7 @@ test("with no Note open, the walled Folder the Library shows is the Folder Add f
 
 test("with no Note open and the Library showing a walled Folder, Add files… files the new Documents in that Folder and adds no chip", async () => {
   const lease = await pdf("Lease", "The break clause is on 1 June.");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1600, 900);
@@ -722,7 +722,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`as the row runs short a Folder's name on the scope chip shortens to about six characters before the model's name is cut; + stays whole and All Documents is never cut (${language})`, async () => {
     await writeFile(join(sources, "Tides.txt"), "Spring tides follow the new moon.\n");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window, "sonnet-5.5-local");
     await setLanguage(window, language);
@@ -793,7 +793,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await pdf("Harbour handbook", "The pilot boards at the outer buoy."),
         await pdf("Tariff survey", "The berth fee is 9 dollars."),
       ];
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await setHaiku(window);
       await setLanguage(window, language);
@@ -835,7 +835,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await pdf("Lease", "The break clause is on 1 June."),
       await pdf("Charter", "The laytime is 72 hours."),
     ];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setHaiku(window);
     await setLanguage(window, language);
@@ -888,7 +888,7 @@ for (const language of ["en", "zh-CN"] as const) {
     // Six of its characters are as wide as six of the Chinese name's: the lock and the Ask leave
     // them no room in a row this narrow.
     const lockedName = language === "en" ? "WWWWWWWW board materials" : folderName;
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window, "sonnet-5.5-local");
     await setLanguage(window, language);
@@ -944,7 +944,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await pdf("Lease", "The break clause is on 1 June."),
       await pdf("Charter", "The laytime is 72 hours."),
     ];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setHaiku(window);
     await setLanguage(window, language);
@@ -970,7 +970,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`the "· empty" on a Folder's chip is whole or gone, and goes before the Folder's name loses a character (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setHaiku(window);
     await setLanguage(window, language);
@@ -1018,7 +1018,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("in the bottom assistant the + is at the left end of the one-line row, and moves to the left of the controls under long text", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -1048,7 +1048,7 @@ test("in the bottom assistant the + is at the left end of the one-line row, and 
 
 for (const dock of ["right", "left", "bottom", "float"] as const) {
   test(`the + is on the row of the assistant docked ${dock}`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setWindowSize(app, window, 1600, 900);
@@ -1072,7 +1072,7 @@ for (const dock of ["right", "left", "bottom", "float"] as const) {
 }
 
 test("⌘K does not offer Add files to the chat while no chat box is drawn", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   // With no model and no AI of the User's, a Note shows no chat box (#3767).
   await newMind(window);
   await expect(window.getByTestId("note-ask-no-ai")).toBeVisible();

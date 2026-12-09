@@ -43,8 +43,10 @@ async function runClaude(
   systemPrompt: string,
   prompt: string,
   signal: AbortSignal,
+  command?: string,
 ): Promise<string> {
   const result = await runClaudeCodeTurn({
+    ...(command && { command }),
     cwd,
     scratch: cwd,
     systemPrompt,
@@ -61,11 +63,12 @@ async function runClaude(
 export async function summarizeWithMeetingAgent(input: {
   purpose?: "candidate-review" | "call-help" | "meeting-brief";
   client: "codex" | "claude-code";
+  command?: string;
   instructions?: string;
   prompt: string;
   signal: AbortSignal;
 }): Promise<string> {
-  const { client, prompt, instructions } = input;
+  const { client, command, prompt, instructions } = input;
   const reviewing = input.purpose === "candidate-review";
   const trusted =
     input.purpose === "meeting-brief"
@@ -87,12 +90,14 @@ export async function summarizeWithMeetingAgent(input: {
   const cwd = await mkdtemp(join(tmpdir(), "incarnamind-meeting-summary-"));
   try {
     signal.throwIfAborted();
-    if (client === "codex") return await runCodex(cwd, instructions, prompt, signal, trusted);
+    if (client === "codex")
+      return await runCodex(cwd, instructions, prompt, signal, trusted, command);
     return await runClaude(
       cwd,
       trusted,
       instructions ? `${instructions}\n\n${prompt}` : prompt,
       signal,
+      command,
     );
   } finally {
     try {
@@ -110,49 +115,40 @@ function object(value: unknown): Record<string, unknown> {
     : {};
 }
 
+const CODEX_DISABLED_FEATURES = [
+  "hooks",
+  "apps",
+  "plugins",
+  "shell_tool",
+  "view_image",
+  "memories",
+] as const;
+
 async function runCodex(
   cwd: string,
   instructions: string | undefined,
   prompt: string,
   signal: AbortSignal,
   trusted: string,
+  command?: string,
 ): Promise<string> {
   const args = [
     ...APP_SERVER_ARGS,
-    "--disable",
-    "hooks",
-    "--disable",
-    "apps",
-    "--disable",
-    "plugins",
-    "--disable",
-    "shell_tool",
-    "--disable",
-    "view_image",
-    "--disable",
-    "memories",
-    "-c",
-    "project_doc_max_bytes=0",
-    "-c",
-    'web_search="disabled"',
-    "-c",
-    "agents.max_threads=1",
-    "-c",
-    "analytics.enabled=false",
-    "-c",
-    "notify=[]",
-    "-c",
-    "otel.log_user_prompt=false",
-    "-c",
-    'otel.exporter="none"',
-    "-c",
-    'otel.trace_exporter="none"',
-    "-c",
-    'history.persistence="none"',
-    "-c",
-    `log_dir=${JSON.stringify(cwd)}`,
+    ...CODEX_DISABLED_FEATURES.flatMap((feature) => ["--disable", feature]),
+    ...[
+      "project_doc_max_bytes=0",
+      'web_search="disabled"',
+      "agents.max_threads=1",
+      "analytics.enabled=false",
+      "notify=[]",
+      "otel.log_user_prompt=false",
+      'otel.exporter="none"',
+      'otel.trace_exporter="none"',
+      'history.persistence="none"',
+      `log_dir=${JSON.stringify(cwd)}`,
+    ].flatMap((setting) => ["-c", setting]),
   ];
-  const child = await processes.spawn("codex", args, {
+  const child = await processes.spawn(command ?? "codex", args, {
     cwd,
     env: { CODEX_SQLITE_HOME: cwd, [HOSTED_RUN_ENV]: "1" },
     processGroup: true,

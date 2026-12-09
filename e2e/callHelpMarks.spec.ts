@@ -91,6 +91,7 @@ async function callWithSheet(call: (typeof CALLS)[number], model?: string) {
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: call.buyer },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

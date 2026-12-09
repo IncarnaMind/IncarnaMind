@@ -1715,6 +1715,7 @@ export function createAgents(options: AgentsOptions) {
       stoppedFor?: CheckRun["stoppedFor"],
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
+      narrow?: CheckRun["narrow"],
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
@@ -1733,6 +1734,7 @@ export function createAgents(options: AgentsOptions) {
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
+        ...(narrow && { narrow }),
       });
     },
 

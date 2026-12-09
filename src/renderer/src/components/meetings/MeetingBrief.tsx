@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Citation, MeetingBriefItem, MeetingBriefPreparation } from "../../../../core/api";
 import { formatLocation } from "../../../../shared/locations";
 import { meetingBriefEvents } from "../../../../shared/meetingBrief";
+import { useConnectedAgentsRead, useNoteAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { openCited } from "../../openCited";
+import { useNoAiConnected } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { useTabPlace } from "../tabs/tabItems";
 import { buttonStyle } from "../ui";
@@ -13,6 +15,11 @@ export function MeetingBrief({ mindId }: { mindId: string }) {
   const t = useT();
   const place = useTabPlace();
   const report = useAppStore((s) => s.reportError);
+  const chosenAgentId = useAppStore((s) => s.settings?.device.meetingNotesAgentId ?? null);
+  const noAiConnected = useNoAiConnected();
+  useReadAgentsToAsk(mindId);
+  const askableAgents = useConnectedAgentsRead(mindId);
+  const hostedAgents = useNoteAgentsRead(mindId);
   const [view, setView] = useState<{
     history: MeetingBriefItem[];
     preparation: MeetingBriefPreparation;
@@ -67,6 +74,55 @@ export function MeetingBrief({ mindId }: { mindId: string }) {
       {c.location && <> · {formatLocation(c.location, t)}</>}
     </button>
   );
+  const chosenRevoked =
+    !preparation.route &&
+    chosenAgentId !== null &&
+    askableAgents !== null &&
+    hostedAgents !== null &&
+    askableAgents.some(
+      (a) => a.id === chosenAgentId && (a.client === "codex" || a.client === "claude-code"),
+    ) &&
+    !hostedAgents.some((a) => a.id === chosenAgentId);
+  const noRouteNote = !preparation.route && (
+    <span role="status" data-testid="meeting-brief-needs-ai" className="block text-ink-secondary">
+      {t(
+        noAiConnected
+          ? "meetings.brief.needsAi"
+          : chosenRevoked
+            ? "meetings.brief.allowAi"
+            : "meetings.brief.chooseAi",
+      )}
+      <span aria-hidden="true"> · </span>
+      {noAiConnected ? (
+        <button
+          type="button"
+          data-testid="meeting-brief-connect-ai"
+          onClick={() => useAppStore.getState().openSettings("ai")}
+          className="text-accent hover:underline"
+        >
+          {t("agents.install.connectYourAi")}
+        </button>
+      ) : chosenRevoked ? (
+        <button
+          type="button"
+          data-testid="meeting-brief-allow-ai"
+          onClick={() => useAppStore.getState().openSettings("privacy")}
+          className="text-accent hover:underline"
+        >
+          {t("meetings.brief.settingsPrivacy")}
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-testid="meeting-brief-choose-ai"
+          onClick={() => useAppStore.getState().openSettings("meetings")}
+          className="text-accent hover:underline"
+        >
+          {t("meetings.brief.settingsMeetings")}
+        </button>
+      )}
+    </span>
+  );
   const any = !!(history.length || preparation.questions.length || preparation.invitation.length);
   const prepare =
     !preparation.prepared &&
@@ -84,6 +140,7 @@ export function MeetingBrief({ mindId }: { mindId: string }) {
               )
             : t("meetings.brief.localDisclosure")}
         </p>
+        {noRouteNote}
         <button
           type="button"
           disabled={saving}
@@ -114,18 +171,7 @@ export function MeetingBrief({ mindId }: { mindId: string }) {
           preparation.route ? (
             <span role="status">{t("meetings.brief.nothing")}</span>
           ) : (
-            <span role="status" data-testid="meeting-brief-needs-ai">
-              {t("meetings.brief.needsAi")}
-              <span aria-hidden="true"> · </span>
-              <button
-                type="button"
-                data-testid="meeting-brief-connect-ai"
-                onClick={() => useAppStore.getState().openSettings("ai")}
-                className="text-accent hover:underline"
-              >
-                {t("agents.install.connectYourAi")}
-              </button>
-            </span>
+            noRouteNote
           )
         ) : (
           prepare
@@ -208,6 +254,7 @@ export function MeetingBrief({ mindId }: { mindId: string }) {
         </div>
       )}
       {prepare}
+      {preparation.prepared && noRouteNote}
       <button
         type="button"
         disabled={saving}

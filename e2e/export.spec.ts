@@ -85,7 +85,7 @@ test.afterEach(async () => {
 });
 
 test("Export opens a short menu: Word and PDF, the last one used first with ⇧⌘E, the rest under More formats, which moving to another item closes, by mouse and keyboard, in Chinese too", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
   await newMind(window);
@@ -203,7 +203,7 @@ test("Export opens a short menu: Word and PDF, the last one used first with ⇧�
 
 test("Export saves a .docx from its menu: the first goes to Documents › IncarnaMind without asking and says so, with Open and Change folder…; the Mind says a quote wasn't found, and the next goes there under a free name", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -277,7 +277,7 @@ test("Export saves a .docx from its menu: the first goes to Documents › Incarn
 });
 
 test("the Saved line names the folder, goes by itself after ten seconds unless the pointer is on it, and doesn't come back when the Mind is opened again", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1100, 760);
   await newMind(window);
@@ -323,7 +323,7 @@ test("the Saved line names the folder, goes by itself after ten seconds unless t
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`the Saved line stays while an action has focus after the pointer leaves (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await newMind(window);
@@ -367,7 +367,7 @@ test("in Chinese, at the narrowest window, the first export says it went to 文�
   await mkdir(join(dataDir, "Documents"), { recursive: true });
   const blocked = join(dataDir, "Documents", "IncarnaMind");
   await writeFile(blocked, "Not a folder.");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   const title =
@@ -429,7 +429,7 @@ test("in Chinese, at the narrowest window, the first export says it went to 文�
 });
 
 test("maths exports to .docx as Word equations, which a Word viewer shows as equations", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Gravity");
@@ -492,7 +492,7 @@ test("saving inside a Linked folder asks once; Settings › General shows where 
   await mkdir(join(papers, "Exports"), { recursive: true });
   await writeFile(join(papers, "Lease.txt"), "Rent is due monthly.");
   const original = await readFile(join(papers, "Lease.txt"));
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await bridge(window).link(papers);
   await newMind(window);
@@ -581,7 +581,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   const papers = join(sources, "Papers");
   await mkdir(papers);
   await writeFile(join(papers, "Moon.txt"), "Spring tides happen at new moon and at full moon.");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const linked = await bridge(window).link(papers);
   await window.evaluate(
@@ -705,7 +705,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
 });
 
 test("Settings opens the data folder in the file manager", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await interceptOpenPath(app);
 
@@ -733,7 +733,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const words = NEWCOMER[language];
 
   test(`a Mind the User never named is named by its first line, not by the last instruction, and Export saves it so (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await bridge(window).language(language);
@@ -758,7 +758,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a Mind the User renamed keeps its name through both requests and Export (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await bridge(window).language(language);
@@ -797,7 +797,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const words = MEMBERSHIP[language];
 
   test(`a Note's Word and PDF files take its own name, never the Question that made its first line, and the Saved line says it (${language}) (#2418)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await bridge(window).language(language);
@@ -860,7 +860,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const words = ADD_TO_NEW_TITLE[language];
 
   test(`Add to note → New note takes the conversation's title when the User renamed it, else the Question, never a sentence of the Answer (${language}) (#1174, #2870)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

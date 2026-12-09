@@ -108,7 +108,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(240_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Annual report.md"), REPORT);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await useCloudChatModel(window);

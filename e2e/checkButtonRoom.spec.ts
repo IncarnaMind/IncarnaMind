@@ -1,13 +1,14 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   focusSettled,
@@ -16,7 +17,6 @@ import {
   nameMind,
   newMind,
   noteCheck,
-  placeAssistant,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -24,7 +24,7 @@ import {
   setWindowSize,
   watchShifts,
 } from "./app";
-import { holdModel, modelHeld } from "./heldModel";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /*
  * The Note's Check in its tab strip (#3794, #3765, #2519): from the press on, a check run to its
@@ -56,13 +56,13 @@ const WORDS = {
   en: {
     stop: "Stop",
     running: /^Checking… \d+ of 4$/,
-    runningTitle: /^Checking \d+ of 4$/,
+    runningTitle: "Checking this note in Claude Code.",
     name: "Tides",
   },
   "zh-CN": {
     stop: "停止",
     running: /^正在核对 \d+\/4…$/,
-    runningTitle: /^正在核对 \d+\/4$/,
+    runningTitle: "Claude Code 正在核对这篇笔记。",
     name: "潮汐",
   },
 } as const;
@@ -72,20 +72,50 @@ const SHOWN_LEAST_PX = 132;
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenarioDir);
 });
+
+async function launchOwnAi() {
+  const claude = await installOwnAiDriverShim(bin);
+  return launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+}
+
+async function holdNextCheck() {
+  const holdFile = join(scenarioDir, "hold");
+  const readyFile = join(scenarioDir, "ready");
+  await rm(readyFile, { force: true });
+  await writeFile(holdFile, "1");
+  await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
+  return {
+    waitHeld: () => expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true),
+    release: async () => {
+      await rm(holdFile, { force: true });
+      await writeOwnAiCheckConfig(scenarioDir, null);
+    },
+  };
+}
 
 /** The Note with its four sentences and the Document they are checked against. */
 async function noteToCheck(window: Page, language: "en" | "zh-CN") {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await connectLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, language);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await newMind(window);
@@ -199,11 +229,12 @@ const besideTheCheck = (strip: Locator) =>
   });
 
 /** The strip of a Note to check, put through runs held at their first sentence. */
-function runSteps(app: ElectronApplication, window: Page, language: "en" | "zh-CN") {
+function runSteps(window: Page, language: "en" | "zh-CN") {
   const strip = window.getByTestId("tab-strip");
   const editor = window.getByTestId("mind-editor");
   const button = noteCheck(window);
   const stop = strip.getByTestId("note-check-stop");
+  let activeHold: Awaited<ReturnType<typeof holdNextCheck>> | null = null;
 
   /** The strip once it has fitted: two looks, a moment apart, that agree. */
   const settled = async () => {
@@ -220,16 +251,17 @@ function runSteps(app: ElectronApplication, window: Page, language: "en" | "zh-C
   };
   /** The press, and the run held at its first sentence. */
   const started = async () => {
-    await holdModel(app, "hold", true);
+    activeHold = await holdNextCheck();
     await checkNote(window);
-    await expect.poll(() => modelHeld(app)).toBe(true);
+    await activeHold.waitHeld();
     await expect(stop).toBeVisible();
   };
   /** Stop: the run's room is held until the User types. */
   const stopped = async () => {
     await pointAndClick(window, stop);
     await expect(stop).toHaveCount(0);
-    await holdModel(app, "hold", false);
+    await activeHold?.release();
+    activeHold = null;
     await expect(button).toHaveAttribute("data-state", "check");
   };
   /** A typed sentence, which gives the held room back. */
@@ -258,7 +290,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`from the press on, a check runs to its end with no input and nothing else in a full strip moves, its result at the end of the Check's room; Stop by its name stops one, and the Check then opens the card (${language})`, async () => {
     test.setTimeout(150_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       // Other Notes in the group first, so its strip has no room to spare.
       await setWindowSize(app, window, 1120, 800);
@@ -269,15 +301,15 @@ for (const language of ["en", "zh-CN"] as const) {
       const stop = strip.getByTestId("note-check-stop");
 
       // Stop, by its name, stops a run.
-      await holdModel(app, "hold", true);
+      const firstHold = await holdNextCheck();
       await checkNote(window);
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await firstHold.waitHeld();
       await expect(stop).toBeVisible();
       await expect(stop).toHaveAccessibleName(words.stop);
       await expect(stop).toHaveAttribute("title", words.stop);
       await pointAndClick(window, stop);
       await expect(stop).toHaveCount(0);
-      await holdModel(app, "hold", false);
+      await firstHold.release();
       await expect(
         window.getByTestId("claim-mark").and(window.locator('[data-check="checking"]')),
       ).toHaveCount(0);
@@ -285,9 +317,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await motionSettled(window);
 
       // A whole run: the press is the only input.
-      await holdModel(app, "hold", true);
+      const secondHold = await holdNextCheck();
       await checkNote(window);
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await secondHold.waitHeld();
       // Running: how far it has got, drawn, with the run's words in full as its tooltip, and Stop.
       await expect(button.locator(".note-check-words")).toHaveText(words.running);
       await expect(button).toHaveAttribute("title", words.runningTitle);
@@ -297,7 +329,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const kept = new Set([...(await idsIn(strip)), "check-card"]);
 
       const shifts = await watchShifts(window);
-      await holdModel(app, "hold", false);
+      await secondHold.release();
       await expect(stop).toHaveCount(0, { timeout: 30_000 });
       await expect(button).not.toHaveAttribute("data-state", "checking");
       await motionSettled(window);
@@ -344,11 +376,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`a press moves nothing right of the Check in a row full only while the check runs, and a row with room keeps Export's word (${language}) (#3765)`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       await setWindowSize(app, window, 1600, 900);
       await noteToCheck(window, language);
-      const { strip, settled, started, ended, take } = runSteps(app, window, language);
+      const { strip, settled, started, ended, take } = runSteps(window, language);
 
       /** The strip at rest, and again in a run held after the press. */
       const pressed = async () => {
@@ -416,14 +448,14 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`beside a resting Check the tabs are whole in room a run would take: a run hides one until the User types (${language}) (#3957)`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       await setWindowSize(app, window, 1600, 900);
       // Another Note in the group, whose tab the strip can hide.
       await newMind(window);
       await nameMind(window, "Harbour log");
       await noteToCheck(window, language);
-      const { strip, settled, started, stopped, typed, take } = runSteps(app, window, language);
+      const { strip, settled, started, stopped, typed, take } = runSteps(window, language);
       await expect(strip.getByTestId("mind-tab")).toHaveCount(2);
       await motionSettled(window);
 
@@ -478,12 +510,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`at a group's least width the Check is whole and the tab keeps its title; narrower, the strip gives way in its one order, the Check before the tab, and Stop stays in view (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchOwnAi();
     try {
       await setWindowSize(app, window, 1600, 900);
       await noteToCheck(window, language);
       await setSidebarShown(window, false);
-      await placeAssistant(window, { dock: "bottom", folded: true });
       const groups = window.getByTestId("tab-group");
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
       await expect(groups).toHaveCount(2);
@@ -559,9 +590,9 @@ for (const language of ["en", "zh-CN"] as const) {
       }
 
       // Running in the narrowest groups: Stop whole and in view in every strip.
-      await holdModel(app, "hold", true);
+      const narrowHold = await holdNextCheck();
       await checkNote(window, groups.last());
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await narrowHold.waitHeld();
       await expect(window.getByTestId("note-check-stop")).toHaveCount(3);
       await motionSettled(window);
       await expect(async () => {
@@ -578,7 +609,7 @@ for (const language of ["en", "zh-CN"] as const) {
           );
         }
       }).toPass();
-      await holdModel(app, "hold", false);
+      await narrowHold.release();
       await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
     } finally {
       await app.close();

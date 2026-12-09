@@ -5,7 +5,6 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { documentInAll, openAll } from "./all";
 import {
   addDocuments,
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
@@ -15,8 +14,13 @@ import {
   pointAndClick,
   removeDataFolder,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A Document is open in one tab: opening it again, from a Citation's card, goes
@@ -33,21 +37,46 @@ const QUOTE = "Spring tides happen at new moon and at full moon.";
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
-/** Asks in the assistant, beside a new Mind, for an Answer that cites Tides, page 2. */
+async function launchOwnAi() {
+  const claude = await installOwnAiDriverShim(bin);
+  const running = await launchApp(dataDir, {
+    home,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
+  await dismissChatSetup(running.window);
+  await connectOwnAiStandIn(running.window);
+  return running;
+}
+
+/** Asks the User's own AI in a new Note to write a cited sentence referencing Tides, page 2. */
 async function askAboutTides(window: Page) {
+  const docId = await documentIdOf(window, "Tides");
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    entries: [{ docId, quoteMatch: QUOTE, text: `${QUOTE} {{H}}` }],
+  });
   await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "When do spring tides happen?");
-  return answer.getByTestId("citation-chip");
+  await askNoteOwnAi(window, "When do spring tides happen?");
+  return window.getByTestId("mind-editor").getByTestId("citation-chip");
 }
 
 /** Hovers the Citation and chooses Open in its card, as a person does. */
@@ -63,9 +92,7 @@ const tabsOf = (window: Page, title: string) =>
 for (const width of [1440, 960]) {
   test(`at ${width}px, Open the page twice on a Citation leaves one tab, kept; the page is shown at its quote again`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    const { app, window } = await launchOwnAi();
     await addDocuments(window, [join(sources, "Tides.pdf")]);
     await setWindowSize(app, window, width, 800);
     const chip = await askAboutTides(window);
@@ -90,6 +117,10 @@ for (const width of [1440, 960]) {
     await expect(page).toHaveValue("3");
     await expect(tabsOf(window, "Tides")).toHaveAttribute("data-preview", "true");
 
+    if (!(await chip.isVisible())) {
+      await window.getByTestId("mind-tab").first().click();
+      await expect(tabsOf(window, "Tides")).toHaveAttribute("data-preview", "true");
+    }
     await openThePage(window, chip);
     await expect(tabsOf(window, "Tides")).toHaveCount(1);
     await expect(tabsOf(window, "Tides")).not.toHaveAttribute("data-preview");
@@ -105,9 +136,7 @@ for (const width of [1440, 960]) {
 
 test("a Document previewed in another group, behind that group's other tab, is shown there at its quote and kept", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await setWindowSize(app, window, 1440, 800);
   const chip = await askAboutTides(window);
@@ -141,9 +170,7 @@ test("a Document previewed in another group, behind that group's other tab, is s
 
 test("a Document in a tab behind the Mind, in the Mind's own group, moves to the group beside it, and the Mind stays in view", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await setWindowSize(app, window, 1440, 800);
   const chip = await askAboutTides(window);

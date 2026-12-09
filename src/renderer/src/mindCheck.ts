@@ -840,7 +840,7 @@ async function askOrCheck(
   if (!plan.model && noModelSetUp(readiness)) {
     clearAsk(mindId);
     dismissCheckProblem(mindId);
-    if (!(await askToCheck(mindId))) {
+    if (!(await askToCheck(mindId, run.mode))) {
       setCheckProblem(mindId, { kind: "not-ready", readiness });
       showCheckCard(mindId);
     }

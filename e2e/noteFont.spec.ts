@@ -87,7 +87,7 @@ for (const { language, width } of [
   test(`footnotes, References and table text are in the Mind's font, a step below its writing at Small, Default and Large (${language}, ${width} px)`, async () => {
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await useLocalChatModel(window);

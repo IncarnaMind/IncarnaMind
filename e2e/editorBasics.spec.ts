@@ -43,7 +43,7 @@ test.afterEach(async () => {
 
 /** Opens a new Mind with the cursor on its first line, in a window of a fixed size. */
 async function startMind(language: "en" | "zh-CN" = "en", width = 1280) {
-  const running = await launchApp(dataDir);
+  const running = await launchApp(dataDir, { assistantPanel: true });
   const { app, window } = running;
   await dismissChatSetup(window);
   await setLanguage(window, language);
@@ -62,7 +62,7 @@ const BLOCKS = [
 ] as const;
 
 test("checklist boxes keep their text, state and localized empty name when the language changes", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 900, 560);
@@ -535,7 +535,7 @@ test("find in the Mind: a count, next and previous by keyboard and mouse, Chines
 });
 
 test("find in the Mind works while an Answer streams into the assistant, and counts the text written meanwhile", async () => {
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const running = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   const { window } = running;
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -577,7 +577,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
   try {
     await writeFile(join(sources, "Tides.txt"), "Spring tides happen at new moon.");
     await writeFile(join(sources, "Moons.txt"), "The Moon orbits the Earth.");
-    const first = await launchApp(dataDir);
+    const first = await launchApp(dataDir, { assistantPanel: true });
     const { app, window } = first;
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 700);
@@ -644,7 +644,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
 
     // After a restart the chips are there, and still open.
     await first.app.close();
-    const second = await launchApp(dataDir);
+    const second = await launchApp(dataDir, { assistantPanel: true });
     await openFirstNote(second.window);
     const reopened = second.window.getByTestId("mind-editor").getByTestId("document-chip");
     await expect(reopened).toHaveText(["Tides", "Moons"]);
@@ -672,7 +672,7 @@ test("a Document dragged from All onto the composer beside it joins the Question
   try {
     await writeFile(join(sources, "Tides.txt"), "Spring tides happen at new moon.");
     await writeFile(join(sources, "Moons.txt"), "The Moon orbits the Earth.");
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI there is no composer to drop on (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });

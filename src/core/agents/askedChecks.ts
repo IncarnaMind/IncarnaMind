@@ -59,6 +59,23 @@ export const replyTargetId = (turnId: string): string => `${REPLY_CHECK_PREFIX}$
 export const replyTurnIdOf = (targetId: string): string | null =>
   targetId.startsWith(REPLY_CHECK_PREFIX) ? targetId.slice(REPLY_CHECK_PREFIX.length) : null;
 
+export interface NarrowCheckTarget {
+  readonly blockId: string;
+  readonly occurrence: number;
+  readonly text: string;
+  readonly pendingId: string;
+}
+
+/** Narrows a sealed check run to specific sentence(s) from a card or selection (#4265). */
+export interface SingleSentenceCheckScope {
+  readonly targets: readonly NarrowCheckTarget[];
+  readonly allDocuments: boolean;
+  readonly part?: {
+    readonly id: string;
+    readonly span: { readonly start: number; readonly end: number };
+  };
+}
+
 /**
  * A connection IncarnaMind started for one check the User pressed (./ownRun): its Note (or reply
  * turn, #3889), and the Tools it may call. The grant is the run's only hold on the target: the run
@@ -71,6 +88,8 @@ export interface CheckRun {
   mindId: string;
   /** Present when checking a Note-input reply turn rather than a Note (#3889). */
   reply?: { turnId: string; scopeMindId: string };
+  /** Present when checking specific sentence(s) rather than the whole Note (#4265). */
+  narrow?: SingleSentenceCheckScope;
   tools: readonly AgentToolName[];
   /**
    * Whether the User stopped the check, or it is over: a call heard after Stop writes nothing and
@@ -192,6 +211,8 @@ export interface ConversationHears {
     CallHears,
     "stopped" | "signal" | "unshared" | "peekShare" | "checkNumbering"
   >;
+  /** Narrows check_mind_yourself, preloadCheckTask, and report_check to specific sentence(s) (#4265). */
+  narrow?: SingleSentenceCheckScope;
 }
 
 /** What a conversation's run hears of one call it started. */

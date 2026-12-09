@@ -181,14 +181,22 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   // Pressed and gone nowhere: the line above the input says why, or, where the AI chosen for the
   // notes can't read them, the card over the control does.
   const [unsent, setUnsent] = useState(false);
+  const notesAgentId = meeting.fill?.agentId ?? null;
   const writeNotes = () => {
     if (conversationBusy) return;
     setSheet(tabId, mindId, false);
-    writeMeetingNotes(meeting, t("meetings.foot.writeNotesRequest"))
+    writeMeetingNotes(
+      meeting,
+      t(
+        meeting.kind === "memo"
+          ? "meetings.memo.writeNotesRequest"
+          : "meetings.foot.writeNotesRequest",
+      ),
+      notesAgentId,
+    )
       .then((went) => setUnsent(!went))
       .catch(useAppStore.getState().reportError);
   };
-  const notesAgentId = meeting.fill?.agentId ?? null;
   return (
     <div data-beside-conversation="" className="meeting-foot-stack">
       <div className="meeting-foot-over">

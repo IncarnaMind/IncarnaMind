@@ -153,7 +153,7 @@ const QUESTIONS = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`in a thread shorter than its panel, a Question holds its place while its Answer grows below it (${language})`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
@@ -194,7 +194,7 @@ async function startLongThread() {
       },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 640);
   await dismissChatSetup(window);
   await connectLocalChatModel(window);

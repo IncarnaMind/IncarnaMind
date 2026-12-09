@@ -160,6 +160,7 @@ import { CheckWorkingView } from "./CheckWorkingView";
 import { ChooseCitationAction } from "./ChooseCitationAction";
 import { CardButtons, CardMenu } from "./ClaimCardActions";
 import { ClaimOutline } from "./ClaimOutline";
+import { ClaimOwnAiStatus, useClaimCardBox, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
 import {
   type CardPart,
   cardParts,
@@ -308,7 +309,7 @@ function rowAt(editor: Editor, at: number): string | null {
 function searchTheWeb(mindId: string, sentence: string): void {
   const text = translateNow("claim.webQuestion", { sentence });
   // With only their own AI, it searches the web itself (#3612).
-  if (ownAiOnlyNow()) void askFirstAgent(mindId, { kind: "question", text });
+  if (ownAiOnlyNow()) void askFirstAgent(mindId, { kind: "question", text }, { reportNone: true });
   else void askInAssistant({ text, mindId });
 }
 
@@ -555,6 +556,8 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   const heading = t(checkStateKey(editor, claim));
   const editing = useEdits((store) => store.pending[mindId] !== undefined);
   const noModel = useNoModel();
+  const ownCheckRunningLine = useOwnCheckRunningLine(mindId, noModel);
+  const ownCheckRunning = ownCheckRunningLine !== null;
   // The Note checks a file an agent handed over: no change to its words reaches the file, which is
   // the agent's to fix, so asking it is the card's first action (#3493).
   const fileOnly = useHandedFile(mindId, doc) !== null;
@@ -708,7 +711,8 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             heading={heading}
             doc={doc}
             onSourcePickerChange={sourcePickerChanged}
-            checking={state === "checking" || running}
+            checking={state === "checking" || running || ownCheckRunning}
+            ownCheckRunningLine={ownCheckRunningLine}
             verified={verificationOf(doc)?.documentId ?? null}
             cited={live.cited}
             fixes={!readOnly && !fileOnly && offersFixes(editor, claim)}
@@ -765,8 +769,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               },
             }}
             onCheckAgain={(allDocuments) => {
-              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments);
-              done();
+              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments, place);
             }}
             onUseWording={(part) => {
               applyDocumentWording(editor, currentClaim(), part);
@@ -1543,6 +1546,7 @@ export function ClaimCard({
   doc,
   onSourcePickerChange,
   checking,
+  ownCheckRunningLine = null,
   verified,
   cited,
   fixes,
@@ -1588,6 +1592,7 @@ export function ClaimCard({
   doc: Y.Doc;
   onSourcePickerChange(open: boolean): void;
   checking: boolean;
+  ownCheckRunningLine?: string | null;
   /** The Document a Verify Mind checks: left out of every check, as itself, never as a copy. */
   verified: string | null;
   cited: readonly NumberedCitation[];
@@ -1791,6 +1796,7 @@ export function ClaimCard({
   const ownConclusion = shown.state === "not-checked" && shown.reason === "assistant-conclusion";
   // Checked again in the same Search scope, a cited Document outside it is left out again (#3083).
   const leftOut = shown.state === "not-checked" && shown.reason === "outside-scope";
+  const beyondReach = shown.state === "not-checked" && shown.reason === "beyond-reach";
   const searchesAll =
     leftOut ||
     (state === "unsupported" && searchedLess(claim) && !decisionMissing && !misnamesFigure(claim));
@@ -1839,56 +1845,6 @@ export function ClaimCard({
         : shown.state === "needs-recheck"
           ? t(`claim.recheck.${shown.why}`)
           : null;
-  // Opened while its own sentence is still being checked, the card keeps the height it opened
-  // with, so verdicts landing in its rows do not make it jump; content that needs more room
-  // scrolls, and the next open fits the result (#2313). A card opened on a settled result sizes
-  // to it as its parts load, even while the Note's other sentences are still checked.
-  const [heldHeight, setHeldHeight] = useState<number | null>(null);
-  const holdHeight = state === "checking" && Boolean(mindId);
-  // Measured once the Popover holding the card has shown it: a layout effect here runs before the
-  // Popover's own, while the card is still a closed popover, and held a height of 0.
-  useEffect(() => {
-    if (!holdHeight || heldHeight !== null) return;
-    const height = rootRef.current?.offsetHeight ?? 0;
-    if (height > 0) setHeldHeight(height);
-  }, [holdHeight, heldHeight, rootRef]);
-
-  // The quotes are ruled off from the top and the foot only while they scroll (#3715).
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [scrolls, setScrolls] = useState(false);
-  useEffect(() => {
-    const area = scrollRef.current;
-    if (!area || typeof ResizeObserver !== "function") return;
-    const measure = () => setScrolls(area.scrollHeight > area.clientHeight + 1);
-    const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    const observed = new Set<Element>();
-    const syncChildren = () => {
-      const current = new Set(area.children);
-      for (const prev of observed) {
-        if (!current.has(prev)) {
-          observer.unobserve(prev);
-          observed.delete(prev);
-        }
-      }
-      for (const child of current) {
-        if (!observed.has(child)) {
-          observer.observe(child);
-          observed.add(child);
-        }
-      }
-    };
-    syncChildren();
-    const children = new MutationObserver(() => {
-      syncChildren();
-      measure();
-    });
-    children.observe(area, { childList: true });
-    return () => {
-      observer.disconnect();
-      children.disconnect();
-    };
-  }, []);
 
   // A figure written as bare digits names the unit its Document states, which it was read in (#2864).
   const statedUnits =
@@ -1988,6 +1944,7 @@ export function ClaimCard({
       ? onlyRow
       : null;
   const partsShown = partRows !== undefined && soleRow === null;
+  const { heldHeight, scrollRef, scrolls } = useClaimCardBox(rootRef, state, partsShown, mindId);
   // The Note outlines the sentence while its card is open: the card repeats it only to mark its
   // parts (#3715).
   const sentenceShown =
@@ -2165,6 +2122,7 @@ export function ClaimCard({
           icon: SearchLineIcon,
           label: t("claim.searchAll"),
           primary: !(cuttable || check.citedOnly),
+          disabled: checking,
           onClick: () => onCheckAgain(true),
         },
       canEdit &&
@@ -2225,12 +2183,14 @@ export function ClaimCard({
             !described &&
             !awaiting &&
             !ownConclusion &&
-            !leftOut)) && {
+            !leftOut &&
+            !beyondReach)) && {
           key: "check-again",
           testId: "claim-check-again",
           icon: RetryLineIcon,
           label: t("claim.checkAgain"),
           primary: true,
+          disabled: checking,
           onClick: () => onCheckAgain(),
         },
       canEdit &&
@@ -2239,6 +2199,7 @@ export function ClaimCard({
           testId: "claim-check-again",
           icon: RetryLineIcon,
           label: t("claim.checkAgain"),
+          disabled: checking,
           onClick: () => onCheckAgain(),
         },
       ...(canEdit && !askFirst ? asks : []),
@@ -2652,7 +2613,12 @@ export function ClaimCard({
               })
             : t("claim.noPassage", { scope: lookedIn }),
         searchOnLine && (
-          <QuoteLink key="all" testId="claim-search-all" onClick={() => onCheckAgain(true)}>
+          <QuoteLink
+            key="all"
+            testId="claim-search-all"
+            disabled={checking}
+            onClick={() => onCheckAgain(true)}
+          >
             {t("claim.searchAll")}
           </QuoteLink>
         ),
@@ -2734,10 +2700,22 @@ export function ClaimCard({
             className="claim-card-problem"
             parts={[
               reason,
-              <LineAction key="now" action={{ ...lineAction, onClick: () => onCheckAgain() }} />,
+              <LineAction
+                key="now"
+                action={{ ...lineAction, disabled: checking, onClick: () => onCheckAgain() }}
+              />,
             ]}
           />
         )}
+        <ClaimOwnAiStatus
+          key={check.id}
+          mindId={mindId}
+          runningLine={ownCheckRunningLine}
+          markReason={shown.state === "not-checked" ? shown.reason : null}
+          markAgent={check.detail}
+          onRetry={() => onCheckAgain()}
+          onClose={onOpen}
+        />
         {partsShown ? (
           <>
             {decisionMissing && (
@@ -2996,6 +2974,7 @@ export function ClaimCard({
                   action={{
                     label: t("claim.checkAgain"),
                     testId: "claim-added-check",
+                    disabled: checking,
                     onClick: () => onCheckAgain(),
                   }}
                 />,

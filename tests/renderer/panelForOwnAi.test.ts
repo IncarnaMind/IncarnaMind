@@ -132,7 +132,10 @@ const { assistantHandle, composerHandle, noteHandle } = await import(
 const { focusComposer } = await import("../../src/renderer/src/commands/assistant");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { useComposer } = await import("../../src/renderer/src/composer");
-const { openConversation } = await import("../../src/renderer/src/conversations");
+const { openConversation, useConversations } = await import("../../src/renderer/src/conversations");
+const { closeOldConversation, useOldConversationSheet } = await import(
+  "../../src/renderer/src/oldConversationSheet"
+);
 const { requestEdit, useEdits } = await import("../../src/renderer/src/editWithAi");
 const { explainSelection } = await import("../../src/renderer/src/editor/explainSelection");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
@@ -335,29 +338,24 @@ afterEach(async () => {
   unmount = null;
   assistantHandle.current = null;
   composerHandle.current = null;
+  Object.assign(view, { location: { search: "" } });
 });
 
 describe("the panel itself", () => {
-  // protects=rows 1 and 2: with no model the panel is out of sight whatever place was kept, open by the User or folded, their AI connected, disconnected or never connected (#3767), so no rail, header or menu of it shows and a window that had it open shows the Note alone; with a model it shows; fails_when=any kept place shows it to a User with no model, or hides it from one with a model
+  // protects=rows 1 and 2, #4255: the old assistant panel is never shown for any profile (own AI, model, neither, disconnected), whatever place was kept, open by the User or folded, so no rail, header or menu of it shows and a window that had it open shows the Note alone; fails_when=any kept place or profile shows the panel without the test-only switch
   test.each([
     ["kept as it starts", DEFAULT_ASSISTANT],
     ["opened by the User before", { ...DEFAULT_ASSISTANT, folded: false, foldedBy: "user" }],
     ["folded by the User before", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "user" }],
   ] as const)("%s", async (_kept, assistant) => {
-    user("own AI", { assistant });
-    expect(await shown()).toMatchObject({ hidden: true, quiet: true });
-    await unmount?.();
-    user("model", { assistant });
-    expect(await shown()).toMatchObject({ hidden: false, quiet: false });
-    await unmount?.();
-    user("neither", { assistant });
-    expect(await shown()).toMatchObject({ hidden: true, quiet: true });
-    await unmount?.();
-    user("disconnected", { assistant });
-    expect(await shown()).toMatchObject({ hidden: true, quiet: true });
+    for (const kind of ["own AI", "model", "neither", "disconnected"] as const) {
+      user(kind, { assistant });
+      expect(await shown()).toMatchObject({ hidden: true, quiet: true });
+      await unmount?.();
+    }
   });
 
-  // protects=#3764, #3767: their AI disconnected or never connected, the panel stays out of sight and the Note's foot says what asking needs; one connected has no such line; fails_when=the panel shows with no model, or the line shows beside an AI that reads the Note
+  // protects=#3764, #3767, #4255: their AI disconnected or never connected (including a profile that still has a model in the app), the panel stays out of sight and the Note's foot says what asking needs; one connected has no such line; fails_when=the panel shows, or the line fails to show for a model-only profile
   test("no AI of theirs: no panel, and the Note's foot says what asking needs", async () => {
     user("disconnected", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
     expect(await shown()).toMatchObject({
@@ -375,13 +373,28 @@ describe("the panel itself", () => {
     user("neither");
     expect(await shown()).toMatchObject({ hidden: true, noAi: true, noneConnected: true });
     for (const id of PANEL_COMMANDS) expect([id, offered(id)]).toEqual([id, false]);
+    await unmount?.();
+    // A profile with a model in the app and no AI of its own also sees "Asking needs your AI · Connect your AI".
+    user("model");
+    bridge.readers = new Map();
+    expect(await shown()).toMatchObject({ hidden: true, noAi: true, noneConnected: true });
+    for (const id of PANEL_COMMANDS) expect([id, offered(id)]).toEqual([id, false]);
   });
 
-  // protects=turning a model on brings the panel, its toggle and its commands back, and the fold made for their own AI goes; fails_when=the panel stays hidden, a command stays unoffered, or it stays folded for an AI the User no longer needs for it
-  test("a model set up brings the panel and its toggle back", async () => {
+  // protects=#4255: setting up a model never brings the retired panel, its toggle or its commands back; only the test-only query switch restores them for legacy specs; fails_when=a model reopens the panel, or the test switch fails to restore it
+  test("a model set up keeps the panel hidden; only the test-only switch restores it", async () => {
     user("own AI");
     await shown();
     expect(offered("assistant.fold")).toBe(false);
+    await act(async () => useAppStore.setState({ chatReadiness: MODEL }));
+    await act(async () => undefined);
+    expect(state).toMatchObject({ hidden: true, quiet: true });
+    for (const id of PANEL_COMMANDS) expect([id, offered(id)]).toEqual([id, false]);
+    await unmount?.();
+
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+    user("own AI");
+    await shown();
     await act(async () => useAppStore.setState({ chatReadiness: MODEL }));
     await act(async () => undefined);
     expect(state).toMatchObject({ hidden: false, quiet: false, pill: null });
@@ -393,12 +406,17 @@ describe("the panel itself", () => {
 });
 
 describe("its commands and keys", () => {
-  // protects=row 3: none of the panel's commands is offered in ⌘K, a menu or its keys to the own-AI User, Research and Analysis among them; with a model each is, as before; fails_when=any is offered with the panel out of sight, or one is lost for a User with a model
+  // protects=row 3, #4255: none of the panel's commands is offered in ⌘K, a menu or its keys to any profile (own-AI or model), Research and Analysis among them; under the test-only switch with a model each is; fails_when=any is offered by default, or one is lost under the test-only switch
   test.each(PANEL_COMMANDS)("%s", async (id) => {
     user("own AI");
     await shown();
     expect(offered(id)).toBe(false);
     await unmount?.();
+    user("model");
+    await shown();
+    expect(offered(id)).toBe(false);
+    await unmount?.();
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user("model");
     await shown();
     expect(offered(id)).toBe(true);
@@ -637,12 +655,42 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
     },
   );
 
-  // protects=row 5: with a model, each action asks the model as before and no own AI; fails_when=a User with a model is sent to their own AI
-  test("with a model, as before", async () => {
+  // protects=row 5, #4255: with a model set up, actions hand over to the User's own AI (or show what asking needs when none is connected); under the test-only switch they ask the model as before; fails_when=a model profile asks the retired model path by default or says nothing with no own AI
+  test("with a model: hands to own AI or says what asking needs; test switch keeps legacy path", async () => {
     user("model");
     await shown();
     const { editor, doc } = selectedNote();
-    void requestEdit(editor, MIND, doc, "improve", undefined, undefined, "menu");
+    await requestEdit(editor, MIND, doc, "improve", undefined, undefined, "menu");
+    expect(bridge.editWithAi).not.toHaveBeenCalled();
+    expect(bridge.asked).toEqual([
+      {
+        pairingId: CLAUDE.id,
+        mindId: MIND,
+        ask: { kind: "selection", text: SELECTED, action: "improve" },
+      },
+    ]);
+    await unmount?.();
+
+    bridge.asked = [];
+    user("model");
+    bridge.readers = new Map();
+    await shown();
+    const noOwn = selectedNote();
+    await requestEdit(noOwn.editor, MIND, noOwn.doc, "improve", undefined, undefined, "menu");
+    expect(bridge.editWithAi).not.toHaveBeenCalled();
+    expect(bridge.asked).toEqual([]);
+    expect(useEdits.getState().problems[MIND]).toMatchObject({
+      kind: "not-ready",
+      readiness: NO_MODEL,
+      menu: { blockId: "p1" },
+    });
+    await unmount?.();
+
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+    user("model");
+    await shown();
+    const legacy = selectedNote();
+    void requestEdit(legacy.editor, MIND, legacy.doc, "improve", undefined, undefined, "menu");
     await act(async () => undefined);
     expect(bridge.editWithAi).toHaveBeenCalledOnce();
     expect(bridge.asked).toEqual([]);
@@ -700,12 +748,21 @@ describe("a Note's Ask", () => {
     await unmount?.();
     user("model");
     sideBySide();
+    expect(await shown()).toMatchObject({
+      pill: { mindId: MIND, documentId: null, agents: [CLAUDE] },
+      otherPill: { mindId: OTHER, documentId: null, agents: [CLAUDE] },
+      examplePill: null,
+    });
+    await unmount?.();
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+    user("model");
+    sideBySide();
     expect(await shown()).toMatchObject({ pill: null, otherPill: null, examplePill: null });
   });
 });
 
 describe("asking from elsewhere", () => {
-  // protects=row 11, #3764, #3767: with no model, an AI of theirs connected, disconnected or never connected, ⌘K has no Ask row: the Note's foot is the one place to ask; with a model, the row asks in the panel; fails_when=⌘K offers a way to ask that can't answer, or loses the row where the panel is
+  // protects=row 11, #3764, #3767, #4255: for every profile (own AI, disconnected, model, neither), ⌘K has no Ask row; only under the test-only switch with a model does it show; fails_when=⌘K offers a way to ask into the retired panel
   test("⌘K's typed Ask", async () => {
     const rows = () =>
       askGroup("What did fuel cost?", "New chat", (key, params) => translate("en", key, params));
@@ -715,9 +772,15 @@ describe("asking from elsewhere", () => {
       user(kind);
       await shown();
       const names = rows().flatMap((group) => group.items.map((item) => item.name));
-      const asks = kind === "model";
-      expect([kind, names]).toEqual([kind, asks ? ["Ask “What did fuel cost?”"] : []]);
+      expect([kind, names]).toEqual([kind, []]);
     }
+    await unmount?.();
+    unmount = null;
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+    user("model");
+    await shown();
+    const legacyNames = rows().flatMap((group) => group.items.map((item) => item.name));
+    expect(legacyNames).toEqual(["Ask “What did fuel cost?”"]);
   });
 
   // protects=row 12: Ask about this Document or Folder asks the own AI with them named and the question left to the User; fails_when=it waits in the panel, or names something else
@@ -799,12 +862,32 @@ describe("asking from elsewhere", () => {
 
     user("model", { item: { kind: "document", documentId: DOC } });
     await shown();
+    expect(putQuoteInComposer(pick)).toBeNull();
+    await act(async () => undefined);
+    expect(bridge.asked).toHaveLength(3);
+    await unmount?.();
+
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+    user("model", { item: { kind: "document", documentId: DOC } });
+    await shown();
     expect(putQuoteInComposer(pick)).toEqual(pick);
-    expect(bridge.asked).toHaveLength(2);
+    expect(bridge.asked).toHaveLength(3);
   });
 
-  // protects=row 14: a Conversation the User already has opens to be read, the one time the panel shows, until they fold it; fails_when=their own history can't be read, or the panel stays after they fold it
-  test("a Conversation they have opens to be read, until they fold the panel", async () => {
+  // protects=row 14, #4255, #4273: openConversation opens the read-only sheet by default without mounting the retired panel; under the test-only switch it still opens in the panel until folded; fails_when=openConversation opens the retired panel without the switch or fails to open the read-only sheet
+  test("openConversation opens the read-only sheet by default, and opens the panel under the test-only switch", async () => {
+    user("own AI", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
+    await shown();
+    expect(await openConversation("conversation-old")).toBe(true);
+    await act(async () => undefined);
+    expect(useOldConversationSheet.getState().openId).toBe("conversation-old");
+    expect(useConversations.getState().openId).toBeNull();
+    expect(state.hidden).toBe(true);
+    expect(useAppStore.getState().layout?.assistant.folded).toBe(true);
+    closeOldConversation();
+    await unmount?.();
+
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user("own AI", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
     await shown();
     expect(await openConversation("conversation-old")).toBe(true);
@@ -817,8 +900,9 @@ describe("asking from elsewhere", () => {
     expect(offered("assistant.fold")).toBe(false);
   });
 
-  // protects=row 14: while a Conversation is read in the panel, the selection menu's actions still go to their AI and the panel's own features stay unoffered: the reading only shows the panel; fails_when=an action asks the model that isn't set up, or Research or Analysis is offered
+  // protects=row 14: under the test-only switch, while a Conversation is read in the panel, the selection menu's actions still go to their AI and the panel's own features stay unoffered; fails_when=an action asks the model that isn't set up, or Research or Analysis is offered
   test("reading a Conversation changes where nothing goes", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user("own AI", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
     await shown();
     await openConversation("conversation-old");

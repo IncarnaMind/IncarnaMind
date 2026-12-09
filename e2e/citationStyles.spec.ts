@@ -158,7 +158,7 @@ const holdStyleCatalogue = (window: Page, hold: boolean) =>
 test("a Mind citing a paper offers a citation style; chosen, its Citations and References read in it, the References' picker switches it, with Undo, and the export follows", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Lease agreement.txt"), "Spring rent is due at the new moon.");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf"), join(sources, "Lease agreement.txt")]);
@@ -317,7 +317,7 @@ test("a Mind citing a paper offers a citation style; chosen, its Citations and R
 test("in Chinese: the offer puts GB/T 7714 first; chosen, raised numbers and 参考文献, and the picker finds 国标 styles; a narrow window keeps the header on its lines", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "复杂系统.txt"), "开放的复杂巨系统是一个科学新领域。");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await window.evaluate(() =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
@@ -392,7 +392,7 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
   await writeFile(join(sources, "林小雨学位论文.pdf"), THESIS);
   await writeFile(join(sources, "绿地与热岛.pdf"), ARTICLE);
   await writeFile(join(sources, "城市绿地调查笔记.txt"), "城市绿地调查：公园比周围街道凉快。");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await window.evaluate(() =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
@@ -498,7 +498,7 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
 
 test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the undo line: Change opens the picker, Undo puts Numbered back, and it never shows again in that Mind", async () => {
   await writeFile(join(sources, "绿地与热岛.pdf"), ARTICLE);
-  let session = await launchApp(dataDir, { fakeChat: true });
+  let session = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   let { window } = session;
   await dismissChatSetup(window);
   await window.evaluate(() =>
@@ -551,7 +551,7 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
 
     // After a restart, the first Mind is still in GB/T 7714 by default, and says nothing.
     await session.app.close();
-    session = await launchApp(dataDir, { fakeChat: true });
+    session = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     window = session.window;
     await openFromAll(window, "第一章", false);
     await expect(window.getByTestId("references")).toHaveAttribute(
@@ -570,7 +570,7 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
 for (const release of ["a second own note", "an own export"] as const) {
   test(`a citation style prompt waits for a paper and ${release}; closing has Undo and More opens the picker`, async () => {
     await writeFile(join(sources, "Lease agreement.txt"), "Spring rent is due at the new moon.");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await addDocuments(window, [join(sources, "Lease agreement.txt")]);
@@ -637,7 +637,7 @@ for (const release of ["a second own note", "an own export"] as const) {
 }
 
 test("the style chosen for a Mind in a Folder, from its menu, is the one a new Mind there starts in", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await window.evaluate(async () => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -667,7 +667,7 @@ for (const [language, name, id] of [
   ["zh-CN", "温哥华", "vancouver"],
 ] as const) {
   test(`in ${language}: a style's exact name typed and Enter at once take it before every style has arrived; when they arrive, what was shown keeps its place and the highlight, under a resting pointer too`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setLanguage(window, language);
     const minds = await window.evaluate(async () => {
@@ -746,7 +746,7 @@ test("every CSL style: ⌘K and the References' style open the one picker, which
     join(__dirname, "../resources/citation-styles/styles.pack"),
   ).styles.length.toLocaleString("en");
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1100, 720);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

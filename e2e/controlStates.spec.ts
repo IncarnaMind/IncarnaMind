@@ -43,7 +43,7 @@ async function twoNotes(window: Page): Promise<void> {
 }
 
 test("a sidebar row steps its surface on hover and once more on press", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1440, 900);
     await twoNotes(window);
@@ -72,7 +72,7 @@ test("a sidebar row steps its surface on hover and once more on press", async ()
 });
 
 test("a tab steps its surface on hover and once more on press", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1440, 900);
     await twoNotes(window);
@@ -102,7 +102,7 @@ test("a tab steps its surface on hover and once more on press", async () => {
 });
 
 test("the Ask button darkens on hover and scales to 98% only while it is pressed", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1440, 900);
     // A model, so the assistant column is there: with no model and no AI it isn't (#3767).
@@ -137,7 +137,7 @@ test("the Ask button darkens on hover and scales to 98% only while it is pressed
 });
 
 test("the sidebar's and the assistant's resize handles show the focus ring when a key reaches them", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1440, 900);
     // A model, so the assistant column is there: with no model and no AI it isn't (#3767).

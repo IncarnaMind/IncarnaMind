@@ -57,7 +57,7 @@ const editorOf = (window: Page) => window.getByTestId("mind-editor");
 /** The window with Tides added and the scripted model chosen, and a new Note open. */
 async function aNewNote() {
   await writeFile(join(sources, "Tides.md"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await chooseScriptedModel(window);
   await setWindowSize(app, window, 1440, 900);

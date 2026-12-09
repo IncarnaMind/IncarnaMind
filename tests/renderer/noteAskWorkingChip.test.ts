@@ -31,7 +31,14 @@ const NOTE_B: Mind = {
   title: "Harbour brief",
 };
 
+const NOTE_C: Mind = {
+  ...NOTE_A,
+  id: "mind-c",
+  title: "Quay schedule",
+};
+
 const stopped: string[] = [];
+const asked: Record<string, unknown>[] = [];
 
 const page = new DOMParser().parseFromString(
   "<html><head></head><body></body></html>",
@@ -74,6 +81,15 @@ const bridge = {
   stopInNote: vi.fn(async (key: string) => {
     stopped.push(key);
   }),
+  askInNote: vi.fn(async (input: Record<string, unknown>) => {
+    asked.push(input);
+    return {
+      kind: "started" as const,
+      pairing: CLAUDE,
+      conversationId: String(input.conversationId ?? "conv-retry"),
+      turnId: "turn-retry",
+    };
+  }),
 };
 const methods = new Proxy(bridge, {
   get: (each, name) =>
@@ -101,6 +117,7 @@ for (const [key, value] of Object.entries({
   CustomEvent: view.CustomEvent,
   Node: view.Node,
   ResizeObserver: view.ResizeObserver,
+  getComputedStyle: () => ({ paddingTop: "0px", paddingBottom: "0px", maxHeight: "none" }),
   navigator: { languages: ["en-US"], language: "en-US", userAgent: "mac" },
   localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
   requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
@@ -113,6 +130,11 @@ for (const [key, value] of Object.entries({
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNoteAsks, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+const { WindowColumnContext } = await import("../../src/renderer/src/components/tabs/windowColumn");
+const { TabPlaceContext } = await import("../../src/renderer/src/components/tabs/tabItems");
+const { resolveNoteAskStopTarget } = await import(
+  "../../src/renderer/src/components/noteAsk/noteAskStop"
+);
 const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk.tsx";
 const { NoteAsk } = (await import(/* @vite-ignore */ noteAskPath)) as {
   NoteAsk: ComponentType<{ mindId: string; editor: Editor }>;
@@ -224,5 +246,370 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       stopBtn?.click();
     });
     expect(stopped).toEqual(["conv-a"]);
+  });
+
+  // protects=with three concurrent runs going, Stop in the open conversation column stops only the conversation shown (showing its Working in chip when working in another Note), never stops a run that is not shown, and Stop in a Note's foot (including narrow fallback with slot=null) stops only that Note's run (#4243); fails_when=column Stop targets the wrong run or stops an unshown run, or narrow fallback with place=column stops another Note's run from the foot
+  it("targets the shown conversation in the open column and only this Note in the foot across three concurrent runs (#4243)", async () => {
+    useAppStore.setState({
+      minds: [NOTE_A, NOTE_B, NOTE_C],
+      settings: {
+        ...(useAppStore.getState().settings ?? {}),
+        language: "en",
+      } as ReturnType<typeof useAppStore.getState>["settings"],
+      chatReadiness: { ready: false, reason: "no-provider" },
+    });
+    await preloadAgentsToAsk(NOTE_A.id);
+
+    const mount = page.createElement("div", {});
+    const slot = page.createElement("div", {});
+    host = mount;
+    page.body.append(mount, slot);
+    root = createRoot(mount);
+
+    const renderWithColumn = async (columnSlot: HTMLElement | null) => {
+      await act(async () => {
+        root?.render(
+          createElement(
+            WindowColumnContext.Provider,
+            { value: { slot: columnSlot, tabId: "tab-a", drawn: columnSlot !== null } },
+            createElement(
+              TabPlaceContext.Provider,
+              { value: { tabId: "tab-a", groupId: "group-1" } },
+              createElement(NoteAsk, { mindId: NOTE_A.id, editor: stubEditor() }),
+            ),
+          ),
+        );
+      });
+      await act(async () => undefined);
+    };
+
+    const threeRunning = () => ({
+      "conv-a": workingAsk("conv-a", NOTE_A.id),
+      "conv-b": workingAsk("conv-b", NOTE_B.id),
+      "conv-c": workingAsk("conv-c", NOTE_C.id),
+    });
+
+    // 1. Column open showing conv-b (working in Note B) while Note A is in front and 3 runs go:
+    //    chip names Note B and column Stop targets conv-b only.
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-b" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    useNoteAsks.setState({
+      byConversation: threeRunning(),
+      pendingByPairing: {},
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(slot);
+
+    expect(slot.querySelector('[data-testid="note-column"]')).not.toBeNull();
+    expect(slot.querySelector('[data-testid="note-ask-working-note"]')?.textContent).toContain(
+      "Harbour brief",
+    );
+    const colStop = slot.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
+    expect(colStop).not.toBeNull();
+    await act(async () => {
+      colStop?.click();
+    });
+    expect(stopped).toEqual(["conv-b"]);
+    stopped.length = 0;
+
+    // Pressing Escape inside the open column composer stops the shown conversation (conv-b), never mind-a.
+    const colInput = slot.querySelector('[data-testid="note-ask-input"]') as HTMLElement | null;
+    expect(colInput).not.toBeNull();
+    const reactPropsKey = colInput
+      ? Object.keys(colInput).find((key) => key.startsWith("__reactProps$"))
+      : undefined;
+    const onKeyDown = reactPropsKey
+      ? (
+          colInput as unknown as Record<
+            string,
+            {
+              onKeyDown?: (event: {
+                key: string;
+                currentTarget: HTMLElement | null;
+                preventDefault: () => void;
+                nativeEvent: { isComposing: boolean };
+              }) => void;
+            }
+          >
+        )[reactPropsKey]?.onKeyDown
+      : undefined;
+    expect(onKeyDown).toBeTypeOf("function");
+    await act(async () => {
+      onKeyDown?.({
+        key: "Escape",
+        currentTarget: colInput,
+        preventDefault: () => undefined,
+        nativeEvent: { isComposing: false },
+      });
+    });
+    expect(stopped).toEqual(["conv-b"]);
+    stopped.length = 0;
+
+    // Pure target resolution: shownAsk.conversationId wins over a stale prop conversationId, and
+    // a folded foot pending turn with null conversationId falls back to this Note's mindId.
+    expect(
+      resolveNoteAskStopTarget({
+        inColumn: true,
+        mindId: NOTE_A.id,
+        conversationId: "conv-stale",
+        shownAsk: workingAsk("conv-b", NOTE_B.id),
+        thisNoteRunningAsk: workingAsk("conv-a", NOTE_A.id),
+      }),
+    ).toEqual({ canStop: true, stopKey: "conv-b" });
+    expect(
+      resolveNoteAskStopTarget({
+        inColumn: false,
+        mindId: NOTE_A.id,
+        conversationId: "conv-b",
+        shownAsk: workingAsk("conv-b", NOTE_B.id),
+        thisNoteRunningAsk: { ...workingAsk("pending", NOTE_A.id), conversationId: null },
+      }),
+    ).toEqual({ canStop: true, stopKey: NOTE_A.id });
+
+    // 2. Column open showing an idle conversation while conv-a, conv-b, conv-c are still running:
+    //    no Stop button is shown (never stops a run that is not shown).
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-idle" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    await renderWithColumn(slot);
+    expect(slot.querySelector('[data-testid="note-ask-stop"]')).toBeNull();
+    expect(slot.querySelector('[data-testid="note-ask-send"]')).not.toBeNull();
+
+    // 3. Column open showing a pending turn in Note B (conversationId still null) while Note A is in front:
+    //    Stop targets mind-b, never mind-a.
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: {},
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    useNoteAsks.setState({
+      byConversation: { "conv-a": workingAsk("conv-a", NOTE_A.id) },
+      pendingByPairing: {
+        [CLAUDE.id]: { ...workingAsk("pending", NOTE_B.id), conversationId: null },
+      },
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(slot);
+    const pendingStop = slot.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
+    expect(pendingStop).not.toBeNull();
+    await act(async () => {
+      pendingStop?.click();
+    });
+    expect(stopped).toEqual([NOTE_B.id]);
+    stopped.length = 0;
+
+    // 4. Narrow open conversation fallback (place="column", open=true, slot=null):
+    //    the open conversation still shows conv-b's run, so Stop targets conv-b (never conv-a/conv-c).
+    useNoteColumns.setState({
+      open: true,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-b" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    useNoteAsks.setState({
+      byConversation: threeRunning(),
+      pendingByPairing: {},
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(null);
+    const narrowOpenStop = mount.querySelector(
+      '[data-testid="note-ask-stop"]',
+    ) as HTMLElement | null;
+    expect(narrowOpenStop).not.toBeNull();
+    await act(async () => {
+      narrowOpenStop?.click();
+    });
+    expect(stopped).toEqual(["conv-b"]);
+    stopped.length = 0;
+
+    // 5. Column folded (place="column", open=false -> Note A's foot):
+    //    even with conv-b selected, Stop in Note A's foot targets conv-a ONLY.
+    useNoteColumns.setState({
+      open: false,
+      place: "column",
+      activeByPairing: { [CLAUDE.id]: "conv-b" },
+      seeded: { [CLAUDE.id]: true },
+      draftByMind: {},
+    });
+    await renderWithColumn(slot);
+    const footStop = mount.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
+    expect(footStop).not.toBeNull();
+    await act(async () => {
+      footStop?.click();
+    });
+    expect(stopped).toEqual(["conv-a"]);
+    stopped.length = 0;
+
+    // 6. Same Note A foot when Note A is NOT running (only conv-b and conv-c running):
+    //    Note A's foot shows NO Stop button (never stops conv-b or conv-c).
+    useNoteAsks.setState({
+      byConversation: {
+        "conv-b": workingAsk("conv-b", NOTE_B.id),
+        "conv-c": workingAsk("conv-c", NOTE_C.id),
+      },
+      pendingByPairing: {},
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    await renderWithColumn(slot);
+    expect(mount.querySelector('[data-testid="note-ask-stop"]')).toBeNull();
+    expect(mount.querySelector('[data-testid="note-ask-send"]')).not.toBeNull();
+
+    slot.remove();
+  });
+
+  // protects=Try again on OtherNoteActivityLine for a failed Write notes notice (meeting and memo) carries purpose through askedFromTurn so the retried core ask includes the Transcript (#4267); fails_when=OtherNoteActivityLine retries without purpose
+  for (const kind of ["meeting", "memo"] as const) {
+    it(`retries a failed ${kind} Write notes notice on OtherNoteActivityLine with its purpose`, async () => {
+      asked.length = 0;
+      const { OtherNoteActivityLine } = await import(
+        "../../src/renderer/src/components/noteAsk/NoteAskPill"
+      );
+      useAppStore.setState({
+        minds: [NOTE_A, NOTE_B],
+        settings: {
+          ...(useAppStore.getState().settings ?? {}),
+          language: "en",
+        } as ReturnType<typeof useAppStore.getState>["settings"],
+        chatReadiness: { ready: false, reason: "no-provider" },
+      });
+      await preloadAgentsToAsk(NOTE_B.id);
+      await preloadAgentsToAsk(null);
+      const mount = page.createElement("div", {});
+      host = mount;
+      page.body.append(mount);
+      root = createRoot(mount);
+
+      const request =
+        kind === "memo" ? "Turn this voice memo into clear notes" : "Write the notes from the call";
+      const purpose = { kind: "meeting-notes" as const };
+      await act(async () => {
+        root?.render(
+          createElement(OtherNoteActivityLine, {
+            mindId: NOTE_A.id,
+            editor: stubEditor(),
+            notice: {
+              conversationId: `conv-${kind}`,
+              turnId: `turn-${kind}`,
+              mindId: NOTE_B.id,
+              mindTitle: NOTE_B.title,
+              pairingId: CLAUDE.id,
+              agent: CLAUDE.name,
+              client: "claude-code",
+              state: "failed",
+              request,
+              quote: "",
+              purpose,
+              reply: "",
+              problem: "timeout",
+              changed: 0,
+              waiting: [],
+              made: [],
+              at: "2026-12-09T10:00:00.000Z",
+            },
+          }),
+        );
+      });
+
+      const retry = mount.querySelector(
+        '[data-testid="note-ask-try-again"]',
+      ) as HTMLButtonElement | null;
+      expect(retry).not.toBeNull();
+      await act(async () => {
+        retry?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({
+        mindId: NOTE_B.id,
+        conversationId: `conv-${kind}`,
+        words: request,
+        purpose,
+      });
+    });
+  }
+
+  // protects=OtherNoteActivityLine Try again on a failed turn about selected words shows Try again and sends both request and quote, matching main (#4267); fails_when=quoted unseen notices hide Try again or drop the quote
+  it("shows Try again on OtherNoteActivityLine for a failed quoted notice and sends request and quote", async () => {
+    asked.length = 0;
+    const { OtherNoteActivityLine } = await import(
+      "../../src/renderer/src/components/noteAsk/NoteAskPill"
+    );
+    useAppStore.setState({
+      minds: [NOTE_A, NOTE_B],
+      settings: {
+        ...(useAppStore.getState().settings ?? {}),
+        language: "en",
+      } as ReturnType<typeof useAppStore.getState>["settings"],
+      chatReadiness: { ready: false, reason: "no-provider" },
+    });
+    await preloadAgentsToAsk(NOTE_B.id);
+    await preloadAgentsToAsk(null);
+    const mount = page.createElement("div", {});
+    host = mount;
+    page.body.append(mount);
+    root = createRoot(mount);
+
+    await act(async () => {
+      root?.render(
+        createElement(OtherNoteActivityLine, {
+          mindId: NOTE_A.id,
+          editor: stubEditor(),
+          notice: {
+            conversationId: "conv-quoted",
+            turnId: "turn-quoted",
+            mindId: NOTE_B.id,
+            mindTitle: NOTE_B.title,
+            pairingId: CLAUDE.id,
+            agent: CLAUDE.name,
+            client: "claude-code",
+            state: "failed",
+            request: "Tighten this paragraph",
+            quote: "Selected sentence.",
+            reply: "",
+            problem: "timeout",
+            changed: 0,
+            waiting: [],
+            made: [],
+            at: "2026-12-09T10:00:00.000Z",
+          },
+        }),
+      );
+    });
+
+    const retry = mount.querySelector(
+      '[data-testid="note-ask-try-again"]',
+    ) as HTMLButtonElement | null;
+    expect(retry).not.toBeNull();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      mindId: NOTE_B.id,
+      conversationId: "conv-quoted",
+      words: "Tighten this paragraph",
+      quote: "Selected sentence.",
+    });
   });
 });

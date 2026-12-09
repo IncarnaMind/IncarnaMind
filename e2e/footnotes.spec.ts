@@ -88,7 +88,7 @@ const areaTexts = (window: Page) =>
   window.getByTestId("footnote-area").getByTestId("footnote-row").getByTestId("footnote-text");
 
 test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited in place, numbered as Blocks move, deleted and undone", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1280, 800);
   await dismissChatSetup(window);
   await newMind(window);
@@ -257,7 +257,7 @@ test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited i
   await app.close();
 
   // After a restart the footnotes are there, in the same order, with their texts.
-  const again = await launchApp(dataDir);
+  const again = await launchApp(dataDir, { assistantPanel: true });
   await openFirstNote(again.window);
   await expect(again.window.getByTestId("mind-editor").getByTestId("footnote-marker")).toHaveText([
     "1",
@@ -276,7 +276,7 @@ test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited i
 
 test("in Chinese: footnotes typed with an input method number together with an Answer's Citations, one holds a found Citation, and Word gets them as real footnotes", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1100, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -401,7 +401,7 @@ test("in Chinese: footnotes typed with an input method number together with an A
 
 test("two Citations of one page show that page's one footnote number, as Word numbers it (#2292)", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1100, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -444,7 +444,7 @@ test("two Citations of one page show that page's one footnote number, as Word nu
 for (const motion of ["on", "off"] as const) {
   test(`a Citation's card opened in a footnote closes before the footnote, and only it moves (motion ${motion})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1280, 800);
     await window.emulateMedia({ reducedMotion: "no-preference" });
     await dismissChatSetup(window);

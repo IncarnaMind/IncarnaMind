@@ -7,8 +7,8 @@ import { restoreItems, useDeleted } from "../recentlyDeleted";
 import { useAppStore } from "../store";
 
 /**
- * Opens the conversation a Block was added from, in the assistant at its
- * Answer, flashed (#745). One in Recently deleted, or gone, is said to be.
+ * Opens the conversation a Block was added from, at its Answer, flashed (#745,
+ * #4273). One in Recently deleted, or gone, is said to be.
  */
 export async function openOrigin(origin: BlockOrigin): Promise<void> {
   if (origin.from.artifactKind !== "conversation") return;

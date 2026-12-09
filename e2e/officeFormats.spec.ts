@@ -23,8 +23,6 @@ import {
 } from "./all";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
@@ -37,9 +35,16 @@ import {
   removeDataFolder,
   savedLine,
   setWindowSize,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  type CiteScriptEntry,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 const FIXTURES = join(__dirname, "..", "tests", "fixtures", "formats");
 const FILES = [
@@ -51,13 +56,22 @@ const FILES = [
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 /** Keeps a screenshot of the window, once the viewer has settled, when INCARNAMIND_SCREENSHOTS names a folder. */
@@ -99,17 +113,25 @@ async function expectMarkBeside(mark: Locator, highlight: Locator) {
   expect(Math.abs(markBox.y + markBox.height / 2 - line.middle)).toBeLessThanOrEqual(1.5);
 }
 
-/**
- * Asks a Question beside a new Mind, waits for its Answer to finish in the
- * assistant, and adds it to the Mind, whose note then holds its Citations.
- */
-async function ask(window: Page, text: string) {
+async function launchOwnAi() {
+  const claude = await installOwnAiDriverShim(bin);
+  const running = await launchApp(dataDir, {
+    home,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
+  await dismissChatSetup(running.window);
+  await connectOwnAiStandIn(running.window);
+  return running;
+}
+
+/** Asks the User's own AI in a new Note to write cited sentences for `entries`. */
+async function ask(window: Page, prompt: string, entries: readonly CiteScriptEntry[]) {
+  await writeOwnAiScenario(scenario, { mode: "cite-script", entries });
   await newMind(window);
   await nameMind(window, "Formats");
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await addToNote(window, await askInAssistant(window, text));
-  return editor;
+  await askNoteOwnAi(window, prompt);
+  return window.getByTestId("mind-editor");
 }
 
 test("Word, PowerPoint, Excel and CSV files in a linked folder are cited by section, slide and rows, opened at each Citation, and exported with their Locations", async () => {
@@ -117,9 +139,7 @@ test("Word, PowerPoint, Excel and CSV files in a linked folder are cited by sect
   await mkdir(library, { recursive: true });
   for (const file of FILES) await copyFile(join(FIXTURES, file), join(library, file));
 
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await widen(app, window);
   await linkFolderFromSidebar(app, window, library);
 
@@ -134,6 +154,30 @@ test("Word, PowerPoint, Excel and CSV files in a linked folder are cited by sect
   const mind = await ask(
     window,
     "Compare each: the western fastest growth, the barrier crest halves damage, and West totals in rows.",
+    [
+      {
+        docId: await documentIdOf(window, "Quarterly Research Update"),
+        quoteMatch: "The western region grew fastest, at 18 per cent year on year.",
+        text: "Western growth led at 18 per cent {{H}}.",
+      },
+      {
+        docId: await documentIdOf(window, "Regional Revenue"),
+        quoteMatch: "350,200",
+        rowSpan: 2,
+        text: "West revenue rows {{H}}.",
+      },
+      {
+        docId: await documentIdOf(window, "Coastal Flood Risk Review"),
+        quoteMatch: "Raising the barrier crest by 40 centimetres halves",
+        text: "Barrier crest sensitivity {{H}}.",
+      },
+      {
+        docId: await documentIdOf(window, "Orders"),
+        quoteMatch: "1003",
+        rowSpan: 2,
+        text: "Recent orders {{H}}.",
+      },
+    ],
   );
   const chips = mind.getByTestId("citation-chip");
   await expect(chips).toHaveCount(4);
@@ -319,6 +363,7 @@ test("a Markdown file opens at its cited section and a text file at its cited li
   );
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await widen(app, window);
   await window.getByTestId("add-documents-input").setInputFiles([notes, log]);
   await openAll(window);
@@ -369,6 +414,7 @@ test("a deck opens at a quote in a slide's speaker notes, which open, and marks 
   await copyFile(join(FIXTURES, "Quarterly Research Update.pptx"), deck);
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await widen(app, window);
   await window.getByTestId("add-documents-input").setInputFiles([deck]);
   await expectDocumentStatus(window);
@@ -417,16 +463,21 @@ test("a deck opens at a quote in a slide's speaker notes, which open, and marks 
 test("a Question about a Word comment cites the comment by its author, found, and the viewer washes it in its note beside the page (#76)", async () => {
   const report = join(sources, "Field Report.docx");
   await copyFile(join(FIXTURES, "Field Report.docx"), report);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await widen(app, window);
   await addDocuments(window, [report]);
 
-  // Only the comment says this: the scripted model searches, and quotes the line that answers.
+  // Only the comment says this: the stand-in cites the comment line from the Word Document.
   const mind = await ask(
     window,
     "What should be confirmed with the hydrology team before release?",
+    [
+      {
+        docId: await documentIdOf(window, "Field Report"),
+        quoteMatch: "Confirm with the hydrology team before release.",
+        text: "Confirm with the hydrology team before release {{H}}.",
+      },
+    ],
   );
   const chip = mind.getByTestId("citation-chip");
   await expect(chip).toHaveCount(1);
@@ -487,9 +538,9 @@ test("a Word file that sets no page is drawn as pages on Letter paper with one-i
       sectPr: null,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   await widen(app, window);
   await addDocuments(window, [file]);
   await openDocumentAt(window, {
@@ -561,6 +612,7 @@ test("the viewer washes a Markdown table's row quoted without its pipes, and a s
   await copyFile(join(FIXTURES, "Quarterly Research Update.pptx"), deck);
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await widen(app, window);
   await addDocuments(window, [notes, deck]);
   const viewer = window.getByTestId("viewer");
@@ -635,6 +687,7 @@ test("previews look like the files: a workbook's own styles and panes, a Word fi
   );
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await widen(app, window);
   await addDocuments(window, [
     join(sources, "Field Station Budget.xlsx"),
@@ -745,6 +798,7 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
   try {
     const { app, window } = await launchApp(dataDir, { home });
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     // Dropped on the window (a test can't drop files), as Other Documents.
     await window.evaluate(
       async (paths) => {

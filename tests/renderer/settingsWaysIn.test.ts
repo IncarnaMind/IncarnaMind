@@ -133,6 +133,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
 
   test("is a way to the User's own AI, which leads the page, so a new one has to say where it goes", () => {
     expect(naming(/(openSettings|showSettingsPage|showPage)\(\s*["']ai["']\s*\)/)).toEqual([
+      // Library/Viewer/Claim-card asks with no AI connected: Connect your AI (#4255).
+      "askYourAi.ts",
       // One-press Claude Code install from empty states and ⌘K (#3638).
       "claudeCodeInstall.ts",
       // ⌘J with no AI app connected and no model leads to Connect your AI (#3819).
@@ -163,6 +165,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/providers/ChatReadinessNotice.tsx",
       // Empty-state "Connect your AI" on Checks (#3638).
       "editor/CheckNotReady.tsx",
+      // A sentence's own-AI check hit missing, unavailable, or beyond-reach Folders: Settings › AI (#4265).
+      "editor/ClaimOwnAiStatus.tsx",
       // A refused key: the page then opens that provider's own page.
       "keyRefusals.ts",
       // A file's, a Canvas's or a reply's Check with no connected AI reachable: Settings › AI (#4170).

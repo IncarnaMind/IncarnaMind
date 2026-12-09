@@ -224,7 +224,7 @@ const COPY = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`tables and pictures resize by hand, menu and keyboard, undo in one step and persist across restart (${language})`, async () => {
     const words = COPY[language];
-    const first = await launchApp(dataDir, { home });
+    const first = await launchApp(dataDir, { home, assistantPanel: true });
     const { app, window } = first;
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -494,7 +494,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // 11. Restart persistence: table column widths, row height, and picture size all survive restart.
     await app.close();
-    const second = await launchApp(dataDir, { home });
+    const second = await launchApp(dataDir, { home, assistantPanel: true });
     await openAll(second.window);
     await allItems(second.window).first().getByTestId("all-open").click();
     const reopenedEditor = second.window.getByTestId("mind-editor");
@@ -518,7 +518,7 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
     tidesPdf,
     buildPdf([{ lines: ["Spring tides happen at new moon and at full moon."] }]),
   );
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1760, 900);
   await useLocalChatModel(window);
@@ -871,7 +871,7 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
 });
 
 test("dragging a column edge stays smooth on a 300-row table (< 50 ms per frame)", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1280, 820);
 

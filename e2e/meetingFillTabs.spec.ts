@@ -90,6 +90,7 @@ async function launched(language: Language) {
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { lines: [words.speech[0]], theirLines: [words.speech[1]] },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1280, 860);
   await dismissChatSetup(window);

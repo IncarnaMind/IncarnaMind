@@ -10,14 +10,17 @@ import { type CoreBridge, NOT_IN_A_FOLDER_ID } from "../src/core/api";
 import { acceptPlainTextKeys } from "./app";
 
 /** Claude Code, connected with leave to write in no Folder (and so to read the Documents there). */
-export async function connectCanvasAgent(window: Page): Promise<Client> {
+export async function connectCanvasAgent(window: Page, name = "Claude Code"): Promise<Client> {
   await acceptPlainTextKeys(window);
-  const launch = await window.evaluate(async (unfiled) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await bridge.setAgentsEnabled(true);
-    return (await bridge.connectAgent({ name: "Claude Code", folderIds: [unfiled], propose: true }))
-      .launch;
-  }, NOT_IN_A_FOLDER_ID);
+  const launch = await window.evaluate(
+    async ({ unfiled, agentName }) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.setAgentsEnabled(true);
+      return (await bridge.connectAgent({ name: agentName, folderIds: [unfiled], propose: true }))
+        .launch;
+    },
+    { unfiled: NOT_IN_A_FOLDER_ID, agentName: name },
+  );
   const agent = new Client({ name: "test-agent", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
   return agent;

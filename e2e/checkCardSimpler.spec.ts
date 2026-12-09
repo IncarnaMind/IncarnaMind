@@ -7,7 +7,6 @@ import { type MessageKey, translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  useLocalChatModel as chooseScriptedModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -21,6 +20,7 @@ import {
   setWindowSize,
   tokenColor,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * The check card shows one thing to decide, and the rest waits behind a click (#2869): one
@@ -109,9 +109,9 @@ type Words = (typeof WORDS)[keyof typeof WORDS];
 /** The report added, a Note open, and the window as wide as asked. */
 async function launched(language: "en" | "zh-CN", width: number) {
   await writeFile(join(sources, "Northwind Retail Q3 2026 results.pdf"), REPORT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await chooseScriptedModel(window);
+  await assertNoBuiltInChatModel(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, width, 900);
   await addDocuments(window, [join(sources, "Northwind Retail Q3 2026 results.pdf")]);

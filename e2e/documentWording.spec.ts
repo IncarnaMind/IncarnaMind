@@ -4,6 +4,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge, Document as CoreDocument } from "../src/core/api";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   capture,
   createDataFolder,
@@ -16,8 +17,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /**
  * Use the Document's wording (#2605): a Citation whose quote differs from the page only in the
@@ -72,13 +73,19 @@ const CLAIM = {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 /** A note whose one sentence quotes the page with the other kind of marks inside. */
@@ -176,10 +183,15 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1600, 1100]) {
     test(`a quote that differs only in its marks offers the page's words under both texts, and its one click, Undo and check work (${language}, ${width}px)`, async () => {
       test.setTimeout(180_000);
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const claude = await installOwnAiDriverShim(ownBin);
+      const { app, window } = await launchApp(dataDir, {
+        ownAi: claude,
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+      });
       await setWindowSize(app, window, width, 900);
+      await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
       const { line, documentId } = await noteQuotingPolicy(window);
 
@@ -219,8 +231,8 @@ for (const language of ["en", "zh-CN"] as const) {
       if (language === "en" && width === 1600) await film(window, clicked);
       else await clicked();
       // The sentence was checked again: it showed Checking… and took the check's verdict.
-      await expect.poll(() => markStates(window)).toContain("checking");
-      await expect.poll(() => markStates(window)).toContain("supported");
+      await expect.poll(() => markStates(window), { timeout: 30_000 }).toContain("checking");
+      await expect.poll(() => markStates(window), { timeout: 30_000 }).toContain("supported");
       await motionSettled(window);
       await capture(window, `document-wording-done-${language}-${width}`);
 
@@ -249,10 +261,15 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("the action is reachable by the keyboard, and Enter takes it", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await setWindowSize(app, window, 1600, 900);
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, "en");
   const { line } = await noteQuotingPolicy(window);
   const citation = line.getByTestId("citation");

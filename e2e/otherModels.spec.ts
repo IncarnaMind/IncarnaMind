@@ -48,7 +48,7 @@ test.afterEach(async () => {
 });
 
 test("Other models: grouped by why, ticked into the model menu, with a wrong tick taken back from the Problem line", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);

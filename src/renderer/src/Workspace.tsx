@@ -19,6 +19,7 @@ import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
 import { InfoPanel } from "./components/InfoPanel";
 import { MindStyleHost } from "./components/MindStyle";
+import { OldConversationSheet } from "./components/OldConversationSheet";
 import { PanelBoundary } from "./components/PanelBoundary";
 import { Peek } from "./components/Peek";
 import { PictureViewer } from "./components/PictureViewer";
@@ -42,6 +43,7 @@ import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
 import { useMeetings } from "./meetings";
+import { legacyAssistantPanelAllowed } from "./ownAiPanel";
 import { importReferenceFile, isReferenceFile } from "./referenceImport";
 import { useAppStore } from "./store";
 import { tabTitle } from "./tabs";
@@ -233,6 +235,7 @@ export function Workspace() {
       : null;
   const windowWidth = useWindowWidth();
   const assistantBeside = useAppStore((state) => {
+    if (!legacyAssistantPanelAllowed()) return 0;
     const place = state.layout?.assistant;
     if (!place || !isSide(shownDock(place, windowWidth))) return 0;
     return (place.folded ? RAIL : SIDE_MIN) + GAP;
@@ -364,6 +367,7 @@ export function Workspace() {
           <TagsDialog />
           <RequestedDialogs />
           <InfoPanel />
+          <OldConversationSheet />
           <Peek />
           <PictureViewer />
           <AddWebPageDialog />

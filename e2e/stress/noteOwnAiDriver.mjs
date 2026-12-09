@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { runSealedCheck } from "./checkDriverHelper.mjs";
+import { answerToolFreeMeetingPrompt, runMeetingFill } from "./meetingDriverHelpers.mjs";
 
 const args = process.argv.slice(2);
 const scenarioDir = process.env.INCARNAMIND_STRESS_SCENARIO_DIR ?? "";
@@ -203,6 +205,13 @@ async function runTurn(message) {
   const finish = (result, isError = false) =>
     say({ type: "result", subtype: isError ? "error" : "success", is_error: isError, result });
 
+  // Sealed tool-free meeting turns (--safe-mode) from summarizeWithMeetingAgent
+  // (meeting-brief, call-help, meeting-summary, candidate-review).
+  if (args.includes("--safe-mode")) {
+    finish(answerToolFreeMeetingPrompt(prompt));
+    return;
+  }
+
   // Fault modes that fail before or without MCP
   if (scenario.mode === "signed-out") {
     say({
@@ -305,6 +314,13 @@ async function runTurn(message) {
   };
 
   const targetMindId = scenario.targetMindId || frontMindId;
+
+  // Sealed Check turn (--restricted with MCP) started by core.checkItem / Check button / Write notes auto-check (#4256).
+  if (args.includes("--restricted")) {
+    await runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish });
+    await agent.close();
+    return;
+  }
 
   // Stage-gated stop before first word (N9a) or kill mid-run (N14)
   if (scenario.mode === "gate-before-first-word") {
@@ -941,6 +957,117 @@ async function runTurn(message) {
         ? "已综合全部十份转写稿并写入摘要。"
         : "Summarized all ten transcripts into the Note.",
     );
+    return;
+  }
+
+  // Generic scripted citation writer / replier for #4256 e2e specs
+  if (scenario.mode === "cite-script") {
+    const entries = Array.isArray(scenario.entries) ? scenario.entries : [];
+    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+    const stripHandles = (line) => line.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "").trim();
+    const readAllPassages = async (docId) => {
+      const out = [];
+      let from;
+      for (let page = 0; page < 40; page += 1) {
+        const read = await callTool("read_passages", {
+          documentId: docId,
+          cited: true,
+          ...(from !== undefined ? { from } : {}),
+        });
+        const passages = Array.isArray(read?.passages) ? read.passages : [];
+        out.push(...passages);
+        if (!read?.next || passages.length === 0) break;
+        from = read.next;
+      }
+      return out;
+    };
+    const parts = [];
+    for (const entry of entries) {
+      let token = "";
+      if (entry.docId) {
+        const passages = await readAllPassages(entry.docId);
+        const passage =
+          (entry.quoteMatch
+            ? passages.find((p) => String(p.text ?? "").includes(entry.quoteMatch))
+            : null) ??
+          passages[0] ??
+          null;
+        if (passage && (entry.citeQuote || entry.rowSpan)) {
+          let quote = entry.citeQuote ?? "";
+          if (!quote && entry.rowSpan) {
+            const lines = String(passage.text ?? "")
+              .split("\n")
+              .map(stripHandles)
+              .filter(Boolean);
+            const at = entry.quoteMatch
+              ? lines.findIndex((line) => line.includes(entry.quoteMatch))
+              : 0;
+            const start = at >= 0 ? at : 0;
+            quote = lines.slice(start, start + entry.rowSpan).join("\n");
+          }
+          const cited = await callTool("cite", {
+            citations: [{ passageId: passage.passageId, quote }],
+          });
+          const first = Array.isArray(cited?.citations) ? cited.citations[0] : null;
+          token = first?.cite ? String(first.cite) : "";
+        } else if (passage && entry.rawPassageQuote) {
+          token = `[cite:${passage.passageId}: ${entry.rawPassageQuote}]`;
+        } else if (passage) {
+          const text = String(passage.text ?? "");
+          if (entry.quoteMatch && text.includes(entry.quoteMatch)) {
+            const before = text.slice(0, text.indexOf(entry.quoteMatch));
+            const allBefore = before.match(handleRe);
+            token = allBefore?.at(-1) ?? "";
+          }
+          if (!token) {
+            const match = text.match(handleRe);
+            token = match?.[0] ?? "";
+          }
+        }
+      }
+      if (typeof entry.text === "string") {
+        parts.push(entry.text.replaceAll("{{H}}", token));
+      } else {
+        parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
+      }
+    }
+    const sep = scenario.join === "inline" ? "" : "\n\n";
+    const assembled = parts.join(sep);
+    const target = scenario.target ?? "note";
+    if (target === "note" || target === "both") {
+      const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+      const hasContent = Array.isArray(read?.paragraphs) && read.paragraphs.length > 0;
+      await callTool("propose_changes", {
+        mindId: targetMindId,
+        ...(read?.version ? { version: read.version } : {}),
+        changes: [
+          {
+            paragraph: scenario.paragraph ?? (hasContent ? "¶end+" : "¶0+"),
+            text: assembled,
+          },
+        ],
+      });
+    }
+    const replyText =
+      target === "reply" || target === "both"
+        ? assembled
+        : (scenario.reply ?? "Added to the Note.");
+    if (target === "reply" || target === "both") sayText(replyText);
+    await agent.close();
+    finish(replyText);
+    return;
+  }
+
+  // Meeting Note fill via Write notes or explicit meeting-fill scenario mode (#4256)
+  if (
+    scenario.mode === "meeting-fill" ||
+    (!existsSync(scenarioPath) &&
+      /write the notes from the (?:call|recording)|根据(?:通话|录音)整理笔记|meeting Transcript|转写稿/i.test(
+        prompt,
+      ))
+  ) {
+    await runMeetingFill({ prompt, scenario, targetMindId, callTool, streamAndPropose, finish });
+    await agent.close();
     return;
   }
 

@@ -75,7 +75,7 @@ test.afterEach(async () => {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`an invalid monthly cap keeps its draft, explains the active cap, and can be corrected or cancelled (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       // A model set up, so the cap is listed (#3645).
@@ -194,7 +194,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("an Answer stopped by the monthly cap says so in place, and Change cap opens the cap; set by mouse and keyboard, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, WIDE.width, WIDE.height);
@@ -281,6 +281,7 @@ test("Settings › AI shows what a key spent this month, and the ChatGPT plan ke
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     chatGpt: openai.endpoints.issuer,
+    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);
@@ -332,7 +333,7 @@ test("Settings › AI shows what a key spent this month, and the ChatGPT plan ke
 });
 
 test("a request a force-quit cut short counts for nothing, and the cost line says it was interrupted, in English and Chinese (#636)", async () => {
-  const first = await launchApp(dataDir, { fakeChat: true });
+  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(first.window);
   await acceptPlainTextKeys(first.window);
   const providerId = await first.window.evaluate(async () => {
@@ -356,7 +357,7 @@ test("a request a force-quit cut short counts for nothing, and the cost line say
   );
   db.close();
 
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, WIDE.width, WIDE.height);
     const settings = await openSettings(window, "ai");
@@ -379,7 +380,7 @@ test("a request a force-quit cut short counts for nothing, and the cost line say
 });
 
 test("work still running is set aside apart from what was spent, and the set-aside part goes when the work ends, in English and Chinese (#891)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, WIDE.width, WIDE.height);

@@ -67,7 +67,7 @@ async function started(language: "en" | "zh-CN" = "en", width = 1600, { chinese 
     await writeFile(join(sources, "潮汐.txt"), TIDE_TABLE);
     paths.push(join(sources, "潮汐.txt"));
   }
-  const running = await launchApp(dataDir);
+  const running = await launchApp(dataDir, { assistantPanel: true });
   const { app, window } = running;
   await dismissChatSetup(window);
   await setLanguage(window, language);
@@ -224,7 +224,7 @@ test('Link a Document in the "/" menu, and "@", put in a chip that opens its Doc
     join(sources, "Harbour times.txt"),
     "Harbours publish the times of high water.\n",
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     // With no model and no AI there is no composer to offer all (#3767).
@@ -366,7 +366,7 @@ test("the “/” menu opened under a resting pointer chooses its first row, not
 test("the arrows choose among the Passages found, and wrap, before Enter cites the chosen one", async () => {
   await writeFile(join(sources, "Tides.txt"), "Spring tides happen at new moon.\n");
   await writeFile(join(sources, "Tide tables.txt"), "Spring tides happen at full moon too.\n");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1600, 760);
@@ -408,7 +408,7 @@ test("the search looks in the Mind's Search scope, and with none in every Docume
     join(sources, "Seabirds.txt"),
     "Penguins nest on the harbour cliffs every spring.\n",
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await useLocalChatModel(window);
   try {
     await dismissChatSetup(window);
@@ -755,7 +755,7 @@ test("a second ⌘K Cite… at another place is a fresh panel with that place's 
 });
 
 test("⌘K's Cite… and Link a Document are not offered with the caret in a Question or an Answer", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await setLanguage(window, "en");

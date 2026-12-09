@@ -78,6 +78,7 @@ async function start(
     fakeChat: true,
     home: library,
     ...(scans && { scans }),
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

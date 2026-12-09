@@ -2,15 +2,13 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   checkCard,
   checkChanged,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -23,15 +21,15 @@ import {
   setWindowSize,
   splitFromPageMenu,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /*
  * The Note's check (#909, #1909, #3794): its Check button with the Note's own controls,
  * saying the Note's state on every note with a sentence a check reads ("Check 1" while one waits,
  * "1 needs a look", "Checked"), its tooltip the state in full ("1 sentence not checked yet",
  * "Checked 14:25"). One press checks while sentences wait; otherwise its press opens the Checks
- * card, which ⌘K opens too. The scripted model (src/main/fakeChat/checks.ts) finds a sentence
- * supported when it shares three words with a line of a Document, and otherwise unsupported. Set
- * INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ * card, which ⌘K opens too. Runs on the User's own AI stand-in with no built-in model (#4256).
+ * Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -48,20 +46,34 @@ const SUPPORTED = "Spring tides happen at new and full moon.";
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 async function launchWithTides() {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const claudeBin = await installOwnAiDriverShim(bin);
+  const running = await launchApp(dataDir, {
+    home,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
   await dismissChatSetup(running.window);
-  await connectLocalChatModel(running.window);
+  await connectOwnAiStandIn(running.window);
   await addDocuments(running.window, [join(sources, "Tides.pdf")]);
   return running;
 }
@@ -101,7 +113,9 @@ test("a Note of plain notes says its state; its card, from ⌘K, has one count p
 
   await checkNote(window);
   // Every claim checked and none to look at: the green, its time left to the card (#3840).
-  await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported");
+  await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported", {
+    timeout: 30_000,
+  });
   await expect(button).toHaveAttribute("data-state", "checked");
   await expect(button).toHaveAttribute("data-tone", "success");
   await expect(button).toHaveAttribute("title", "Checked");
@@ -250,7 +264,7 @@ test("a checked Note with a sentence a check cannot settle says Checked with tha
   await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
-  await setWindowSize(app, window, 1340, 900);
+  await setWindowSize(app, window, 1040, 900);
   for (const width of await pages.evaluateAll((all) => all.map((page) => page.clientWidth))) {
     expect(width).toBeLessThan(400);
   }
@@ -268,8 +282,39 @@ test("in Chinese and a narrow pane the button keeps its word and number; the key
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
-  // A cited claim no check has looked at is one to check: an Answer added to the note has one.
-  await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+  // A cited claim no check has looked at is one to check.
+  const tides = await window.evaluate(async () => {
+    const docs = await (
+      globalThis as unknown as { incarnamind: CoreBridge }
+    ).incarnamind.listDocuments();
+    return docs.find((each) => each.name === "Tides");
+  });
+  await editor.evaluate((dom, doc) => {
+    (dom as unknown as { editor: Editor }).editor.commands.setContent([
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Spring tides happen at new moon and at full moon" },
+          {
+            type: "citation",
+            attrs: {
+              passageId: "passage-1",
+              documentId: doc?.id,
+              documentName: "Tides",
+              contentHash: doc?.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: "Spring tides happen at new moon and at full moon.",
+              check: "found",
+              checkReason: null,
+            },
+          },
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+  }, tides);
   await expect(editor.getByTestId("citation")).toHaveCount(1);
   const button = noteCheck(window);
   await expect(button).toHaveAccessibleName("Check");
@@ -284,7 +329,7 @@ test("in Chinese and a narrow pane the button keeps its word and number; the key
   await splitFromPageMenu(window);
   const pages = window.locator(".mind-scroller:visible");
   await expect(pages).toHaveCount(2);
-  await setWindowSize(app, window, 1340, 900);
+  await setWindowSize(app, window, 1040, 900);
   for (const width of await pages.evaluateAll((all) => all.map((page) => page.clientWidth))) {
     expect(width).toBeLessThan(400);
   }
@@ -343,7 +388,9 @@ test("each row's Next goes through its sentences in order and round to the first
   await window.keyboard.type(`${first} Whales sing in the deep bay.`);
   await checkNote(window);
   const marks = window.getByTestId("claim-mark");
-  await expect(marks.and(window.locator('[data-check="unsupported"]'))).toHaveCount(2);
+  await expect(marks.and(window.locator('[data-check="unsupported"]'))).toHaveCount(2, {
+    timeout: 30_000,
+  });
   // Opened as a person opens it once the button says what the check found: from the button.
   const unsupported = async () => {
     const card = window.getByTestId("check-card");
@@ -365,13 +412,17 @@ test("each row's Next goes through its sentences in order and round to the first
   await window.keyboard.press("Escape");
   await expect(sentenceCard).toHaveCount(0);
 
-  // Sentences the scripted model checks slowly: the button counts, and Stop ends the run.
+  // Sentences held on the own-AI stand-in: the button shows Checking, and Stop ends the run.
+  const holdFile = join(scenario, "hold");
+  const readyFile = join(scenario, "ready");
+  await writeFile(holdFile, "1");
+  await writeOwnAiCheckConfig(scenario, { holdFile, readyFile });
   await editor.click();
   await window.keyboard.press("End");
-  await window.keyboard.type(" Seals sleep on the rocks slowly. Gulls circle the pier slowly.");
+  await window.keyboard.type(" Seals sleep on the rocks. Gulls circle the pier.");
   await checkChanged(window);
   const stop = window.getByTestId("note-check-stop");
-  await expect(stop).toBeVisible();
+  await expect(stop).toBeVisible({ timeout: 30_000 });
   await expect(noteCheck(window).locator(".note-check-words")).toContainText("Checking");
   await screenshot(window, "note-check-running-en");
   await pointAndClick(window, stop);

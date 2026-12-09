@@ -32,7 +32,7 @@ test.afterEach(async () => {
 });
 
 test("a blank reply is a problem line with Try again, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -61,7 +61,7 @@ test("a blank reply is a problem line with Try again, in English and Chinese", a
 });
 
 test("a model that writes its working notes after its search shows no Answer, a line with Try again", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
