@@ -73,6 +73,7 @@ import {
   finishTurnApplyTracking,
   isRequestAppliedEarly,
   patchDiscardedTurn,
+  patchEndedTurn,
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
@@ -674,19 +675,7 @@ function heard(event: NoteTurnEvent): void {
   drawHeard(event);
   const changedHere = changedInNote(event);
   if (event.state !== "working") {
-    const endedState = event.state;
-    useNoteAsks.setState((state) => ({
-      endedByTurn: {
-        ...state.endedByTurn,
-        [event.turnId]: {
-          state: endedState,
-          changed: changedHere,
-          ...(event.waiting.some((each) => each.mindId === event.mindId && each.count > 0) && {
-            waiting: true as const,
-          }),
-        },
-      },
-    }));
+    useNoteAsks.setState((state) => patchEndedTurn(state, event, changedHere));
   }
   const was = useNoteAsks.getState().byConversation[event.conversationId];
   // While a request works, the line is its own; the one its AI takes next, sent meanwhile, follows

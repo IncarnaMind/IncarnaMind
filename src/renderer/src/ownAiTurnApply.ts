@@ -143,6 +143,23 @@ export function finishTurnApplyTracking(turnId: string): void {
   else unmarkTurnFoldable(turnId);
 }
 
+/** Patches `endedByTurn` when a turn reaches a non-working terminal state. */
+export function patchEndedTurn<E>(
+  state: { endedByTurn: Record<string, E> },
+  event: NoteTurnEvent,
+  changed: number,
+): { endedByTurn: Record<string, E> } {
+  if (event.state === "working") return state;
+  const entry = {
+    state: event.state,
+    changed,
+    ...(event.waiting.some((each) => each.mindId === event.mindId && each.count > 0) && {
+      waiting: true as const,
+    }),
+  } as E;
+  return { endedByTurn: { ...state.endedByTurn, [event.turnId]: entry } };
+}
+
 /** Patches `useNoteAsks` when a held/unsent turn is discarded (or restored via Undo). */
 export function patchDiscardedTurn<
   T extends { held: readonly string[] },
