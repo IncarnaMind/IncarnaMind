@@ -1,3 +1,4 @@
+import { replyTurnIdOf } from "../../agents/askedChecks";
 import type {
   ClaimCheckAttributes,
   ClaimCheckScope,
@@ -54,10 +55,9 @@ export function recordOutsideCheckUse<
   mindId: string,
   agent: string,
   reportedModel: string | null | undefined,
-  isReply: boolean,
   record: (inputs: RecordAiUseInput[]) => void,
 ): T {
-  const verdicts = result.ok && !isReply ? result.value?.verdicts : undefined;
+  const verdicts = result.ok && replyTurnIdOf(mindId) === null ? result.value?.verdicts : undefined;
   if (!verdicts?.length) return result;
   const modelId = reportedModel?.trim() || null;
   const inputs: RecordAiUseInput[] = verdicts

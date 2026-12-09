@@ -1978,15 +1978,10 @@ export function createChecks(given: ChecksOptions) {
       agentLibraryVersion?: string | null,
     ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
     sheetDeliveryOutside: judgedOutside.sheetDelivery,
-    landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) =>
-      recordOutsideCheckUse(
-        withScopeMind(args[0], () => judgedOutside.land(...args)),
-        args[0],
-        args[2],
-        args[10],
-        replyTurnIdOf(args[0]) !== null,
-        options.recordAiUse,
-      ),
+    landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) => {
+      const landed = withScopeMind(args[0], () => judgedOutside.land(...args));
+      return recordOutsideCheckUse(landed, args[0], args[2], args[10], options.recordAiUse);
+    },
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
