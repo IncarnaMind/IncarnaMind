@@ -848,7 +848,15 @@ test("M7b-own-ai-ungrounded: Check flags ungrounded meeting notes as 'look' with
     await configureLocalMeetings(window);
     await connectOwnAiClaude(window);
 
+    const expectedLines = [
+      "Third quarter revenue reached 48 million dollars.",
+      "Operating margin improved to 18 percent after the solar roof upgrade finished in August.",
+    ];
     await recordMeeting(window);
+    const meetingId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings())[0]?.id ?? "";
+    });
     await firstTranscriptLine(window);
     await expect
       .poll(
@@ -861,6 +869,10 @@ test("M7b-own-ai-ungrounded: Check flags ungrounded meeting notes as 'look' with
       )
       .toBeGreaterThanOrEqual(2);
     await stopMeeting(window);
+    await waitForMeetingSaved(window, meetingId);
+    const { cues } = await readSavedVtt(dataDir, meetingId);
+    expect(cues.length).toBeGreaterThanOrEqual(2);
+    expect(cues.every((cue) => expectedLines.includes(cue.text))).toBe(true);
     const writeNotesBtn = window.getByTestId("meeting-write-notes");
     await expect(writeNotesBtn).toBeVisible({ timeout: 30_000 });
     await pointAndClick(window, writeNotesBtn);
@@ -869,7 +881,8 @@ test("M7b-own-ai-ungrounded: Check flags ungrounded meeting notes as 'look' with
     });
     const checkBtn = noteCheck(window);
     await expect(checkBtn).toHaveAttribute("data-state", "look", { timeout: 90_000 });
-    // 1 ungrounded summary + 4 "Point 1..4" lines whose digits contradict 48/18 + 1 ungrounded follow-up = 6 need a look.
+    // Ungrounded fill always emits targetCitations (4) "Point 1..4" bullets plus 1 ungrounded intro and 1 ungrounded follow-up;
+    // every saved cue is one of the two numeric lines (48 / 18), so all 6 sentences need a look regardless of cue count.
     await expect(checkBtn).toHaveAttribute("title", "6 need a look");
     await pointAndClick(window, checkBtn);
     await expect(window.getByRole("dialog")).toContainText("6 need a look");

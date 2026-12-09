@@ -345,7 +345,7 @@ export async function runMeetingFill({
       zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
       "",
     );
-    totalItems = handles.length > 0 ? Math.max(targetCitations, handles.length) : 0;
+    totalItems = handles.length > 0 ? targetCitations : 0;
     for (let i = 0; i < totalItems; i++) {
       const item = handles[i % handles.length];
       lines.push(
@@ -367,7 +367,7 @@ export async function runMeetingFill({
     }
   } else {
     lines.push(zh ? "## 会议笔记" : "## Meeting notes", "");
-    totalItems = pool.length > 0 ? Math.max(targetCitations, pool.length) : 0;
+    totalItems = pool.length > 0 ? targetCitations : 0;
     for (let i = 0; i < totalItems; i++) {
       const item = pool[i % pool.length];
       const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
