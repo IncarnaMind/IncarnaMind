@@ -23,7 +23,9 @@ export function buildNoteHintText(options: {
   if (place === "empty" && meetingKind) {
     const key =
       meetingKind === "memo"
-        ? "memos.hint"
+        ? meetingStopped
+          ? "editor.hint.empty.plain"
+          : "memos.hint"
         : meetingStopped
           ? "meetings.hint.notes"
           : "meetings.hint.agenda";

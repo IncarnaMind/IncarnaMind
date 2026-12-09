@@ -38,6 +38,7 @@ const NOTE_C: Mind = {
 };
 
 const stopped: string[] = [];
+const asked: Record<string, unknown>[] = [];
 
 const page = new DOMParser().parseFromString(
   "<html><head></head><body></body></html>",
@@ -79,6 +80,15 @@ const bridge = {
   ownAiRunsHere: async () => ["claude-code"],
   stopInNote: vi.fn(async (key: string) => {
     stopped.push(key);
+  }),
+  askInNote: vi.fn(async (input: Record<string, unknown>) => {
+    asked.push(input);
+    return {
+      kind: "started" as const,
+      pairing: CLAUDE,
+      conversationId: String(input.conversationId ?? "conv-retry"),
+      turnId: "turn-retry",
+    };
   }),
 };
 const methods = new Proxy(bridge, {
@@ -461,5 +471,145 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
     expect(mount.querySelector('[data-testid="note-ask-send"]')).not.toBeNull();
 
     slot.remove();
+  });
+
+  // protects=Try again on OtherNoteActivityLine for a failed Write notes notice (meeting and memo) carries purpose through askedFromTurn so the retried core ask includes the Transcript (#4267); fails_when=OtherNoteActivityLine retries without purpose
+  for (const kind of ["meeting", "memo"] as const) {
+    it(`retries a failed ${kind} Write notes notice on OtherNoteActivityLine with its purpose`, async () => {
+      asked.length = 0;
+      const { OtherNoteActivityLine } = await import(
+        "../../src/renderer/src/components/noteAsk/NoteAskPill"
+      );
+      useAppStore.setState({
+        minds: [NOTE_A, NOTE_B],
+        settings: {
+          ...(useAppStore.getState().settings ?? {}),
+          language: "en",
+        } as ReturnType<typeof useAppStore.getState>["settings"],
+        chatReadiness: { ready: false, reason: "no-provider" },
+      });
+      await preloadAgentsToAsk(NOTE_B.id);
+      await preloadAgentsToAsk(null);
+      const mount = page.createElement("div", {});
+      host = mount;
+      page.body.append(mount);
+      root = createRoot(mount);
+
+      const request =
+        kind === "memo" ? "Turn this voice memo into clear notes" : "Write the notes from the call";
+      const purpose = { kind: "meeting-notes" as const };
+      await act(async () => {
+        root?.render(
+          createElement(OtherNoteActivityLine, {
+            mindId: NOTE_A.id,
+            editor: stubEditor(),
+            notice: {
+              conversationId: `conv-${kind}`,
+              turnId: `turn-${kind}`,
+              mindId: NOTE_B.id,
+              mindTitle: NOTE_B.title,
+              pairingId: CLAUDE.id,
+              agent: CLAUDE.name,
+              client: "claude-code",
+              state: "failed",
+              request,
+              quote: "",
+              purpose,
+              reply: "",
+              problem: "timeout",
+              changed: 0,
+              waiting: [],
+              made: [],
+              at: "2026-12-09T10:00:00.000Z",
+            },
+          }),
+        );
+      });
+
+      const retry = mount.querySelector(
+        '[data-testid="note-ask-try-again"]',
+      ) as HTMLButtonElement | null;
+      expect(retry).not.toBeNull();
+      await act(async () => {
+        retry?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({
+        mindId: NOTE_B.id,
+        conversationId: `conv-${kind}`,
+        words: request,
+        purpose,
+      });
+    });
+  }
+
+  // protects=OtherNoteActivityLine Try again on a failed turn about selected words shows Try again and sends both request and quote, matching main (#4267); fails_when=quoted unseen notices hide Try again or drop the quote
+  it("shows Try again on OtherNoteActivityLine for a failed quoted notice and sends request and quote", async () => {
+    asked.length = 0;
+    const { OtherNoteActivityLine } = await import(
+      "../../src/renderer/src/components/noteAsk/NoteAskPill"
+    );
+    useAppStore.setState({
+      minds: [NOTE_A, NOTE_B],
+      settings: {
+        ...(useAppStore.getState().settings ?? {}),
+        language: "en",
+      } as ReturnType<typeof useAppStore.getState>["settings"],
+      chatReadiness: { ready: false, reason: "no-provider" },
+    });
+    await preloadAgentsToAsk(NOTE_B.id);
+    await preloadAgentsToAsk(null);
+    const mount = page.createElement("div", {});
+    host = mount;
+    page.body.append(mount);
+    root = createRoot(mount);
+
+    await act(async () => {
+      root?.render(
+        createElement(OtherNoteActivityLine, {
+          mindId: NOTE_A.id,
+          editor: stubEditor(),
+          notice: {
+            conversationId: "conv-quoted",
+            turnId: "turn-quoted",
+            mindId: NOTE_B.id,
+            mindTitle: NOTE_B.title,
+            pairingId: CLAUDE.id,
+            agent: CLAUDE.name,
+            client: "claude-code",
+            state: "failed",
+            request: "Tighten this paragraph",
+            quote: "Selected sentence.",
+            reply: "",
+            problem: "timeout",
+            changed: 0,
+            waiting: [],
+            made: [],
+            at: "2026-12-09T10:00:00.000Z",
+          },
+        }),
+      );
+    });
+
+    const retry = mount.querySelector(
+      '[data-testid="note-ask-try-again"]',
+    ) as HTMLButtonElement | null;
+    expect(retry).not.toBeNull();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({
+      mindId: NOTE_B.id,
+      conversationId: "conv-quoted",
+      words: "Tighten this paragraph",
+      quote: "Selected sentence.",
+    });
   });
 });

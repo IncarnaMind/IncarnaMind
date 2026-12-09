@@ -110,7 +110,10 @@ const {
   allowAndAskAgain,
   askAgainInNote,
   askedAgain,
+  askedFromTurn,
   askFromSelection,
+  askFromStoredTurn,
+  askFromUnseenTurn,
   askInNote,
   deleteNoteConversation,
   editRequest,
@@ -396,6 +399,161 @@ describe("the input at a Note's foot (#3627)", () => {
     expect(bridge.asked).toEqual([
       { mindId: "m1", conversationId: "c1", words: "and add a title", clientId },
     ]);
+  });
+
+  // protects=askInNote forwards explicit purpose to core.askInNote, and re-asking from a stored Write notes turn via sendUnsent, askedAgain, allowAndAskAgain, or askFromStoredTurn preserves purpose (#4267); fails_when=askInNote or any stored-turn re-ask drops purpose
+  test("forwards and preserves explicit Write notes purpose across askInNote, sendUnsent, askedAgain, allowAndAskAgain, and askFromStoredTurn", async () => {
+    const purpose = { kind: "meeting-notes" } as const;
+    await askInNote(
+      "m1",
+      { words: "Write the notes from the call", quote: "", selection: null, caret: "" },
+      { pairingId: "p1", purpose },
+    );
+    expect(bridge.asked.at(-1)).toMatchObject({
+      mindId: "m1",
+      pairingId: "p1",
+      words: "Write the notes from the call",
+      purpose,
+    });
+    expect(ask()?.asked.purpose).toEqual(purpose);
+
+    // sendUnsent carries stored purpose into core.askInNote.
+    bridge.asked.length = 0;
+    await sendUnsent("c1", "m1", {
+      id: "t-unsent-write",
+      request: "Write the notes from the call",
+      quote: "",
+      purpose,
+    });
+    expect(bridge.asked).toEqual([
+      {
+        mindId: "m1",
+        conversationId: "c1",
+        words: "Write the notes from the call",
+        clientId,
+        purpose,
+      },
+    ]);
+
+    // askedFromTurn / askedAgain / allowAndAskAgain / askFromStoredTurn all preserve stored purpose.
+    const storedTurn = {
+      id: "t-failed-write",
+      mindId: "m1",
+      mindTitle: "Meeting",
+      mindDeleted: false,
+      request: "Write the notes from the call",
+      quote: "",
+      reply: "",
+      outcome: "failed" as const,
+      problem: "read-only" as const,
+      at: "2026-12-08T10:00:00.000Z",
+      citations: [],
+      checkDoc: null,
+      questions: [],
+      closed: [],
+      mode: null,
+      changedCount: 0,
+      purpose,
+    };
+    expect(askedFromTurn(storedTurn)).toEqual({
+      words: "Write the notes from the call",
+      quote: "",
+      selection: null,
+      purpose,
+    });
+    expect(askFromStoredTurn(storedTurn, "c1", "Claude Code", "p1").asked.purpose).toEqual(purpose);
+
+    // Simulate a failure from another window (ask.asked.words === "") falling back to stored turn.
+    tell(
+      event({
+        conversationId: "c-other-window",
+        turnId: "t-other-window",
+        state: "failed",
+        problem: "timeout",
+      }),
+    );
+    const fromOtherWindow = ask("c-other-window");
+    if (!fromOtherWindow) throw new Error("Expected failed ask");
+    expect(fromOtherWindow.asked.words).toBe("");
+    expect(askedAgain(fromOtherWindow, storedTurn)).toEqual({
+      words: "Write the notes from the call",
+      quote: "",
+      selection: null,
+      purpose,
+    });
+
+    // askFromUnseenTurn routes through askedFromTurn so OtherNoteActivityLine carries purpose.
+    const unseenWrite = askFromUnseenTurn({
+      conversationId: "c-unseen",
+      turnId: "t-unseen",
+      mindId: "m1",
+      mindTitle: "Meeting",
+      pairingId: "p1",
+      agent: "Claude Code",
+      state: "failed",
+      request: "Write the notes from the call",
+      quote: "",
+      purpose,
+      reply: "",
+      problem: "timeout",
+      changed: 0,
+      waiting: [],
+      made: [],
+      at: "2026-12-08T10:00:00.000Z",
+    });
+    expect(unseenWrite.asked).toEqual({
+      words: "Write the notes from the call",
+      quote: "",
+      selection: null,
+      purpose,
+    });
+    const unseenQuoted = askFromUnseenTurn({
+      conversationId: "c-unseen-quote",
+      turnId: "t-unseen-quote",
+      mindId: "m1",
+      mindTitle: "Meeting",
+      pairingId: "p1",
+      agent: "Claude Code",
+      state: "failed",
+      request: "Tighten this paragraph",
+      quote: "Selected sentence.",
+      reply: "",
+      problem: "timeout",
+      changed: 0,
+      waiting: [],
+      made: [],
+      at: "2026-12-08T10:00:00.000Z",
+    });
+    expect(unseenQuoted.asked).toEqual({
+      words: "Tighten this paragraph",
+      quote: "Selected sentence.",
+      selection: null,
+    });
+
+    // Not-sent Send on a turn asked about selected words still sends its words, as on main (#4267).
+    bridge.asked.length = 0;
+    await sendUnsent("c1", "m1", {
+      id: "t-unsent-quoted",
+      request: "Tighten this paragraph",
+      quote: "Selected sentence.",
+    });
+    expect(bridge.asked).toEqual([
+      {
+        mindId: "m1",
+        conversationId: "c1",
+        words: "Tighten this paragraph",
+        clientId,
+      },
+    ]);
+
+    bridge.asked.length = 0;
+    await allowAndAskAgain("m1", "c-missing", storedTurn, "p1");
+    expect(bridge.asked.at(-1)).toMatchObject({
+      mindId: "m1",
+      conversationId: "c-missing",
+      words: "Write the notes from the call",
+      purpose,
+    });
   });
 
   // protects=with no agent to run it in the background, the caller asks by the link and the label stays out; fails_when=a request that went nowhere shows as working
