@@ -254,7 +254,58 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded) {
   });
 }
 
+async function handleRecordedMeetingPrompt(session, sessionId, mindId, promptText) {
+  const docMatch = promptText.match(/documentId:\s*([A-Za-z0-9-]+)/);
+  const documentId = docMatch?.[1] ?? "";
+  const handles = [];
+  if (documentId) {
+    const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
+    handles.push(...extractHandles(read.passages ?? []));
+  }
+  const sectionMatch = promptText.match(
+    /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,
+  );
+  let sections = null;
+  if (sectionMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(sectionMatch[1]);
+      if (Array.isArray(parsed) && parsed.length > 0) sections = parsed;
+    } catch {
+      // fall through
+    }
+  }
+  const lines = [];
+  if (sections) {
+    const active = handles.length > 0 ? sections.slice(0, Math.min(sections.length, handles.length)) : sections.slice(0, 1);
+    const buckets = active.map(() => []);
+    for (let i = 0; i < handles.length; i += 1) buckets[i % active.length].push(handles[i]);
+    for (let s = 0; s < active.length; s += 1) {
+      if (s > 0) lines.push("");
+      lines.push(`## ${active[s]}`, "");
+      for (const h of buckets[s]) lines.push(`- ${h.text} ${h.token}`);
+    }
+  } else {
+    lines.push("## Meeting notes", "");
+    for (const h of handles) lines.push(`- ${h.text} ${h.token}`);
+  }
+  await session.mcp.callTool("propose_changes", {
+    mindId,
+    changes: [{ paragraph: "¶0+", text: lines.join("\n") }],
+  });
+  sendUpdate(sessionId, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: `Wrote meeting notes with ${handles.length} citations.` },
+  });
+}
+
 async function handleNotePrompt(session, sessionId, promptText) {
+  if (/This note is for a recorded meeting\./.test(promptText)) {
+    const mindMatch = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
+    const mindId = mindMatch?.[1] ?? session.lastMindId ?? "";
+    if (mindId) session.lastMindId = mindId;
+    await handleRecordedMeetingPrompt(session, sessionId, mindId, promptText);
+    return;
+  }
   const preloadedMatch = promptText.match(
     /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
   );

@@ -105,6 +105,7 @@ import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/cl
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
 import {
@@ -113,7 +114,6 @@ import {
   createOwnAiConversations,
   eachOwnAiReplyCitation,
   type OwnAiConversations,
-  type OwnAiLiveMeeting,
 } from "./agents/ownAiConversations";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
@@ -6612,14 +6612,19 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     return cues;
   }
-  async function meetingWriteupTemplate(skillId: string) {
-    const skill = skills
-      .list()
-      .find((each) => each.id === skillId && each.meetingTemplate && each.enabled);
-    if (!skill) return null;
-    const { steps } = await skills.draftOf(skill.id);
-    return { steps, fillUncovered: skill.meetingFillUncovered !== false };
-  }
+  const meetingNotesContext = createMeetingNotesContext({
+    listMeetings: () => meetings.list(),
+    isLive: (meeting) => isLive(meeting),
+    documentName: (documentId) => {
+      const [transcript] = documents.getMany([documentId]);
+      return transcript ? displayName(transcript) : null;
+    },
+    listSkills: () => skills.list(),
+    skillDraft: (skillId) => skills.draftOf(skillId),
+    passagesOf: (documentId) => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
+    language: () => settings.get().language,
+  });
+  const meetingWriteupTemplate = meetingNotesContext.writeupTemplate;
   /** See `OwnAiConversations.runsOn`; set once the Notes' conversations are. */
   let ownAiRunsOn = async (_mindId: string): Promise<AgentPairing | null> => null;
   // After Stop, the notes filled in from the Transcript (#142), on the Answers route.
@@ -6955,28 +6960,6 @@ export function createCore(adapters: CoreAdapters): Core {
       behind: isBehind(now),
       screen,
       unconfirmed: now.transcript?.partials ?? [],
-    };
-  };
-  /** A Note's meeting, while recording/paused or (for Write notes) once stopped with a Transcript. */
-  const liveMeetingOf = (mindId: string, includeStopped = false): OwnAiLiveMeeting | null => {
-    const meeting = meetings
-      .list()
-      .find(
-        (each) =>
-          each.mindId === mindId &&
-          ((includeStopped && each.status === "stopped") ||
-            (each.kind === "meeting" && isLive(each))),
-      );
-    if (!meeting) return null;
-    const documentId = meeting.transcript?.documentId ?? null;
-    if (meeting.status === "stopped" && !documentId) return null;
-    const [transcript] = documentId ? documents.getMany([documentId]) : [];
-    return {
-      transcript: transcript ? displayName(transcript) : null,
-      ...(documentId && { documentId }),
-      ...(meeting.status === "stopped" && { stopped: true }),
-      ...(meeting.kind === "memo" && { kind: "memo" as const }),
-      unconfirmed: meeting.status === "stopped" ? [] : (meeting.transcript?.partials ?? []),
     };
   };
 
@@ -8487,7 +8470,8 @@ export function createCore(adapters: CoreAdapters): Core {
         ? (client as AgentClientId)
         : null;
     },
-    liveMeeting: liveMeetingOf,
+    liveMeeting: meetingNotesContext.liveMeeting,
+    meetingTemplate: meetingNotesContext.meetingTemplate,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,

@@ -1,5 +1,6 @@
 import { clockTime } from "../../shared/clock";
 import { LANGUAGE_NAMES } from "../language";
+import { ownAiWriteupInstructions, type WriteupPlan } from "../meetings/writeupTemplates";
 import type { AgentNoteFolderParts } from "./access";
 import { ONE_READ_TOKENS } from "./readParts";
 
@@ -44,6 +45,8 @@ export interface OwnAiLiveMeeting {
   stopped?: boolean;
   /** `"memo"` for a Voice memo; omitted or `"meeting"` for a Meeting. */
   kind?: "meeting" | "memo";
+  /** Optional Meeting template plan when writing notes with a template (#4270). */
+  template?: WriteupPlan | null;
   /**
    * The speech being transcribed now, as the window shows it, oldest first: in no Passage yet, so
    * it can be read but not cited. `startMs` is its time in the meeting; `speaker` as a line's
@@ -51,6 +54,14 @@ export interface OwnAiLiveMeeting {
    */
   unconfirmed: readonly { startMs: number; text: string; speaker: string | null }[];
 }
+
+export const withMeetingTemplate = (
+  meeting: OwnAiLiveMeeting | null,
+  template: WriteupPlan | null | undefined,
+): OwnAiLiveMeeting | null =>
+  meeting && meeting.stopped && meeting.kind !== "memo" && template
+    ? { ...meeting, template }
+    : meeting;
 
 /**
  * What a request from a meeting's Note tells the agent of it (#3762, #3156): while it records, its
@@ -78,6 +89,8 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
       "When writing notes from the Transcript: “Me” is the User, “Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.",
       "State only what the Transcript says: keep offers, suggestions, plans, wishes and conditions (“can do”, “will”, “would like”, “if …”) as such instead of writing them as settled decisions or completed facts, and never add “no deadline” or “unanswered” unless a line says so.",
       "Cite every sentence and bullet with the [:…] sentence handles from read_passages (cited: true) (or existing [cite:…] tokens) for every transcript line it draws on: every figure, date, owner, speaker, condition and agreement the sentence states must appear in its cited lines together. For a decision or agreement, cite both what was agreed and, when on another line, the line that agrees to it — never a bare agreement alone. In a summary or overview sentence, name only topics and outcomes shown in its cited lines.",
+      "If the Note already has text, call read_mind (named: true) first. Keep every heading and line marked as the User's intact (you may add supported details under them); replace any earlier AI-written meeting notes with the newly organized notes in one propose_changes call so one Undo restores the earlier notes.",
+      ...(meeting.template ? ownAiWriteupInstructions(meeting.template) : []),
     ];
   }
   const transcript =

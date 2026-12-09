@@ -275,6 +275,37 @@ async function collectTranscriptHandles(callTool, documentId, targetCount) {
   return handles;
 }
 
+/** Extracts template section headings from an own-AI Write notes prompt, if a template was chosen (#4270). */
+function extractTemplateSections(prompt) {
+  const match = String(prompt ?? "").match(
+    /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,
+  );
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.filter((each) => typeof each === "string" && each.trim().length > 0);
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+/** Finds non-title AI-written paragraph names (`¶1`, `¶2`…) from a named `read_mind` output, skipping User-written lines. */
+function earlierAiParagraphs(markdown) {
+  const ai = [];
+  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
+  for (const rawLine of String(markdown ?? "").split(/\r?\n/)) {
+    const match = /^¶([1-9]\d*)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+    if (!match) continue;
+    const [, num, rest] = match;
+    if (userMarker.test(rest)) continue;
+    ai.push(`¶${num}`);
+  }
+  return ai;
+}
+
 /** Fills a meeting Note from its saved Transcript Document using real [:P.Sxx] handles. */
 export async function runMeetingFill({
   prompt,
@@ -314,45 +345,80 @@ export async function runMeetingFill({
     /[\u4e00-\u9fff]/.test(userRequest) ||
     handles.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
 
-  const lines = [
-    zh ? "## 会议摘要" : "## Meeting Summary",
-    "",
-    zh
-      ? `本次会议记录整理自完整转写稿，共核验 ${Math.max(handles.length, 1)} 处原文引用，涵盖讨论要点、关键数据与后续待办事项。`
-      : `Structured notes prepared from the saved meeting Transcript with ${Math.max(handles.length, 1)} verified inline citations covering key figures, decisions, and action items.`,
-    "",
-    zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
-    "",
-  ];
+  const templateSections = extractTemplateSections(prompt);
+  const lines = [];
+  let totalItems = 0;
 
-  const totalItems = handles.length > 0 ? Math.max(targetCitations, handles.length) : 0;
-  for (let i = 0; i < totalItems; i++) {
-    const item = handles[i % handles.length];
-    const point = zh
-      ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
-      : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`;
-    lines.push(point);
-  }
-
-  if (handles.length > 0) {
-    const last = handles[handles.length - 1];
+  if (templateSections && templateSections.length > 0) {
+    const activeSections =
+      handles.length > 0
+        ? templateSections.slice(0, Math.min(templateSections.length, handles.length))
+        : templateSections.slice(0, 1);
+    if (handles.length > 0) {
+      const buckets = activeSections.map(() => []);
+      for (let i = 0; i < handles.length; i++) {
+        buckets[i % activeSections.length].push(handles[i]);
+      }
+      for (let s = 0; s < activeSections.length; s++) {
+        if (s > 0) lines.push("");
+        lines.push(`## ${activeSections[s]}`, "");
+        for (const item of buckets[s]) {
+          lines.push(`- ${item.quote} ${item.handle}`);
+          totalItems += 1;
+        }
+      }
+    } else {
+      lines.push(`## ${activeSections[0]}`);
+    }
+  } else {
     lines.push(
-      "",
-      zh ? "## 决定与待办事项" : "## Decisions & Action Items",
+      zh ? "## 会议摘要" : "## Meeting Summary",
       "",
       zh
-        ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
-        : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
+        ? `本次会议记录整理自完整转写稿，共核验 ${Math.max(handles.length, 1)} 处原文引用，涵盖讨论要点、关键数据与后续待办事项。`
+        : `Structured notes prepared from the saved meeting Transcript with ${Math.max(handles.length, 1)} verified inline citations covering key figures, decisions, and action items.`,
+      "",
+      zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
+      "",
     );
+
+    totalItems = handles.length > 0 ? Math.max(targetCitations, handles.length) : 0;
+    for (let i = 0; i < totalItems; i++) {
+      const item = handles[i % handles.length];
+      const point = zh
+        ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
+        : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`;
+      lines.push(point);
+    }
+
+    if (handles.length > 0) {
+      const last = handles[handles.length - 1];
+      lines.push(
+        "",
+        zh ? "## 决定与待办事项" : "## Decisions & Action Items",
+        "",
+        zh
+          ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
+          : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
+      );
+    }
   }
 
   const read = await callTool("read_mind", { mindId, named: true });
   const hasExisting = /¶1\b/.test(String(read?.markdown ?? ""));
+  const aiParas = hasExisting ? earlierAiParagraphs(read?.markdown) : [];
   const body = lines.join("\n");
+  const changes =
+    aiParas.length > 0
+      ? [
+          { paragraph: aiParas[0], text: body },
+          ...aiParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
+        ]
+      : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
   await streamAndPropose({
     mindId,
     ...(read?.version ? { version: read.version } : {}),
-    changes: [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }],
+    changes,
     chunkSize: 450,
     sleepMs: 2,
   });

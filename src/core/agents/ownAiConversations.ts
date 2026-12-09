@@ -14,7 +14,6 @@
  */
 
 import type * as Y from "yjs";
-import { fixRequestWords } from "../../shared/fixRequest";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
@@ -51,10 +50,8 @@ import {
   type AgentLaunch,
   type AgentPairing,
   type AgentToolName,
-  ASK_VERDICTS,
   type AskedSentence,
   type Citation,
-  MAX_ASKED_SENTENCES,
   NOTE_MODES,
   type NoteAction,
   type NoteAnswer,
@@ -87,7 +84,7 @@ import {
   type SearchScope,
 } from "../api";
 import { errorCodeOf, InvalidInputError, isRecord, TranslatableError } from "../errors";
-import { LANGUAGE_NAMES, type Language } from "../language";
+import { LANGUAGE_NAMES } from "../language";
 import {
   type CheckVerdictTracker,
   checkRunFields,
@@ -112,6 +109,7 @@ import {
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import { formatFixRequest, parseFixRequest as parseFixPayload, syncFixRequestInDb } from "./noteAskFix";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPurpose from "./noteAskPurpose";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
@@ -120,6 +118,7 @@ import {
   looksLikeWholeNoteCheck,
   type OwnAiLiveMeeting,
   promptOf,
+  withMeetingTemplate,
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
@@ -405,6 +404,11 @@ export interface OwnAiConversationsOptions {
   agentClient?(pairingId: string): AgentClientId | null;
   /** The Note's meeting while live, or once stopped when `includeStopped` is set; else null. */
   liveMeeting?(mindId: string, includeStopped?: boolean): OwnAiLiveMeeting | null;
+  /** Optional Meeting template plan for a Write notes request (#4270). */
+  meetingTemplate?(
+    mindId: string,
+    purpose: NoteRequestPurpose,
+  ): Promise<NonNullable<OwnAiLiveMeeting["template"]> | null>;
   /** The interface's language, by its English name, for the lines the User reads. */
   language?(): string;
   /** Whether Settings › AI checks what the AI writes as it lands. */
@@ -1932,49 +1936,34 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
-  const parseFixRequest = (value: unknown): NoteFixRequest | null => {
-    if (value === undefined) return null;
-    if (!isRecord(value)) throw new InvalidInputError({ key: "error.agent.askRequest" });
-    const language: Language | null =
-      value.language === "en" || value.language === "zh-CN" ? value.language : null;
-    if (!language || !Array.isArray(value.sentences) || value.sentences.length === 0) {
-      throw new InvalidInputError({ key: "error.agent.askRequest" });
-    }
-    if (value.sentences.length > MAX_ASKED_SENTENCES) {
-      throw new InvalidInputError({ key: "error.agent.askRequest" });
-    }
-    const sentences: AskedSentence[] = value.sentences.map((each) => {
-      if (!isRecord(each)) throw new InvalidInputError({ key: "error.agent.askRequest" });
-      const verdict = ASK_VERDICTS.find((candidate) => candidate === each.verdict);
-      const sentence = words(each.sentence, MAX_WORDS);
-      if (!verdict || sentence === "") {
-        throw new InvalidInputError({ key: "error.agent.askRequest" });
-      }
-      const checkId =
-        typeof each.checkId === "string" && each.checkId !== "" ? each.checkId : undefined;
-      const quote =
-        typeof each.quote === "string" && each.quote.trim() !== ""
-          ? each.quote.trim().slice(0, MAX_QUOTE)
-          : undefined;
-      return {
-        sentence,
-        verdict,
-        ...(checkId !== undefined && { checkId }),
-        ...(quote !== undefined && { quote }),
-      };
-    });
-    return { sentences, language };
-  };
+  const parseFixRequest = (value: unknown): NoteFixRequest | null =>
+    parseFixPayload(value, words, MAX_WORDS, MAX_QUOTE);
 
-  const fixWordsFor = (pairingId: string, targetMindId: string, fix: NoteFixRequest): string => {
-    const gated = fix.sentences.map((each) => {
-      if (!each.quote) return each;
-      if (options.allowFixQuote?.(pairingId, targetMindId, each) === true) return each;
-      const { quote: _, ...withoutQuote } = each;
-      return withoutQuote;
-    });
-    return words(fixRequestWords(gated, fix.language), MAX_WORDS);
-  };
+  const fixWordsFor = (pairingId: string, targetMindId: string, fix: NoteFixRequest): string =>
+    formatFixRequest(
+      fix,
+      (each) => options.allowFixQuote?.(pairingId, targetMindId, each) === true,
+      words,
+      MAX_WORDS,
+    );
+  const syncFixRequest = (
+    id: string,
+    currentWords: string,
+    fix: NoteFixRequest | undefined,
+    pairingId: string,
+    targetMindId: string,
+    onlyWaiting = false,
+  ): string =>
+    fix
+      ? syncFixRequestInDb(
+          db,
+          options.now,
+          id,
+          currentWords,
+          fixWordsFor(pairingId, targetMindId, fix),
+          onlyWaiting,
+        )
+      : currentWords;
 
   async function askNow(
     input: NoteRequestInput,
@@ -2014,6 +2003,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const reviseProposal = parseReviseProposal(input.reviseProposal);
     const purpose = noteAskPurpose.parseNoteRequestPurpose(input.purpose);
     const purposeJson = noteAskPurpose.serializeNoteRequestPurpose(purpose);
+    const meetingTemplate =
+      purpose && noteAskPurpose.isMeetingNotesPurpose(purpose)
+        ? ((await options.meetingTemplate?.(mindId, purpose)) ?? undefined)
+        : undefined;
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -2071,6 +2064,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(fixInput !== null && { fix: fixInput }),
           ...(reviseProposal && { reviseProposal }),
           ...(purpose && { purpose }),
+          ...(meetingTemplate && { meetingTemplate }),
           ...(checkAtSend && { checkAtSend }),
           editors: new Set(),
         },
@@ -3021,22 +3015,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const sent: ({ turnId: string; words: string } & SentMeta)[] = [];
     let send: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
     const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
-      const wordsNow = entry.fix ? fixWordsFor(pairing.id, mindId, entry.fix) : entry.words;
-      if (entry.fix && wordsNow !== entry.words) {
-        entry.words = wordsNow;
-        try {
-          db.run("UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ?", [
-            wordsNow,
-            options.now(),
-            entry.turnId,
-          ]);
-        } catch {
-          // Delivery still uses the freshly gated request text.
-        }
-      }
+      const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
+      entry.words = wordsNow;
       // About the whole Note, as the record keeps it: the selection was the first request's.
-      const meeting =
-        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(entry.purpose)) ?? null;
+      const meeting = withMeetingTemplate(
+        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(entry.purpose)) ?? null,
+        entry.meetingTemplate,
+      );
       notePromptDisclosures(conversation.id, meeting);
       return promptOf(
         options.titleOf(mindId),
@@ -4225,6 +4210,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(meta.fix !== undefined && { fix: meta.fix }),
         ...(meta.reviseProposal && { reviseProposal: meta.reviseProposal }),
         ...(meta.purpose && { purpose: meta.purpose }),
+        ...(meta.meetingTemplate && { meetingTemplate: meta.meetingTemplate }),
         ...(checkAtSend && { checkAtSend }),
       };
       sent.push(entry);
@@ -4817,22 +4803,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     let preloadedCheckTask: string | undefined;
     let checkPreloadAttempted = false;
+    let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     const promptForTurn = (resume: boolean, recordDelivery = false) => {
-      const wordsNow = turn.fix ? fixWordsFor(pairing.id, mindId, turn.fix) : turn.request;
-      if (turn.fix && wordsNow !== turn.request) {
-        turn.request = wordsNow;
-        try {
-          db.run("UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ?", [
-            wordsNow,
-            options.now(),
-            turnId,
-          ]);
-        } catch {
-          // Delivery still uses the freshly gated request text.
-        }
-      }
-      const meeting =
-        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) ?? null;
+      const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
+      turn.request = wordsNow;
+      const meeting = withMeetingTemplate(
+        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) ?? null,
+        resolvedMeetingTemplate,
+      );
       const folderParts =
         options.noteFolderParts?.(
           pairing.id,
@@ -4860,6 +4838,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const runOnce = async (resume: boolean, sid: string) => {
       if (signal.aborted) {
         return { kind: "failed" as const, reason: "other" as const };
+      }
+      if (resolvedMeetingTemplate === undefined && noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) {
+        resolvedMeetingTemplate = (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
+        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
       if (
         !checkPreloadAttempted &&
@@ -5670,20 +5652,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         throw new TranslatableError({ key: "error.noteAsk.heldEditing" });
       const run = running.get(conversationId);
       if (run) {
-        const wordsNow = message.fix
-          ? fixWordsFor(message.pairing.id, message.mindId, message.fix)
-          : message.words;
+        const wordsNow = syncFixRequest(
+          turnId,
+          message.words,
+          message.fix,
+          message.pairing.id,
+          message.mindId,
+          true,
+        );
         message.words = wordsNow;
-        if (message.fix) {
-          try {
-            db.run(
-              "UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-              [wordsNow, options.now(), turnId],
-            );
-          } catch {
-            // Delivery still uses the re-gated request text.
-          }
-        }
         unhold(conversationId, turnId);
         run.live.send(message.turnId, wordsNow, message);
       } else if (!startHeld(conversationId, message))
@@ -6427,6 +6404,7 @@ interface SentMeta {
   fix?: NoteFixRequest;
   reviseProposal?: NoteReviseProposal;
   purpose?: NoteRequestPurpose;
+  meetingTemplate?: NonNullable<OwnAiLiveMeeting["template"]>;
   checkAtSend?: OwnAiNoteCheck;
 }
 

@@ -30,7 +30,6 @@ import {
   ChatNotReadyError,
   ConsentDeclinedError,
   ConsentNeededError,
-  InvalidInputError,
 } from "../errors";
 import type { Language } from "../language";
 import type { MindContent } from "../mindContent";
@@ -71,10 +70,12 @@ import {
 import {
   fillFingerprint,
   fillFingerprints,
+  followFillUndoUpdate,
   removePreviousFill,
   replaceableFillBlocks,
   restorePreviousFill,
   shownFill,
+  startMeetingRefill,
 } from "./refill";
 import { withUserName } from "./userName";
 import { type WriteupTemplate, writeupPlan } from "./writeupTemplates";
@@ -1722,35 +1723,22 @@ export function createMeetingFill(options: MeetingFillOptions) {
       if (meetings.storedFill(meetingId)?.state === "waiting") start(meetingId);
     },
 
-    refill(meetingId: string, templateId: string | null): Meeting {
+    refill(meetingId: string, templateId: string | null): Promise<Meeting> {
       const meeting = meetings.get(meetingId);
-      const original = meetings.storedFill(meetingId);
-      if (
-        original?.state === "waiting" ||
-        original?.state === "filling" ||
-        running.has(meetingId)
-      ) {
-        throw new InvalidInputError({ key: "error.meeting.templateBusy" });
-      }
-      const { fill: previous, templateId: previousTemplateId } = shownFill(
-        original ?? { state: "off", mode: null, local: false, problem: null, blocks: [] },
-        meeting.writeupTemplateId ?? null,
-      );
-      const chosen = meetings.setFill(
+      return startMeetingRefill({
         meetingId,
-        {
-          state: "waiting",
-          mode: null,
-          local: false,
-          problem: null,
-          blocks: [],
-          agentId: options.notesAgentId() ?? undefined,
-          refill: { previous, previousTemplateId, templateId, removed: [] },
-        },
         templateId,
-      );
-      if (!meeting.transcript?.separating || told.has(meetingId)) start(meetingId);
-      return chosen;
+        meeting,
+        storedFill: () => meetings.storedFill(meetingId),
+        isRunning: () => running.has(meetingId),
+        notesAgentId: options.notesAgentId,
+        route: options.route,
+        noModelMessage: () => alone("meetings.fill.problem.noModel"),
+        setFill: (fill, nextTemplateId) => meetings.setFill(meetingId, fill, nextTemplateId),
+        startModelFill: () => {
+          if (!meeting.transcript?.separating || told.has(meetingId)) start(meetingId);
+        },
+      });
     },
 
     stop(meetingId: string): Meeting {
@@ -1825,21 +1813,11 @@ export function createMeetingFill(options: MeetingFillOptions) {
      * Try again fills anew after one, and its Blocks are still the fill's after the other.
      */
     followUndo(meetingId: string, undone: boolean): Meeting {
-      const fill = meetings.storedFill(meetingId);
-      if (fill?.refill && fill.state === "filled") {
-        const { undone: wasUndone, ...refill } = fill.refill;
-        if (undone === (wasUndone === true)) return meetings.get(meetingId);
-        return meetings.setFill(
-          meetingId,
-          { ...fill, refill: { ...refill, ...(undone && { undone: true }) } },
-          undone ? refill.previousTemplateId : refill.templateId,
-        );
-      }
-      if (undone && fill?.state === "filled") return set(meetingId, { state: "undone" });
-      if (!undone && fill?.state === "undone" && fill.blocks.length > 0) {
-        return set(meetingId, { state: "filled" });
-      }
-      return meetings.get(meetingId);
+      const next = followFillUndoUpdate(meetings.storedFill(meetingId), undone);
+      if (!next) return meetings.get(meetingId);
+      return next.templateId !== undefined
+        ? meetings.setFill(meetingId, next.fill, next.templateId)
+        : meetings.setFill(meetingId, next.fill);
     },
 
     /** At start, pick up the notes that were still being prepared. */

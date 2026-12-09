@@ -150,7 +150,7 @@ export const TEST_DOCUMENTS: readonly FixtureDocument[] = [
 ];
 
 export type PromptLang = "en" | "zh";
-export type PromptShape = "question" | "summary" | "check" | "check-one";
+export type PromptShape = "question" | "summary" | "check" | "check-one" | "meeting-templates";
 
 /** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
 export const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {

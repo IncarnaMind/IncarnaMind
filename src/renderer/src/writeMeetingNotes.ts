@@ -1,12 +1,66 @@
+import type { NoteRequestPurpose, Skill } from "../../core/api";
+import type { MessageKey } from "../../shared/i18n";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
 import { type CallStop, setWriting, useNotesAsked } from "./meetingNotesAsked";
 import { checkFromAssistant } from "./mindCheck";
 import { setSelectedPairingForMind } from "./noteConversations";
 import { askInNote, turnApplied, useNoteAsks } from "./ownAiInNote";
+import { skillTitle } from "./skillText";
 import { useAppStore } from "./store";
 
 export { useNotesAsked };
+
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+
+/** Visible request text for Write notes, naming the chosen Meeting template when one applies (#4270). */
+export function meetingWriteNotesRequest(
+  meeting: Pick<CallStop, "kind" | "writeupTemplateId">,
+  skills: readonly Skill[],
+  t: Translate,
+  templateId?: string | null,
+): string {
+  if (meeting.kind === "memo") return t("meetings.memo.writeNotesRequest");
+  const chosenId = templateId !== undefined ? templateId : (meeting.writeupTemplateId ?? null);
+  const chosen = chosenId
+    ? skills.find((skill) => skill.id === chosenId && skill.meetingTemplate && skill.enabled)
+    : undefined;
+  return chosen
+    ? t("meetings.foot.writeNotesRequestWithTemplate", { template: skillTitle(chosen.name, t) })
+    : t("meetings.foot.writeNotesRequest");
+}
+
+const templateUndoWatchers = new Map<string, () => void>();
+
+function clearTemplateUndo(meetingId: string): void {
+  templateUndoWatchers.get(meetingId)?.();
+  templateUndoWatchers.delete(meetingId);
+}
+
+/** Keeps `writeupTemplateId` in step with editor Undo/Redo of an own-AI template refill (#4270). */
+function followTemplateUndo(meetingId: string, mindId: string, turnId: string): void {
+  clearTemplateUndo(meetingId);
+  let cancelled = false;
+  let unsub: (() => void) | null = null;
+  templateUndoWatchers.set(meetingId, () => {
+    cancelled = true;
+    unsub?.();
+  });
+  void import("./askedChanges").then(({ useAskedChanges }) => {
+    if (cancelled) return;
+    let last = useAskedChanges.getState().outcomes[turnId]?.[mindId];
+    unsub = useAskedChanges.subscribe((state) => {
+      const next = state.outcomes[turnId]?.[mindId];
+      if (next === last) return;
+      last = next;
+      if (next === "undone" || next === "applied") {
+        void core
+          .followMeetingFillUndo({ meetingId, undone: next === "undone" })
+          .catch(useAppStore.getState().reportError);
+      }
+    });
+  });
+}
 
 /**
  * The Meeting turn once it has ended: what it changed, or null when it didn't land. Keyed by
@@ -43,17 +97,29 @@ export async function writeMeetingNotes(
   meeting: CallStop,
   words: string,
   agentId?: string | null,
+  options?: { templateId?: string | null; trackUndo?: boolean },
 ): Promise<boolean> {
   const { mindId } = meeting;
+  clearTemplateUndo(meeting.id);
   setWriting(meeting, true);
   let byLink = false;
+  const templateId =
+    meeting.kind === "memo"
+      ? undefined
+      : options?.templateId !== undefined
+        ? options.templateId
+        : meeting.writeupTemplateId !== undefined
+          ? meeting.writeupTemplateId
+          : undefined;
+  const purpose: NoteRequestPurpose =
+    templateId !== undefined ? { kind: "meeting-notes", templateId } : { kind: "meeting-notes" };
   try {
     const went = await askInNote(
       mindId,
       { words, quote: "", selection: null, caret: "" },
       {
         ...(agentId ? { pairingId: agentId } : {}),
-        purpose: { kind: "meeting-notes" },
+        purpose,
       },
     );
     if (agentId && (went === "started" || went === "sent")) {
@@ -78,10 +144,16 @@ export async function writeMeetingNotes(
     if (went !== "started") return false;
     const started = useNoteAsks.getState().lastByMind[mindId];
     if (!started) return true;
+    if (options?.trackUndo) followTemplateUndo(meeting.id, mindId, started.turnId);
     const ask = await landed(started.conversationId, started.turnId);
     if (ask && ask.changed > 0) {
       await turnApplied(started.turnId);
       await checkFromAssistant(mindId).catch(useAppStore.getState().reportError);
+    } else if (options?.trackUndo) {
+      clearTemplateUndo(meeting.id);
+      await core
+        .followMeetingFillUndo({ meetingId: meeting.id, undone: true })
+        .catch(useAppStore.getState().reportError);
     }
     return true;
   } finally {

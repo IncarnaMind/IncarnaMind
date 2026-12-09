@@ -964,7 +964,7 @@ async function runTurn(message) {
   if (
     scenario.mode === "meeting-fill" ||
     (!existsSync(scenarioPath) &&
-      /write the notes from the (?:call|recording)|根据(?:通话|录音)整理笔记|meeting Transcript|转写稿/i.test(
+      /write the notes from the (?:call|recording)|根据(?:通话|录音)整理笔记|This note is for a recorded meeting\.|meeting Transcript|转写稿/i.test(
         prompt,
       ))
   ) {

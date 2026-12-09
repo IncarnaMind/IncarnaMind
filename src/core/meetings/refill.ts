@@ -2,7 +2,8 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { targetHash } from "../../shared/proposals";
 import { createElement, nodeOf } from "../answers/blocks";
-import { BLOCK_ID_ATTRIBUTE, type MeetingFill } from "../api";
+import { InvalidInputError } from "../errors";
+import { BLOCK_ID_ATTRIBUTE, type Meeting, type MeetingFill, type MeetingFillProblem } from "../api";
 
 export interface FillVersion extends MeetingFill {
   blocks: string[];
@@ -32,9 +33,112 @@ export function shownFill(
   templateId: string | null,
 ): { fill: FillVersion; templateId: string | null } {
   const { refill, unwritten: _unwritten, ...latest } = stored;
-  return refill && (refill.undone || latest.state !== "filled")
+  return refill && (refill.undone || (latest.state !== "filled" && latest.state !== "own-ai"))
     ? { fill: refill.previous, templateId: refill.previousTemplateId }
     : { fill: latest, templateId };
+}
+
+/** Builds the stored fill record for a template refill when no built-in model runs (#4270). */
+export function nonModelRefillRecord(
+  previous: FillVersion,
+  previousTemplateId: string | null,
+  templateId: string | null,
+  target: { agentId: string } | { problem: MeetingFillProblem },
+): FillVersion & { refill?: Refill } {
+  if ("agentId" in target) {
+    return {
+      state: "own-ai",
+      agentId: target.agentId,
+      mode: null,
+      local: false,
+      problem: null,
+      blocks: [],
+      refill: { previous, previousTemplateId, templateId, removed: [] },
+    };
+  }
+  return { state: "off", mode: null, local: false, problem: target.problem, blocks: [] };
+}
+
+/** Resolves and stores a meeting template refill for either the User's own AI or a built-in model (#4270). */
+export async function startMeetingRefill(options: {
+  meetingId: string;
+  templateId: string | null;
+  meeting: Meeting;
+  storedFill(): (FillVersion & { refill?: Refill; unwritten?: true }) | null;
+  isRunning(): boolean;
+  notesAgentId(): string | null;
+  route(mindId: string): Promise<{ problem: MeetingFillProblem; agentId?: string } | { model: unknown }>;
+  noModelMessage(): string;
+  setFill(fill: FillVersion & { refill?: Refill }, templateId: string | null): Meeting;
+  startModelFill(): void;
+}): Promise<Meeting> {
+  const checkBusy = () => {
+    const stored = options.storedFill();
+    if (stored?.state === "waiting" || stored?.state === "filling" || options.isRunning()) {
+      throw new InvalidInputError({ key: "error.meeting.templateBusy" });
+    }
+    return stored;
+  };
+  const original = checkBusy();
+  const { fill: previous, templateId: previousTemplateId } = shownFill(
+    original ?? { state: "off", mode: null, local: false, problem: null, blocks: [] },
+    options.meeting.writeupTemplateId ?? null,
+  );
+  const configuredAgentId = options.notesAgentId();
+  if (configuredAgentId) {
+    return options.setFill(
+      nonModelRefillRecord(previous, previousTemplateId, options.templateId, {
+        agentId: configuredAgentId,
+      }),
+      options.templateId,
+    );
+  }
+  const route: { problem: MeetingFillProblem; agentId?: string } | { model: unknown } = await options
+    .route(options.meeting.mindId)
+    .catch(() => ({
+      problem: { kind: "no-model" as const, message: options.noModelMessage() },
+    }));
+  checkBusy();
+  if ("problem" in route) {
+    const target = route.agentId ? { agentId: route.agentId } : { problem: route.problem };
+    return options.setFill(
+      nonModelRefillRecord(previous, previousTemplateId, options.templateId, target),
+      options.templateId,
+    );
+  }
+  const chosen = options.setFill(
+    {
+      state: "waiting",
+      mode: null,
+      local: false,
+      problem: null,
+      blocks: [],
+      refill: { previous, previousTemplateId, templateId: options.templateId, removed: [] },
+    },
+    options.templateId,
+  );
+  options.startModelFill();
+  return chosen;
+}
+
+/** Updates a stored fill and its template id when editor Undo/Redo steps across a fill or refill. */
+export function followFillUndoUpdate(
+  fill: (FillVersion & { refill?: Refill; unwritten?: true }) | null,
+  undone: boolean,
+): { fill: FillVersion & { refill?: Refill; unwritten?: true }; templateId?: string | null } | null {
+  if (fill?.refill && (fill.state === "filled" || fill.state === "own-ai")) {
+    const { undone: wasUndone, ...refill } = fill.refill;
+    if (undone === (wasUndone === true)) return null;
+    return {
+      fill: { ...fill, refill: { ...refill, ...(undone && { undone: true }) } },
+      templateId: undone ? refill.previousTemplateId : refill.templateId,
+    };
+  }
+  if (undone && fill?.state === "filled") return { fill: { ...fill, state: "undone" } };
+  if (!undone && fill?.state === "undone" && fill.blocks.length > 0) {
+    return { fill: { ...fill, state: "filled" } };
+  }
+  return null;
 }
 
 export function fillFingerprint(element: Y.XmlElement): string {

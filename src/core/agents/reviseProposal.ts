@@ -117,10 +117,13 @@ export const namedOptionsFor = (
   mindId: string | undefined,
   captured: NoteReviseProposal | null | undefined,
   users: { wrote: string; changed: string },
+  noteTranscripts?: readonly { mindId: string }[],
 ) => ({
   title: true,
   ownPending: ownPendingFor(base, grant, mindId, captured),
-  ...(own && { users }),
+  ...((own || (mindId !== undefined && noteTranscripts?.some((each) => each.mindId === mindId))) && {
+    users,
+  }),
 });
 
 /** Builds the `made` metadata for an outside-agent proposal batch, keeping revisions un-auto-applied. */

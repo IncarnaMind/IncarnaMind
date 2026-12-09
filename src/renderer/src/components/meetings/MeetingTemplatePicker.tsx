@@ -4,8 +4,10 @@ import { translate } from "../../../../shared/i18n";
 import { core } from "../../core";
 import type { SlashItem } from "../../editor/slashItems";
 import { useT } from "../../i18n";
+import { setTemplateProblem } from "../../meetingNotesAsked";
 import { skillsInListOrder, skillTitle } from "../../skillText";
 import { useAppStore } from "../../store";
+import { meetingWriteNotesRequest, writeMeetingNotes } from "../../writeMeetingNotes";
 import { CheckLineIcon, ChevronDownLineIcon } from "../icons";
 import { menuFrameClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
@@ -27,8 +29,42 @@ export async function applyMeetingWriteupTemplate(
   meetingId: string,
   templateId: string | null,
 ): Promise<boolean> {
+  setTemplateProblem(meetingId, null);
   try {
-    await core.setMeetingWriteupTemplate(meetingId, templateId);
+    const updated = await core.setMeetingWriteupTemplate(meetingId, templateId);
+    if (
+      updated.kind === "meeting" &&
+      updated.status === "stopped" &&
+      updated.transcript?.state === "saved"
+    ) {
+      if (updated.fill?.state === "own-ai") {
+        const { skills, settings } = useAppStore.getState();
+        const language = settings?.language ?? "en";
+        const words = meetingWriteNotesRequest(
+          updated,
+          skills,
+          (key, params) => translate(language, key, params),
+          templateId,
+        );
+        const agentId = updated.fill.agentId ?? null;
+        void writeMeetingNotes(updated, words, agentId, { templateId, trackUndo: true })
+          .then((went) => {
+            if (went) return;
+            void core
+              .followMeetingFillUndo({ meetingId, undone: true })
+              .catch(useAppStore.getState().reportError);
+            if (agentId) setTemplateProblem(meetingId, { kind: "agent-unavailable", agentId });
+          })
+          .catch((error: unknown) => {
+            void core
+              .followMeetingFillUndo({ meetingId, undone: true })
+              .catch(useAppStore.getState().reportError);
+            useAppStore.getState().reportError(error);
+          });
+      } else if (updated.fill?.state === "off" && updated.fill.problem) {
+        setTemplateProblem(meetingId, { kind: "fill-problem", problem: updated.fill.problem });
+      }
+    }
     return true;
   } catch (error) {
     useAppStore.getState().reportError(error);

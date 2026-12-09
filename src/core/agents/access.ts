@@ -9508,7 +9508,7 @@ export function createAgentAccess(
     revise.namedOptionsFor(own, ownPending, grant, mindId, rev, {
       wrote: t("agents.mind.usersWrote"),
       changed: t("agents.mind.usersChanged"),
-    });
+    }, deps.noteTranscripts());
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 

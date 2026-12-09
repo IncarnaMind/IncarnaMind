@@ -1,28 +1,59 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import type { Meeting, NoteRequestPurpose, NoteTurn } from "../../core/api";
+import type {
+  Meeting,
+  MeetingFillProblem,
+  NoteRequestPurpose,
+  NoteTurn,
+} from "../../core/api";
 import { core } from "./core";
 import { useNoteAsks } from "./ownAiInNote";
 import { useAppStore } from "./store";
 
 export type CallStop = Pick<Meeting, "id" | "mindId" | "stoppedAt"> & {
+  kind?: Meeting["kind"];
+  writeupTemplateId?: string;
   transcript?: { documentId: string | null } | null;
 };
 
+export type MeetingTemplateProblem =
+  | { kind: "agent-unavailable"; agentId: string }
+  | { kind: "fill-problem"; problem: MeetingFillProblem };
+
 /**
  * Write notes asked and not settled yet, or handed to the User's own app by its link, which the
- * Note's conversation never holds: by Meeting, the Stop it was asked after.
+ * Note's conversation never holds: by Meeting, the Stop it was asked after. Also holds a plain
+ * problem when a stopped meeting's template press couldn't start (#4270).
  */
-const useWriting = create<{ asked: Readonly<Record<string, string | null>> }>(() => ({
+const useWriting = create<{
+  asked: Readonly<Record<string, string | null>>;
+  templateProblems: Readonly<Record<string, MeetingTemplateProblem>>;
+}>(() => ({
   asked: {},
+  templateProblems: {},
 }));
 
 export function setWriting(meeting: CallStop, asked: boolean): void {
   useWriting.setState((state) => {
     const { [meeting.id]: _, ...rest } = state.asked;
-    return { asked: asked ? { ...rest, [meeting.id]: meeting.stoppedAt } : rest };
+    if (!asked) return { asked: rest };
+    const { [meeting.id]: _problem, ...templateProblems } = state.templateProblems;
+    return { asked: { ...rest, [meeting.id]: meeting.stoppedAt }, templateProblems };
   });
 }
+
+export function setTemplateProblem(
+  meetingId: string,
+  problem: MeetingTemplateProblem | null,
+): void {
+  useWriting.setState((state) => {
+    const { [meetingId]: _, ...rest } = state.templateProblems;
+    return { templateProblems: problem ? { ...rest, [meetingId]: problem } : rest };
+  });
+}
+
+export const useTemplateProblem = (meetingId: string): MeetingTemplateProblem | null =>
+  useWriting((state) => state.templateProblems[meetingId] ?? null);
 
 const sinceStop = (at: string | null, meeting: CallStop) =>
   meeting.stoppedAt === null || (at !== null && Date.parse(at) >= Date.parse(meeting.stoppedAt));

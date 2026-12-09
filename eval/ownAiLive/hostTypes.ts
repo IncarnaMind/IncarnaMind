@@ -16,6 +16,8 @@ import type {
   OwnAiCheckEnd,
   PassageSearchResult,
   SearchPassagesOptions,
+  Skill,
+  SkillSaveResult,
 } from "../../src/core/api";
 
 export type LiveConversationMode = "asks" | "acts";
@@ -81,5 +83,17 @@ export interface LiveCoreHost {
   checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
   cancelCheck(requestId: string): Promise<void>;
   onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;
+  listSkills?(): Promise<Skill[]>;
+  createSkill?(input: {
+    name: string;
+    description: string;
+    steps: string;
+    meetingTemplate?: boolean;
+  }): Promise<SkillSaveResult>;
+  seedStoppedMeeting?(input: {
+    folderId: string;
+    lines: readonly string[];
+    theirLines?: readonly string[];
+  }): Promise<{ meetingId: string; mindId: string; transcriptDocumentId: string }>;
   close(): Promise<void>;
 }
