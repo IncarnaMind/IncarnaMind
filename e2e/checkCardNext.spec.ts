@@ -10,8 +10,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Next in the check card, with the card open down from the Note's Check button at its top right (#3677):
@@ -67,9 +67,9 @@ for (const [language, width] of [
   ["zh-CN", 1440],
 ] as const) {
   test(`Next makes way for a sentence in the Note's first lines and goes on from it; further down it lands clear of the card (${language}, ${width})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, width, 900);
     await newMind(window);

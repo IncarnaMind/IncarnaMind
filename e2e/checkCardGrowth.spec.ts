@@ -14,8 +14,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A check card that opened with nothing in it takes its height from what lands in it, once, when
@@ -174,9 +174,9 @@ for (const language of ["en", "zh-CN"] as const) {
       test(`an empty check card takes its height from what lands, hung from where it opens: nothing in its foot moves and the Check button stays clear (${placement} its Check button, ${language}, ${width}px)`, async () => {
         test.setTimeout(120_000);
         await writeFile(join(sources, "Tides.pdf"), TIDES);
-        const { app, window } = await launchApp(dataDir, { fakeChat: true });
+        const { app, window } = await launchApp(dataDir);
         await dismissChatSetup(window);
-        await useLocalChatModel(window);
+        await assertNoBuiltInChatModel(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, width, 900);
         await addDocuments(window, [join(sources, "Tides.pdf")]);

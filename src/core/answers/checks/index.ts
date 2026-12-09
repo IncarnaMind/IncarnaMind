@@ -42,7 +42,6 @@ import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/re
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
 import { namePartCitations } from "../../../shared/signOffs";
 import { judgesUnreliably } from "../../../shared/smallModel";
-import { recordCheckUnread } from "../../../shared/unreadFiles";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import {
   type ChatModelChoice,
@@ -77,7 +76,6 @@ import {
   type SearchScope,
   type TextPlace,
   type TextStretch,
-  type UnreadFile,
   type UnsupportedReason,
 } from "../../api";
 import type { Consent } from "../../consent";
@@ -142,6 +140,7 @@ import {
   unplacedRecordCites,
   withRecordCites,
 } from "./recordCites";
+import { recordUnreadForBlocks as recordUnread } from "./recordOutsideMeta";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
 import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
 import type { BatchCall } from "./sentenceBatch";
@@ -1117,12 +1116,6 @@ export function createChecks(given: ChecksOptions) {
     });
   }
 
-  function recordUnread(blocks: Y.XmlFragment, request: string, files: readonly UnreadFile[]) {
-    if (!blocks.doc) return;
-    const requests = new Set(markedSentences(blocks).map(({ check }) => check.request));
-    recordCheckUnread(blocks.doc, request, files, requests);
-  }
-
   function leftOutOf(mindId: string, checked: CheckedDocument = {}): CheckedDocument {
     const original = options.originalOf(mindId);
     return {
@@ -1679,6 +1672,7 @@ export function createChecks(given: ChecksOptions) {
     },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
+    unread: options.unread,
     onRetainError: (targetId, error) => {
       options.watch.log.warn("checks.retainEvidence.failed", {
         mindId: targetId,

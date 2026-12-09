@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ElectronApplication, expect, type Locator, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
   checkNote,
@@ -15,8 +17,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /*
  * The check card counts a Note's sentences, each once, by its one state (#2831): while the User's
@@ -43,7 +45,8 @@ const WORDS = {
   en: {
     notChecked: "4 sentences",
     head: (done: number) => `${done} of 4`,
-    foot: (done: number) => `Checking ${done} of 4`,
+    button: (done: number) => `Checking… ${done} of 4`,
+    title: "Checking this note in Claude Code.",
     canBeCited: "3 can be cited",
     look: "1 needs a look",
     stop: "Stop",
@@ -51,31 +54,13 @@ const WORDS = {
   "zh-CN": {
     notChecked: "共 4 句",
     head: (done: number) => `${done}/4`,
-    foot: (done: number) => `正在核对 ${done}/4`,
+    button: (done: number) => `正在核对 ${done}/4…`,
+    title: "Claude Code 正在核对这篇笔记。",
     canBeCited: "3 句可添加引用",
     look: "1 句需要留意",
     stop: "停止",
   },
 } as const;
-
-type SlowCheck = { incarnamindSlowCheck: { hold: boolean; waiting: (() => void)[] } };
-
-const holdChecks = (app: ElectronApplication) =>
-  app.evaluate(() => {
-    (globalThis as unknown as SlowCheck).incarnamindSlowCheck.hold = true;
-  });
-const heldSteps = (app: ElectronApplication) =>
-  app.evaluate(() => (globalThis as unknown as SlowCheck).incarnamindSlowCheck.waiting.length);
-const releaseOneStep = (app: ElectronApplication) =>
-  app.evaluate(() => {
-    (globalThis as unknown as SlowCheck).incarnamindSlowCheck.waiting.shift()?.();
-  });
-const releaseChecks = (app: ElectronApplication) =>
-  app.evaluate(() => {
-    const slow = (globalThis as unknown as SlowCheck).incarnamindSlowCheck;
-    slow.hold = false;
-    for (const go of slow.waiting.splice(0)) go();
-  });
 
 /** How many sentences a row of the card counts, or 0 when it has no row. */
 const countOf = async (card: Locator, row: string): Promise<number> => {
@@ -93,13 +78,19 @@ const rowsTogether = async (card: Locator): Promise<number> => {
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenarioDir);
 });
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -108,9 +99,16 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`while Check runs, the head counts up and each sentence lands in its row, the rows adding up to what the head counts, in ${language}`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const claude = await installOwnAiDriverShim(bin);
+    const stepFile = join(scenarioDir, "step");
+    const readyFile = join(scenarioDir, "ready");
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -124,9 +122,10 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card.getByTestId("check-card-line")).toContainText(words.notChecked);
     await expect(card.getByTestId("mind-health").getByTestId("health-toCheck")).toHaveCount(0);
 
-    await holdChecks(app);
+    await writeFile(stepFile, "0");
+    await writeOwnAiCheckConfig(scenarioDir, { stepFile, readyFile });
     await checkNote(window);
-    await expect.poll(() => heldSteps(app)).toBeGreaterThan(0);
+    await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
     // The Check button and the card's head say how far the run is; neither a row nor a second
     // Stop repeats it: the button's square is the run's one Stop (#3840).
     const button = noteCheck(window);
@@ -135,24 +134,21 @@ for (const language of ["en", "zh-CN"] as const) {
     const aside = running.getByTestId("check-card-head-aside");
     await expect(button).toHaveAttribute("data-state", "checking");
     await expect(aside).toHaveText(words.head(0));
+    await expect(button.locator(".note-check-words")).toHaveText(words.button(0));
     await expect(running.getByTestId("health-checking")).toHaveCount(0);
     await expect(running.getByTestId("health-toCheck")).toHaveCount(0);
-    await expect(button).toHaveAttribute("title", words.foot(0));
+    await expect(button).toHaveAttribute("title", words.title);
     await expect(window.getByTestId("note-check-stop")).toBeVisible();
     await expect(running.getByRole("button", { name: words.stop })).toHaveCount(0);
 
-    // One step at a time, until a sentence's check ends: it lands in its row.
-    while ((await rowsTogether(running)) === 0) {
-      const held = await heldSteps(app);
-      await releaseOneStep(app);
-      await expect
-        .poll(async () => (await heldSteps(app)) === held || (await rowsTogether(running)) > 0)
-        .toBe(true);
-    }
+    // Release one sentence at a time: it lands in its row and the head counts up to match.
+    await writeFile(stepFile, "1");
+    await expect.poll(() => rowsTogether(running), { timeout: 30_000 }).toBeGreaterThan(0);
     const done = await rowsTogether(running);
     expect(done).toBeLessThan(4);
     await expect(aside).toHaveText(words.head(done));
-    await expect(button).toHaveAttribute("title", words.foot(done));
+    await expect(button.locator(".note-check-words")).toHaveText(words.button(done));
+    await expect(button).toHaveAttribute("title", words.title);
     // The rows say what moved: no line under them counts the landed sentences a second time.
     await expect(running.locator(".check-card-note")).toHaveCount(0);
 
@@ -172,8 +168,8 @@ for (const language of ["en", "zh-CN"] as const) {
       };
       frame();
     });
-    await releaseChecks(app);
-    await expect(window.getByTestId("note-check-stop")).toHaveCount(0);
+    await writeFile(stepFile, "all");
+    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
     await expect(running.getByTestId("check-card-head")).toHaveAttribute("data-stage", "done");
     // Supported, but citing nothing yet: the row of what can be cited holds them (#3358).
     await expect(running.getByTestId("health-notYetCited")).toContainText(words.canBeCited);
