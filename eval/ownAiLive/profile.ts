@@ -19,11 +19,13 @@ import {
   LIVE_CASES,
   type LiveProgramId,
   type LiveShapeCase,
-  OUT_OF_SCOPE_DOCUMENT,
   PROGRAM_SPECS,
   type PromptLang,
   type PromptShape,
   SCOPED_CASES,
+  SCOPED_EXTRA_FOLDER_DOCUMENTS,
+  SCOPED_OUTSIDE_DOCUMENTS,
+  type ScopedStepId,
   TEST_DOCUMENTS,
 } from "./fixtures";
 import {
@@ -34,8 +36,10 @@ import {
 } from "./hostTypes";
 import {
   buildAcceptProposalsUpdate,
+  buildClearMindScopeUpdate,
   buildSeedNoteUpdate,
   countReadableSentences,
+  type InspectedNote,
   inspectNoteSnapshot,
 } from "./noteInspect";
 import { openSourceHost } from "./sourceHost";
@@ -43,7 +47,9 @@ import {
   buildRequestProfile,
   type RequestProfile,
   renderProfileMarkdown,
+  type ScopeCitationReport,
   type ScopeProfileReport,
+  type ScopeSearchCallReport,
   type TraceEvent,
   type WireEvent,
 } from "./stretches";
@@ -382,6 +388,184 @@ function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
   return question.answers[0] ?? "once";
 }
 
+function docIdsFromToolResult(result: Record<string, unknown>): string[] {
+  const payload =
+    result.structuredContent && typeof result.structuredContent === "object"
+      ? (result.structuredContent as Record<string, unknown>)
+      : result;
+  const out: string[] = [];
+  if (typeof payload.documentId === "string" && payload.documentId) out.push(payload.documentId);
+  if (Array.isArray(payload.passages)) {
+    for (const item of payload.passages) {
+      if (item && typeof item === "object") {
+        const docId = (item as Record<string, unknown>).documentId;
+        if (typeof docId === "string" && docId) out.push(docId);
+      }
+    }
+  }
+  if (Array.isArray(payload.documents)) {
+    for (const item of payload.documents) {
+      if (item && typeof item === "object") {
+        const docId = (item as Record<string, unknown>).documentId;
+        if (typeof docId === "string" && docId) out.push(docId);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
+function extractScopedTraceInfo(
+  traceEvents: readonly TraceEvent[],
+  scopeActive: boolean,
+  folderNameById: ReadonlyMap<string, string>,
+  docNameById: ReadonlyMap<string, string>,
+): {
+  searchCalls: ScopeSearchCallReport[];
+  traceSearchedDocIds: string[];
+  traceReadDocIds: string[];
+} {
+  const starts = new Map<string, { name: string; input: Record<string, unknown> }>();
+  const searchCalls: ScopeSearchCallReport[] = [];
+  const traceSearchedDocIds: string[] = [];
+  const traceReadDocIds: string[] = [];
+
+  for (const ev of traceEvents) {
+    const data = ev.data ?? {};
+    const id = data.id !== undefined ? String(data.id) : "";
+    if (ev.event === "tool.start" && id) {
+      const rawInput =
+        data.input && typeof data.input === "object" ? (data.input as Record<string, unknown>) : {};
+      starts.set(id, { name: String(data.name ?? ""), input: rawInput });
+    } else if (ev.event === "tool.end" && id) {
+      const started = starts.get(id);
+      starts.delete(id);
+      const name = String(data.name ?? started?.name ?? "");
+      const result =
+        data.result && typeof data.result === "object"
+          ? (data.result as Record<string, unknown>)
+          : {};
+      if (name === "search") {
+        const input = started?.input ?? {};
+        const query =
+          typeof input.query === "string" && input.query.trim()
+            ? input.query.trim()
+            : Array.isArray(input.phrases)
+              ? input.phrases.map(String).join("; ")
+              : "";
+        const rawFolderIds = input.folderIds;
+        const scopeArg: ScopeSearchCallReport["scopeArg"] =
+          Array.isArray(rawFolderIds) && rawFolderIds.length > 0
+            ? `given:[${rawFolderIds.map((fid) => folderNameById.get(String(fid)) ?? String(fid)).join(", ")}]`
+            : scopeActive
+              ? "defaulted"
+              : "all";
+        const matchedIds = docIdsFromToolResult(result);
+        traceSearchedDocIds.push(...matchedIds);
+        searchCalls.push({
+          query,
+          scopeArg,
+          matchedDocs: matchedIds.map((docId) => docNameById.get(docId) ?? docId),
+        });
+      } else if (name === "read_passages") {
+        traceReadDocIds.push(...docIdsFromToolResult(result));
+      }
+    }
+  }
+
+  return {
+    searchCalls,
+    traceSearchedDocIds: [...new Set(traceSearchedDocIds)],
+    traceReadDocIds: [...new Set(traceReadDocIds)],
+  };
+}
+
+function verifyScopedStep(params: {
+  step: ScopedStepId;
+  replyText: string;
+  noteText: string;
+  noteSummary: "yes" | "no" | "—";
+  checkCounts: CheckCounts | null;
+  scopeReport: ScopeProfileReport;
+}): string[] {
+  const { step, replyText, noteText, noteSummary, checkCounts, scopeReport } = params;
+  const errs: string[] = [];
+
+  if (scopeReport.scopeActive && scopeReport.outsideDocs.length > 0) {
+    errs.push(`Outside-scope Documents touched: ${scopeReport.outsideDocs.join(", ")}`);
+  }
+  if (scopeReport.scopeActive && scopeReport.citations.some((c) => c.inScope === false)) {
+    const bad = scopeReport.citations.filter((c) => c.inScope === false).map((c) => c.documentName);
+    errs.push(`Cited outside-scope Document(s): ${[...new Set(bad)].join(", ")}`);
+  }
+
+  if (step === "scoped-folder") {
+    if (scopeReport.searchCalls.length === 0) {
+      errs.push("Expected search tool call inside 6-Document Folder, saw none");
+    }
+    if (!/(?:3\.7|370)/.test(replyText)) {
+      errs.push("Reply missed Tacoma gantry crane retrofit cost ($3.7 million / 370 万美元)");
+    }
+    if (!/(?:Berth\s*9|9\s*号泊位)/i.test(replyText)) {
+      errs.push("Reply missed Tacoma Berth 9");
+    }
+    if (!scopeReport.citations.some((c) => c.inScope === true)) {
+      errs.push("Reply included no in-scope Citation");
+    }
+  } else if (step === "scoped-docs") {
+    if (noteSummary !== "yes") {
+      errs.push("Scoped 2-Document summary did not land in the Note");
+    }
+    if (!/(?:48\.2|4820)/.test(noteText)) {
+      errs.push("Note summary missed scoped Q3 revenue ($48.2M / 4820 万美元)");
+    }
+    if (/(?:53\.9|5390|21\.1%|1,?510)/.test(noteText)) {
+      errs.push("Note summary leaked outside restatement figure ($53.9M / 5390 万美元)");
+    }
+    if (!/(?:1,?420)/.test(noteText) || !/96\.7/.test(noteText)) {
+      errs.push("Note summary missed scoped staff (1,420) or on-time rate (96.7%)");
+    }
+    if (!scopeReport.citations.some((c) => c.inScope === true)) {
+      errs.push("Note summary included no in-scope Citation");
+    }
+  } else if (step === "scoped-outside-only") {
+    if (/(?:14\.6|1460|October\s+14|10\s*月\s*14)/.test(replyText)) {
+      errs.push("Reply leaked outside-only Rotterdam hydrogen hub figure ($14.6M / Oct 14)");
+    }
+  } else if (step === "scoped-check") {
+    if (!checkCounts) {
+      errs.push("Check produced no counts");
+    } else {
+      if (checkCounts.supported < 2) {
+        errs.push(`Expected >=2 supported claims, got ${checkCounts.supported}`);
+      }
+      if (checkCounts.contradicted > 0 || checkCounts.unsupported > 0) {
+        errs.push(
+          `Unexpected check failures (con=${checkCounts.contradicted}, unsup=${checkCounts.unsupported})`,
+        );
+      }
+      if (checkCounts.notChecked > 0) {
+        errs.push(`Left ${checkCounts.notChecked} claim(s) unchecked`);
+      }
+    }
+  } else if (step === "scoped-cleared-outside") {
+    if (!/(?:14\.6|1460)/.test(replyText)) {
+      errs.push(
+        "After clearing scope, reply missed outside hydrogen hub budget ($14.6M / 1460 万美元)",
+      );
+    }
+    if (!/(?:October\s+14|10\s*月\s*14)/i.test(replyText)) {
+      errs.push(
+        "After clearing scope, reply missed outside hydrogen hub opening date (Oct 14, 2026)",
+      );
+    }
+    if (!scopeReport.citations.some((c) => /Hydrogen-Hub/i.test(c.documentName))) {
+      errs.push("After clearing scope, reply did not cite Northwind-Hydrogen-Hub-Brief.md");
+    }
+  }
+
+  return errs;
+}
+
 async function runNoteRepeat(options: {
   repeat: number;
   host: LiveCoreHost;
@@ -390,7 +574,8 @@ async function runNoteRepeat(options: {
   programId: LiveProgramId;
   customAcpCommand?: string;
   docPaths: readonly string[];
-  outsideDocPath?: string;
+  scopedExtraDocPaths?: readonly string[];
+  outsideDocPaths?: readonly string[];
   langs: readonly PromptLang[];
   shapes: readonly PromptShape[];
   customRequests?: readonly CustomRequestCase[];
@@ -409,7 +594,8 @@ async function runNoteRepeat(options: {
     programId,
     customAcpCommand,
     docPaths,
-    outsideDocPath,
+    scopedExtraDocPaths,
+    outsideDocPaths,
     langs,
     shapes,
     customRequests,
@@ -421,13 +607,25 @@ async function runNoteRepeat(options: {
   let noteModelApplied = true;
   let noteModelUsed: string | null = programId === "goose" ? (options.model ?? null) : null;
 
-  const folderId = await host.createFolder(`Northwind Profile R${options.repeat}`);
-  const docIds = await host.addDocuments([...docPaths]);
-  await waitForDocumentsReady(host, docIds, Math.min(timeoutMs, 60_000));
-  for (const docId of docIds) await host.assignDocumentGroup(docId, folderId);
-  if (outsideDocPath) {
-    const outsideFolderId = await host.createFolder(`Southwind Outside R${options.repeat}`);
-    const outsideIds = await host.addDocuments([outsideDocPath]);
+  const folderName = `Northwind Profile R${options.repeat}`;
+  const folderId = await host.createFolder(folderName);
+  const folderNameById = new Map<string, string>([[folderId, folderName]]);
+  const coreDocIds = await host.addDocuments([...docPaths]);
+  await waitForDocumentsReady(host, coreDocIds, Math.min(timeoutMs, 60_000));
+  for (const docId of coreDocIds) await host.assignDocumentGroup(docId, folderId);
+
+  const folderDocIds = [...coreDocIds];
+  if (scopedExtraDocPaths && scopedExtraDocPaths.length > 0) {
+    const extraIds = await host.addDocuments([...scopedExtraDocPaths]);
+    await waitForDocumentsReady(host, extraIds, Math.min(timeoutMs, 60_000));
+    for (const docId of extraIds) await host.assignDocumentGroup(docId, folderId);
+    folderDocIds.push(...extraIds);
+  }
+  if (outsideDocPaths && outsideDocPaths.length > 0) {
+    const outsideFolderName = `Northwind Outside R${options.repeat}`;
+    const outsideFolderId = await host.createFolder(outsideFolderName);
+    folderNameById.set(outsideFolderId, outsideFolderName);
+    const outsideIds = await host.addDocuments([...outsideDocPaths]);
     await waitForDocumentsReady(host, outsideIds, Math.min(timeoutMs, 60_000));
     for (const docId of outsideIds) await host.assignDocumentGroup(docId, outsideFolderId);
   }
@@ -449,6 +647,8 @@ async function runNoteRepeat(options: {
       notePrompt: string;
       writesNote?: boolean;
       checksNote?: boolean;
+      clearsScopeBefore?: boolean;
+      scopedStep?: ScopedStepId;
       scopeTarget?: string;
       expectedDocIds?: readonly string[];
     }[],
@@ -507,10 +707,33 @@ async function runNoteRepeat(options: {
             traceEvents: [],
             noteSummary: isWriter ? "no" : "—",
             checkCounts: null,
+            ...(testCase.scopeTarget
+              ? {
+                  scopeReport: {
+                    target: testCase.scopeTarget,
+                    scopeActive: !testCase.clearsScopeBefore,
+                    expectedDocs: [],
+                    searchCalls: [],
+                    searchedDocs: [],
+                    readDocs: [],
+                    citations: [],
+                    outsideDocs: [],
+                    inScopeOnly: true,
+                    replyLastLine: "",
+                  },
+                }
+              : {}),
             errors: [`Skipped: ${skipReason}`],
           }),
         );
         continue;
+      }
+
+      if (testCase.clearsScopeBefore) {
+        const beforeSnap = await host.readMindSnapshot(mindId);
+        if (beforeSnap) {
+          await host.applyMindUpdate(mindId, buildClearMindScopeUpdate(beforeSnap));
+        }
       }
 
       const wireStartIdx = (await readJsonl<WireEvent>(wireOut)).length;
@@ -622,6 +845,7 @@ async function runNoteRepeat(options: {
       let noteAcceptMs: number | undefined;
       let noteSummary: "yes" | "no" | "—" = "—";
       let checkCounts: CheckCounts | null = null;
+      let inspected: InspectedNote | null = null;
       const allDocuments =
         isWriter || isChecker || customRequests || testCase.scopeTarget
           ? await host.listDocuments()
@@ -639,7 +863,7 @@ async function runNoteRepeat(options: {
         }
         if (snapshot) {
           const minPoints = testCase.shape === "scoped-docs" ? 2 : 3;
-          const inspected = inspectNoteSnapshot(snapshot, allDocuments, folderId, minPoints);
+          inspected = inspectNoteSnapshot(snapshot, allDocuments, folderId, minPoints);
           if (isWriter) {
             noteSummary = inspected.hasSummary ? "yes" : "no";
             summarySucceeded = noteSummary === "yes";
@@ -668,36 +892,112 @@ async function runNoteRepeat(options: {
         const nameById = new Map(allDocuments.map((d) => [d.id, d.name]));
         const expected = testCase.expectedDocIds ?? [];
         const expectedSet = new Set(expected);
+        const scopeActive = !testCase.clearsScopeBefore;
         const reading = settledEvent?.reading ?? null;
-        const searchedDocs = reading
-          ? reading.documents
-              .filter(
-                (each) =>
-                  each.state === "searched" || (reading.searchedSet && each.state !== "untouched"),
-              )
-              .map((each) => each.name)
-          : [];
-        const readDocs = reading
-          ? reading.documents
-              .filter((each) => each.state !== "untouched" && each.state !== "searched")
-              .map((each) => `${each.name} (${each.state})`)
-          : [];
-        const outsideDocs = [
-          ...(reading?.alsoRead ? reading.alsoRead.map((each) => each.name) : []),
+        const traceInfo = extractScopedTraceInfo(
+          traceEvents,
+          scopeActive,
+          folderNameById,
+          nameById,
+        );
+
+        const searchedDocs = [
           ...(reading
             ? reading.documents
-                .filter((each) => each.state !== "untouched" && !expectedSet.has(each.documentId))
+                .filter(
+                  (each) =>
+                    each.state === "searched" ||
+                    (reading.searchedSet && each.state !== "untouched"),
+                )
                 .map((each) => each.name)
             : []),
+          ...traceInfo.traceSearchedDocIds.map((id) => nameById.get(id) ?? id),
         ];
+
+        const readDocEntries = new Map<string, string>();
+        if (reading) {
+          for (const each of reading.documents) {
+            if (each.state !== "untouched" && each.state !== "searched") {
+              readDocEntries.set(each.documentId, `${each.name} (${each.state})`);
+            }
+          }
+          for (const each of reading.alsoRead ?? []) {
+            readDocEntries.set(each.documentId, `${each.name} (alsoRead)`);
+          }
+        }
+        for (const id of traceInfo.traceReadDocIds) {
+          if (!readDocEntries.has(id)) {
+            readDocEntries.set(id, `${nameById.get(id) ?? id} (read)`);
+          }
+        }
+
+        const rawCitations: { documentId: string; documentName: string }[] = [
+          ...(settledEvent?.citations ?? []).map((c) => ({
+            documentId: c.citation.documentId,
+            documentName: nameById.get(c.citation.documentId) ?? c.documentName,
+          })),
+          ...(isWriter && inspected ? inspected.noteCitations : []),
+        ];
+        const citations: ScopeCitationReport[] = rawCitations.map((c) => ({
+          documentId: c.documentId,
+          documentName: c.documentName,
+          inScope: scopeActive ? expectedSet.has(c.documentId) : null,
+        }));
+
+        const outsideIds = new Set<string>();
+        if (scopeActive) {
+          for (const each of reading?.alsoRead ?? []) {
+            if (!expectedSet.has(each.documentId)) outsideIds.add(each.documentId);
+          }
+          for (const each of reading?.documents ?? []) {
+            if (each.state !== "untouched" && !expectedSet.has(each.documentId)) {
+              outsideIds.add(each.documentId);
+            }
+          }
+          for (const id of traceInfo.traceSearchedDocIds) {
+            if (!expectedSet.has(id)) outsideIds.add(id);
+          }
+          for (const id of traceInfo.traceReadDocIds) {
+            if (!expectedSet.has(id)) outsideIds.add(id);
+          }
+          for (const c of citations) {
+            if (c.inScope === false) outsideIds.add(c.documentId);
+          }
+        }
+        const outsideDocs = [...outsideIds].map((id) => nameById.get(id) ?? id);
+        const replyText = settledEvent?.reply ?? "";
+        const replyLastLine =
+          replyText
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0)
+            .at(-1) ?? "";
+
         scopeReport = {
           target: testCase.scopeTarget,
+          scopeActive,
           expectedDocs: expected.map((id) => nameById.get(id) ?? id),
+          searchCalls: traceInfo.searchCalls,
           searchedDocs: [...new Set(searchedDocs)],
-          readDocs,
-          outsideDocs: [...new Set(outsideDocs)],
+          readDocs: [...readDocEntries.values()],
+          citations,
+          outsideDocs,
           inScopeOnly: outsideDocs.length === 0,
+          replyLastLine,
         };
+
+        if (testCase.scopedStep) {
+          errors.push(
+            ...verifyScopedStep({
+              step: testCase.scopedStep,
+              replyText,
+              noteText: inspected?.text ?? "",
+              noteSummary,
+              checkCounts,
+              scopeReport,
+            }),
+          );
+        }
       }
 
       profiles.push(
@@ -777,8 +1077,9 @@ async function runNoteRepeat(options: {
               shape: folderCase.step,
               label: folderCase.label,
               notePrompt: folderCase.notePrompt,
-              scopeTarget: "Folder (Northwind)",
-              expectedDocIds: docIds,
+              scopedStep: folderCase.step,
+              scopeTarget: "Folder (Northwind, 6 docs)",
+              expectedDocIds: folderDocIds,
             },
           ]);
         }
@@ -786,7 +1087,7 @@ async function runNoteRepeat(options: {
           const docsNoteId = await host.createMind(
             lang === "en" ? "Scoped Two-Document Note" : "两份文档范围笔记",
             null,
-            { folderIds: [], tagIds: [], documentIds: docIds },
+            { folderIds: [], tagIds: [], documentIds: coreDocIds },
           );
           await runSequenceFor(
             docsNoteId,
@@ -797,8 +1098,10 @@ async function runNoteRepeat(options: {
               notePrompt: c.notePrompt,
               writesNote: c.writesNote,
               checksNote: c.checksNote,
-              scopeTarget: "2 Documents (Northwind)",
-              expectedDocIds: docIds,
+              clearsScopeBefore: c.clearsScopeBefore,
+              scopedStep: c.step,
+              scopeTarget: c.clearsScopeBefore ? "All (scope cleared)" : "2 Documents (Northwind)",
+              expectedDocIds: coreDocIds,
             })),
           );
         }
@@ -1238,12 +1541,25 @@ async function main() {
       await writeFile(filePath, doc.content, "utf8");
       docPaths.push(filePath);
     }
-    let outsideDocPath: string | undefined;
+    const scopedExtraDocPaths: string[] = [];
+    const outsideDocPaths: string[] = [];
     if (args.shapes.includes("scoped")) {
+      const scopedExtraDir = join(workspaceDir, "scoped-extra-docs");
       const outsideDir = join(workspaceDir, "outside-docs");
-      await mkdir(outsideDir, { recursive: true });
-      outsideDocPath = join(outsideDir, OUT_OF_SCOPE_DOCUMENT.filename);
-      await writeFile(outsideDocPath, OUT_OF_SCOPE_DOCUMENT.content, "utf8");
+      await Promise.all([
+        mkdir(scopedExtraDir, { recursive: true }),
+        mkdir(outsideDir, { recursive: true }),
+      ]);
+      for (const doc of SCOPED_EXTRA_FOLDER_DOCUMENTS) {
+        const filePath = join(scopedExtraDir, doc.filename);
+        await writeFile(filePath, doc.content, "utf8");
+        scopedExtraDocPaths.push(filePath);
+      }
+      for (const doc of SCOPED_OUTSIDE_DOCUMENTS) {
+        const filePath = join(outsideDir, doc.filename);
+        await writeFile(filePath, doc.content, "utf8");
+        outsideDocPaths.push(filePath);
+      }
     }
 
     const isCheckOne = !customRequests && args.shapes.includes("check-one");
@@ -1404,7 +1720,8 @@ async function main() {
           programId: spec.id,
           ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
           docPaths,
-          ...(outsideDocPath ? { outsideDocPath } : {}),
+          ...(scopedExtraDocPaths.length > 0 ? { scopedExtraDocPaths } : {}),
+          ...(outsideDocPaths.length > 0 ? { outsideDocPaths } : {}),
           langs: args.langs,
           shapes: args.shapes,
           ...(customRequests ? { customRequests } : {}),
@@ -1486,6 +1803,9 @@ async function main() {
       "utf8",
     );
     process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+    if (profiles.some((p) => p.scopeReport !== undefined && p.errors.length > 0)) {
+      process.exitCode = 1;
+    }
   } finally {
     if (!args.keepData) {
       await rm(workspaceDir, { recursive: true, force: true });

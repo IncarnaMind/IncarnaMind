@@ -66,13 +66,29 @@ export interface StretchRow {
   };
 }
 
+export interface ScopeSearchCallReport {
+  query: string;
+  scopeArg: "defaulted" | "all" | `given:[${string}]`;
+  matchedDocs: string[];
+}
+
+export interface ScopeCitationReport {
+  documentId: string;
+  documentName: string;
+  inScope: boolean | null;
+}
+
 export interface ScopeProfileReport {
   target: string;
+  scopeActive: boolean;
   expectedDocs: string[];
+  searchCalls: ScopeSearchCallReport[];
   searchedDocs: string[];
   readDocs: string[];
+  citations: ScopeCitationReport[];
   outsideDocs: string[];
   inScopeOnly: boolean;
+  replyLastLine: string;
 }
 
 export interface RequestProfile {
@@ -872,21 +888,54 @@ export function renderProfileMarkdown(meta: {
 
   const scopedProfiles = meta.profiles.filter((p) => p.scopeReport !== undefined);
   if (scopedProfiles.length > 0) {
+    const esc = (value: string) => value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
     lines.push(
       "",
       "## Scoped requests (searched & read against Note Search scope)",
       "",
-      "| Repeat | Lang | Step | Scope | Seconds | Requests (tools / turns) | Searched | Read | Outside scope | Check |",
-      "|---:|---|---|---|---:|---|---|---|---|---|",
+      "| Repeat | Lang | Step | Scope | Seconds | Requests (tools / turns) | Searched (scope arg) | Read | Citations | Outside scope | Reply last line | Verdict / Check |",
+      "|---:|---|---|---|---:|---|---|---|---|---|---|---|",
     );
     for (const p of scopedProfiles) {
       const report = p.scopeReport;
       if (!report) continue;
+      const searchedCol =
+        report.searchCalls.length > 0
+          ? report.searchCalls
+              .map(
+                (call) =>
+                  `${call.scopeArg}: "${call.query.slice(0, 48)}" -> [${call.matchedDocs.join(", ") || "0"}]`,
+              )
+              .join("; ")
+          : report.searchedDocs.join(", ") || "none";
+      const readCol = report.readDocs.join(", ") || "none";
+      const citationsCol =
+        report.citations.length > 0
+          ? report.citations
+              .map(
+                (c) =>
+                  `${c.documentName} (${c.inScope === null ? "cleared" : c.inScope ? "in" : "OUT"})`,
+              )
+              .join(", ")
+          : "none";
+      const outsideCol = !report.scopeActive
+        ? "n/a (cleared)"
+        : report.outsideDocs.length === 0
+          ? "none"
+          : report.outsideDocs.join(", ");
       const checkCol = p.checkCounts
         ? `sup:${p.checkCounts.supported} con:${p.checkCounts.contradicted} unsup:${p.checkCounts.unsupported} notChecked:${p.checkCounts.notChecked}`
-        : "—";
+        : "";
+      const verdictCol =
+        p.errors.length === 0
+          ? checkCol
+            ? `PASS (${checkCol})`
+            : "PASS"
+          : checkCol
+            ? `FAIL: ${p.errors.join("; ")} (${checkCol})`
+            : `FAIL: ${p.errors.join("; ")}`;
       lines.push(
-        `| R${p.repeat} | ${p.lang.toUpperCase()} | ${p.label} | ${report.target} | ${fmtSec(p.totalMs)} | ${p.totals.tools} tools / ${p.totals.modelTurns} turns | ${report.searchedDocs.join(", ") || "none"} | ${report.readDocs.join(", ") || "none"} | ${report.outsideDocs.length === 0 ? "none" : report.outsideDocs.join(", ")} | ${checkCol} |`,
+        `| R${p.repeat} | ${p.lang.toUpperCase()} | ${esc(p.label)} | ${esc(report.target)} | ${fmtSec(p.totalMs)} | ${p.totals.tools} tools / ${p.totals.modelTurns} turns | ${esc(searchedCol)} | ${esc(readCol)} | ${esc(citationsCol)} | ${esc(outsideCol)} | ${esc(report.replyLastLine || "—")} | ${esc(verdictCol)} |`,
       );
     }
   }

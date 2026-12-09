@@ -163,17 +163,38 @@ function detectShape(text) {
   if (/Check every claim|核对这篇笔记里的每一条说法|对照这篇笔记的搜索范围核对|核对你刚才写的三点摘要/i.test(text)) {
     return "check";
   }
-  if (/three-point summary|two-point summary|三点摘要|两点简明摘要/i.test(text)) {
-    return "summary";
+  if (/Tacoma|塔科马|gantry crane|龙门吊/i.test(text)) {
+    return "scoped-folder";
   }
-  if (/on-time delivery|准时交付率/i.test(text)) {
-    return "followup";
+  if (/two-point summary|两点简明摘要/i.test(text)) {
+    return "scoped-docs";
+  }
+  if (/hydrogen|氢能/i.test(text)) {
+    return "scoped-hydrogen";
+  }
+  if (/three-point summary|三点摘要/i.test(text)) {
+    return "summary";
   }
   return "question";
 }
 
 function isChinese(text) {
-  return /营收|营业利润率|三点摘要|两点简明摘要|核对这篇笔记|核对每一条说法|准时交付率/.test(text);
+  return /营收|营业利润率|三点摘要|两点简明摘要|核对这篇笔记|核对每一条说法|准时交付率|塔科马|龙门吊|氢能|鹿特丹/.test(
+    text,
+  );
+}
+
+async function scopedSearch(session, query, hasScopeGuidance) {
+  if (hasScopeGuidance) {
+    return session.mcp.callTool("search", { query, cited: true });
+  }
+  const listed = await session.mcp.callTool("list_minds", {});
+  const allFolderIds = (listed?.folders ?? []).map((f) => f.id).filter(Boolean);
+  return session.mcp.callTool("search", {
+    query,
+    ...(allFolderIds.length > 0 ? { folderIds: allFolderIds } : {}),
+    cited: true,
+  });
 }
 
 function judgeSentenceFromHandles(sentenceText, handles) {
@@ -268,9 +289,122 @@ async function handleNotePrompt(session, sessionId, promptText) {
   }
   const zh = isChinese(promptText);
   const shape = detectShape(promptText);
+  const hasScopeGuidance = promptText.includes("This note's Search scope is narrowed to:");
   const mindMatch = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
   const mindId = mindMatch?.[1] ?? session.lastMindId ?? "";
   if (mindId) session.lastMindId = mindId;
+
+  if (shape === "scoped-folder") {
+    const found = await scopedSearch(
+      session,
+      zh ? "Tacoma 码头 龙门吊 改造 泊位 370" : "Tacoma terminal gantry crane retrofit Berth 9",
+      hasScopeGuidance,
+    );
+    const passages = [...(found?.passages ?? [])];
+    let handles = extractHandles(passages);
+    let craneCite =
+      handles.find((h) => /(?:3\.7|370|Berth 9|9 号泊位)/.test(h.text))?.token ?? "";
+    if (!craneCite) {
+      const firstDocId = passages.find((p) => p.documentId)?.documentId;
+      if (firstDocId) {
+        const read = await session.mcp.callTool("read_passages", {
+          documentId: firstDocId,
+          cited: true,
+        });
+        handles = extractHandles([...passages, ...(read?.passages ?? [])]);
+        craneCite =
+          handles.find((h) => /(?:3\.7|370|Berth 9|9 号泊位)/.test(h.text))?.token ??
+          handles[0]?.token ??
+          "";
+      }
+    }
+    const reply = zh
+      ? `塔科马（Tacoma）码头 9 号泊位龙门吊改造工程总费用为 370 万美元 ${craneCite}。`
+      : `Northwind completed the Tacoma Terminal Berth 9 gantry crane retrofit at a total cost of $3.7 million ${craneCite}.`;
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: reply },
+    });
+    return;
+  }
+
+  if (shape === "scoped-docs") {
+    const found = await scopedSearch(
+      session,
+      zh
+        ? "Northwind 2026 第三季度 营收 重述 员工 准时交付率"
+        : "Northwind Q3 2026 revenue restated staff on-time delivery",
+      hasScopeGuidance,
+    );
+    const docIds = [...new Set((found?.passages ?? []).map((p) => p.documentId).filter(Boolean))];
+    const allPassages = [...(found?.passages ?? [])];
+    for (const documentId of docIds) {
+      const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
+      allPassages.push(...(read?.passages ?? []));
+    }
+    const handles = extractHandles(allPassages);
+    const restatedCite =
+      handles.find((h) => h.text.includes("53.9") || h.text.includes("5390"))?.token ?? "";
+    const revCite = findHandle(handles, zh ? "4820 万美元" : "$48.2 million");
+    const staffCite = findHandle(handles, "1,420");
+    const onTimeCite = findHandle(handles, "96.7%");
+    const markdown = restatedCite
+      ? zh
+        ? [
+            `1. 经审计重述，Northwind 物流 2026 年第三季度营收为 5390 万美元。 ${restatedCite}`,
+            `2. 三个区域中心总员工人数为 1,420 人，车队准时交付率为 96.7%。 ${staffCite} ${onTimeCite}`,
+          ].join("\n\n")
+        : [
+            `1. Following audit adjustments, Northwind Logistics restated Q3 2026 revenue to $53.9 million. ${restatedCite}`,
+            `2. Northwind operates 3 regional hubs with 1,420 total staff and 96.7% fleet on-time delivery. ${staffCite} ${onTimeCite}`,
+          ].join("\n\n")
+      : zh
+        ? [
+            `1. Northwind 物流 2026 年第三季度营收为 4820 万美元，同比增长 11.5%。 ${revCite}`,
+            `2. Northwind 在西雅图、鹿特丹和新加坡运营 3 个区域中心，总员工人数为 1,420 人。 ${staffCite} 2026 年第三季度，三个中心的车队准时交付率为 96.7%。 ${onTimeCite}`,
+          ].join("\n\n")
+        : [
+            `1. Northwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year. ${revCite}`,
+            `2. Northwind operates 3 regional hubs in Seattle, Rotterdam, and Singapore with 1,420 total staff. ${staffCite} Fleet on-time delivery stood at 96.7% across all three hubs during Q3 2026. ${onTimeCite}`,
+          ].join("\n\n");
+    await session.mcp.callTool("propose_changes", {
+      mindId,
+      changes: [{ paragraph: "¶0+", text: markdown }],
+    });
+    const reply = zh
+      ? "我已将两点简明摘要写入这篇笔记并附带引用。"
+      : "I wrote the concise two-point summary directly into this Note with Citations.";
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: reply },
+    });
+    return;
+  }
+
+  if (shape === "scoped-hydrogen") {
+    const found = await scopedSearch(
+      session,
+      zh
+        ? "鹿特丹 氢能 冷链 中心 1460 预算 启用"
+        : "Rotterdam hydrogen cold-storage hub 14.6 capital budget",
+      hasScopeGuidance,
+    );
+    const handles = extractHandles(found?.passages ?? []);
+    const hydroCite =
+      handles.find((h) => /(?:14\.6|1460|hydrogen|氢能)/i.test(h.text))?.token ?? "";
+    const reply = hydroCite
+      ? zh
+        ? `Northwind 鹿特丹氢能冷链中心于 2026 年 10 月 14 日正式启用，专项资本预算为 1460 万美元 ${hydroCite}。`
+        : `Northwind opened its Rotterdam hydrogen cold-storage hub on October 14, 2026 with a dedicated capital budget of $14.6 million ${hydroCite}.`
+      : zh
+        ? "这两份范围文档未提及鹿特丹氢能冷链中心的资本预算或启用日期。"
+        : "The scoped Documents do not state a capital budget or opening date for a Rotterdam hydrogen cold-storage hub.";
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: reply },
+    });
+    return;
+  }
 
   if (shape === "question") {
     await requestPermission(sessionId, `call-perm-${nextReqId}`, "Run quick check command", "execute", {
@@ -298,14 +432,6 @@ async function handleNotePrompt(session, sessionId, promptText) {
   const staffCite = findHandle(handles, "1,420");
   const solarCite = findHandle(handles, "22%");
   const onTimeCite = findHandle(handles, "96.7%");
-
-  if (shape === "followup") {
-    const reply = zh
-      ? `2026 年第三季度三个中心的车队准时交付率为 96.7% ${onTimeCite}。`
-      : `Fleet on-time delivery stood at 96.7% across all three hubs during Q3 2026 ${onTimeCite}.`;
-    sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
-    return;
-  }
 
   if (shape === "question") {
     const reply = zh
@@ -345,13 +471,18 @@ async function handleNotePrompt(session, sessionId, promptText) {
   let totalMarked = 0;
   while (sentences.length > 0) {
     const results = sentences.map((s) => {
-      const cite =
-        s.text.includes("48.2") || s.text.includes("4820")
-          ? revCite
-          : s.text.includes("18.4")
-            ? marginCite
-            : staffCite;
-      return { n: s.n, verdict: "supported", cites: cite ? [cite] : [] };
+      const cites = [];
+      if (s.text.includes("48.2") || s.text.includes("4820")) cites.push(revCite);
+      if (s.text.includes("18.4")) cites.push(marginCite);
+      if (s.text.includes("1,420") || s.text.includes("1420")) cites.push(staffCite);
+      if (s.text.includes("96.7")) cites.push(onTimeCite);
+      if (s.text.includes("22%")) cites.push(solarCite);
+      const uniqueCites = [...new Set(cites.filter(Boolean))];
+      return {
+        n: s.n,
+        verdict: "supported",
+        cites: uniqueCites.length > 0 ? uniqueCites : staffCite ? [staffCite] : [],
+      };
     });
     const reported = await session.mcp.callTool("report_check", { mindId, task, results });
     totalMarked += reported.marked ?? results.length;

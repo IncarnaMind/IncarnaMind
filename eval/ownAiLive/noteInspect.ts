@@ -4,19 +4,27 @@ import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-ti
 import * as Y from "yjs";
 import { everySentence } from "../../src/core/answers/checks/sentences";
 import type { Document, MindContentSnapshot } from "../../src/core/api";
-import { MIND_CONTENT_FIELD } from "../../src/core/api";
+import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { mindCheckOf } from "../../src/shared/mindCheck";
+import { setMindScope } from "../../src/shared/mindScope";
 import { decideProposals } from "../../src/shared/proposals";
+import { NO_SCOPE } from "../../src/shared/searchScope";
 import type { CheckCounts } from "./table";
 
 const mindSchema = getSchema(noteExtensions());
+
+export interface InspectedNoteCitation {
+  documentId: string;
+  documentName: string;
+}
 
 export interface InspectedNote {
   text: string;
   hasSummary: boolean;
   checkCounts: CheckCounts;
+  noteCitations: InspectedNoteCitation[];
 }
 
 /**
@@ -69,7 +77,46 @@ export function inspectNoteSnapshot(
       unreported: mindCheck?.unchecked?.length ?? 0,
       total: health.checkable,
     };
-    return { text, hasSummary: detectsSummaryPoints(text, minSummaryPoints), checkCounts };
+    const nameById = new Map(documents.map((d) => [d.id, d.name]));
+    const noteCitations: InspectedNoteCitation[] = [];
+    root.descendants((node) => {
+      if (node.type.name === CITATION_NODE) {
+        const documentId = typeof node.attrs.documentId === "string" ? node.attrs.documentId : "";
+        if (documentId) {
+          noteCitations.push({
+            documentId,
+            documentName:
+              nameById.get(documentId) ??
+              (typeof node.attrs.documentName === "string" ? node.attrs.documentName : documentId),
+          });
+        }
+      }
+    });
+    return {
+      text,
+      hasSummary: detectsSummaryPoints(text, minSummaryPoints),
+      checkCounts,
+      noteCitations,
+    };
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** Builds a Yjs update that clears a Note's chosen Search scope (`NO_SCOPE`), as the Note foot's × does (#4275). */
+export function buildClearMindScopeUpdate(baseSnapshot?: MindContentSnapshot | null): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    if (baseSnapshot) {
+      const state =
+        baseSnapshot.state instanceof Uint8Array
+          ? baseSnapshot.state
+          : Uint8Array.from(baseSnapshot.state);
+      Y.applyUpdate(doc, state);
+    }
+    const before = Y.encodeStateVector(doc);
+    setMindScope(doc, NO_SCOPE);
+    return Y.encodeStateAsUpdate(doc, before);
   } finally {
     doc.destroy();
   }
