@@ -1,11 +1,9 @@
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { PARAGRAPHS } from "../src/main/fakeChat/paragraphs";
 import { countFor, countText } from "../src/shared/wordCount";
 import { openFirstNote } from "./all";
 import {
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -14,9 +12,15 @@ import {
   removeDataFolder,
   setWindowSize,
   showCountWhileWriting,
-  useLocalChatModel,
   WORD_KEY,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * The count while writing, at the page's bottom left once the page's ⋯ menu
@@ -29,11 +33,14 @@ import {
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(scenarioDir);
 });
 
 const setLanguage = (window: Page, language: "en" | "zh-CN") =>
@@ -46,7 +53,8 @@ const setLanguage = (window: Page, language: "en" | "zh-CN") =>
   );
 
 test("the count follows the writing, in words and in characters, and the selection has its own", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await showCountWhileWriting(window);
@@ -76,7 +84,8 @@ test("the count follows the writing, in words and in characters, and the selecti
 });
 
 test("typing is not slowed: the count is worked out after a pause, not for each key", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await showCountWhileWriting(window);
@@ -104,8 +113,9 @@ test("typing is not slowed: the count is worked out after a pause, not for each 
 });
 
 test("a target shows progress, is kept for the Mind, and can be removed", async () => {
-  const first = await launchApp(dataDir, { assistantPanel: true });
+  const first = await launchApp(dataDir);
   const { window } = first;
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await showCountWhileWriting(window);
@@ -159,7 +169,7 @@ test("a target shows progress, is kept for the Mind, and can be removed", async 
   await first.app.close();
 
   // After a restart the Mind still has both, and still shows its count.
-  const second = await launchApp(dataDir, { assistantPanel: true });
+  const second = await launchApp(dataDir);
   await openFirstNote(second.window);
   await expect(second.window.getByTestId("mind-count-button")).toHaveText("19 / 20 characters");
 
@@ -171,7 +181,8 @@ test("a target shows progress, is kept for the Mind, and can be removed", async 
 });
 
 test("the target's field keeps the focus when the menu's toggle event comes late, as on a busy computer", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await showCountWhileWriting(window);
@@ -224,6 +235,15 @@ async function countShownAfter(window: Page, shown: string, act: () => Promise<v
   return window.evaluate(() => (globalThis as { countShown?: Promise<number> }).countShown);
 }
 
+const PARAGRAPHS = {
+  en: [
+    "The tide turns at noon.",
+    "Spring tides come at new and full moon.",
+    "Harbours publish the times of high water.",
+  ],
+  zh: ["潮水每天涨落两次。", "朔望之时潮水最大。", "港口公布每日的高潮时间。"],
+} as const;
+
 const COUNTS = {
   en: { empty: "0 words", written: PARAGRAPHS.en, ask: "Write three paragraphs", unit: "words" },
   "zh-CN": { empty: "0 字", written: PARAGRAPHS.zh, ask: "写三段", unit: "字" },
@@ -232,9 +252,11 @@ const COUNTS = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`text the assistant wrote is counted once it applies, and Undo and Redo count within 100 ms (${language})`, async () => {
     const { empty, written, ask, unit } = COUNTS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await newMind(window);
@@ -245,7 +267,11 @@ for (const language of ["en", "zh-CN"] as const) {
       countFor(countText(paragraphs.join("\n")), "words");
     const total = words(written);
 
-    await askInAssistant(window, ask);
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [{ paragraph: "¶0+", text: written.join("\n\n") }],
+    });
+    await askNoteOwnAi(window, ask);
     await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     await expect(button).toHaveText(`${total} ${unit}`);
 
@@ -266,7 +292,8 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 900]) {
     test(`the count fits at the page's bottom left at ${width}px in ${language}`, async () => {
-      const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+      const { app, window } = await launchApp(dataDir);
+      await assertNoBuiltInChatModel(window);
       await dismissChatSetup(window);
       await setWindowSize(app, window, width, 700);
       await setLanguage(window, language);

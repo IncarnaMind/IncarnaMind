@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import type * as Y from "yjs";
 import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
@@ -55,6 +56,7 @@ import {
   withGivenBack,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
+import { useNoteScopeControl } from "../AskScopeChips";
 import { ChevronRightLineIcon } from "../icons";
 import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
@@ -95,18 +97,19 @@ function useConversationOpen(): boolean {
  * The active conversation follows the User across Notes, and a chip in the input always names the
  * Note the request targets (locked to the originating Note while a request runs).
  */
-export function NoteAsk({ mindId, editor }: { mindId: string; editor: Editor }) {
+export function NoteAsk({ mindId, editor, doc }: { mindId: string; editor: Editor; doc?: Y.Doc }) {
   useReadAgentsToAsk(mindId);
   const shown = useNoteAskShown(mindId);
   if (!shown) return null;
-  return <NoteAskBox mindId={mindId} editor={editor} />;
+  return <NoteAskBox mindId={mindId} editor={editor} doc={doc} />;
 }
 
-function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
+function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; doc?: Y.Doc }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);
   const currentMind = minds.find((each) => each.id === mindId);
   const noteTitle = (currentMind && mindName(currentMind)) || t("mind.untitled");
+  const noteScope = useNoteScopeControl(doc, currentMind?.folderId);
 
   const { pairing, conversationId, seeded, ask } = useActiveConversation(mindId);
   const pairingId = pairing?.id ?? "";
@@ -528,6 +531,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       }}
       quote={activeQuote}
       onWholeNote={() => setWhole(true)}
+      {...noteScope}
       working={going}
       canStop={canStop}
       onSend={() => void send()}

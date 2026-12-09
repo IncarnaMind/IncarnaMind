@@ -5,13 +5,11 @@ import type { MindStyle, TextSize } from "../src/shared/mindStyle";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   clickEndOf,
   coreOf,
   createDataFolder,
   dismissChatSetup,
-  launchApp,
+  documentIdOf,
   motionSettled,
   newMind,
   pointAndClick,
@@ -19,8 +17,13 @@ import {
   runCommand,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * What a Mind's page draws under its writing (footnotes, the footnote area, References and
@@ -49,13 +52,16 @@ const CANDIDATES = [
 
 let dataDir: string;
 let sources: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(scenarioDir);
 });
 
 /** Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots. */
@@ -87,19 +93,34 @@ for (const { language, width } of [
   test(`footnotes, References and table text are in the Mind's font, a step below its writing at Small, Default and Large (${language}, ${width} px)`, async () => {
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await dismissChatSetup(window);
     await setLanguage(window, language);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setWindowSize(app, window, width, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
+    const docId = await documentIdOf(window, "Tides");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await editor.click();
     await window.keyboard.type("# Tides");
     await window.keyboard.press("Enter");
     await window.keyboard.type(words.line);
-    await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "reply",
+      entries: [
+        {
+          docId,
+          quoteMatch: "Spring tides happen at new moon",
+          text: "Spring tides happen at new moon and at full moon {{H}}.",
+        },
+      ],
+    });
+    await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+    await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
     await expect(editor.getByTestId("citation").first()).toBeVisible();
 
     // A footnote of the User's own, written in its popover; then a table under the first line.

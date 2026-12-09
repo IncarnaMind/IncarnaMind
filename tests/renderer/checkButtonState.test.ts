@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   type CheckButtonInput,
   checkButtonOf,
+  nextHeldWidth,
 } from "../../src/renderer/src/editor/checkButtonState";
 import type { FileCheckOutcome } from "../../src/renderer/src/itemCheck";
 import type { NoteState } from "../../src/renderer/src/noteState";
@@ -451,3 +452,14 @@ for (const language of ["en", "zh-CN"] as const) {
     });
   });
 }
+
+describe("nextHeldWidth", () => {
+  test("holds fractional content widths without ratcheting on subpixel layout drift", () => {
+    expect(nextHeldWidth(null, 144.4)).toBe(145);
+    expect(nextHeldWidth(192, 192.0001220703125)).toBe(192);
+    expect(nextHeldWidth(192, 192.015625)).toBe(192);
+    expect(nextHeldWidth(192, 192.4)).toBe(193);
+    expect(nextHeldWidth(192, 120)).toBe(192);
+    expect(nextHeldWidth(null, 0)).toBeNull();
+  });
+});

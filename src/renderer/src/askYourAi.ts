@@ -10,11 +10,10 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { AgentAsk, AgentPairing, AgentRequest, SearchScope } from "../../core/api";
-import { TranslatableError } from "../../core/errors";
 import { type AskedFor, rememberAsked } from "./askedAgent";
+import { openHomeIfHostedReaches, showNoAskableAgentNotice } from "./askScopeReach";
 import {
   askableKeyOf,
-  decideNoneNotice,
   folderReachable,
   isLatestRead,
   mergeConnectedAgents,
@@ -455,38 +454,7 @@ export async function askFirstAgent(
     const { eligible, allExternal } = await eligibleAgentsFor(mindId, documentId, scope);
     const [agent] = eligible;
     if (!agent) {
-      if (reportNone) {
-        const [askable, agents] = await Promise.all([
-          allExternal !== undefined ? Promise.resolve(allExternal) : core.listAgentsToAsk(null),
-          core.getAgents(),
-        ]);
-        const decision = decideNoneNotice(
-          {
-            pairings: Array.isArray(agents?.pairings) ? agents.pairings : [],
-            askable: Array.isArray(askable) ? askable : [],
-            enabled: agents?.enabled ?? true,
-            paused: agents?.paused ?? null,
-            tickedOnly: Array.isArray(agents?.tickedOnly) ? agents.tickedOnly : [],
-          },
-          { documentId, scope },
-        );
-        if (decision.kind === "connect") {
-          useNotices.getState().showError(new TranslatableError({ key: "noteAsk.noAi" }), {
-            label: (t) => t("agents.install.connectYourAi"),
-            run: () => useAppStore.getState().openSettings("ai"),
-          });
-        } else if (decision.kind === "cant-read") {
-          useNotices.getState().showError(new TranslatableError(decision.wording), {
-            label: (t) => t("meetings.notesAgent.settings"),
-            run: () => useAppStore.getState().openSettings("ai"),
-          });
-        } else if (decision.kind === "cant-ask-document") {
-          // #4275: keep main's one-Document sentence while no pairing can be asked from here now.
-          useAppStore
-            .getState()
-            .reportError(new TranslatableError({ key: "error.agent.cantAskDocument" }));
-        }
-      }
+      if (reportNone) await showNoAskableAgentNotice(allExternal, { documentId, scope });
       return "none";
     }
     return (await askAgent(agent, mindId, ask, scope, { onScreen })) ? "asked" : "failed";
@@ -517,6 +485,7 @@ export const askOnPill = (
  * names them, one Document as the one in front, and the User types their question there.
  */
 export async function askOwnAiAbout(scope: SearchScope): Promise<void> {
+  if (await openHomeIfHostedReaches(scope)) return;
   const [only, ...more] = scope.documentIds;
   const one = only !== undefined && more.length === 0 && scope.folderIds.length === 0;
   await askFirstAgent(

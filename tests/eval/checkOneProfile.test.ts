@@ -149,4 +149,47 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
       await rm(temp, { recursive: true, force: true });
     }
   }, 120_000);
+
+  // protects=profiling a non-ACP program (claude-code) with default shapes skips standalone ACP instead of hanging on initialize; fails_when=claude-code dry-run tries to launch standalone ACP and times out waiting for initialize
+  it("skips standalone ACP for claude-code on default shapes in --dry-run", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "im-cc-default-"));
+    const outMd = join(temp, "report.md");
+    const outJson = join(temp, "report.json");
+    try {
+      await execFileAsync(
+        process.execPath,
+        [
+          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+          "--import",
+          "./eval/ownAiLive/tsLoader.mjs",
+          "eval/ownAiLive/profile.ts",
+          "--program",
+          "claude-code",
+          "--dry-run",
+          "--langs",
+          "en",
+          "--shapes",
+          "question",
+          "--timeout-s",
+          "15",
+          "--data-dir",
+          temp,
+          "--out",
+          outMd,
+        ],
+        { cwd: REPO_ROOT, timeout: 60_000, maxBuffer: 10 * 1024 * 1024 },
+      );
+
+      const report = JSON.parse(await readFile(outJson, "utf8")) as {
+        program: string;
+        profiles: Array<{ mode: string; shape: string; errors: string[] }>;
+      };
+      expect(report.program).toBe("claude-code");
+      expect(report.profiles).toHaveLength(1);
+      expect(report.profiles[0]?.mode).toBe("note");
+      expect(report.profiles[0]?.errors).toEqual([]);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
