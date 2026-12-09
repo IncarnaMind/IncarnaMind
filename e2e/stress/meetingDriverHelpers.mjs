@@ -255,7 +255,7 @@ async function collectTranscriptHandles(callTool, documentId, targetCount) {
           const quote = rawLine
             .slice(start, end)
             .replace(
-              /^\s*(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*:?\s*/iu,
+              /^\s*(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*[:：]\s*/iu,
               "",
             )
             .replace(/\s+/g, " ")
@@ -299,51 +299,77 @@ export async function runMeetingFill({
     }
   }
 
-  const targetCitations = Number(
-    scenario.targetCitations ?? process.env.STRESS_TARGET_CITATIONS ?? 12,
-  );
+  const explicitTarget =
+    scenario.targetCitations !== undefined
+      ? Number(scenario.targetCitations)
+      : process.env.STRESS_TARGET_CITATIONS !== undefined
+        ? Number(process.env.STRESS_TARGET_CITATIONS)
+        : null;
+  const targetCitations = explicitTarget ?? 12;
   const handles = documentId
     ? await collectTranscriptHandles(callTool, documentId, targetCitations)
     : [];
 
   const userRequest =
     prompt.match(/the User's request:\s*([^\n]*)/)?.[1] ?? prompt.trim().split("\n").at(-1) ?? "";
+  const isMemo = prompt.includes("This note is for a voice memo.");
   const zh =
     scenario.lang === "zh" ||
     scenario.lang === "zh-CN" ||
     /[\u4e00-\u9fff]/.test(userRequest) ||
     handles.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
 
-  const lines = [
-    zh ? "## 会议摘要" : "## Meeting Summary",
-    "",
-    zh
-      ? `本次会议记录整理自完整转写稿，共核验 ${Math.max(handles.length, 1)} 处原文引用，涵盖讨论要点、关键数据与后续待办事项。`
-      : `Structured notes prepared from the saved meeting Transcript with ${Math.max(handles.length, 1)} verified inline citations covering key figures, decisions, and action items.`,
-    "",
-    zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
-    "",
-  ];
+  const totalItems =
+    handles.length > 0
+      ? explicitTarget !== null
+        ? Math.max(explicitTarget, handles.length)
+        : handles.length
+      : 0;
 
-  const totalItems = handles.length > 0 ? Math.max(targetCitations, handles.length) : 0;
-  for (let i = 0; i < totalItems; i++) {
-    const item = handles[i % handles.length];
-    const point = zh
-      ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
-      : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`;
-    lines.push(point);
-  }
-
-  if (handles.length > 0) {
-    const last = handles[handles.length - 1];
-    lines.push(
-      "",
-      zh ? "## 决定与待办事项" : "## Decisions & Action Items",
+  let lines;
+  if (isMemo && handles.length > 0) {
+    const firstQuote = handles[0].quote;
+    const title = zh
+      ? firstQuote.replace(/[。！？.!?]+$/u, "").slice(0, 24)
+      : firstQuote
+          .replace(/[.!?]+$/u, "")
+          .split(/\s+/)
+          .slice(0, 4)
+          .join(" ");
+    lines = [`# ${title}`, ""];
+    for (let i = 0; i < totalItems; i++) {
+      const item = handles[i % handles.length];
+      lines.push(`${item.quote} ${item.handle}`, "");
+    }
+  } else {
+    lines = [
+      zh ? "## 会议摘要" : "## Meeting Summary",
       "",
       zh
-        ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
-        : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
-    );
+        ? `本次会议记录整理自完整转写稿，共核验 ${Math.max(handles.length, 1)} 处原文引用，涵盖讨论要点、关键数据与后续待办事项。`
+        : `Structured notes prepared from the saved meeting Transcript with ${Math.max(handles.length, 1)} verified inline citations covering key figures, decisions, and action items.`,
+      "",
+      zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
+      "",
+    ];
+    for (let i = 0; i < totalItems; i++) {
+      const item = handles[i % handles.length];
+      const point = zh
+        ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
+        : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`;
+      lines.push(point);
+    }
+    if (handles.length > 0) {
+      const last = handles[handles.length - 1];
+      lines.push(
+        "",
+        zh ? "## 决定与待办事项" : "## Decisions & Action Items",
+        "",
+        zh
+          ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
+          : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
+      );
+    }
   }
 
   const read = await callTool("read_mind", { mindId, named: true });

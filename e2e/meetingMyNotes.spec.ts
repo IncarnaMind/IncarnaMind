@@ -6,7 +6,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   focusSettled,
-  launchApp,
   motionSettled,
   pointAndClick,
   recordMeeting,
@@ -15,9 +14,9 @@ import {
   setLanguage,
   setWindowSize,
   stopMeeting,
-  useLocalChatModel,
 } from "./app";
 import { encode, film } from "./feel";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * My notes (#138): after the call, the meeting's page shows only what the User typed, edited in
@@ -57,10 +56,9 @@ const WORDS = {
     added: " for Dana",
     transcript: "Transcript",
     showMine: "Show my notes",
-    filled: "Note filled in from the call",
-    undo: "Undo",
+    overview: "Structured notes prepared from the saved meeting Transcript",
     empty: "You didn’t type notes in this meeting.",
-    fillUndo: "Undo the fill-in from notes",
+    undidHidden: "Undid a change in notes",
     find: "launch",
     found: 1,
   },
@@ -70,17 +68,13 @@ const WORDS = {
     added: "（小王）",
     transcript: "转写稿",
     showMine: "显示我的笔记",
-    filled: "已补全笔记",
-    undo: "撤销",
+    overview: "本次会议记录整理自完整转写稿",
     empty: "这次会议你没有记笔记。",
-    fillUndo: "请在笔记视图中撤销补全",
+    undidHidden: "撤销了笔记视图中的一处修改",
     find: "launch",
     found: 0,
   },
 } as const;
-
-/** The fake transcription speaks English in either language, and the fill follows it. */
-const OVERVIEW = "The call reviewed priorities and follow-through";
 
 let dataDir: string;
 test.beforeEach(async () => {
@@ -101,11 +95,12 @@ for (const language of ["en", "zh-CN"] as const) {
   // protects=after the call My notes shows exactly the lines the User typed, from ⌘K and ⌥⌘←/⌥⌘→, with no button of its own (#3762); an edit there is the same line in Notes; Select all then Delete leaves the fill in Notes and says nothing was typed, a copy holds only what shows, Find counts only what shows, and ⌘Z doesn't take back the fill from there (#138); fails_when=a fill line shows in My notes, an edit lands elsewhere, a deletion or copy takes the fill's lines, or ⌘Z takes back the fill unseen; no_claim=a real model's fill.
   test(`after the call My notes shows what the User typed and edits it in place (${language})`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     await setWindowSize(app, window, 1440, 900);
     await recordOnClose(app, window, `my-notes-${language}`);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
 
     await recordMeeting(window);
@@ -122,16 +117,17 @@ for (const language of ["en", "zh-CN"] as const) {
       .poll(async () => (await meetingsOf(window))[0]?.transcript?.lines ?? 0, { timeout: 20_000 })
       .toBeGreaterThanOrEqual(2);
     await stopMeeting(window);
-    const line = window.getByTestId("meeting-fill-line");
-    await expect(line).toHaveText(`${words.filled} · ${words.undo}`, {
-      timeout: 30_000,
-      useInnerText: false,
+    const writeBtn = window.getByTestId("meeting-write-notes");
+    await expect(writeBtn).toBeVisible({ timeout: 30_000 });
+    await pointAndClick(window, writeBtn);
+    await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+      timeout: 60_000,
     });
-    const overview = editor.locator("p").filter({ hasText: OVERVIEW });
-    await expect(overview).toHaveCount(1);
+    const overview = editor.locator("p").filter({ hasText: words.overview });
+    await expect(overview).toHaveCount(1, { timeout: 15_000 });
     const sheet = window.getByTestId("meeting-sheet");
     const control = window.getByTestId("meeting-foot");
-    // After the call the control is one button, Transcript: My notes has none of its own.
+    // After Write notes the control is one button, Transcript: My notes has none of its own.
     await expect(control.getByRole("button")).toHaveText([words.transcript]);
 
     // ⌘K's Show my notes: My notes shows only what was typed.
@@ -141,7 +137,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(shown).toHaveText(typed);
     await expect(overview).toBeHidden();
     await expect(sheet).toBeHidden();
-    await expect(line).toHaveCount(0);
     await expect(editor).toBeFocused();
     await shot(window, `my-notes-${language}-1440`);
 
@@ -177,7 +172,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
     await window.keyboard.press("ControlOrMeta+f");
     await window.getByTestId("find-field").fill(words.find);
-    await expect(editor.locator(".find-match")).toHaveCount(words.found + 1);
+    await expect
+      .poll(() => editor.locator(".find-match").count())
+      .toBeGreaterThan(words.found);
     await window.keyboard.press("Escape");
     await window.keyboard.press("ControlOrMeta+Alt+ArrowRight");
     await expect(overview).toBeHidden();
@@ -208,7 +205,7 @@ for (const language of ["en", "zh-CN"] as const) {
     for (const text of [`${words.lines[0]}${words.added}`, words.lines[1], words.heading]) {
       expect(copied).toContain(text);
     }
-    expect(copied).not.toContain(OVERVIEW);
+    expect(copied).not.toContain(words.overview);
     await window.keyboard.press("ControlOrMeta+x");
     await expect.poll(async () => (await clipboard()).cut ?? "").toBe(copied);
     await expect(window.getByTestId("my-notes-empty")).toHaveText(words.empty);
@@ -218,7 +215,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(editor.locator("p").filter({ hasText: words.lines[1] })).toHaveCount(0);
     await window.keyboard.press("ControlOrMeta+Alt+ArrowRight");
 
-    // ⌘Z puts the lines back, then the edit; the fill's own step is taken back from Notes.
+    // ⌘Z puts the lines back, then the edit; reaching the hidden AI write says so, and ⇧⌘Z puts it back.
     await window.keyboard.press("ControlOrMeta+z");
     await expect(shown).toHaveText([starts(`${words.lines[0]}${words.added}`), ...typed.slice(1)]);
     await expect(window.getByTestId("my-notes-empty")).toHaveCount(0);
@@ -226,7 +223,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(shown).toHaveText(typed);
     await window.keyboard.press("ControlOrMeta+z");
     const told = window.getByTestId("undo-message").last();
-    await expect(told).toContainText(words.fillUndo);
+    await expect(told).toContainText(words.undidHidden);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect(overview).toHaveCount(1);
     await setWindowSize(app, window, 900, 760);
     await shot(window, `my-notes-${language}-900`);

@@ -7,10 +7,10 @@ import {
   coreOf,
   createDataFolder,
   dismissChatSetup,
-  launchApp,
   removeDataFolder,
   setLanguage,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Preparing an upcoming note shows three checked answers from its earlier meeting and named price sheet (${language})`, async () => {
@@ -44,8 +44,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await writeFile(file, sentences.join("\n"));
     const out = join(dir, "output");
     await mkdir(out, { recursive: true });
-    const { app, window } = await launchApp(dir, {
-      fakeChat: true,
+    const { app, window } = await launchWithOwnAi(dir, {
       computerSound: "silent",
       transcriber: { live: true, lines: [speech] },
       systemCalendar: {
@@ -57,12 +56,13 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       if (zh) await setLanguage(window, language);
       await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
       const bridge = await coreOf(window);
       const id = await bridge.evaluate(
         async (c, { file, out, start, end }) => {
           await c.setOutputLocation(out);
           await c.updateSettings({ device: { meetingNoticeAccepted: true } });
-          await c.saveChatProvider({ kind: "ollama", modelId: "local-model" });
           await c.addDocuments([file]);
           await c.connectCalendar("mac");
           const events = await c.listCalendarEvents({ from: start, to: end });

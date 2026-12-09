@@ -6,15 +6,14 @@ import {
   dismissChatSetup,
   frontMindName,
   launchApp,
-  leaveText,
   paletteFound,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * A voice memo (#1568): + › Voice memo and ⌘K record at once, the first time too (#3762), the bar
@@ -126,16 +125,16 @@ for (const [language, width] of [
   ["en", 1600],
   ["zh-CN", 900],
 ] as const) {
-  test(`+ › Voice memo records at once the first time too, with no card and no call's parts, and Stop writes a titled note with its times, one Undo (${language}, ${width}px)`, async () => {
+  test(`+ › Voice memo records at once the first time too, with no card and no call's parts, and Stop lets the User's own AI write a titled note with its times, one Undo (${language}, ${width}px)`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
+    const { app, window } = await launchWithOwnAi(dataDir, {
       ...(language === "zh-CN" && { transcriber: { lines: ZH_LINES } }),
     });
     await setWindowSize(app, window, width, 820);
     await dismissChatSetup(window);
     await setLanguage(window, language);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await useOutputLocation(window, sources);
     try {
       await pointAndClick(window, window.getByTestId("plus-menu"));
@@ -161,13 +160,18 @@ for (const [language, width] of [
 
       await heard(window, 2);
       await pointAndClick(window, bar.getByTestId("meeting-stop"));
-      const line = window.getByTestId("meeting-fill-line");
-      await expect(line).toContainText(words.written, { timeout: 30_000 });
+      const ready = window.getByTestId("meeting-agent-notes");
+      await expect(ready).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(window, ready.getByRole("button"));
+      await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+        timeout: 60_000,
+      });
       await expectNote(window, words.title);
 
-      await pointAndClick(window, line.getByTestId("meeting-fill-undo"));
+      const applied = window.getByTestId("applied-change-card");
+      await expect(applied).toBeVisible({ timeout: 15_000 });
+      await pointAndClick(window, applied.getByTestId("applied-card-undo"));
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveCount(0);
-      await expect(line).toContainText(words.undone);
       await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(0);
     } finally {
       await app.close();
@@ -181,14 +185,14 @@ for (const [language, width] of [
 ] as const) {
   test(`⌘K records a voice memo into the empty Mind in front, by keyboard alone; its title line names that Mind, and ⌘Z takes the note back (${language}, ${width}px)`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
+    const { app, window } = await launchWithOwnAi(dataDir, {
       ...(language === "zh-CN" && { transcriber: { lines: ZH_LINES } }),
     });
     await setWindowSize(app, window, width, 820);
     await dismissChatSetup(window);
     await setLanguage(window, language);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await useOutputLocation(window, sources);
     try {
       await window.keyboard.press("ControlOrMeta+t");
@@ -214,16 +218,19 @@ for (const [language, width] of [
       await expect(paletteFound(window).first()).toContainText(words.stop);
       await window.keyboard.press("Enter");
 
-      await expect(window.getByTestId("meeting-fill-line")).toContainText(words.written, {
-        timeout: 30_000,
+      const ready = window.getByTestId("meeting-agent-notes");
+      await expect(ready).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(window, ready.getByRole("button"));
+      await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+        timeout: 60_000,
       });
       await expectNote(window, words.title);
       expect(await mindCount(window)).toBe(1);
 
-      await leaveText(window);
+      await pointAndClick(window, window.getByTestId("mind-editor"));
       await window.keyboard.press("ControlOrMeta+z");
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveCount(0);
-      await expect(window.getByTestId("meeting-fill-line")).toContainText(words.undone);
+      await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(0);
     } finally {
       await app.close();
     }
@@ -235,6 +242,7 @@ test("with no model, Stop writes the Transcript in as it is, under a dated title
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1100, 820);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await useOutputLocation(window, sources);
   try {
     await pointAndClick(window, window.getByTestId("plus-menu"));

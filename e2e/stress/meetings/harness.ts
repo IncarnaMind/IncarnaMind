@@ -1,27 +1,26 @@
 import { constants, existsSync } from "node:fs";
-import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
-import { ALL_SHARED_ID, type CoreBridge, type Meeting } from "../../../src/core/api";
+import type { CoreBridge, Meeting } from "../../../src/core/api";
 import { type Cue, readVtt, type TranscriptGap } from "../../../src/core/documents/formats/vtt";
 import { HELP_SHORTCUTS } from "../../../src/shared/meetingHelp";
 import { type LaunchOptions, launchApp, type RunningApp, removeDataFolder } from "../../app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  OWN_AI_DRIVER_PATH,
+} from "../../ownAiStandIn";
 import { type RenderedTurn, SAMPLE_RATE } from "./audio";
+
+export { assertNoBuiltInChatModel, OWN_AI_DRIVER_PATH };
+export const installOwnAiClaudeShim = installOwnAiDriverShim;
+export const connectOwnAiClaude = connectOwnAiStandIn;
 
 export const REPO_ROOT = resolve(__dirname, "../../..");
 export const STRESS_TMP_ROOT = resolve(REPO_ROOT, "eval/results/stress-meetings-tmp");
-export const OWN_AI_DRIVER_PATH = resolve(__dirname, "../noteOwnAiDriver.mjs");
 export const AUDIO_CACHE_DIR = join(STRESS_TMP_ROOT, "audio-cache");
 export const SPEECH_MODEL_DIRS = [
   "qwen3-asr-0.6b-int8",
@@ -38,49 +37,6 @@ export async function createStressFolder(prefix: string): Promise<string> {
 
 export async function removeStressFolder(folder: string): Promise<void> {
   await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
-}
-
-/** Installs a POSIX shell shim invoking e2e/stress/noteOwnAiDriver.mjs as the User's own Claude Code CLI. */
-export async function installOwnAiClaudeShim(binDir: string): Promise<string> {
-  const shim = join(binDir, "claude");
-  const sq = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-  await writeFile(shim, `#!/bin/sh\nexec ${sq(process.execPath)} ${sq(OWN_AI_DRIVER_PATH)} "$@"\n`);
-  await chmod(shim, 0o755);
-  return shim;
-}
-
-/**
- * Connects the scripted Claude Code CLI stand-in with no built-in model set up in the app (#4256).
- * Returns the connected pairing id and verifies `listChatProviders()` is empty.
- */
-export async function connectOwnAiClaude(
-  window: Page,
-  folderIds: readonly string[] = [ALL_SHARED_ID],
-): Promise<string> {
-  const result = await window.evaluate(
-    async ({ ids }) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const providers = await core.listChatProviders();
-      if (providers.length > 0) {
-        throw new Error(`Expected no built-in chat provider, found ${providers.length}`);
-      }
-      await core.setAgentsEnabled(true);
-      const existing = (await core.getAgents()).pairings.find((p) => p.client === "claude-code");
-      if (existing) {
-        await core.updateAgent(existing.id, { folderIds: [...ids], propose: true });
-        return existing.id;
-      }
-      const { pairing } = await core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [...ids],
-        propose: true,
-      });
-      return pairing.id;
-    },
-    { ids: folderIds },
-  );
-  return result;
 }
 
 /** APFS copy-on-write clone of local speech/speaker models from cache (zero network download). */
@@ -100,17 +56,6 @@ export async function seedSpeechModels(dataDir: string): Promise<void> {
       recursive: true,
       mode: constants.COPYFILE_FICLONE,
     });
-  }
-}
-
-/** Asserts that no built-in chat provider is set up in the app (#4256). */
-export async function assertNoBuiltInChatModel(window: Page): Promise<void> {
-  const count = await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return (await core.listChatProviders()).length;
-  });
-  if (count !== 0) {
-    throw new Error(`Expected no built-in chat provider in the app, found ${count}`);
   }
 }
 

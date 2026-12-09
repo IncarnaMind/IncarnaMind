@@ -1,10 +1,8 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   firstTranscriptLine,
-  launchApp,
   panelOf,
   pointAndClick,
   pressHeldKeys as pressKeys,
@@ -14,6 +12,7 @@ import {
   setMeetingKeys,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * The floating panel's ask bar: three prompts and More…, which lists the rest over the answers.
@@ -35,14 +34,14 @@ test.afterEach(async () => {
 });
 
 async function openPanel() {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
+  const { app, window } = await launchWithOwnAi(dataDir, {
     transcriber: { theirLines: BUYER },
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await setMeetingKeys(window);
-  await connectLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   await recordMeeting(window);
   await firstTranscriptLine(window);
   return { app, window, panel: await panelOf(app) };
@@ -84,18 +83,19 @@ test("ask bar: from the first frame to a panel holding three answers the prompts
     for (const [index, each] of kept.entries()) sameAs(await below(panel, each), tops[index] ?? 0);
   };
 
-  for (const [name, pins] of [
+  const prompts = [
     ["What should I say?", true],
     ["Answer their question", true],
     ["What do they want?", false],
-  ] as const) {
+  ] as const;
+  for (const [index, [name, pins]] of prompts.entries()) {
     await pressPrompt(panel, name);
     await expect(panel.getByTestId("help-outline").first()).toBeVisible();
     await stays();
-    const suggestion = panel.getByTestId("help-suggestion").last();
+    const suggestion = panel.getByTestId("help-suggestion").nth(index);
     await expect(suggestion).toHaveAttribute("data-status", "done", { timeout: 20_000 });
     await stays();
-    if (pins) await pointAndClick(panel, panel.getByTestId("help-pin").last());
+    if (pins) await pointAndClick(panel, panel.locator(".panel-suggestion").nth(index).getByTestId("help-pin"));
   }
   const suggestions = panel.getByTestId("help-suggestion");
   await expect(suggestions).toHaveCount(3);

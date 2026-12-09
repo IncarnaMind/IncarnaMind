@@ -12,7 +12,6 @@ import { clockTime } from "../src/shared/clock";
 import { lineKey } from "../src/shared/speakers";
 import { openFromAllByKey } from "./all";
 import {
-  useLocalChatModel as chooseLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -27,6 +26,7 @@ import {
   stopMeeting,
 } from "./app";
 import { encode, film } from "./feel";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 type AudioRead = Parameters<CoreBridge["readMeetingAudio"]>[0];
 
@@ -147,8 +147,8 @@ async function savedMeeting(window: Page): Promise<Meeting> {
     .toBeGreaterThanOrEqual(8);
   await stopMeeting(window);
   await expect
-    .poll(async () => (await meetings(window))[0]?.fill?.state, { timeout: 30_000 })
-    .toBe("filled");
+    .poll(async () => (await meetings(window))[0]?.transcript?.state, { timeout: 30_000 })
+    .toBe("saved");
   await expect(window.getByTestId("meeting-sheet")).toBeHidden();
   const meeting = (await meetings(window))[0];
   if (!meeting?.transcript?.savedPath || !meeting.transcript.documentId) {
@@ -162,11 +162,11 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
   const dataDir = await createDataFolder();
   const artifacts = process.env.INCARNAMIND_SCREENSHOTS;
   let stopFilming: (() => Promise<void>) | undefined;
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
-    await chooseLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     const meeting = await savedMeeting(window);
     const documentId = meeting.transcript?.documentId;
     const savedPath = meeting.transcript?.savedPath;
@@ -401,10 +401,10 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
 
 test("a saved room meeting with silent computer audio offers local review and plays the microphone line", async () => {
   const dataDir = await createDataFolder();
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, computerSound: "silent" });
+  const { app, window } = await launchApp(dataDir, { computerSound: "silent" });
   try {
     await dismissChatSetup(window);
-    await chooseLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     const meeting = await savedMeeting(window);
     const { documentId, savedPath } = meeting.transcript ?? {};
     if (!documentId || !savedPath) throw new Error("Missing room transcript.");
