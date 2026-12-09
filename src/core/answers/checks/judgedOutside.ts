@@ -82,10 +82,10 @@ import {
   isNarrowLine,
   narrowLinesOf,
   narrowPendingId,
-  recordOutsideCheckRead,
   type SingleSentenceCheckScope,
   updateOutsideMindCheck,
 } from "./narrowCheck";
+import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import {
   claimTextOf,
   everySentence,
@@ -568,6 +568,7 @@ export interface JudgedOutsideOptions {
     versions: readonly RetainVersion[],
   ): { ok: true } | { ok: false; reason: string };
   retainEvidence(mindId: string): void;
+  unread?: UnreadInScope;
   /** Logs a post-edit retention prune failure without throwing after marks were already written (#3961). */
   onRetainError?(mindId: string, error: unknown): void;
   now(): Date;
@@ -2473,7 +2474,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           runPrevInvalid?.delete(item.id);
         }
 
-        if (marked > 0) recordOutsideCheckRead(blocks, request, sessionReadIds);
+        if (marked > 0)
+          recordOutsideMeta(blocks, request, sessionReadIds, options.unread?.(scope.check.wanted));
 
         if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);
         if (unrepaired && unrepaired.size === 0) unrepairedByRun.delete(effectiveRunKey);
