@@ -17,6 +17,7 @@ import {
   launchApp,
   motionSettled,
   newMind,
+  noteCheck,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -875,6 +876,340 @@ test("an ACP-only own AI (Antigravity) checks one sentence end to end and expand
       card.getByTestId("claim-quote"),
       card.getByTestId("claim-add-citation"),
     ]);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=when the own AI is too old or present-but-unable-to-run, one-sentence Check and Check anyway show the line and Ask hand-off inside the sentence card at 1440px without opening the overlapping Note check card (#4278); fails_when=the sentence card stays unchanged or check-card opens over it
+test("too-old or broken own AI shows its line and Ask hand-off inside the sentence card at 1440px without overlapping check-card (#4278)", async () => {
+  test.setTimeout(180_000);
+  await writeFile(join(sources, "Tides.pdf"), buildPdf([{ lines: ["Tides", SPRING] }]));
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
+    await addDocuments(window, [join(sources, "Tides.pdf")]);
+    await newMind(window);
+
+    await window.getByTestId("mind-editor").evaluate(
+      (dom, content) => {
+        (dom as unknown as { editor: Editor }).editor.commands.setContent(content);
+      },
+      [
+        {
+          type: "paragraph",
+          attrs: { id: "p-old" },
+          content: [
+            {
+              type: "text",
+              text: SPRING,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    id: "old-mark",
+                    request: "write-1",
+                    action: "check-against-documents",
+                    state: "not-checked",
+                    reason: "too-many",
+                    text: SPRING,
+                    scope: { folderId: null, widened: false },
+                    versions: [],
+                    excluded: [],
+                    checkedAt: "2026-10-18T09:00:00.000Z",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "p-op" },
+          content: [{ type: "text", text: OPINION }],
+        },
+      ],
+    );
+    const settings = new Y.Doc();
+    writeOpinionSentences(settings, [
+      {
+        id: "opinion-old",
+        blockId: "p-op",
+        text: OPINION,
+        occurrence: 0,
+        parts: [
+          {
+            span: { start: 0, end: OPINION.length },
+            kind: "opinion",
+            verdict: null,
+            evidence: [],
+            says: null,
+            unsupported: null,
+            calculation: null,
+            reason: null,
+            detail: null,
+            versions: [],
+            excluded: [],
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+          },
+        ],
+      },
+    ]);
+    writeMindCheck(settings.getMap("settings"), {
+      at: "2026-10-18T09:00:00.000Z",
+      sentences: 1,
+      stop: null,
+      skipped: [],
+      unexamined: [],
+    });
+    await applySettings(window, Array.from(Y.encodeStateAsUpdate(settings)));
+
+    // 1. Too-old Claude Code on plain Check -> line + Ask Claude Code + Check again in claim-card; check-card stays closed.
+    await writeOwnAiControl(scenarioDir, { version: "2.0.1" });
+    const mark = window.locator('[data-testid="claim-mark"][data-claim="old-mark"]');
+    await pointAndClick(window, mark);
+    const card = window.getByTestId("claim-card");
+    await pointAndClick(window, card.getByTestId("claim-check-now"));
+    await expect(card.getByTestId("claim-own-ai-problem")).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId("claim-own-ai-problem")).toContainText(
+      "Claude Code 2.0.1 is too old",
+    );
+    await expect(window.getByTestId("check-card")).toHaveCount(0);
+    await expectCardShowsAllContent(window, card, [
+      card.getByTestId("claim-own-ai-problem"),
+      card.getByTestId("claim-ask-agent"),
+      card.getByTestId("claim-own-ai-retry"),
+    ]);
+
+    // Opening check-card closes claim-card (never overlapping).
+    const health = await checkCard(window);
+    await expect(card).toHaveCount(0);
+
+    // 2. Too-old Claude Code on Check anyway -> line + Ask Claude Code in claim-card; check-card closed.
+    await pointAndClick(window, health.getByTestId("opinions-show").first());
+    await expect(card).toHaveAttribute("data-check", "opinion");
+    await expect(window.getByTestId("check-card")).toHaveCount(0);
+    await pointAndClick(window, card.getByTestId("claim-part-check-anyway"));
+    await expect(card.getByTestId("claim-own-ai-problem")).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId("claim-own-ai-problem")).toContainText(
+      "Claude Code 2.0.1 is too old",
+    );
+    await expect(window.getByTestId("check-card")).toHaveCount(0);
+    await expect(card.getByTestId("claim-ask-agent")).toBeVisible();
+    await window.keyboard.press("Escape");
+
+    // 3. Present binary unable to run (versionFail) -> check-unsupported line + Ask Claude Code in claim-card; check-card closed.
+    await writeOwnAiControl(scenarioDir, { versionFail: true });
+    await pointAndClick(window, mark);
+    await pointAndClick(window, card.getByTestId("claim-check-now"));
+    await expect(card.getByTestId("claim-own-ai-problem")).toBeVisible({ timeout: 15_000 });
+    await expect(card.getByTestId("claim-own-ai-problem")).toContainText(
+      "This version of Claude Code can’t run background checks.",
+    );
+    await expect(window.getByTestId("check-card")).toHaveCount(0);
+    await expectCardShowsAllContent(window, card, [
+      card.getByTestId("claim-own-ai-problem"),
+      card.getByTestId("claim-ask-agent"),
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=a mid-run plan limit uses the exact same plan-limit wording in both the sentence card and the whole-Note check card (#4278); fails_when=either falls back to generic failed or uses different wording
+test("mid-run plan limit names the plan limit with the exact same wording in one-sentence and whole-Note checks (#4278)", async () => {
+  test.setTimeout(180_000);
+  await writeFile(join(sources, "Tides.pdf"), buildPdf([{ lines: ["Tides", SPRING] }]));
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
+    await addDocuments(window, [join(sources, "Tides.pdf")]);
+    await newMind(window);
+
+    await window.getByTestId("mind-editor").evaluate(
+      (dom, content) => {
+        (dom as unknown as { editor: Editor }).editor.commands.setContent(content);
+      },
+      [
+        {
+          type: "paragraph",
+          attrs: { id: "p-limit" },
+          content: [
+            {
+              type: "text",
+              text: SPRING,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    id: "limit-mark",
+                    request: "write-1",
+                    action: "check-against-documents",
+                    state: "not-checked",
+                    reason: "too-many",
+                    text: SPRING,
+                    scope: { folderId: null, widened: false },
+                    versions: [],
+                    excluded: [],
+                    checkedAt: "2026-10-18T09:00:00.000Z",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+
+    const expectedWording =
+      "Claude Code stopped: your Claude plan or API key has reached its limit. Try again later.";
+    await writeOwnAiCheckConfig(scenarioDir, { mode: "limit" });
+
+    // 1. One-sentence check hits mid-run plan limit.
+    const mark = window.getByTestId("claim-mark").first();
+    await pointAndClick(window, mark);
+    const card = window.getByTestId("claim-card");
+    await pointAndClick(window, card.getByTestId("claim-check-now"));
+    await expect(card.getByTestId("claim-reason")).toHaveText(expectedWording, { timeout: 20_000 });
+    await expectCardShowsAllContent(window, card, [
+      card.getByTestId("claim-reason"),
+      card.getByTestId("claim-check-again"),
+    ]);
+    const singleSentenceText = (await card.getByTestId("claim-reason").innerText()).trim();
+    await window.keyboard.press("Escape");
+
+    // 2. Whole-Note check on a fresh Note hits the same mid-run plan limit and shows the exact same wording.
+    await newMind(window);
+    await window.getByTestId("mind-editor").evaluate((dom, text) => {
+      (dom as unknown as { editor: Editor }).editor.commands.setContent([
+        { type: "paragraph", attrs: { id: "p-whole-limit" }, content: [{ type: "text", text }] },
+      ]);
+    }, SPRING);
+    const wholeBadge = noteCheck(window);
+    await expect(wholeBadge).toHaveAttribute("data-state", "check", { timeout: 10_000 });
+    await pointAndClick(window, wholeBadge);
+    const wholeCard = window.getByTestId("check-card");
+    await expect(wholeCard.getByTestId("checks-asked")).toHaveText(expectedWording, {
+      timeout: 20_000,
+    });
+    const wholeNoteText = (await wholeCard.getByTestId("checks-asked").innerText()).trim();
+    expect(singleSentenceText).toBe(wholeNoteText);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=when nothing-to-check lands on a never-checked Note via one-sentence Check, the badge and check card agree with a whole-Note Check (Checked + Check done + no-claims line, not disabled unavailable) (#4278); fails_when=the badge becomes disabled unavailable or the card has no record
+test("nothing-to-check on a never-checked Note leaves the same Checked badge and Check done card for one-sentence and whole-Note checks (#4278)", async () => {
+  test.setTimeout(180_000);
+  await writeFile(join(sources, "Tides.pdf"), buildPdf([{ lines: ["Tides", SPRING] }]));
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
+    await addDocuments(window, [join(sources, "Tides.pdf")]);
+
+    const NOTHING = "Thank you for reading this report.";
+    await writeOwnAiCheckConfig(scenarioDir, {
+      truth: [{ match: NOTHING, verdict: "nothing to check" }],
+    });
+
+    // Note A: one-sentence Check on a never-checked Note returning "nothing to check".
+    await newMind(window);
+    await window.getByTestId("mind-editor").evaluate((dom, text) => {
+      (dom as unknown as { editor: Editor }).editor.commands.setContent([
+        {
+          type: "paragraph",
+          attrs: { id: "p-skip-one" },
+          content: [
+            {
+              type: "text",
+              text,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    id: "skip-one-mark",
+                    request: "write-1",
+                    action: "check-against-documents",
+                    state: "not-checked",
+                    reason: "too-many",
+                    text,
+                    scope: { folderId: null, widened: false },
+                    versions: [],
+                    excluded: [],
+                    checkedAt: "2026-10-18T09:00:00.000Z",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+    }, NOTHING);
+    await pointAndClick(window, window.getByTestId("claim-mark").first());
+    const claimCard = window.getByTestId("claim-card");
+    await pointAndClick(window, claimCard.getByTestId("claim-check-now"));
+    await expect(window.getByTestId("claim-mark")).toHaveCount(0, { timeout: 20_000 });
+
+    const badgeA = noteCheck(window);
+    await expect(badgeA).toHaveAttribute("data-state", "checked", { timeout: 10_000 });
+    await expect(badgeA).toBeEnabled();
+    await expect(badgeA).toContainText("Checked");
+    await pointAndClick(window, badgeA);
+    const cardA = window.getByTestId("check-card");
+    await expect(cardA).toBeVisible();
+    await expect(cardA.getByTestId("check-card-head")).toContainText("Check done");
+    await expect(cardA.getByTestId("health-no-claims")).toHaveText(
+      "This note has no sentences to check.",
+    );
+    const noteACardText = (await cardA.getByTestId("health-no-claims").innerText()).trim();
+
+    // Note B: whole-Note Check on a fresh never-checked Note returning "nothing to check".
+    await newMind(window);
+    await window.getByTestId("mind-editor").evaluate((dom, text) => {
+      (dom as unknown as { editor: Editor }).editor.commands.setContent([
+        { type: "paragraph", attrs: { id: "p-skip-whole" }, content: [{ type: "text", text }] },
+      ]);
+    }, NOTHING);
+    const badgeB = noteCheck(window);
+    await expect(badgeB).toHaveAttribute("data-state", "check", { timeout: 10_000 });
+    await pointAndClick(window, badgeB);
+    await expect(badgeB).toHaveAttribute("data-state", "checked", { timeout: 20_000 });
+    await expect(badgeB).toBeEnabled();
+    await expect(badgeB).toContainText("Checked");
+    await pointAndClick(window, badgeB);
+    const cardB = window.getByTestId("check-card");
+    await expect(cardB).toBeVisible();
+    await expect(cardB.getByTestId("check-card-head")).toContainText("Check done");
+    await expect(cardB.getByTestId("health-no-claims")).toHaveText(noteACardText);
   } finally {
     await app.close();
   }

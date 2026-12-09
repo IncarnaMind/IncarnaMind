@@ -14,6 +14,8 @@ import type { OwnAiCheckEnd } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
+import { reasonText } from "../../src/shared/claimReason";
+import { translate } from "../../src/shared/i18n";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { readOpinionSentences, writeOpinionSentences } from "../../src/shared/opinions";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -1131,7 +1133,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
       detail: string | null;
     }> = [
       { endReason: "signed-out", claimReason: "signed-out", detail: "Claude Code" },
-      { endReason: "plan-limit", claimReason: "plan-limit", detail: null },
+      { endReason: "plan-limit", claimReason: "plan-limit", detail: "Claude Code" },
       { endReason: "billing", claimReason: "out-of-credit", detail: null },
     ];
     for (const each of cases) {
@@ -1157,6 +1159,40 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
           detail: each.detail,
         }),
       ]);
+    }
+    for (const lang of ["en", "zh-CN"] as const) {
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(lang, key, params);
+      expect(reasonText(t, lang, "plan-limit", "Claude Code")).toBe(
+        translate(lang, "agents.ownCheck.problem.plan-limit", { agent: "Claude Code" }),
+      );
+    }
+  });
+
+  // protects=when a connected own AI is present but unable to run sealed checks (version check fails / missing or unsupported status), checkSentences returns own-ai-problem check-unsupported with that pairing instead of falling back to no-provider (#4278); fails_when=the call returns not-ready no-provider
+  it("returns check-unsupported with the askable pairing when the own AI binary cannot run checks (#4278)", async () => {
+    for (const status of [{ kind: "missing" }, { kind: "unsupported" }] as OwnAiStatus[]) {
+      const run = makeRunner(untilStopped, status, true);
+      const { core, mindId, ids, spans } = await setup({
+        ownAi: run.adapter,
+        sentences: [SPRING],
+      });
+      const blockId = ids[0];
+      if (!blockId) throw new Error("Missing block id.");
+      const result = await core.checkSentences({
+        requestId: `req-unable-${status.kind}`,
+        mindId,
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: SPRING.length },
+        action: "check-against-documents",
+      });
+      expect(result).toMatchObject({
+        kind: "own-ai-problem",
+        problem: "check-unsupported",
+        pairing: expect.objectContaining({ client: "claude-code" }),
+      });
+      expect(run.runs).toHaveLength(0);
+      expect(await spans()).toEqual([]);
     }
   });
 

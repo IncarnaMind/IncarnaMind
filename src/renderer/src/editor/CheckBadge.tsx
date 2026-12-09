@@ -173,18 +173,25 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
       : null;
   const wholeCheck = wholeCheckStands(checkedAll, health);
-  const stage = cardStageOf({
-    progress,
-    state,
-    wholeCheck,
-    health,
-    problem: problem || askedFailed,
-  });
-  const shownAsked = asked !== null && !backgroundRun;
   const waitingChanges = useEditorState({
     editor,
     selector: ({ editor: current }) => pendingIn(current.state).length,
   });
+  const checkedNoClaims =
+    state === null &&
+    waitingChanges === 0 &&
+    health.skipped > 0 &&
+    checkedAll !== null &&
+    checkedAll.stop === null;
+  const stage =
+    cardStageOf({
+      progress,
+      state,
+      wholeCheck,
+      health,
+      problem: problem || askedFailed,
+    }) ?? (checkedNoClaims ? { kind: "done" as const, at: checkedAll.at } : null);
+  const shownAsked = asked !== null && !backgroundRun;
   const checkFailed =
     problemState !== undefined &&
     !staleNotReady &&
@@ -216,20 +223,34 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
           fresh: false,
           widest: t("checkButton.checking.uncounted"),
         }
-      : {
-          kind: "unavailable",
-          words: t("mindCheck.command"),
-          count: null,
-          short: null,
-          title: t(
-            meeting?.kind === "meeting" ? "checkButton.meetingEmpty" : "checkButton.nothingToCheck",
-          ),
-          tone: "neutral",
-          mark: "check",
-          disabled: true,
-          fresh: false,
-          widest: t("checkButton.checking.uncounted"),
-        });
+      : checkedNoClaims
+        ? {
+            kind: "checked",
+            words: t("health.state.checked.noTime"),
+            count: null,
+            short: null,
+            title: t("checks.problem.no-claims"),
+            tone: "neutral",
+            mark: "notChecked",
+            fresh: justChecked,
+            widest: t("checkButton.checking.uncounted"),
+          }
+        : {
+            kind: "unavailable",
+            words: t("mindCheck.command"),
+            count: null,
+            short: null,
+            title: t(
+              meeting?.kind === "meeting"
+                ? "checkButton.meetingEmpty"
+                : "checkButton.nothingToCheck",
+            ),
+            tone: "neutral",
+            mark: "check",
+            disabled: true,
+            fresh: false,
+            widest: t("checkButton.checking.uncounted"),
+          });
   // Once the Note's check is done its card offers to check again, quietly: the new and edited
   // sentences when there are any. A question, a problem's line or the User's own AI's line holds
   // the next step instead.
