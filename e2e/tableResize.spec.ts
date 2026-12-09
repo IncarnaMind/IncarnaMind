@@ -9,13 +9,12 @@ import { wordFile } from "../tests/helpers/word";
 import { allItems, openAll } from "./all";
 import {
   addDocuments,
-  addToNote,
   afterEditorFocus,
-  assistantAnswers,
   checkNote,
   coreOf,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   importWordFile,
   launchApp,
   motionSettled,
@@ -25,8 +24,14 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Resizing tables and pictures by hand (#4045):
@@ -48,15 +53,18 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 let dataDir: string;
 let sources: string;
 let home: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
   home = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
   await removeDataFolder(home);
+  await removeDataFolder(scenarioDir);
 });
 
 async function setAppearance(window: Page, appearance: "light" | "dark"): Promise<void> {
@@ -224,8 +232,9 @@ const COPY = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`tables and pictures resize by hand, menu and keyboard, undo in one step and persist across restart (${language})`, async () => {
     const words = COPY[language];
-    const first = await launchApp(dataDir, { home, assistantPanel: true });
+    const first = await launchApp(dataDir, { home });
     const { app, window } = first;
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1320, 820);
@@ -494,7 +503,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // 11. Restart persistence: table column widths, row height, and picture size all survive restart.
     await app.close();
-    const second = await launchApp(dataDir, { home, assistantPanel: true });
+    const second = await launchApp(dataDir, { home });
     await openAll(second.window);
     await allItems(second.window).first().getByTestId("all-open").click();
     const reopenedEditor = second.window.getByTestId("mind-editor");
@@ -518,11 +527,15 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
     tidesPdf,
     buildPdf([{ lines: ["Spring tides happen at new moon and at full moon."] }]),
   );
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1760, 900);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [tidesPdf]);
+  const docId = await documentIdOf(window, "Tides");
 
   // Write a Note with: tab 1 ("Overview") holding a centred merged-cell table and a list-item table,
   // and tab 2 ("Appendix") holding another table.
@@ -661,12 +674,7 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
   const mergedTable = editor.locator("table:visible").first();
   await expect(mergedTable).toBeVisible();
 
-  // Fold assistant so comment cards and margin check marks sit cleanly beside the Note.
-  const fold = window.getByTestId("assistant-fold");
-  if (await fold.isVisible().catch(() => false)) await fold.click();
-
-  // Add a Citation in the Note (from scripted assistant answer), run Check on the claim in cell (1,0),
-  // and add a comment on "Comment target" in cell (1,1).
+  // Run Check on the claim in cell (1,0), and add a comment on "Comment target" in cell (1,1).
   await checkNote(window);
   const targetCell = mergedTable.locator("tr").nth(1).locator("td").nth(1);
   await slideSelect(window, targetCell.locator("p"), "Comment target");
@@ -848,12 +856,18 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
   // 6. Verify a Citation inside a table cell stays intact after dragging the cell's border.
   await newMind(window);
   await pointAndClick(window, editor);
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("When do spring tides happen? Answer as a table.");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-  await addToNote(window, answer);
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen at new moon",
+        text: "| Claim | Where |\n| --- | --- |\n| Spring tides happen {{H}} | p. 1 |",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen? Answer as a table.");
   const citedTable = editor.locator("table:visible").first();
   await expect(citedTable).toBeVisible();
   await expect(citedTable.getByTestId("citation")).toHaveCount(1);
@@ -871,7 +885,8 @@ test("merged cells, list-item tables, Note tabs, narrow-window scroll, Word roun
 });
 
 test("dragging a column edge stays smooth on a 300-row table (< 50 ms per frame)", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1280, 820);
 
