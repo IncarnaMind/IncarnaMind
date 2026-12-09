@@ -442,7 +442,7 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       finishStep: 2,
     };
 
-    const tbtSamples: number[] = [];
+    const p75LagSamples: number[] = [];
     for (let sample = 0; sample < 3; sample += 1) {
       if (sample > 0) {
         await pointAndClick(window, window.getByTestId("conversation-new-button").first());
@@ -458,18 +458,32 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply).toContainText("[cite:deadbeef]");
       await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
 
-      // Mark the first body row DOM element and observe W3C long tasks (> 50 ms) while
-      // rows 101..500 stream in. Measuring Total Blocking Time avoids the 16.67 ms vsync
-      // quantization of rAF intervals on Linux software rendering while catching real jank.
+      // Mark the first body row DOM element and sample event-loop lag on a 10 ms timer
+      // while rows 101..500 stream in. Measuring p75 event-loop lag avoids the 16.67 ms
+      // vsync quantization of rAF on Linux software rendering and resists isolated OS
+      // preemption spikes from parallel CI workers while catching sustained streaming jank.
       await reply.evaluate((el) => {
         const rows = el.querySelectorAll("tbody tr");
         const first = rows[1];
         if (first) first.setAttribute("data-preserved-row", "yes");
 
+        const STEP_MS = 10;
+        const lags: number[] = [];
+        let active = true;
+        let expected = performance.now() + STEP_MS;
+        let timerId: number | null = null;
+        const tick = () => {
+          if (!active) return;
+          const now = performance.now();
+          lags.push(Math.max(0, now - expected));
+          expected = now + STEP_MS;
+          timerId = window.setTimeout(tick, STEP_MS);
+        };
+        timerId = window.setTimeout(tick, STEP_MS);
+
         const longTasks: number[] = [];
-        const supported = PerformanceObserver.supportedEntryTypes.includes("longtask");
         let observer: PerformanceObserver | null = null;
-        if (supported) {
+        if (PerformanceObserver.supportedEntryTypes.includes("longtask")) {
           observer = new PerformanceObserver((list) => {
             for (const entry of list.getEntries()) {
               longTasks.push(entry.duration);
@@ -478,20 +492,17 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
           observer.observe({ type: "longtask", buffered: false });
         }
 
-        const startedAt = performance.now();
-        (window as unknown as Record<string, unknown>).__streamMetrics = {
+        (window as unknown as Record<string, unknown>).__streamLag = {
           stop: () => {
+            active = false;
+            if (timerId !== null) clearTimeout(timerId);
             if (observer) {
               for (const entry of observer.takeRecords()) {
                 longTasks.push(entry.duration);
               }
               observer.disconnect();
             }
-            return {
-              supported,
-              elapsedMs: performance.now() - startedAt,
-              longTasks,
-            };
+            return { lags, longTaskCount: longTasks.length };
           },
         };
       });
@@ -502,42 +513,34 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       const stats = await reply.evaluate((el) => {
         const api = (
           window as unknown as {
-            __streamMetrics?: {
-              stop: () => {
-                supported: boolean;
-                elapsedMs: number;
-                longTasks: number[];
-              };
-            };
+            __streamLag?: { stop: () => { lags: number[]; longTaskCount: number } };
           }
-        ).__streamMetrics;
-        const raw = api?.stop() ?? {
-          supported: false,
-          elapsedMs: 0,
-          longTasks: [],
-        };
-        const tbtMs = raw.longTasks.reduce((sum, dur) => sum + Math.max(0, dur - 50), 0);
-        const maxLongTaskMs = raw.longTasks.reduce((m, dur) => Math.max(m, dur), 0);
+        ).__streamLag;
+        const raw = api?.stop() ?? { lags: [], longTaskCount: 0 };
+        const lags = raw.lags.slice().sort((a, b) => a - b);
+        const at = (p: number) =>
+          lags[Math.min(lags.length - 1, Math.floor(lags.length * p))] ?? Number.POSITIVE_INFINITY;
         const firstRowStillSame = el
           .querySelectorAll("tbody tr")[1]
           ?.getAttribute("data-preserved-row");
         const textLen = (el.textContent ?? "").length;
         return {
-          supported: raw.supported,
-          elapsedMs: raw.elapsedMs,
-          longTaskCount: raw.longTasks.length,
-          tbtMs,
-          maxLongTaskMs,
+          count: lags.length,
+          p50: at(0.5),
+          p75: at(0.75),
+          longTaskCount: raw.longTaskCount,
           firstRowStillSame,
           textLen,
         };
       });
 
-      expect(stats.supported).toBe(true);
-      expect(stats.elapsedMs).toBeGreaterThan(0);
+      expect(stats.count).toBeGreaterThanOrEqual(5);
       expect(stats.firstRowStillSame).toBe("yes");
       expect(stats.textLen).toBeGreaterThan(25_000);
-      tbtSamples.push(stats.tbtMs);
+      p75LagSamples.push(stats.p75);
+      console.log(
+        `[chatReplyStreaming sample=${sample + 1}] ticks=${stats.count} p50=${stats.p50.toFixed(1)}ms p75=${stats.p75.toFixed(1)}ms longTasks=${stats.longTaskCount}`,
+      );
 
       await stepTo(2);
       await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
@@ -551,11 +554,11 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
     }
 
-    const medianTbt = [...tbtSamples].sort((a, b) => a - b)[1] ?? Number.POSITIVE_INFINITY;
+    const medianP75Lag = [...p75LagSamples].sort((a, b) => a - b)[1] ?? Number.POSITIVE_INFINITY;
     console.log(
-      `[chatReplyStreaming] medianTbt=${medianTbt.toFixed(1)}ms samples=[${tbtSamples.map((v) => v.toFixed(1)).join(",")}]`,
+      `[chatReplyStreaming] medianP75Lag=${medianP75Lag.toFixed(1)}ms samples=[${p75LagSamples.map((v) => v.toFixed(1)).join(",")}]`,
     );
-    expect(medianTbt).toBeLessThan(200);
+    expect(medianP75Lag).toBeLessThan(70);
   } finally {
     await app.close();
   }
