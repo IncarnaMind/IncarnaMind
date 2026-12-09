@@ -10,11 +10,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import {
-  answerToolFreeMeetingPrompt,
-  runMeetingFill,
-  runSealedNoteCheck,
-} from "./meetingDriverHelpers.mjs";
+import { runSealedCheck } from "./checkDriverHelper.mjs";
 
 const args = process.argv.slice(2);
 const scenarioDir = process.env.INCARNAMIND_STRESS_SCENARIO_DIR ?? "";
@@ -208,13 +204,6 @@ async function runTurn(message) {
   const finish = (result, isError = false) =>
     say({ type: "result", subtype: isError ? "error" : "success", is_error: isError, result });
 
-  // Sealed tool-free meeting turns (--safe-mode) from summarizeWithMeetingAgent
-  // (meeting-brief, call-help, meeting-summary, candidate-review).
-  if (args.includes("--safe-mode")) {
-    finish(answerToolFreeMeetingPrompt(prompt));
-    return;
-  }
-
   // Fault modes that fail before or without MCP
   if (scenario.mode === "signed-out") {
     say({
@@ -318,9 +307,9 @@ async function runTurn(message) {
 
   const targetMindId = scenario.targetMindId || frontMindId;
 
-  // Sealed Check turn (--restricted with MCP) started by core.checkItem / Write notes auto-check.
+  // Sealed Check turn (--restricted with MCP) started by core.checkItem / Check button (#4256).
   if (args.includes("--restricted")) {
-    await runSealedNoteCheck({ prompt, callTool, finish });
+    await runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish });
     await agent.close();
     return;
   }
@@ -960,19 +949,6 @@ async function runTurn(message) {
         ? "已综合全部十份转写稿并写入摘要。"
         : "Summarized all ten transcripts into the Note.",
     );
-    return;
-  }
-
-  // Meeting Note fill via Write notes or explicit meeting-fill scenario mode (#4256)
-  if (
-    scenario.mode === "meeting-fill" ||
-    (!existsSync(scenarioPath) &&
-      /write the notes from the (?:call|recording)|根据(?:通话|录音)整理笔记|meeting Transcript|转写稿/i.test(
-        prompt,
-      ))
-  ) {
-    await runMeetingFill({ prompt, scenario, targetMindId, callTool, streamAndPropose, finish });
-    await agent.close();
     return;
   }
 

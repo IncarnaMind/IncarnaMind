@@ -125,6 +125,7 @@ import {
   createClaimCheck,
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
+import { withExcludedSameText } from "./excludedOutside";
 import { createFastPaths } from "./fastPaths";
 import { withFileChecks } from "./fileChecks";
 import {
@@ -1669,19 +1670,13 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (check, result, at, blocks, targetId, sourceText) =>
-      noteResult(
-        check,
-        result,
-        at,
-        blocks,
-        scopeMindOf(targetId),
-        sourceText,
-        undefined,
-        null,
-        undefined,
-        false,
-      ),
+    withResult: (check, result, at, blocks, targetId, sourceText) => {
+      const id = scopeMindOf(targetId);
+      const excluded = () =>
+        options.originalOf(id) ? scopeOf(id, false).check.scope.excluded : null;
+      const next = withExcludedSameText(result, excluded, options.documents);
+      return noteResult(check, next, at, blocks, id, sourceText, undefined, null, undefined, false);
+    },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
     onRetainError: (targetId, error) => {

@@ -18,14 +18,18 @@ import {
   setLanguage,
   useOutputLocation as setOutputLocation,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * A file's Check (#4170): the button at the right of the file's tab checks it in one press, and the
  * check is kept with the file's version, not in a Note. A PDF's and a Word file's results are marks
  * beside their text; a deck's and a workbook's are a list in the card, whose rows go to the slide or
- * the cell. The scripted model (src/main/fakeChat/) finds a claim supported when it shares three
+ * the cell. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) finds a claim supported when it shares three
  * words with a line of a Document, contradicted when it also has a number the line doesn't,
  * unsupported otherwise. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
@@ -99,22 +103,34 @@ function budget(): Buffer {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
-/** Launches with the scripted model, and adds the files. */
+/** Launches with the own-AI stand-in (no built-in chat model), and adds the files. */
 async function launch(files: Record<string, Uint8Array | string>, language: "en" | "zh-CN") {
   for (const [name, bytes] of Object.entries(files)) await writeFile(join(sources, name), bytes);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const running = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(running.window);
   await setWindowSize(running.app, running.window, 1440, 900);
   await setLanguage(running.window, language);
+  await connectOwnAiStandIn(running.window);
+  await assertNoBuiltInChatModel(running.window);
   await addDocuments(
     running.window,
     Object.keys(files).map((name) => join(sources, name)),
@@ -146,7 +162,6 @@ for (const language of ["en", "zh-CN"] as const) {
       { "Tides.pdf": TIDES, "Harbour report.pdf": REPORT },
       language,
     );
-    await useLocalChatModel(window);
     try {
       const check = await openFile(window, "Harbour report");
       const card = await checkFile(window, check);
@@ -177,7 +192,6 @@ for (const language of ["en", "zh-CN"] as const) {
       { "Tides.pdf": TIDES, "Harbour report.docx": WORD_REPORT },
       language,
     );
-    await useLocalChatModel(window);
     const out = join(sources, "Exports");
     await mkdir(out, { recursive: true });
     try {
@@ -211,7 +225,6 @@ for (const language of ["en", "zh-CN"] as const) {
       { "Tides.pdf": TIDES, "Harbour review.pptx": DECK },
       language,
     );
-    await useLocalChatModel(window);
     try {
       const check = await openFile(window, "Harbour review");
       const card = await checkFile(window, check);
@@ -233,7 +246,6 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
     { "Finance notes.md": FINANCE, "Budget.xlsx": budget() },
     "en",
   );
-  await useLocalChatModel(window);
   try {
     const check = await openFile(window, "Budget");
     const card = await checkFile(window, check);
