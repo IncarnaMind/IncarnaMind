@@ -12,9 +12,9 @@ export const messages = {
   "claim.reason.assistant-conclusion":
     "The assistant’s own conclusion wasn’t checked. The rest of the sentence is supported.",
   "claim.reason.beyond-reach":
-    "This note checks against Documents {detail} can’t read. Check its Folders in Settings › AI, or move the note.",
+    "{detail} can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
   "claim.reason.beyond-reach.unnamed":
-    "This note checks against Documents your AI can’t read. Check its Folders in Settings › AI, or move the note.",
+    "Your AI can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
   "claim.reason.consent-revoked": "Not checked: you turned off sending to this service.",
   "claim.reason.consent-widened": "Checks now send more than when you allowed them",
   "claim.reason.cost-cap": "Checking it could pass your monthly cap.",

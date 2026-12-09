@@ -163,6 +163,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/providers/ChatReadinessNotice.tsx",
       // Empty-state "Connect your AI" on Checks (#3638).
       "editor/CheckNotReady.tsx",
+      // A sentence's own-AI check hit missing, unavailable, or beyond-reach Folders: Settings › AI (#4265).
+      "editor/ClaimOwnAiStatus.tsx",
       // A refused key: the page then opens that provider's own page.
       "keyRefusals.ts",
       // A file's, a Canvas's or a reply's Check with no connected AI reachable: Settings › AI (#4170).
