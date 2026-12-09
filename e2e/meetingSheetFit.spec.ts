@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
@@ -15,7 +15,6 @@ import {
   openMeetingSheet,
   openSettings,
   openTranscriptBeside,
-  placeAssistant,
   pointAndClick,
   recordMeeting,
   removeDataFolder,
@@ -23,8 +22,8 @@ import {
   setWindowSize,
   stopMeeting,
   transcriptSaved,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * A call's control and its Transcript sheet in a real window (#3762): the time a paused call's
@@ -66,9 +65,10 @@ const clockOf = (seconds: number) =>
 // recorded while paused; no_claim=the time's ticking while it records, which the window's other specs cover.
 test("a paused call's tab holds the time it recorded, by its key and by the core, and goes on from it", async () => {
   test.setTimeout(150_000);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   // What the window hears of the call, kept to say which update a wrong time came from.
   await window.evaluate(() => {
     const scope = globalThis as unknown as { incarnamind: CoreBridge; heard: string[] };
@@ -157,11 +157,12 @@ const boxOf = async (locator: Locator) => {
 for (const language of ["en", "zh-CN"] as const) {
   test(`after Stop, Write notes is a primary button a clear step over the control (${language})`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     // Connecting the AI keeps its key: a computer with no keyring keeps it as plain text.
     await acceptPlainTextKeys(window);
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await notesByOwnAi(window);
     await setLanguage(window, language);
     const control = await recordMeeting(window);
@@ -194,37 +195,35 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-// protects=the sheet's foot is one row inside the sheet in a narrow Note: with the assistant docked
-// beside it, and with the Transcript open beside from 1,600 to 1,000 px, in English and Chinese;
+// protects=the sheet's foot is one row inside the sheet in a narrow Note: in a 1,100px window,
+// and with the Transcript open beside from 1,600 to 1,000 px, in English and Chinese;
 // its words give way to icons by the foot's own width, and come back where they fit; fails_when=a
 // button or word overflows the sheet or wraps, or the words never show in a wide sheet.
 test("the sheet's foot fits a narrow Note: its words give way to icons, never overflow", async () => {
   test.setTimeout(300_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   const sheet = await (async () => {
     await recordMeeting(window);
     await firstTranscriptLine(window);
     return openMeetingSheet(window);
   })();
   const words = sheet.locator('[data-testid="meeting-sheet-foot"] .meeting-button-word');
-  await placeAssistant(window, { dock: "right", folded: false });
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
     // Wide, the foot says what each button does.
     await setWindowSize(app, window, 1600, 900);
     await expectSheetFootOneRow(sheet);
     await expect(words.first()).toBeVisible();
-    // The assistant docked beside a 1,100px window.
+    // Narrower 1,100px window.
     await setWindowSize(app, window, 1100, 800);
     await window.mouse.move(1, 1);
     await expectSheetFootOneRow(sheet);
-    await shot(window, `meeting-sheet-foot-assistant-${language}`);
+    await shot(window, `meeting-sheet-foot-narrow-${language}`);
   }
   // The Transcript open beside, in a split of its own, the window from 1,600 to 1,000 px.
-  await placeAssistant(window, { folded: true });
   await setWindowSize(app, window, 1600, 900);
   await openTranscriptBeside(window);
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
@@ -255,9 +254,10 @@ test("the sheet's foot fits a narrow Note: its words give way to icons, never ov
 for (const language of ["en", "zh-CN"] as const) {
   test(`the sheet's words hold still under the pointer and a click lands on its word (${language})`, async () => {
     test.setTimeout(150_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await recordMeeting(window);
     await expect
@@ -298,10 +298,10 @@ for (const language of ["en", "zh-CN"] as const) {
 // or to fill in again.
 test("after Stop the sheet's ⋯ shows the template used and Fill in again", async () => {
   test.setTimeout(150_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   const bridge = await coreOf(window);
   const id = await bridge.evaluate(async (core) => {
     const made = await core.createSkill({
@@ -322,7 +322,7 @@ test("after Stop the sheet's ⋯ shows the template used and Fill in again", asy
   await stopMeeting(window);
   await expect
     .poll(async () => (await meetingsOf(window))[0]?.fill?.state, { timeout: 30_000 })
-    .toBe("filled");
+    .toBe("own-ai");
   const sheet = await openMeetingSheet(window);
   await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
   await expect(window.getByTestId("meeting-writeup-fixture-template")).toHaveAttribute(
@@ -333,7 +333,7 @@ test("after Stop the sheet's ⋯ shows the template used and Fill in again", asy
   await expect(again).toHaveText("Fill in again");
   await shot(window, "meeting-sheet-template-stopped-en");
   await pointAndClick(window, again);
-  // The notes fill in anew in view: the sheet folds to them.
+  // Choosing Fill in again folds the sheet back to the notes.
   await expect(sheet).toBeHidden();
   await app.close();
 });
@@ -345,25 +345,8 @@ test("after Stop the sheet's ⋯ shows the template used and Fill in again", asy
 for (const language of ["en", "zh-CN"] as const) {
   test(`at 900 wide the cards over the control stand clear of the conversation opened upward (${language})`, async () => {
     test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
-    test.skip(
-      process.platform === "win32",
-      "The stand-in for Claude Code starts from a shell script.",
-    );
     test.setTimeout(120_000);
-    const home = await realpath(await createDataFolder());
-    const bin = await realpath(await createDataFolder());
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-    );
-    await chmod(join(bin, "claude"), 0o755);
-    await writeFile(join(bin, "mode"), "explain");
-    const { app, window } = await launchApp(dataDir, {
-      home,
-      ownAi: join(bin, "claude"),
-      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-      assistantPanel: true,
-    });
+    const { app, window } = await launchWithOwnAi(dataDir);
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
@@ -435,8 +418,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await shot(window, `meeting-cards-over-conversation-${language}-900`);
     } finally {
       await app.close();
-      await removeDataFolder(home);
-      await removeDataFolder(bin);
     }
   });
 }

@@ -134,6 +134,7 @@ import {
   type RecordAiUseInput,
 } from "../api";
 import type { CheckRecord } from "../checkRecord";
+import type { CitedPlace } from "../citedPages";
 import type { CitationSource } from "../documents";
 import { keywordTerms } from "../documents/keywords";
 import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";
@@ -189,6 +190,12 @@ import {
   unlinkedReplyCitationEntry,
 } from "./citations";
 import type { FileCiting } from "./citedFiles";
+import {
+  foundCitationNow,
+  recordLandedCitations,
+  recordReplyCitations,
+  unverifiedReplyCitation,
+} from "./citedPlaces";
 import {
   createDeckEditTools,
   type ProposeDeckChangesInput,
@@ -1783,6 +1790,8 @@ export interface AgentAccessDeps {
     pageTo: number | null;
     location?: CitationLocation | null;
   }): CitationRecheck;
+  /** Records landed Citations so their Document pages are rendered in the background (#4256). */
+  citationsMade?(citations: readonly CitedPlace[]): void;
   /** Shows a Citation in the viewer, the app in front. */
   show(place: AgentCitationShown): void;
   /** Opens what the agent made, in front where the User asked it from IncarnaMind (#3534). */
@@ -8069,22 +8078,7 @@ export function createAgentAccess(
       location: kept.location,
     });
 
-  /** A minted Citation as its Document holds it now; null unless its quote is found there. */
-  const foundNow = (kept: AgentCitation, now: CitationRecheck): Citation | null =>
-    now.check === "found" && now.contentHash !== null
-      ? {
-          passageId: now.passageId ?? kept.passageId,
-          documentId: kept.documentId,
-          documentName: kept.documentName,
-          contentHash: now.contentHash,
-          pageFrom: now.pageFrom,
-          pageTo: now.pageTo,
-          location: now.location ?? kept.location,
-          quote: kept.quote,
-          check: "found",
-          checkReason: null,
-        }
-      : null;
+  const foundNow = foundCitationNow;
 
   /**
    * Finds a unique live, in-scope, citable Citation of this pairing at edit distance 1 from
@@ -8391,6 +8385,7 @@ export function createAgentAccess(
       pageTo: kept.pageTo,
       location: kept.location,
       quote: kept.quote,
+      ...(now.yourNoteAt && { yourNoteAt: now.yourNoteAt }),
     };
     // Found in the Document now: cited as it is now. Not found after the Document changed: the
     // version it was found in, which the Note shows as needing a check again.
@@ -10401,6 +10396,7 @@ export function createAgentAccess(
       if (cachedResult) return cachedResult;
     }
     const citations: NoteCitation[] = [];
+    const made: CitedPlace[] = [];
     const usedTokens = new Set<string>();
     const previewTokens = new Map<string, string>();
     let seq = 0;
@@ -10417,6 +10413,7 @@ export function createAgentAccess(
 
     const emitCitation = (cacheKey: string, citation: Citation, confirmed: boolean): string => {
       if (persist) {
+        if (citation.documentId && citation.contentHash) made.push(citation);
         if (confirmed) return citeTag(mint(pairing, citation).token);
         const token = syntheticToken();
         citations.push({
@@ -10440,23 +10437,7 @@ export function createAgentAccess(
       return citeTag(token);
     };
 
-    const unverifiedCitation = (
-      check: "not-found" | "cant-check",
-      quote: string,
-      documentId = "",
-      documentName = "",
-    ): Citation => ({
-      passageId: "",
-      documentId,
-      documentName,
-      contentHash: "",
-      pageFrom: null,
-      pageTo: null,
-      location: null,
-      quote,
-      check,
-      checkReason: null,
-    });
+    const unverifiedCitation = unverifiedReplyCitation;
 
     const resolveSentence = (ref: SentenceRef): string | null => {
       const key = `sent:${sentenceRefKey(ref)}`;
@@ -10561,6 +10542,17 @@ export function createAgentAccess(
           }
         }
       }
+    }
+
+    if (persist) {
+      recordReplyCitations(
+        made,
+        rewritten,
+        pairing.id,
+        (id, tok) => deps.citations.find(id, tok),
+        deps.citationsMade,
+        (error) => reportHookError("citationsMade", "(reply)", pairing, error),
+      );
     }
 
     const result = { reply: rewritten, citations };
@@ -13911,6 +13903,9 @@ export function createAgentAccess(
         if (written.kinds.length === 0) {
           hears?.clearDraft?.(mind.id, callId);
         }
+        recordLandedCitations(tokens, deps.citationsMade, (error) =>
+          reportHookError("citationsMade", mind.id, pairing, error),
+        );
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
@@ -14133,6 +14128,9 @@ export function createAgentAccess(
             createdAt: deps.now(),
           });
         });
+        recordLandedCitations(tokens, deps.citationsMade, (error) =>
+          reportHookError("citationsMade", mind.id, pairing, error),
+        );
         try {
           deps.noteChanged({
             mindId: mind.id,

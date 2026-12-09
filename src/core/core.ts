@@ -7640,6 +7640,7 @@ export function createCore(adapters: CoreAdapters): Core {
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
       keptCitationTexts: () => documents.keptCitationTexts(),
+      citationsMade: (citations) => citedPages.citationsMade(citations),
       minds: () =>
         listedMinds()
           .filter((mind) => isKnownKind(mind.kind))

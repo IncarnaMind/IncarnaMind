@@ -7,17 +7,23 @@ import type { FakeScanScript } from "../src/core/documents/scan/fake";
 import { buildPdf } from "../tests/helpers/pdf";
 import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
-  acceptPlainTextKeys,
-  addToNote,
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
-  openSteps,
+  pointAndClick,
   removeDataFolder,
-  useLocalChatModel,
+  setWindowSize,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  ensureReplyOpen,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 const SCANS = join(__dirname, "../tests/fixtures/scans");
 const picture = (id: string) => readFileSync(join(SCANS, `${id}.jpg`));
@@ -43,7 +49,6 @@ const CASES = {
     matches: "Matches the page",
     checked: "Checked on the page by you",
     where: "(scan), p. 1",
-    checkLine: "1 can’t be checked",
   },
   "zh-CN": {
     pages: ["zh-clean", "zh-noisy"],
@@ -58,7 +63,6 @@ const CASES = {
     matches: "原页无误",
     checked: "已由你对照原页核对",
     where: "（扫描件），第 1 页",
-    checkLine: "1 处无法核对",
   },
 } as const;
 
@@ -68,39 +72,38 @@ const FIGURES = {
     page: "en-noisy",
     line: "Ferry passengers rose to 74,450 between June and August, against 61,200 a year earlier.",
     state: "How many ferry passengers were there? State the figure.",
-    grow: "How much did ferry passengers grow?",
+    stated: "Ferry passengers rose to 74,450 {{H}}.",
     card: "It comes from “74,450”",
-    unclear: "The scan is unclear, so I can't work that figure out",
     badge: "Check the page",
   },
   "zh-CN": {
     page: "zh-noisy",
     line: "夏季渡轮乘客增至 74,450 人次，上年为 61,200 人次。",
     state: "夏季渡轮乘客有多少人？写出数字。",
-    grow: "夏季渡轮乘客增长了多少？",
+    stated: "夏季渡轮乘客增至 74,450 人次 {{H}}。",
     card: "它来自“74,450”",
-    unclear: "扫描件上的这个数字识别不清",
     badge: "请核对原页",
   },
 } as const;
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
-
-/** Asks a Question in the assistant, beside a new Mind, and waits for its Answer to finish. */
-async function ask(window: Page, text: string) {
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  return askInAssistant(window, text);
-}
 
 /** Opens a scanned Citation's card, from its chip in `where`. */
 async function cardOf(window: Page, chip: Locator): Promise<Locator> {
@@ -129,16 +132,17 @@ for (const language of ["en", "zh-CN"] as const) {
     const file = join(sources, "Scan.pdf");
     await writeFile(file, buildPdf(chosen.pages.map((id) => ({ scan: picture(id) }))));
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       scans: script,
-      assistantPanel: true,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.updateSettings({ user: { language: chosenLanguage } });
     }, language);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await setWindowSize(app, window, 1440, 900);
 
     // Its status says its scanned pages are being read, then it is ready.
     await window.getByTestId("add-documents-input").setInputFiles([file]);
@@ -146,15 +150,27 @@ for (const language of ["en", "zh-CN"] as const) {
     const row = documentsInAll(window);
     await expect(row.getByTestId("document-status")).toContainText(chosen.reading);
     await expect(row).toHaveAttribute("data-status", "ready", { timeout: 20_000 });
+    const scanId = await documentIdOf(window, "Scan");
 
-    const answer = await ask(window, chosen.question);
+    await newMind(window);
+    await window.getByTestId("mind-editor").click();
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "reply",
+      entries: [
+        {
+          docId: scanId,
+          quoteMatch: chosen.washed,
+          text: `${chosen.washed} {{H}}.`,
+        },
+      ],
+    });
+    await askNoteOwnAi(window, chosen.question, { openReply: true });
+    const answer = window.getByTestId("note-column-reply").last();
     const citation = answer.getByTestId("citation");
     // The quote is in the text the scan gave, but a word of it may be misread: it asks for a look
     // at the page instead of the found check.
     await expect(citation).toHaveAttribute("data-check", "cant-check");
-    // The Answer's check line counts it with the Citations that can't be checked, not as found.
-    const steps = await openSteps(window, answer);
-    await expect(steps.locator('[data-step="check"]')).toContainText(chosen.checkLine);
 
     // Its card says what to check, names the Document as a scan, and marks the word that may be
     // misread, over the picture of the page with the quote washed and the word outlined.
@@ -171,6 +187,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card).toHaveCount(0);
 
     // Opened, the viewer washes the quote on the page's picture, over the line it was read from.
+    await ensureReplyOpen(window);
     await citation.getByTestId("citation-chip").click();
     const viewer = window.getByTestId("viewer");
     const page = viewer.locator('[data-page-number="1"]');
@@ -199,6 +216,7 @@ for (const language of ["en", "zh-CN"] as const) {
     // The card's own Open brings the page back with the quote washed, as the chip does.
     await window.getByTestId("document-tab").getByTestId("tab-close").first().click();
     await expect(viewer).toHaveCount(0);
+    await ensureReplyOpen(window);
     const openCard = await cardOf(window, citation.getByTestId("citation-chip"));
     await openCard.getByTestId("citation-open").click();
     await expect(window.getByTestId("viewer")).toBeVisible();
@@ -208,7 +226,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // In a Note, the User compares the quote with the page: Matches the page makes it found, and
     // ⌘Z takes that back.
-    await addToNote(window, answer);
+    await ensureReplyOpen(window);
+    await pointAndClick(window, answer.getByTestId("note-column-put-in-note"));
     const inNote = window.getByTestId("mind-editor").getByTestId("citation").last();
     await expect(inNote).toHaveAttribute("data-check", "cant-check");
     const noteCard = await cardOf(window, inNote.getByTestId("citation-chip"));
@@ -223,47 +242,54 @@ for (const language of ["en", "zh-CN"] as const) {
     await app.close();
   });
 
-  test(`a figure an Answer read from a scan's unsure word is not a quoted one, and calculate refuses it (${language})`, async () => {
+  test(`a figure read from a scan's unsure word is marked as unchecked in the Note (${language})`, async () => {
     const chosen = FIGURES[language];
-    // The line the stand-in reads as unsure, kept first as the scripted model cites the first line
-    // of a Chinese Question.
     const lines = [{ text: chosen.line }, ...linesOf(chosen.page).slice(1)];
     const script = join(sources, "scans.json");
     await writeFile(script, JSON.stringify({ pages: { 1: { lines, unsure: ["74,450"] } } }));
     const file = join(sources, "Harbour report.pdf");
     await writeFile(file, buildPdf([{ scan: picture(chosen.page) }]));
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       scans: script,
-      assistantPanel: true,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.updateSettings({ user: { language: chosenLanguage } });
     }, language);
-    // A model measured to use calculate (ADR-0021): the scripted model answers in its place.
-    await acceptPlainTextKeys(window);
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.saveChatProvider({
-        kind: "anthropic",
-        apiKey: "sk-ant-test",
-        modelId: "claude-haiku-5-5",
-      });
-    });
+    await connectOwnAiStandIn(window);
     await window.getByTestId("add-documents-input").setInputFiles([file]);
     await expectDocumentStatus(window, undefined, "ready", {
       timeout: 20_000,
     });
+    const reportId = await documentIdOf(window, "Harbour report");
 
-    // The Answer states the figure from the quote, so it shows the quiet unchecked wash and "?".
-    const answer = await ask(window, chosen.state);
-    const citation = answer.getByTestId("citation");
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await editor.click();
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "reply",
+      entries: [
+        {
+          docId: reportId,
+          quoteMatch: "74,450",
+          text: chosen.stated,
+        },
+      ],
+    });
+    await askNoteOwnAi(window, chosen.state, { openReply: true });
+    await pointAndClick(
+      window,
+      window.getByTestId("note-column-reply").last().getByTestId("note-column-put-in-note"),
+    );
+    const citation = editor.getByTestId("citation");
     await expect(citation).toHaveAttribute("data-check", "cant-check");
-    const mark = answer.getByTestId("unchecked-figure-mark");
+    const mark = editor.getByTestId("unchecked-figure-mark");
     await expect(mark).toHaveAttribute("data-word", "74,450");
-    await expect(answer.getByTestId("unchecked-figure")).toHaveCount(1);
+    await expect(editor.getByTestId("unchecked-figure")).toHaveCount(1);
 
     // Its card says which word it came from, and opens the page to check it.
     await mark.click();
@@ -273,12 +299,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card.getByTestId("unchecked-figure-open")).toBeVisible();
     await window.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
-
-    // calculate won't take the number as an input: the model is told so in one line, and says the
-    // scan is unclear instead of working with it.
-    const grew = await ask(window, chosen.grow);
-    await expect(grew).toContainText(chosen.unclear);
-    await expect(grew.getByTestId("answer-figures")).toHaveCount(0);
     await app.close();
   });
 }
@@ -322,18 +342,15 @@ for (const language of ["en", "zh-CN"] as const) {
       buildPdf([{ lines: ["The board approved the draft budget for 2026-27."] }]),
     );
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       scans: script,
       scansAtOnce: 1,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await window.evaluate(async (chosenLanguage) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.updateSettings({ user: { language: chosenLanguage } });
     }, language);
-    // With a model chosen, no asking for a model takes the status row.
-    await useLocalChatModel(window);
 
     await window.getByTestId("add-documents-input").setInputFiles([...files, text]);
     await openAll(window);

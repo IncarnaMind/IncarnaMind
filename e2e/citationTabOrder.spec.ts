@@ -7,10 +7,9 @@ import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   motionSettled,
   newMind,
@@ -19,8 +18,14 @@ import {
   setLanguage,
   setWindowSize,
   tokenColor,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A card that shows from a control on keyboard focus (#3102, docs/agents/interaction.md): focus on
@@ -228,14 +233,9 @@ const CHIP = "citation-chip";
 /** A Note with three Citations in one paragraph, in a window wide enough for two groups (below 1,000 px, or a Note area under 736 px, the groups share one strip). */
 async function openThreeChips(language: "en" | "zh-CN") {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    systemColours: true,
-    assistantPanel: true,
-  });
+  const { app, window } = await launchApp(dataDir, { systemColours: true });
   await dismissChatSetup(window);
-  // biome-ignore lint/correctness/useHookAtTopLevel: an e2e helper whose name begins with "use", not a React hook.
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, 1600, 900);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -573,13 +573,9 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`two margin marks: Tab goes from mark to mark the same at a person's pace and all at once, Space or Enter goes into a card and Tab and Esc come back (${language})`, async () => {
     test.setTimeout(240_000);
     const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
-      systemColours: true,
-      assistantPanel: true,
-    });
+    const { app, window } = await launchApp(dataDir, { systemColours: true });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1600, 900);
     await newMind(window);
@@ -780,136 +776,163 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(240_000);
     const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
     await writeFile(join(sources, "Acme.pdf"), REPORT);
+    const binDir = await createDataFolder();
+    const scenarioDir = await createDataFolder();
+    const claudeBin = await installOwnAiDriverShim(binDir);
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       systemColours: true,
-      assistantPanel: true,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
-    await setLanguage(window, language);
-    await setWindowSize(app, window, 1600, 900);
-    await addDocuments(window, [join(sources, "Acme.pdf")]);
-    await newMind(window);
-    const editor = window.getByTestId("mind-editor");
-    await pointAndClick(window, editor);
-    await addToNote(
-      window,
-      await askInAssistant(
+    try {
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 1600, 900);
+      await addDocuments(window, [join(sources, "Acme.pdf")]);
+      const acmeId = await documentIdOf(window, "Acme");
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor");
+      await pointAndClick(window, editor);
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "note",
+        join: "inline",
+        entries: [
+          {
+            docId: acmeId,
+            quoteMatch: "289.4",
+            text: "| Quarter | 2024 | 2025 |\n| --- | --- | --- |\n| Q1 | 289.4 {{H}} | ",
+          },
+          { docId: acmeId, quoteMatch: "341.5", text: "341.5 {{H}} |\n" },
+          { docId: acmeId, quoteMatch: "289.4", text: "| Q2 | 301.2 {{H}} | " },
+          { docId: acmeId, quoteMatch: "341.5", text: "362.0 {{H}} |\n" },
+          { docId: acmeId, quoteMatch: "289.4", text: "| Q3 | 309.8 {{H}} | " },
+          { docId: acmeId, quoteMatch: "341.5", text: "377.9 {{H}} |\n" },
+          { docId: acmeId, quoteMatch: "289.4", text: "| Q4 | 330.6 {{H}} | 390.0 |" },
+        ],
+      });
+      await askNoteOwnAi(
         window,
         language === "en" ? "Revenue by quarter?" : "按季度列出营业收入 revenue quarter",
-      ),
-    );
-    const table = editor.locator("table");
-    await expect(table.getByTestId("citation")).toHaveCount(7);
-    await pointAndClick(window, table.locator("td").filter({ hasText: /^Q2$/ }));
-    await pointAndClick(window, table.locator("td").filter({ hasText: /^Q2$/ }), {
-      button: "right",
-    });
-    await pointAndClick(window, window.getByTestId("block-actions").getByTestId("chart.fromTable"));
-    const chart = editor.getByTestId("chart");
-    await expect(chart.getByTestId("chart-point")).toHaveCount(8);
-    const card = window.getByTestId("chart-card");
-    const hint = window.getByTestId("card-key-hint");
-    const viewers = window.getByTestId("viewer");
-    const before = await viewers.count();
+      );
+      const table = editor.locator("table");
+      await expect(table.getByTestId("citation")).toHaveCount(7);
+      await pointAndClick(window, table.locator("td").filter({ hasText: /^Q2$/ }));
+      await pointAndClick(window, table.locator("td").filter({ hasText: /^Q2$/ }), {
+        button: "right",
+      });
+      await pointAndClick(
+        window,
+        window.getByTestId("block-actions").getByTestId("chart.fromTable"),
+      );
+      const chart = editor.getByTestId("chart");
+      await expect(chart.getByTestId("chart-point")).toHaveCount(8);
+      const card = window.getByTestId("chart-card");
+      const hint = window.getByTestId("card-key-hint");
+      const viewers = window.getByTestId("viewer");
+      const before = await viewers.count();
 
-    const exercise = async (cited: Locator, uncited: Locator) => {
-      // The ring on a value the keys reach, in both themes.
-      for (const scheme of ["light", "dark"] as const) {
-        await window.emulateMedia({ colorScheme: scheme });
-        const accent = await tokenColor(window, "--color-accent");
+      const exercise = async (cited: Locator, uncited: Locator) => {
+        // The ring on a value the keys reach, in both themes.
+        for (const scheme of ["light", "dark"] as const) {
+          await window.emulateMedia({ colorScheme: scheme });
+          const accent = await tokenColor(window, "--color-accent");
+          await cited.focus();
+          await window.keyboard.press("ArrowRight");
+          await expectRing(window, accent);
+          await window.keyboard.press("ArrowLeft");
+          await expect(cited).toBeFocused();
+          await expectRing(window, accent);
+        }
+        // The card is open as the focus lands, with no wait; Tab goes on past it, to the page's next stop.
+        await window.mouse.move(0, 0);
+        await logFocus(window);
         await cited.focus();
+        await expect(card).toHaveCount(1);
+        await motionSettled(window);
+        await expect(cited).toHaveAttribute("aria-keyshortcuts", "Space");
+        await expect(cited).toHaveAttribute("aria-expanded", "true");
+        await expect(hint).toBeVisible();
+        await expect(hint).toContainText("Space");
+        await expect(hint).toContainText(t("card.useKey"));
+        await window.keyboard.press("Tab");
+        expect(await whereIsFocus(window)).not.toBe("card");
+        expect(places(await landed(window))).not.toContain("card");
+
+        // Space goes into the card, to Open, and opens nothing itself.
+        await cited.focus();
+        await expect(card).toHaveCount(1);
+        await window.keyboard.press("Space");
+        await expect.poll(() => whereIsFocus(window)).toBe("card");
+        await expect(card.getByTestId("chart-card-open")).toBeFocused();
+        await expect(viewers, "Space opened no page").toHaveCount(before);
+        await expect(hint).toBeHidden();
+
+        // Tab from its last control, and Shift+Tab from its first, go back to the value.
+        await window.keyboard.press("Tab");
+        await expect(cited).toBeFocused();
+        await window.keyboard.press("Space");
+        await expect(card.getByTestId("chart-card-open")).toBeFocused();
+        await window.keyboard.press("Shift+Tab");
+        await expect(cited).toBeFocused();
+
+        // Esc from inside goes back to the value and keeps the card; Esc on the value hides it.
+        await window.keyboard.press("Space");
+        await expect(card.getByTestId("chart-card-open")).toBeFocused();
+        await window.keyboard.press("Escape");
+        await expect(cited).toBeFocused();
+        await expect(card).toHaveCount(1);
+        await window.keyboard.press("Escape");
+        await expect(card).toHaveCount(0);
+        await expect(cited).toBeFocused();
+
+        // Coming back from a dialog or a menu shows no card.
         await window.keyboard.press("ArrowRight");
-        await expectRing(window, accent);
         await window.keyboard.press("ArrowLeft");
         await expect(cited).toBeFocused();
-        await expectRing(window, accent);
-      }
-      // The card is open as the focus lands, with no wait; Tab goes on past it, to the page's next stop.
-      await window.mouse.move(0, 0);
-      await logFocus(window);
-      await cited.focus();
-      await expect(card).toHaveCount(1);
-      await motionSettled(window);
-      await expect(cited).toHaveAttribute("aria-keyshortcuts", "Space");
-      await expect(cited).toHaveAttribute("aria-expanded", "true");
-      await expect(hint).toBeVisible();
-      await expect(hint).toContainText("Space");
-      await expect(hint).toContainText(t("card.useKey"));
-      await window.keyboard.press("Tab");
-      expect(await whereIsFocus(window)).not.toBe("card");
-      expect(places(await landed(window))).not.toContain("card");
+        await expect(card).toHaveCount(1);
+        await comesBackQuietly(window, cited, card, { away: "ArrowRight", back: "ArrowLeft" });
+        await window.keyboard.press("Escape");
+        await expect(card).toHaveCount(0);
 
-      // Space goes into the card, to Open, and opens nothing itself.
-      await cited.focus();
-      await expect(card).toHaveCount(1);
-      await window.keyboard.press("Space");
-      await expect.poll(() => whereIsFocus(window)).toBe("card");
-      await expect(card.getByTestId("chart-card-open")).toBeFocused();
-      await expect(viewers, "Space opened no page").toHaveCount(before);
-      await expect(hint).toBeHidden();
+        // A value with no Citation has no control: no key hint, and Space keeps its card as it was.
+        await uncited.focus();
+        await expect(card).toHaveCount(1);
+        await expect(hint).toBeHidden();
+        await expect(uncited).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+        await window.keyboard.press("Space");
+        await expect(uncited).toBeFocused();
+        await expect(card).toHaveCount(1);
+        await window.keyboard.press("Escape");
+        await expect(card).toHaveCount(0);
+      };
 
-      // Tab from its last control, and Shift+Tab from its first, go back to the value.
-      await window.keyboard.press("Tab");
-      await expect(cited).toBeFocused();
-      await window.keyboard.press("Space");
-      await expect(card.getByTestId("chart-card-open")).toBeFocused();
-      await window.keyboard.press("Shift+Tab");
-      await expect(cited).toBeFocused();
+      // A value that quotes Acme has its Open; the one that quotes nothing has no control.
+      const plotCited = chart.locator('[data-testid="chart-point"][aria-keyshortcuts="Space"]');
+      const plotUncited = chart.locator(
+        '[data-testid="chart-point"]:not([aria-keyshortcuts="Space"])',
+      );
+      await expect(plotUncited.first()).toBeAttached();
+      await exercise(plotCited.first(), plotUncited.first());
 
-      // Esc from inside goes back to the value and keeps the card; Esc on the value hides it.
-      await window.keyboard.press("Space");
-      await expect(card.getByTestId("chart-card-open")).toBeFocused();
-      await window.keyboard.press("Escape");
-      await expect(cited).toBeFocused();
-      await expect(card).toHaveCount(1);
-      await window.keyboard.press("Escape");
-      await expect(card).toHaveCount(0);
-      await expect(cited).toBeFocused();
+      // The same on the chart's table of values.
+      await pointAndClick(window, chart.getByTestId("chart-show-table"));
+      const listCited = chart.locator('[data-testid="chart-value"][aria-keyshortcuts="Space"]');
+      const listUncited = chart.locator(
+        '[data-testid="chart-value"]:not([aria-keyshortcuts="Space"])',
+      );
+      await expect(listUncited.first()).toBeAttached();
+      await exercise(listCited.first(), listUncited.first());
 
-      // Coming back from a dialog or a menu shows no card.
-      await window.keyboard.press("ArrowRight");
-      await window.keyboard.press("ArrowLeft");
-      await expect(cited).toBeFocused();
-      await expect(card).toHaveCount(1);
-      await comesBackQuietly(window, cited, card, { away: "ArrowRight", back: "ArrowLeft" });
-      await window.keyboard.press("Escape");
-      await expect(card).toHaveCount(0);
-
-      // A value with no Citation has no control: no key hint, and Space keeps its card as it was.
-      await uncited.focus();
-      await expect(card).toHaveCount(1);
-      await expect(hint).toBeHidden();
-      await expect(uncited).not.toHaveAttribute("aria-keyshortcuts", /.+/);
-      await window.keyboard.press("Space");
-      await expect(uncited).toBeFocused();
-      await expect(card).toHaveCount(1);
-      await window.keyboard.press("Escape");
-      await expect(card).toHaveCount(0);
-    };
-
-    // A value that quotes Acme has its Open; the one that quotes nothing has no control.
-    const plotCited = chart.locator('[data-testid="chart-point"][aria-keyshortcuts="Space"]');
-    const plotUncited = chart.locator(
-      '[data-testid="chart-point"]:not([aria-keyshortcuts="Space"])',
-    );
-    await expect(plotUncited.first()).toBeAttached();
-    await exercise(plotCited.first(), plotUncited.first());
-
-    // The same on the chart's table of values.
-    await pointAndClick(window, chart.getByTestId("chart-show-table"));
-    const listCited = chart.locator('[data-testid="chart-value"][aria-keyshortcuts="Space"]');
-    const listUncited = chart.locator(
-      '[data-testid="chart-value"]:not([aria-keyshortcuts="Space"])',
-    );
-    await expect(listUncited.first()).toBeAttached();
-    await exercise(listCited.first(), listUncited.first());
-
-    // Enter keeps opening the page.
-    await listCited.first().focus();
-    await window.keyboard.press("Enter");
-    await expect(viewers.first()).toBeVisible();
-    await app.close();
+      // Enter keeps opening the page.
+      await listCited.first().focus();
+      await window.keyboard.press("Enter");
+      await expect(viewers.first()).toBeVisible();
+    } finally {
+      await app.close();
+      await removeDataFolder(binDir);
+      await removeDataFolder(scenarioDir);
+    }
   });
 }

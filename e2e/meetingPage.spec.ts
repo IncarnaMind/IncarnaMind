@@ -23,10 +23,9 @@ import {
   setLanguage,
   setWindowSize,
   stopMeeting,
-  useLocalChatModel,
 } from "./app";
 import { encode, film } from "./feel";
-import { holdModel, modelHeld } from "./heldModel";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * The meeting's one page (#138, #2527, #3762): the meeting's control at the Note's foot raises
@@ -85,7 +84,7 @@ const WORDS = {
     showDetails: "Show recording details",
     heading: "Action items",
     lines: ["Launch date", "UK fee"],
-    overview: "The call reviewed priorities and follow-through",
+    overview: "Meeting notes",
   },
   "zh-CN": {
     transcript: "转写稿",
@@ -110,8 +109,7 @@ const WORDS = {
     showDetails: "显示录制详情",
     heading: "待办",
     lines: ["上线日期", "英国费用"],
-    // The fake transcription speaks English in either language, and the fill follows it.
-    overview: "The call reviewed priorities and follow-through",
+    overview: "会议笔记",
   },
 } as const;
 
@@ -128,15 +126,20 @@ const meetingsOf = (window: Page): Promise<Meeting[]> =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMeetings(),
   );
 
-/** Where the core says the fill of the Note's meeting is. */
-const fillStateOf = async (window: Page, mindId: string) =>
-  (await meetingsOf(window)).find((each) => each.mindId === mindId)?.fill?.state;
-
-/** The Note as its editor holds it, as JSON. */
+/** The Note as its editor holds it, as JSON (omitting automatic Check marks). */
 const noteJson = (editor: Locator) =>
-  editor.evaluate((element) =>
-    JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-  );
+  editor
+    .evaluate((element) => (element as unknown as { editor: Editor }).editor.getJSON())
+    .then((doc) =>
+      JSON.stringify(doc, (key, value) =>
+        key === "marks" && Array.isArray(value)
+          ? (() => {
+              const kept = value.filter((m) => (m as { type?: string }).type !== "claimCheck");
+              return kept.length > 0 ? kept : undefined;
+            })()
+          : value,
+      ),
+    );
 
 /** The Note's tab and its panel, which every view of the meeting is drawn in. */
 async function notePanel(window: Page): Promise<{ mindId: string; panel: Locator; tabs: number }> {
@@ -189,25 +192,26 @@ async function expectControlAtFoot(panel: Locator): Promise<void> {
   expect(askBox.x).toBeGreaterThanOrEqual(control.x + control.width);
 }
 
-// protects=choosing the next recording while a stopped meeting's first fill finishes; no fill opens anything by itself (#3762)
-// fails_when=something opens over the New menu as the fill ends, the menu closes, or a later fill raises the Transcript or a menu by itself
-test("a first fill keeps the New menu open while choosing the next meeting, and no fill opens anything by itself", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+// protects=choosing the next recording while a stopped meeting's Write notes finishes; no write opens anything by itself (#3762)
+// fails_when=something opens over the New menu as the write ends, the menu closes, or a later write raises the Transcript or a menu by itself
+test("a first Write notes keeps the New menu open while choosing the next meeting, and no write opens anything by itself", async () => {
+  const { app, window } = await launchWithOwnAi(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   await recordMeeting(window);
   await firstTranscriptLine(window);
-  await holdModel(app, "holdCite", true);
   await stopMeeting(window);
-  await expect.poll(() => modelHeld(app), { timeout: 30_000 }).toBe(true);
   await setLanguage(window, "zh-CN");
   const { panel } = await notePanel(window);
+  const writeBtn = panel.getByTestId("meeting-write-notes");
+  await expect(writeBtn).toBeVisible({ timeout: 30_000 });
+  await pointAndClick(window, writeBtn);
   await window.getByTestId("plus-menu").click();
   const record = window.getByTestId("plus-record-meeting");
   await record.hover();
-  await holdModel(app, "holdCite", false);
-  await expect(panel.getByTestId("meeting-fill-line")).toContainText(WORDS["zh-CN"].filled, {
-    timeout: 30_000,
+  await expect(panel.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+    timeout: 60_000,
   });
   await expect(record).toBeVisible();
   await expect(panel.getByTestId("meeting-sheet")).toHaveCount(0);
@@ -215,8 +219,11 @@ test("a first fill keeps the New menu open while choosing the next meeting, and 
   await firstTranscriptLine(window);
   const next = await notePanel(window);
   await stopMeeting(window);
-  await expect(next.panel.getByTestId("meeting-fill-line")).toContainText(WORDS["zh-CN"].filled, {
-    timeout: 30_000,
+  const nextWrite = next.panel.getByTestId("meeting-write-notes");
+  await expect(nextWrite).toBeVisible({ timeout: 30_000 });
+  await pointAndClick(window, nextWrite);
+  await expect(next.panel.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+    timeout: 60_000,
   });
   await expect(window.getByRole("menu")).toHaveCount(0);
   await expect(next.panel.getByTestId("meeting-sheet")).toHaveCount(0);
@@ -233,6 +240,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await setWindowSize(app, window, 1440, 660);
     await recordOnClose(app, window, `meeting-page-live-${language}`);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await acceptPlainTextKeys(window);
     await window.evaluate(async () => {
@@ -411,6 +419,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir);
     await setWindowSize(app, window, 1440, 660);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
 
     const control = await recordMeeting(window);
@@ -456,6 +465,7 @@ for (const language of ["en", "zh-CN"] as const) {
     });
     await setWindowSize(app, window, 900, 660);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
 
     await recordMeeting(window);
@@ -487,13 +497,14 @@ for (const language of ["en", "zh-CN"] as const) {
     await app.close();
   });
 
-  // protects=with the Note open twice, words the User types into the fill in one copy stay when ⌘Z runs in the other, and that copy's line no longer offers Undo of a fill changed elsewhere (#2527); fails_when=⌘Z in the other copy takes the fill's words, the typed ones with them, or its line still says Undo; no_claim=two windows, which the unit tests cover.
-  test(`with the Note open twice, words typed into the fill in one copy stay when the other undoes (${language})`, async () => {
+  // protects=with the Note open twice, words the User types into the written notes in one copy stay when ⌘Z runs in the other (#2527); fails_when=⌘Z in the other copy takes the typed words away; no_claim=two windows, which the unit tests cover.
+  test(`with the Note open twice, words typed into the written notes in one copy stay when the other undoes (${language})`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await recordMeeting(window);
     const { panel, mindId } = await notePanel(window);
@@ -505,11 +516,16 @@ for (const language of ["en", "zh-CN"] as const) {
       .poll(async () => (await meetingsOf(window))[0]?.transcript?.lines ?? 0, { timeout: 20_000 })
       .toBeGreaterThanOrEqual(2);
     await stopMeeting(window);
-    const line = panel.getByTestId("meeting-fill-line");
-    await expect(line).toHaveText(`${words.filled} · ${words.undo}`, {
-      timeout: 30_000,
-      useInnerText: false,
+    const writeBtn = panel.getByTestId("meeting-write-notes");
+    await expect(writeBtn).toBeVisible({ timeout: 30_000 });
+    await pointAndClick(window, writeBtn);
+    await expect(panel.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+      timeout: 60_000,
     });
+    const overviewBlock = editor.locator("h2").filter({ hasText: words.overview }).first();
+    await expect(overviewBlock).toBeVisible({ timeout: 15_000 });
+    const addedId = await overviewBlock.getAttribute("data-id");
+    expect(addedId).toBeTruthy();
 
     // The same Note again, in a split on the right.
     await pointAndClick(window, editor.locator("p").first());
@@ -524,11 +540,10 @@ for (const language of ["en", "zh-CN"] as const) {
     if (!otherId) throw new Error("Expected the Note's second copy.");
     const other = window.locator(`[id="${otherId}"]`).getByTestId("mind-editor");
     await expect(other).toBeVisible();
-    await expect(line).toHaveText(`${words.filled} · ${words.undo}`, { useInnerText: false });
+    const undo = panel.getByTestId("note-ask-undo");
+    await expect(undo).toBeVisible({ timeout: 15_000 });
 
-    // Words typed into a Block the fill wrote, in the second copy.
-    const added = (await meetingsOf(window))[0]?.fill?.addedBlockIds ?? [];
-    expect(added.length).toBeGreaterThan(0);
+    // Words typed into a Block the own AI wrote, in the second copy.
     const blockText = (copy: Locator) =>
       copy.evaluate((element, id) => {
         let text: string | null = null;
@@ -536,7 +551,7 @@ for (const language of ["en", "zh-CN"] as const) {
           if (node.attrs.id === id) text = node.textContent;
         });
         return text;
-      }, added[0]);
+      }, addedId);
     const before = await blockText(other);
     expect(before).not.toBeNull();
     await other.evaluate((element, id) => {
@@ -550,30 +565,30 @@ for (const language of ["en", "zh-CN"] as const) {
         });
       });
       held.commands.focus(at);
-    }, added[0]);
+    }, addedId);
     await expect(other).toBeFocused();
     const typedInFill = language === "en" ? " Dana agreed" : "小王同意了";
     await window.keyboard.insertText(typedInFill);
     await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
-    await expect(line).toHaveCount(0);
 
-    // ⌘Z in the first copy leaves them, and the fill's own words, in both.
+    // ⌘Z in the first copy leaves them, and the written notes' own words, in both.
     await pointAndClick(window, editor.locator("p").first());
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
     await expect.poll(() => blockText(other)).toBe(`${before}${typedInFill}`);
-    await expect(line).toHaveCount(0);
+    await expect(undo).toHaveCount(0);
     await app.close();
   });
 
-  // protects=after Stop the page stays bare: the control says Transcript, the fill shows only at the place it writes, with its Undo line that goes on the next keystroke; ⌘Z takes back exactly the fill and ⇧⌘Z puts it back; the control raises the Transcript, whose recording details hold the audio's line, nothing opening by itself after a fill (#2527, #138, #3762); fails_when=a line stays above the notes, ⌘Z takes back the User's own heading, anything rises by itself after the fill, or a string is wrong; no_claim=a real model's fill.
-  test(`after Stop the page stays bare, the control raises the rest, and ⌘Z takes back the fill (${language})`, async () => {
+  // protects=after Stop the page stays bare: the control says Transcript, Write notes writes in place with Undo that goes on the next keystroke; ⌘Z takes back the written notes and ⇧⌘Z puts them back; the control raises the Transcript, whose recording details hold the audio's line, nothing opening by itself (#2527, #138, #3762); fails_when=a line stays above the notes, ⌘Z takes back the User's own heading, anything rises by itself, or a string is wrong; no_claim=a real model's output.
+  test(`after Stop the page stays bare, the control raises the rest, and ⌘Z takes back the written notes (${language})`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     await setWindowSize(app, window, language === "en" ? 1440 : 900, 660);
     await recordOnClose(app, window, `meeting-page-after-${language}`);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
 
     for (const round of [1, 2]) {
@@ -590,9 +605,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.type("## ");
       await window.keyboard.insertText(words.heading);
       await expect(editor.locator("h2")).toHaveText(words.heading);
-      const typed = await editor.evaluate((element) =>
-        JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-      );
+      const typed = await noteJson(editor);
       await expect
         .poll(
           async () =>
@@ -602,48 +615,28 @@ for (const language of ["en", "zh-CN"] as const) {
         )
         .toBeGreaterThanOrEqual(2);
 
-      // What shows while it fills, wherever it shows, is seen.
-      await window.evaluate(() => {
-        const seen: { text: string; inNotes: boolean; writing: boolean }[] = [];
-        (globalThis as unknown as { fillSeen: typeof seen }).fillSeen = seen;
-        new MutationObserver(() => {
-          for (const line of document.querySelectorAll('[data-testid="meeting-fill-line"]')) {
-            seen.push({
-              text: line.textContent ?? "",
-              inNotes: line.closest('[data-testid="mind-editor"]') !== null,
-              writing: line.querySelector(".answer-writing") !== null,
-            });
-          }
-        }).observe(document.body, { subtree: true, childList: true, characterData: true });
-      });
       await stopMeeting(window);
       const raise = control.getByTestId("meeting-foot-transcript");
       await expect(raise).toHaveText(words.transcript);
-      const line = panel.getByTestId("meeting-fill-line");
-      await expect(line).toHaveText(`${words.filled} · ${words.undo}`, {
-        timeout: 30_000,
-        useInnerText: false,
+      const writeBtn = panel.getByTestId("meeting-write-notes");
+      await expect(writeBtn).toBeVisible({ timeout: 30_000 });
+      await expect(panel.getByTestId("meeting-fill-line")).toHaveCount(0);
+      await pointAndClick(window, writeBtn);
+      await expect(panel.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+        timeout: 60_000,
       });
-      const seen = await window.evaluate(
-        () =>
-          (
-            globalThis as unknown as {
-              fillSeen: { text: string; inNotes: boolean; writing: boolean }[];
-            }
-          ).fillSeen,
-      );
-      expect(seen.every((each) => each.inNotes)).toBe(true);
-      expect(seen.filter((each) => each.text === words.filling).every((each) => each.writing)).toBe(
-        true,
-      );
+      await expect(editor.locator("h2").filter({ hasText: words.overview })).toHaveCount(1, {
+        timeout: 15_000,
+      });
+      const undo = panel.getByTestId("note-ask-undo");
+      await expect(undo).toBeVisible({ timeout: 15_000 });
       // Nothing above the notes or over the control: no bar, no Transcript or audio line, no details.
       const page = panel.getByTestId("mind-pane");
       await expect(panel.getByTestId("meeting-bar")).toHaveCount(0);
       await expect(panel.getByTestId("meeting-transcript-line")).toHaveCount(0);
       await expect(page.getByTestId("meeting-audio")).toHaveCount(0);
       await expect(page.getByTestId("meeting-details-toggle")).toHaveCount(0);
-      await expect(line.locator("xpath=ancestor::*[@data-testid='mind-editor']")).toHaveCount(1);
-      // The fill opens nothing by itself, the first time on this computer or after.
+      // Writing opens nothing by itself, the first time on this computer or after.
       await expect(panel.getByTestId("meeting-sheet")).toHaveCount(0);
       await expect(window.getByRole("menu")).toHaveCount(0);
       if (round === 1) await shot(window, `meeting-page-stopped-${language}`);
@@ -674,71 +667,33 @@ for (const language of ["en", "zh-CN"] as const) {
       // ⌥⌘← goes to My notes, then to the notes, with the focus in them.
       await window.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
       await expect(sheet).toBeHidden();
-      await expect(editor.locator("p").filter({ hasText: words.overview })).toBeHidden();
+      await expect(editor.locator("h2").filter({ hasText: words.overview })).toBeHidden();
       await window.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
       await expect(editor).toBeFocused();
-      await expect(editor.locator("p").filter({ hasText: words.overview })).toBeVisible();
+      await expect(editor.locator("h2").filter({ hasText: words.overview })).toBeVisible();
       await expect(raise).toHaveAttribute("aria-expanded", "false");
 
       if (round === 1) {
-        // ⌘Z in the note takes back exactly the fill, ⇧⌘Z puts it back, and so does its line's Undo.
-        const filledJson = await editor.evaluate((element) =>
-          JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-        );
+        // Undo on the foot takes back the own-AI write, ⇧⌘Z puts it back, and ⌘Z / ⇧⌘Z in the note do too.
+        const filledJson = await noteJson(editor);
+        await pointAndClick(window, undo);
+        await expect.poll(() => noteJson(editor)).toBe(typed);
+        await pointAndClick(window, editor.locator("h2").first());
+        await expect(editor).toBeFocused();
+        await window.keyboard.press("ControlOrMeta+Shift+z");
+        await expect.poll(() => noteJson(editor)).toBe(filledJson);
         await window.keyboard.press("ControlOrMeta+z");
-        await expect
-          .poll(() =>
-            editor.evaluate((element) =>
-              JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-            ),
-          )
-          .toBe(typed);
-        await expect(line).toHaveText(`${words.undone} · ${words.again}`, { useInnerText: false });
-        await expect.poll(() => fillStateOf(window, mindId)).toBe("undone");
+        await expect.poll(() => noteJson(editor)).toBe(typed);
         await window.keyboard.press("ControlOrMeta+Shift+z");
-        await expect
-          .poll(() =>
-            editor.evaluate((element) =>
-              JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-            ),
-          )
-          .toBe(filledJson);
-        await expect(line).toHaveText(`${words.filled} · ${words.undo}`, { useInnerText: false });
-        await expect.poll(() => fillStateOf(window, mindId)).toBe("filled");
-        await pointAndClick(window, line.getByTestId("meeting-fill-undo"));
-        await expect
-          .poll(() =>
-            editor.evaluate((element) =>
-              JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-            ),
-          )
-          .toBe(typed);
-        await window.keyboard.press("ControlOrMeta+Shift+z");
-        await expect(line).toHaveText(`${words.filled} · ${words.undo}`, { useInnerText: false });
+        await expect.poll(() => noteJson(editor)).toBe(filledJson);
         await shot(window, `meeting-page-filled-${language}`);
-        // The line goes on the next keystroke; ⌘Z then takes back that key, not the fill.
+        // Typing in the User's heading and undoing takes back only that key, not the written notes.
         await pointAndClick(window, editor.locator("h2").first());
         await window.keyboard.press("End");
         await window.keyboard.type("x");
-        await expect(line).toHaveCount(0);
         await window.keyboard.press("ControlOrMeta+z");
         await expect(editor.locator("h2").first()).toHaveText(words.heading);
         await expect.poll(() => noteJson(editor)).toBe(filledJson);
-
-        // Taken back, the core knows: Fill in again fills anew, and ⇧⌘Z can't bring the first back.
-        await window.keyboard.press("ControlOrMeta+z");
-        await expect.poll(() => noteJson(editor)).toBe(typed);
-        await expect.poll(() => fillStateOf(window, mindId)).toBe("undone");
-        await pointAndClick(window, line.getByTestId("meeting-fill-again"));
-        await pointAndClick(window, editor.locator("h2").first());
-        await window.keyboard.press("ControlOrMeta+Shift+z");
-        await expect(line).toHaveText(`${words.filled} · ${words.undo}`, {
-          timeout: 30_000,
-          useInnerText: false,
-        });
-        await expect.poll(() => fillStateOf(window, mindId)).toBe("filled");
-        await window.keyboard.press("ControlOrMeta+Shift+z");
-        await expect(editor.locator("p").filter({ hasText: words.overview })).toHaveCount(1);
       }
     }
     await app.close();

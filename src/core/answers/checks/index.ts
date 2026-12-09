@@ -1698,9 +1698,11 @@ export function createChecks(given: ChecksOptions) {
     titleOf,
     withResult: (check, result, at, blocks, targetId, sourceText) => {
       const id = scopeMindOf(targetId);
-      const excluded = () =>
-        options.originalOf(id) ? scopeOf(id, false).check.scope.excluded : null;
-      const next = withExcludedSameText(result, excluded, options.documents);
+      const excluded = () => scopeOf(id, false).check.scope.excluded;
+      const matchesSentence = (documentId: string) =>
+        check.text.trim().length > 0 &&
+        options.documents.othersHoldTerms(check.text, "", [documentId], []);
+      const next = withExcludedSameText(result, excluded, options.documents, matchesSentence);
       return noteResult(check, next, at, blocks, id, sourceText, undefined, null, undefined, false);
     },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
