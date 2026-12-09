@@ -92,7 +92,11 @@ import { createUtilityProcessTextRecognizer } from "./scanReader";
 import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFile";
 import { createUtilityProcessSeparator } from "./speakerSeparator";
 import { createSystemCalendar } from "./systemCalendar";
-import { hasTestOwnAiCommand, readTestOwnAiCommands } from "./testOwnAiEnv";
+import {
+  hasTestOwnAiCommand,
+  readTestOwnAiCommands,
+  wrapTestMeetingSummaryAgent,
+} from "./testOwnAiEnv";
 import { createUtilityProcessTranscriber } from "./transcriber";
 import { createPostHogSender } from "./usageData";
 import { systemUserName } from "./userName";
@@ -1286,7 +1290,10 @@ export async function createElectronAdapters(
       ...testAgentCallHold(),
     },
     embedder: createUtilityProcessEmbedder({ fake: fakeEmbedder }),
-    summarizeWithMeetingAgent,
+    summarizeWithMeetingAgent:
+      import.meta.env.MODE === "test"
+        ? wrapTestMeetingSummaryAgent(summarizeWithMeetingAgent, testOwnAiCommands)
+        : summarizeWithMeetingAgent,
     ...(import.meta.env.MODE !== "test"
       ? {
           ownAi: createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders }),

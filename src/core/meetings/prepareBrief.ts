@@ -2,6 +2,7 @@ import { meetingBriefEvents } from "../../shared/meetingBrief";
 import { sentenceSpans } from "../../shared/sentences";
 import type {
   Citation,
+  DataKind,
   MeetingBriefItem,
   MeetingBriefPreparation,
   MeetingSummaryItem,
@@ -46,6 +47,39 @@ interface Options {
 }
 
 const changed = () => new TranslatableError({ key: "error.meeting.briefChanged" });
+
+/** What an upcoming meeting brief through the User's own AI sends it. */
+export const BRIEF_SENDS: readonly DataKind[] = [
+  "note-requests",
+  "scoped-passages",
+  "scoped-minds",
+];
+
+/**
+ * Picks the connected Claude Code or Codex pairing for an upcoming meeting brief: the chosen
+ * `meetingNotesAgentId` when set (never falling back if gone), else the first-connected askable
+ * pairing whose hosted consent covers `BRIEF_SENDS` when no built-in model is configured.
+ */
+export function briefAgentPairing<
+  T extends { id: string; client: string | null; createdAt: string },
+>(
+  askable: readonly T[],
+  chosen: string | null,
+  hasBuiltInModel: boolean,
+  allowed?: (pairing: T) => boolean,
+  expectedRouteId?: string,
+): (T & { client: "codex" | "claude-code" }) | null {
+  if (!chosen && hasBuiltInModel) return null;
+  const eligible = askable.filter(
+    (p): p is T & { client: "codex" | "claude-code" } =>
+      (p.client === "codex" || p.client === "claude-code") &&
+      (chosen ? p.id === chosen : !allowed || allowed(p)) &&
+      (!expectedRouteId || p.id === expectedRouteId),
+  );
+  if (chosen || eligible.length <= 1) return eligible[0] ?? null;
+  const ordered = [...eligible].reverse().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return ordered[0] ?? null;
+}
 
 export function createBriefPreparation(options: Options) {
   const recent = new Map<string, { stamp: string; result: MeetingBriefPreparation }>();

@@ -33,3 +33,15 @@ export function readTestOwnAiCommands(
 
 export const hasTestOwnAiCommand = (commands: TestOwnAiCommands): boolean =>
   Object.values(commands).some((value) => Boolean(value));
+
+export function wrapTestMeetingSummaryAgent<T extends { client: "codex" | "claude-code" }, R>(
+  base: (request: T & { command?: string }) => R,
+  commands: TestOwnAiCommands,
+): (request: T) => R {
+  if (!commands.command && !commands.codexCommand) return base;
+  return (request) =>
+    base({
+      ...request,
+      command: request.client === "codex" ? commands.codexCommand : commands.command,
+    });
+}
