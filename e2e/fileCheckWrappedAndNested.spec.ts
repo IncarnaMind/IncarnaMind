@@ -18,10 +18,14 @@ import {
   pointAndClick,
   removeDataFolder,
   saveProviderUnasked,
-  useLocalChatModel as setLocalChatModel,
   setWindowSize,
   writeNote,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * End-to-end checks for #4241 / #4245:
@@ -74,23 +78,34 @@ const NESTED_SIZED_WORD = wordFile({
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 test("multi-line PDF: every wrapped sentence shows its mark on screen and its reason highlights the wrapped Passage", async () => {
   await writeFile(join(sources, "Harbour source.pdf"), SOURCE_PDF);
   await writeFile(join(sources, "Wrapped report.pdf"), WRAPPED_REPORT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
-    await setLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await addDocuments(window, [
       join(sources, "Harbour source.pdf"),
       join(sources, "Wrapped report.pdf"),
@@ -143,11 +158,16 @@ test("multi-line PDF: every wrapped sentence shows its mark on screen and its re
 test("nested claims on runs of different font sizes stagger margin marks so both can be clicked and open their own card", async () => {
   await writeFile(join(sources, "Harbour source.pdf"), SOURCE_PDF);
   await writeFile(join(sources, "Nested sized.docx"), NESTED_SIZED_WORD);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
-    await setLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await addDocuments(window, [
       join(sources, "Harbour source.pdf"),
       join(sources, "Nested sized.docx"),
@@ -228,7 +248,10 @@ test("nested claims on runs of different font sizes stagger margin marks so both
       db.close();
     }
 
-    const reopened = await launchApp(dataDir, { fakeChat: true });
+    const reopened = await launchApp(dataDir, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
       await setWindowSize(reopened.app, reopened.window, 1440, 900);
       await openDocumentFromAll(reopened.window, "Nested sized");
@@ -266,7 +289,7 @@ test("nested claims on runs of different font sizes stagger margin marks so both
 
 test("stored no-provider Check problem clears through CheckBadge once a cloud provider is set as default while consent is still needed", async () => {
   await writeFile(join(sources, "Harbour source.pdf"), SOURCE_PDF);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
