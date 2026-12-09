@@ -19,19 +19,24 @@ export const readJudgeIdentity = (record: Record<string, unknown>): JudgeIdentit
   ...((record.agent === null || typeof record.agent === "string") && { agent: record.agent }),
 });
 
-/** Inherits providerId/modelId/agent from `fallback` when absent on `own`. */
+/** Inherits providerId/modelId/agent from `fallback` only when `own` defines no judge identity. */
 export const inheritJudgeIdentity = (
   own: JudgeIdentity,
   fallback: JudgeIdentity,
-): JudgeIdentity => ({
-  providerId: own.providerId === undefined ? fallback.providerId : own.providerId,
-  modelId: own.modelId === undefined ? fallback.modelId : own.modelId,
-  ...(own.agent !== undefined
-    ? { agent: own.agent }
-    : fallback.agent !== undefined
-      ? { agent: fallback.agent }
-      : {}),
-});
+): JudgeIdentity => {
+  if (own.providerId !== undefined || own.modelId !== undefined || own.agent !== undefined) {
+    return {
+      providerId: own.providerId ?? null,
+      modelId: own.modelId ?? null,
+      ...(own.agent !== undefined && { agent: own.agent }),
+    };
+  }
+  return {
+    providerId: fallback.providerId,
+    modelId: fallback.modelId,
+    ...(fallback.agent !== undefined && { agent: fallback.agent }),
+  };
+};
 
 /** A model that judged what a sentence's verdict shows, and when. */
 export interface CheckJudge {

@@ -20,6 +20,7 @@ import {
   type ClaimCheckShown,
   checkedSentence,
   checkJudges,
+  inheritJudgeIdentity,
   isUserLibraryCheck,
   type SentenceResult,
   sentenceResultOf,
@@ -439,7 +440,7 @@ function partCheckOf(
   if (part.verdict === null || part.verdict === "not-checked" || part.verdict === "checking") {
     return null;
   }
-  const { providerId = check.providerId, modelId = check.modelId, agent = check.agent } = part;
+  const { providerId = null, modelId = null, agent } = inheritJudgeIdentity(part, check);
   const at = part.checkedAt ?? (check.checkedAt === "" ? null : check.checkedAt);
   return { model: model(providerId, modelId, agent), at };
 }

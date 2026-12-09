@@ -59,7 +59,7 @@ export function recordOutsideCheckUse<
 ): T {
   const verdicts = result.ok && replyTurnIdOf(mindId) === null ? result.value?.verdicts : undefined;
   if (!verdicts?.length) return result;
-  const modelId = reportedModel?.trim() || null;
+  const modelId = reportedModel?.trim().slice(0, 200) || null;
   const inputs: RecordAiUseInput[] = verdicts
     .filter(({ verdict }) => verdict !== "nothing_to_check")
     .map(({ verdict }) => ({

@@ -391,7 +391,12 @@ export function readClaimCheck(value: unknown): ClaimCheckAttributes | null {
   };
 }
 
-export { type CheckJudge, checkedWith, checkJudges } from "./claimCheckJudges";
+export {
+  type CheckJudge,
+  checkedWith,
+  checkJudges,
+  inheritJudgeIdentity,
+} from "./claimCheckJudges";
 
 /**
  * Why a check no longer holds: its sentence was edited (an accepted change

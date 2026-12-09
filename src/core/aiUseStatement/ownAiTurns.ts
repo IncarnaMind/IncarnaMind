@@ -52,9 +52,13 @@ export function countOwnAiTurns(
   use: (what: Use, model: string | null) => void,
 ): void {
   for (const turn of turns) {
-    if (turn.outcome !== "landed" && turn.outcome !== "stopped") continue;
+    if (turn.outcome !== "landed" && turn.outcome !== "stopped" && turn.outcome !== "failed") {
+      continue;
+    }
     const model = turn.agent ? modelName(null, turn.model, turn.agent) : null;
-    if (turn.reply.trim().length > 0) use("answer", model);
+    if ((turn.outcome === "landed" || turn.outcome === "stopped") && turn.reply.trim().length > 0) {
+      use("answer", model);
+    }
     for (const step of turn.steps) {
       if (step.kind === "call") {
         if (step.tool === "search" && step.done === true && !step.stopped) {

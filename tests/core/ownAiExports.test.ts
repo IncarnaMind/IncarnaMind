@@ -9,8 +9,12 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import { ALL_SHARED_ID, type ClaimCheckAttributes, type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
+import { countOwnAiTurns } from "../../src/core/aiUseStatement/ownAiTurns";
+import { recordOutsideCheckUse } from "../../src/core/answers/checks/outsideMark";
 import { markSentence } from "../../src/core/answers/checks/sentences";
 import { openDatabase } from "../../src/core/storage";
+import { checkedWith, inheritJudgeIdentity } from "../../src/shared/claimCheckJudges";
+import { checkWithParts } from "../../src/shared/claimParts";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -530,4 +534,118 @@ describe("Exports with the User's own AI (#4303)", () => {
       }
     }, 60_000);
   }
+
+  // protects=re-checking an own-AI part with a built-in model never inherits the earlier own-AI agent; fails_when=inheritJudgeIdentity copies fallback.agent onto a built-in part
+  test("built-in part re-check does not inherit an earlier own-AI agent", () => {
+    const ownAiFallback = { providerId: null, modelId: null, agent: "Claude Code" };
+    expect(
+      inheritJudgeIdentity(
+        { providerId: "p-anthropic", modelId: "claude-haiku-5-5" },
+        ownAiFallback,
+      ),
+    ).toEqual({
+      providerId: "p-anthropic",
+      modelId: "claude-haiku-5-5",
+    });
+    expect(inheritJudgeIdentity({}, ownAiFallback)).toEqual(ownAiFallback);
+    const baseCheck: ClaimCheckAttributes = {
+      id: "chk-1",
+      request: "req-1",
+      action: "check-against-documents",
+      state: "supported",
+      reason: null,
+      detail: null,
+      providerId: null,
+      modelId: null,
+      agent: "Claude Code",
+      text: "The ferry ran twice.",
+      evidence: null,
+      says: null,
+      unsupported: null,
+      calculation: null,
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      scope: { folderId: null, widened: true },
+      versions: [],
+      excluded: [],
+      checkedAt: "2026-04-01T10:00:00.000Z",
+    };
+    const merged = checkWithParts(baseCheck, [
+      {
+        span: { start: 0, end: 10 },
+        kind: "fact",
+        verdict: "unsupported",
+        evidence: [],
+        says: null,
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        versions: [],
+        excluded: [],
+        reason: null,
+        detail: null,
+      },
+      {
+        span: { start: 11, end: 20 },
+        kind: "fact",
+        verdict: "unsupported",
+        providerId: "p-anthropic",
+        modelId: "claude-haiku-5-5",
+        checkedAt: "2026-04-01T11:00:00.000Z",
+        evidence: [],
+        says: null,
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        versions: [],
+        excluded: [],
+        reason: null,
+        detail: null,
+      },
+    ]);
+    expect(merged.parts?.[0]?.agent).toBe("Claude Code");
+    expect(merged.parts?.[1]?.agent).toBeUndefined();
+    expect(checkedWith(merged)?.models).toEqual([
+      { providerId: null, modelId: null, agent: "Claude Code" },
+      { providerId: "p-anthropic", modelId: "claude-haiku-5-5" },
+    ]);
+  });
+
+  // protects=completed own-AI searches on a turn that later failed are still counted, and an overlong model id is clamped rather than throwing; fails_when=a failed turn drops completed searches or recordOutsideCheckUse emits >200-char modelId
+  test("counts completed searches on a failed turn and clamps overlong reported model ids", () => {
+    const seen: Array<[string, string | null]> = [];
+    countOwnAiTurns(
+      [
+        {
+          outcome: "failed",
+          reply: "partial",
+          steps: [
+            { kind: "call", tool: "search", summary: "ferry", done: true },
+            { kind: "own", action: { kind: "search", value: "ferry" } },
+          ],
+          agent: "Claude Code",
+          model: "claude-sonnet-5-5",
+        },
+      ],
+      (_p, m, a) => `${m} (${a})`,
+      (what, model) => void seen.push([what, model]),
+    );
+    expect(seen).toEqual([
+      ["search-documents", "claude-sonnet-5-5 (Claude Code)"],
+      ["search-web", "claude-sonnet-5-5 (Claude Code)"],
+    ]);
+
+    const recorded: Array<{ modelId?: string | null }> = [];
+    recordOutsideCheckUse(
+      { ok: true, value: { verdicts: [{ id: "chk-1", verdict: "supported" }] } },
+      "mind-1",
+      "Claude Code",
+      "x".repeat(250),
+      (inputs) => void recorded.push(...inputs),
+    );
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]?.modelId).toHaveLength(200);
+  });
 });
