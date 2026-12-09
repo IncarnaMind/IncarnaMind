@@ -79,6 +79,7 @@ export interface LiveCoreHost {
   searchPassages(query: string, options?: SearchPassagesOptions): Promise<PassageSearchResult[]>;
   checkItem(input: CheckItemInput): Promise<CheckItemStart>;
   checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
+  cancelCheck(requestId: string): Promise<void>;
   onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;
   close(): Promise<void>;
 }

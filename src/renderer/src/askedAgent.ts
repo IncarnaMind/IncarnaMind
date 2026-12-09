@@ -395,12 +395,9 @@ export function rememberAsked(
   put(keyOf(asked), { agent, for: asked, copied, state: "asked", at, seen: false });
 }
 
-/** The check ask currently recorded for `mindId`, if any. */
-export const checkAskedEntry = (mindId: string): AgentAsked | undefined =>
-  useAgentAsked.getState().byKey[keyOf({ kind: "check", mindId })];
-
 /** Whether the User's own AI is asked to check this Note now, which its card's line says. */
-export const checkAsked = (mindId: string): boolean => checkAskedEntry(mindId) !== undefined;
+export const checkAsked = (mindId: string): boolean =>
+  useAgentAsked.getState().byKey[keyOf({ kind: "check", mindId })] !== undefined;
 
 /** Another check of the Note took its place, such as one run by a model set up since. */
 export function forgetAsked(asked: AskedFor): void {

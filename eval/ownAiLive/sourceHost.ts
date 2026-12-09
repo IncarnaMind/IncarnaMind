@@ -228,6 +228,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     searchPassages: (query, opts) => core.searchPassages(query, opts),
     checkItem: (input) => core.checkItem(input),
     checkSentences: (input) => core.checkSentences(input),
+    async cancelCheck(requestId) {
+      core.cancelCheck(requestId);
+    },
     async onOwnCheck(listener) {
       return core.on("agents.ownCheck", listener);
     },

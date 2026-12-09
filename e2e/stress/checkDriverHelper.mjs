@@ -229,6 +229,15 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
   }
 
   let batch = await callTool("check_mind_yourself", { mindId });
+  if (readCfg().mode === "stray-tool") {
+    say({
+      type: "assistant",
+      message: {
+        content: [{ type: "tool_use", id: "stray-1", name: "Bash", input: { command: "ls" } }],
+      },
+    });
+    return;
+  }
   let nextSheet = batch?.sheetsNext;
   while (typeof nextSheet === "number") {
     const page = await callTool("check_mind_yourself", { mindId, sheetsFrom: nextSheet });

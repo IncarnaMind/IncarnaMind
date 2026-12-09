@@ -102,6 +102,8 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
           "eval/ownAiLive/profile.ts",
           "--program",
           "antigravity",
+          "--mode",
+          "acts",
           "--shapes",
           "check-one",
           "--dry-run",
@@ -116,6 +118,7 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
       expect(stdout).toContain("One-sentence Check Profile — Antigravity CLI");
       const report = JSON.parse(await readFile(outJson, "utf8")) as CheckOneReport;
       expect(report.program).toBe("antigravity");
+      expect(report.mode).toBe("acts");
       expect(report.noteSentenceCount).toBe(30);
       expect(report.steps.map((step) => step.id)).toEqual([
         "whole-note",

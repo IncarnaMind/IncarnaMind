@@ -60,7 +60,7 @@ function makeRunner(
   const adapter: OwnAiRunner = {
     installed: async () => installed,
     purge: async () => true,
-    choosesModes: (client: string) => client === "claude-code",
+    choosesModes: (client: string) => client === "claude-code" || client === "antigravity",
     status: async () => status,
     async run(request) {
       runs.push(request);
@@ -774,6 +774,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
     });
     await core.setAgentsEnabled(false);
     await core.setOwnAiProgram("antigravity", true);
+    await core.chooseNoteMode(mindId, null, "auto");
 
     const [b0, b1, b2, b3] = ids;
     if (!b0 || !b1 || !b2 || !b3) throw new Error("Missing block ids.");
@@ -847,6 +848,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
     expect(r4).toMatchObject({ kind: "checked", checked: 1 });
 
     expect(preloadedSentenceCounts).toEqual([1, 1, 1, 1]);
+    expect(run.runs.map((r) => r.modes?.start)).toEqual(["auto", "auto", "auto", "auto"]);
     expect(run.runs.map((r) => r.client)).toEqual([
       "antigravity",
       "antigravity",
@@ -945,5 +947,76 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
     expect(normalize(capturedInstructions)).toBe(fixture.systemPrompt);
     expect(normalize(capturedPrompt)).toBe(fixture.userPrompt);
     expect(normTask).toBe(JSON.stringify(fixture.firstCheckTask));
+  });
+
+  // protects=a failed sealed run (such as StrayRunError on a tool of its own) is not retried on whole-Note or one-sentence checks, marks the sentence not-checked with reason failed rather than silently reverting, and lets a retry land; fails_when=a failed run silently reverts or retries without matching whole-Note policy
+  it("marks not-checked with reason failed when a sealed run fails without retrying, and lets Check again land", async () => {
+    let attempts = 0;
+    const run = makeRunner(async (agent, request) => {
+      attempts += 1;
+      if (attempts <= 2) {
+        return { kind: "failed", reason: "other" };
+      }
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const cite = await citeIn(agent, "spring tides", "Spring tides happen twice a month");
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: [{ n: given.sentences[0]?.n, verdict: "supported", cites: [cite] }],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, ids, spans } = await setup({ ownAi: run.adapter, sentences: [SPRING] });
+    const blockId = ids[0];
+    if (!blockId) throw new Error("Missing block id.");
+
+    // 1. Whole-Note check on main does not retry a failed sealed run (1 attempt, ends failed).
+    const ended = new Promise<{ outcome: string; problem: string | null }>((resolve) => {
+      const off = core.on("agents.ownCheck", (ev) => {
+        if (ev.mindId === mindId) {
+          off();
+          resolve({ outcome: ev.outcome, problem: ev.problem });
+        }
+      });
+    });
+    const wholeStart = await core.checkItem({ item: { kind: "note", mindId } });
+    expect(wholeStart.kind).toBe("own-ai");
+    expect(await ended).toEqual({ outcome: "failed", problem: "failed" });
+    expect(attempts).toBe(1);
+
+    // 2. One-sentence check follows the same no-retry policy and marks not-checked/failed (never silent).
+    const failed = await core.checkSentences({
+      requestId: "req-stray-fail",
+      mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: SPRING.length },
+      action: "check-against-documents",
+    });
+    expect(failed).toMatchObject({ kind: "checked", sentences: 1, checked: 0 });
+    expect(attempts).toBe(2);
+    expect(await spans()).toEqual([
+      expect.objectContaining({ state: "not-checked", reason: "failed" }),
+    ]);
+
+    // 3. Pressing Check again re-checks the sentence and lands supported.
+    const retried = await core.checkSentences({
+      requestId: "req-stray-retry",
+      mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: SPRING.length },
+      action: "check-against-documents",
+    });
+    expect(retried).toMatchObject({ kind: "checked", sentences: 1, checked: 1 });
+    expect(attempts).toBe(3);
+    expect(await spans()).toEqual([expect.objectContaining({ state: "supported" })]);
   });
 });

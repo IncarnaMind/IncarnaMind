@@ -1,16 +1,18 @@
 import type { Editor } from "@tiptap/core";
-import { checkAskedEntry } from "../askedAgent";
 import { claimSpansIn, markKeyOf, type ShownClaim, shownClaims } from "./claimChecks";
+
+let backgroundCheckRunning: (mindId: string) => boolean = () => false;
+
+/** Registered by `askedAgent.ts` so `checks.ts` does not pull `store.ts` into pure renderer tests. */
+export function setBackgroundCheckRunning(fn: (mindId: string) => boolean): void {
+  backgroundCheckRunning = fn;
+}
 
 /** Whether either a built-in or background own-AI check is currently running on `mindId`. */
 export const isNoteCheckBusy = (
   running: Readonly<Record<string, unknown>>,
   mindId: string,
-): boolean => {
-  if (running[mindId] !== undefined) return true;
-  const entry = checkAskedEntry(mindId);
-  return entry?.background === true && entry.state === "working";
-};
+): boolean => running[mindId] !== undefined || backgroundCheckRunning(mindId);
 
 const waitsForConsent = ({ check }: Pick<ShownClaim, "check">) =>
   check.state === "not-checked" && check.reason === "consent-widened";

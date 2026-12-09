@@ -22,14 +22,27 @@ import {
   type Document,
   MIND_CONTENT_FIELD,
   type MindContentSnapshot,
+  type NoteAnswer,
+  type NoteQuestion,
+  type NoteTurnEvent,
   type OwnAiCheckEnd,
 } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { writeOpinionSentences } from "../../src/shared/opinions";
-import { CHECK_ONE_ARCHIVE_DOC, type FixtureDocument, type LiveProgramId } from "./fixtures";
-import type { LiveCoreHost } from "./hostTypes";
+import {
+  CHECK_ONE_ARCHIVE_DOC,
+  type FixtureDocument,
+  LIVE_CASES,
+  type LiveProgramId,
+} from "./fixtures";
+import {
+  applyVerifiedNoteMode,
+  type LiveConversationMode,
+  type LiveCoreHost,
+  toNoteMode,
+} from "./hostTypes";
 import { inspectNoteSnapshot } from "./noteInspect";
 
 const mindSchema = getSchema(noteExtensions());
@@ -191,6 +204,29 @@ const OUTSIDE_INDEX = 27;
 const OPINION_INDEX = 28;
 const UNCHECKED_INDEX = 29;
 
+export interface CheckOneAskRecord {
+  id: string;
+  action: string;
+  answers: readonly string[];
+  chosen: string | null;
+}
+
+export interface CheckOneTurnSnapshot {
+  conversationId: string;
+  turnId: string;
+  state: NoteTurnEvent["state"];
+  problem: string | null;
+  doing: string | null;
+  replyExcerpt: string;
+  waitingQuestions: { id: string; action: string; answers: readonly string[] }[];
+}
+
+export interface CheckOneDiagnostics {
+  lastTurn: CheckOneTurnSnapshot | null;
+  asks: CheckOneAskRecord[];
+  wireLog: string[];
+}
+
 export interface CheckOneStepReport {
   id: "whole-note" | "check-now" | "search-all" | "check-anyway" | "use-wording";
   label: string;
@@ -208,6 +244,7 @@ export interface CheckOneStepReport {
     checkTaskHowTail: string | null;
   } | null;
   errors: string[];
+  diagnostics?: CheckOneDiagnostics;
 }
 
 export interface CheckOneReport {
@@ -215,6 +252,7 @@ export interface CheckOneReport {
   title: string;
   host: "source" | "app";
   dryRun: boolean;
+  mode?: LiveConversationMode;
   startedAt: string;
   finishedAt: string;
   noteSentenceCount: number;
@@ -224,6 +262,8 @@ export interface CheckOneReport {
 interface RawWireEntry {
   tsMs?: number;
   kind?: string;
+  method?: string;
+  id?: string | number | null;
   args?: string[];
   text?: string;
   prompt?: string;
@@ -232,6 +272,66 @@ interface RawWireEntry {
   numTurns?: number | null;
   usage?: Record<string, unknown> | null;
   modelUsage?: Record<string, unknown> | null;
+  toolName?: string;
+  status?: string;
+  error?: unknown;
+}
+
+const CANCEL_GRACE_MS = 15_000;
+
+function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
+  if (question.answers.includes("once")) return "once";
+  return question.answers[0] ?? "once";
+}
+
+function waitWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<{ status: "resolved"; value: T } | { status: "timeout" }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise.then((value) => ({ status: "resolved" as const, value })),
+    new Promise<{ status: "timeout" }>((resolve) => {
+      timer = setTimeout(() => resolve({ status: "timeout" }), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+function snapshotTurn(ev: NoteTurnEvent): CheckOneTurnSnapshot {
+  const doing = ev.doing
+    ? `${ev.doing.kind}${ev.doing.kind === "call" ? `:${ev.doing.tool}` : ""}`
+    : null;
+  return {
+    conversationId: ev.conversationId,
+    turnId: ev.turnId,
+    state: ev.state,
+    problem: ev.problem ?? null,
+    doing,
+    replyExcerpt: ev.reply.trim().slice(0, 240),
+    waitingQuestions: ev.questions.map((q) => ({
+      id: q.id,
+      action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
+      answers: q.answers,
+    })),
+  };
+}
+
+function formatWireLog(entries: readonly RawWireEntry[], t0: number): string[] {
+  return entries.slice(-60).map((entry) => {
+    const dt =
+      typeof entry.tsMs === "number" ? `+${((entry.tsMs - t0) / 1000).toFixed(2)}s` : "+?s";
+    const parts = [dt, entry.kind ?? "event"];
+    if (entry.method) parts.push(`method=${entry.method}`);
+    if (entry.toolName) parts.push(`tool=${entry.toolName}`);
+    if (entry.status) parts.push(`status=${entry.status}`);
+    if (entry.args && entry.args.length > 0)
+      parts.push(`args=${entry.args.join(" ").slice(0, 120)}`);
+    if (entry.error !== undefined) parts.push(`error=${JSON.stringify(entry.error).slice(0, 160)}`);
+    if (entry.text) parts.push(`text=${entry.text.replace(/\s+/g, " ").slice(0, 120)}`);
+    return parts.join(" ");
+  });
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -613,6 +713,8 @@ export async function runCheckOne(options: {
   docPaths: readonly string[];
   runDataDir: string;
   wireOut: string;
+  mode?: LiveConversationMode;
+  model?: string;
   timeoutMs: number;
 }): Promise<CheckOneReport> {
   const startedAt = new Date().toISOString();
@@ -716,13 +818,42 @@ export async function runCheckOne(options: {
   }
 
   const steps: CheckOneStepReport[] = [];
+  const noteMode = options.mode ? toNoteMode(options.mode) : undefined;
+  let acpPairingId: string | null = null;
+  let requestModel: string | undefined;
 
-  // Step 1: Whole-Note check (sealed Check button for sealedCheck programs; Note conversation check for ACP programs)
+  if (!options.sealedCheck) {
+    const agents = await host.listNoteAgents(mindId);
+    const pairing = agents.find((a) => String(a.client) === options.programId) ?? agents[0];
+    if (pairing) acpPairingId = pairing.id;
+    const modelInfo = await host.noteModels(mindId, null);
+    if (noteMode !== undefined && options.mode !== undefined) {
+      await applyVerifiedNoteMode(
+        host,
+        mindId,
+        options.programId,
+        options.mode,
+        noteMode,
+        modelInfo,
+      );
+    }
+    if (options.model && options.programId !== "goose") {
+      const matched = modelInfo.models.find(
+        (m) => m.value === options.model || m.resolvedModel === options.model,
+      );
+      if (matched) requestModel = matched.value;
+    }
+  }
+
+  // Step 1: Whole-Note check (sealed Check button for sealedCheck programs; existing `check` shape for ACP programs)
   {
     const wireStart = (await readWireLines(wireOut)).length;
     const sinceIso = new Date().toISOString();
     const t0 = Date.now();
     const errors: string[] = [];
+    const asks: CheckOneAskRecord[] = [];
+    let lastTurn: CheckOneTurnSnapshot | null = null;
+
     if (options.sealedCheck) {
       let endResolve!: (end: OwnAiCheckEnd) => void;
       const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
@@ -736,77 +867,106 @@ export async function runCheckOne(options: {
         if (start.kind !== "own-ai" || start.start.kind !== "started") {
           errors.push(`Whole-Note checkItem did not start own-AI run: ${JSON.stringify(start)}`);
         } else {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const end = await Promise.race([
-            endPromise,
-            new Promise<null>((resolve) => {
-              timer = setTimeout(() => resolve(null), timeoutMs);
-            }),
-          ]).finally(() => {
-            if (timer !== undefined) clearTimeout(timer);
-          });
-          if (!end)
+          const waited = await waitWithTimeout(endPromise, timeoutMs);
+          if (waited.status === "timeout") {
             errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
-          else if (end.outcome !== "landed") {
+          } else if (waited.value.outcome !== "landed") {
             errors.push(
-              `Whole-Note check ended with outcome=${end.outcome} problem=${end.problem}`,
+              `Whole-Note check ended with outcome=${waited.value.outcome} problem=${waited.value.problem}`,
             );
           }
         }
       } finally {
         unsub();
       }
+    } else if (!acpPairingId) {
+      errors.push(`No hosted Note agent found for ${options.programId}`);
     } else {
-      const agents = await host.listNoteAgents(mindId);
-      const pairing = agents.find((a) => a.client === options.programId) ?? agents[0];
-      if (!pairing) {
-        errors.push(`No hosted Note agent found for ${options.programId}`);
-      } else {
-        let convId: string | null = null;
-        let doneResolve!: (problem: string | null) => void;
-        const donePromise = new Promise<string | null>((resolve) => {
-          doneResolve = resolve;
-        });
-        const answered = new Set<string>();
-        const unsub = await host.onNoteTurn((ev) => {
-          if (convId && ev.conversationId !== convId) return;
-          if (ev.state === "working") {
-            for (const q of ev.questions) {
-              if (!answered.has(q.id)) {
-                answered.add(q.id);
-                void host.answerInNote(ev.conversationId, q.id, "once").catch(() => {});
-              }
-            }
-          }
-          if (ev.state === "landed" || ev.state === "failed" || ev.state === "stopped") {
-            doneResolve(ev.state === "landed" ? null : ev.state);
-          }
-        });
-        try {
-          const started = await host.askInNote({
-            mindId,
-            pairingId: pairing.id,
-            words:
-              "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.",
+      const checkCase = LIVE_CASES.find((c) => c.lang === "en" && c.shape === "check");
+      const checkPrompt =
+        checkCase?.notePrompt ??
+        "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";
+      let activeConversationId: string | null = null;
+      let activeTurnId: string | null = null;
+      const answeredIds = new Set<string>();
+      const bufferedEvents: NoteTurnEvent[] = [];
+      let resolveDone!: (ev: NoteTurnEvent) => void;
+      const donePromise = new Promise<NoteTurnEvent>((resolve) => {
+        resolveDone = resolve;
+      });
+
+      const answerQuestions = (ev: NoteTurnEvent) => {
+        for (const q of ev.questions) {
+          if (answeredIds.has(q.id)) continue;
+          answeredIds.add(q.id);
+          const chosen = chooseAllowOnce(q);
+          asks.push({
+            id: q.id,
+            action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
+            answers: q.answers,
+            chosen,
           });
-          if (started.kind !== "started") {
-            errors.push(`Whole-Note askInNote did not start: ${JSON.stringify(started)}`);
-          } else {
-            convId = started.conversationId;
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            const status = await Promise.race([
-              donePromise,
-              new Promise<string>((resolve) => {
-                timer = setTimeout(() => resolve("timeout"), timeoutMs);
-              }),
-            ]).finally(() => {
-              if (timer !== undefined) clearTimeout(timer);
-            });
-            if (status !== null) errors.push(`Whole-Note ACP conversation check ended: ${status}`);
-          }
-        } finally {
-          unsub();
+          void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
+            errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
+          });
         }
+      };
+
+      const processTurnEvent = (ev: NoteTurnEvent) => {
+        if (ev.turnId !== activeTurnId) return;
+        lastTurn = snapshotTurn(ev);
+        answerQuestions(ev);
+        if (ev.state !== "working") resolveDone(ev);
+      };
+
+      const unsub = await host.onNoteTurn((ev) => {
+        if (!activeTurnId) {
+          if (!activeConversationId || ev.conversationId === activeConversationId) {
+            answerQuestions(ev);
+          }
+          bufferedEvents.push(ev);
+          return;
+        }
+        processTurnEvent(ev);
+      });
+      try {
+        const start = await host.askInNote({
+          mindId,
+          words: checkPrompt,
+          pairingId: acpPairingId,
+          conversationId: null,
+          ...(noteMode !== undefined ? { mode: noteMode } : {}),
+          ...(requestModel ? { model: requestModel } : {}),
+        });
+        if (start.kind !== "started") {
+          errors.push(`Whole-Note askInNote=${start.kind}`);
+        } else {
+          activeConversationId = start.conversationId;
+          activeTurnId = start.turnId;
+          for (const ev of bufferedEvents) processTurnEvent(ev);
+          bufferedEvents.length = 0;
+          const nowEv = await host.noteTurnNow(start.conversationId);
+          if (nowEv) processTurnEvent(nowEv);
+          const waited = await waitWithTimeout(donePromise, timeoutMs);
+          if (waited.status === "timeout") {
+            errors.push(
+              `Whole-Note ACP conversation check timed out after ${Math.round(timeoutMs / 1000)}s`,
+            );
+            const latestNow = await host.noteTurnNow(start.conversationId);
+            if (latestNow) lastTurn = snapshotTurn(latestNow);
+            await host.stopInNote(start.conversationId).catch(() => undefined);
+            const settled = await waitWithTimeout(donePromise, CANCEL_GRACE_MS);
+            if (settled.status === "resolved") lastTurn = snapshotTurn(settled.value);
+          } else if (waited.value.state !== "landed") {
+            errors.push(
+              `Whole-Note ACP conversation check ended: state=${waited.value.state}${waited.value.problem ? ` (${waited.value.problem})` : ""}`,
+            );
+          }
+        }
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      } finally {
+        unsub();
       }
     }
     const wallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
@@ -831,10 +991,13 @@ export async function runCheckOne(options: {
       tokensOut: stats.tokensOut,
       prompt: null,
       errors,
+      ...(errors.length > 0 && {
+        diagnostics: { lastTurn, asks, wireLog: formatWireLog(wireSlice, t0) },
+      }),
     });
   }
 
-  // Helper to run one single-sentence check step
+  // Helper to run one single-sentence check step independently
   const runSingleStep = async (config: {
     id: Exclude<CheckOneStepReport["id"], "whole-note">;
     label: string;
@@ -849,19 +1012,63 @@ export async function runCheckOne(options: {
     const sinceIso = new Date().toISOString();
     const t0 = Date.now();
     const errors: string[] = [];
-    const result = await host.checkSentences({
-      requestId: randomUUID(),
-      mindId,
-      from: { blockId, offset: 0 },
-      to: { blockId, offset: config.sentenceText.length },
-      action: "check-against-documents",
-      ...(config.allDocuments && { allDocuments: true }),
-      ...(config.part && { part: config.part }),
+    const asks: CheckOneAskRecord[] = [];
+    const answeredIds = new Set<string>();
+    let lastTurn: CheckOneTurnSnapshot | null = null;
+    let activeConversationId: string | null = null;
+    const requestId = randomUUID();
+
+    const unsubTurn = await host.onNoteTurn((ev) => {
+      if (ev.mindId !== mindId) return;
+      activeConversationId = ev.conversationId;
+      lastTurn = snapshotTurn(ev);
+      for (const q of ev.questions) {
+        if (answeredIds.has(q.id)) continue;
+        answeredIds.add(q.id);
+        const chosen = chooseAllowOnce(q);
+        asks.push({
+          id: q.id,
+          action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
+          answers: q.answers,
+          chosen,
+        });
+        void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
+          errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
+        });
+      }
     });
-    const wallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
-    if (result.kind !== "checked" || result.checked < 1) {
-      errors.push(`checkSentences returned ${JSON.stringify(result)}`);
+
+    try {
+      const waited = await waitWithTimeout(
+        host.checkSentences({
+          requestId,
+          mindId,
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: config.sentenceText.length },
+          action: "check-against-documents",
+          ...(config.allDocuments && { allDocuments: true }),
+          ...(config.part && { part: config.part }),
+        }),
+        timeoutMs,
+      );
+      if (waited.status === "timeout") {
+        errors.push(`Timed out after ${Math.round(timeoutMs / 1000)}s`);
+        await host.cancelCheck(requestId).catch(() => undefined);
+        if (activeConversationId) {
+          const latestNow = await host.noteTurnNow(activeConversationId);
+          if (latestNow) lastTurn = snapshotTurn(latestNow);
+          await host.stopInNote(activeConversationId).catch(() => undefined);
+        }
+        await delay(500);
+      } else if (waited.value.kind !== "checked" || waited.value.checked < 1) {
+        errors.push(`checkSentences returned ${JSON.stringify(waited.value)}`);
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    } finally {
+      unsubTurn();
     }
+    const wallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
     await delay(100);
     const wireSlice = (await readWireLines(wireOut)).slice(wireStart);
     const stats = sumTokensFromWire(wireSlice);
@@ -909,6 +1116,9 @@ export async function runCheckOne(options: {
         checkTaskHowTail,
       },
       errors,
+      ...(errors.length > 0 && {
+        diagnostics: { lastTurn, asks, wireLog: formatWireLog(wireSlice, t0) },
+      }),
     });
   };
 
@@ -984,6 +1194,7 @@ export async function runCheckOne(options: {
     title: options.programTitle,
     host: options.hostKind,
     dryRun: options.dryRun,
+    ...(options.mode && { mode: options.mode }),
     startedAt,
     finishedAt: new Date().toISOString(),
     noteSentenceCount: SEED_SENTENCES.length,
@@ -995,7 +1206,7 @@ export function renderCheckOneMarkdown(report: CheckOneReport): string {
   const lines: string[] = [
     `# One-sentence Check Profile — ${report.title} (\`${report.program}\`)`,
     "",
-    `- Host: \`${report.host}\`${report.dryRun ? " (dry-run stand-in)" : ""}`,
+    `- Host: \`${report.host}\`${report.dryRun ? " (dry-run stand-in)" : ""}${report.mode ? ` · mode: \`${report.mode}\`` : ""}`,
     `- Note size: ${report.noteSentenceCount} sentences (10 cited + 16 uncited + wording-mismatch + outside-Folder + opinion + unchecked)`,
     `- Started: ${report.startedAt}`,
     `- Finished: ${report.finishedAt}`,
@@ -1009,6 +1220,40 @@ export function renderCheckOneMarkdown(report: CheckOneReport): string {
     lines.push(
       `| ${step.label} | ${step.wallSec.toFixed(2)}s | ${step.mark.replaceAll("|", "\\|")} | ${step.aiRequests} | ${step.tokensIn ?? "n/a"} | ${step.tokensOut ?? "n/a"} | ${step.errors.length === 0 ? "none" : step.errors.join("; ").replaceAll("|", "\\|")} |`,
     );
+  }
+  const failedSteps = report.steps.filter((s) => s.errors.length > 0 && s.diagnostics);
+  if (failedSteps.length > 0) {
+    lines.push("", "## Failure and timeout diagnostics", "");
+    for (const step of failedSteps) {
+      const diag = step.diagnostics;
+      if (!diag) continue;
+      lines.push(`### ${step.label}`, "");
+      lines.push(`- Errors: ${step.errors.join("; ")}`);
+      if (diag.lastTurn) {
+        lines.push(
+          `- Last conversation state: state=\`${diag.lastTurn.state}\` problem=\`${diag.lastTurn.problem ?? "none"}\` doing=\`${diag.lastTurn.doing ?? "none"}\``,
+        );
+        if (diag.lastTurn.replyExcerpt) {
+          lines.push(`- Last reply excerpt: \`${diag.lastTurn.replyExcerpt}\``);
+        }
+        if (diag.lastTurn.waitingQuestions.length > 0) {
+          lines.push(
+            `- Ask cards still waiting: \`${JSON.stringify(diag.lastTurn.waitingQuestions)}\``,
+          );
+        }
+      } else {
+        lines.push("- Last conversation state: none");
+      }
+      if (diag.asks.length > 0) {
+        lines.push(`- Ask cards seen (${diag.asks.length}): \`${JSON.stringify(diag.asks)}\``);
+      }
+      if (diag.wireLog.length > 0) {
+        lines.push("", "ACP / wire log:", "```text", ...diag.wireLog, "```");
+      } else {
+        lines.push("- ACP / wire log: empty");
+      }
+      lines.push("");
+    }
   }
   lines.push("", "## One-sentence prompts sent", "");
   for (const step of report.steps) {

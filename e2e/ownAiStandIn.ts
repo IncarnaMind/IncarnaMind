@@ -63,7 +63,7 @@ export async function connectOwnAiStandIn(
 
 /** Per-check scenario overrides read by e2e/stress/checkDriverHelper.mjs from INCARNAMIND_STRESS_SCENARIO_DIR. */
 export interface OwnAiCheckConfig {
-  mode?: "normal" | "wait" | "signed-out" | "limit" | "error";
+  mode?: "normal" | "wait" | "signed-out" | "limit" | "error" | "stray-tool";
   holdFile?: string;
   stepFile?: string;
   readyFile?: string;

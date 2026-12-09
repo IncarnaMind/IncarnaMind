@@ -286,3 +286,80 @@ test("with no AI connected, pressing Check on one sentence opens the check card 
     await app.close();
   }
 });
+
+// protects=when a one-sentence sealed run fails (StrayRunError on a tool of its own), the card stays open with a plain failure line and offers Check again, which lands the verdict; fails_when=the card closes silently, reverts without explanation, or cannot retry
+test("a failed one-sentence run (StrayRunError) keeps the card open with a plain failure line and Check again (#4265)", async () => {
+  await writeFile(join(sources, "Tides.pdf"), buildPdf([{ lines: ["Tides", SPRING] }]));
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1600, 900);
+    await addDocuments(window, [join(sources, "Tides.pdf")]);
+    await newMind(window);
+
+    await window.getByTestId("mind-editor").evaluate(
+      (dom, content) => {
+        (dom as unknown as { editor: Editor }).editor.commands.setContent(content);
+      },
+      [
+        {
+          type: "paragraph",
+          attrs: { id: "p-stray" },
+          content: [
+            {
+              type: "text",
+              text: SPRING,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    id: "past-stray",
+                    request: "write-1",
+                    action: "check-against-documents",
+                    state: "not-checked",
+                    reason: "too-many",
+                    text: SPRING,
+                    scope: { folderId: null, widened: false },
+                    versions: [],
+                    excluded: [],
+                    checkedAt: "2026-10-18T09:00:00.000Z",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+
+    // First run triggers a real StrayRunError ("a call to a tool of its own") after check_mind_yourself.
+    await writeOwnAiCheckConfig(scenarioDir, { mode: "stray-tool" });
+
+    const mark = window.getByTestId("claim-mark").first();
+    await pointAndClick(window, mark);
+    const card = window.getByTestId("claim-card");
+    await expect(card).toBeVisible();
+    await pointAndClick(window, card.getByTestId("claim-check-now"));
+
+    // Card stays open with the plain failure line and Check again button (never reverts silently).
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await expect(card).toContainText("couldn’t be completed", { timeout: 15_000 });
+    await expect(card.getByTestId("claim-check-again")).toBeVisible();
+    await expect(mark).toHaveAttribute("data-check", "not-checked");
+
+    // Clearing the fault and pressing Check again lands Supported on that sentence.
+    await writeOwnAiCheckConfig(scenarioDir, { mode: "normal" });
+    await pointAndClick(window, card.getByTestId("claim-check-again"));
+    await expect(mark).toHaveAttribute("data-check", "supported", { timeout: 20_000 });
+  } finally {
+    await app.close();
+  }
+});

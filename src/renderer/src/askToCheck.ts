@@ -1,12 +1,18 @@
 import type { CheckMindMode } from "../../core/api";
-import { heardOwnAiStart } from "./askedAgent";
+import { heardOwnAiStart, useAgentAsked } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { checkSentences, useChecks } from "./checks";
 import { core } from "./core";
 import { shownClaims } from "./editor/claimChecks";
+import { setBackgroundCheckRunning } from "./editor/followClaimCheck";
 import { mindEditor } from "./editor/openEditors";
 import { editorDoc } from "./editor/proposalReview";
 import { useAppStore } from "./store";
+
+setBackgroundCheckRunning((mindId) => {
+  const entry = useAgentAsked.getState().byKey[`check:${mindId}`];
+  return entry?.background === true && entry.state === "working";
+});
 
 async function recheckAddedOnOwnAi(mindId: string): Promise<boolean> {
   const editor = mindEditor(mindId);

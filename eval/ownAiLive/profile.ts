@@ -1232,6 +1232,8 @@ async function main() {
           docPaths,
           runDataDir,
           wireOut,
+          ...(args.mode && { mode: args.mode }),
+          ...(args.model && { model: args.model }),
           timeoutMs,
         });
         const markdown = renderCheckOneMarkdown(report);
