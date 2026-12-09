@@ -154,6 +154,18 @@ async function savedMeeting(window: Page): Promise<Meeting> {
   if (!meeting?.transcript?.savedPath || !meeting.transcript.documentId) {
     throw new Error("The meeting transcript was not saved.");
   }
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async (id) => {
+          const doc = (
+            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
+          ).find((entry) => entry.id === id);
+          return doc?.status === "ready" && Boolean(doc.contentHash);
+        }, meeting.transcript?.documentId ?? ""),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   return meeting;
 }
 

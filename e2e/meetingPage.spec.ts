@@ -84,7 +84,7 @@ const WORDS = {
     showDetails: "Show recording details",
     heading: "Action items",
     lines: ["Launch date", "UK fee"],
-    overview: "Structured notes prepared from the saved meeting Transcript",
+    overview: "Meeting notes",
   },
   "zh-CN": {
     transcript: "转写稿",
@@ -109,7 +109,7 @@ const WORDS = {
     showDetails: "显示录制详情",
     heading: "待办",
     lines: ["上线日期", "英国费用"],
-    overview: "本次会议记录整理自完整转写稿",
+    overview: "会议笔记",
   },
 } as const;
 
@@ -522,7 +522,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(panel.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 60_000,
     });
-    const overviewBlock = editor.locator("p").filter({ hasText: words.overview }).first();
+    const overviewBlock = editor.locator("h2").filter({ hasText: words.overview }).first();
     await expect(overviewBlock).toBeVisible({ timeout: 15_000 });
     const addedId = await overviewBlock.getAttribute("data-id");
     expect(addedId).toBeTruthy();
@@ -571,12 +571,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.insertText(typedInFill);
     await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
 
-    // ⌘Z in the first copy takes back the AI's words while keeping the words typed in the second copy.
+    // ⌘Z in the first copy leaves them, and the written notes' own words, in both.
     await pointAndClick(window, editor.locator("p").first());
     await window.keyboard.press("ControlOrMeta+z");
-    await expect(editor).toContainText(typedInFill.trim());
-    await expect(other).toContainText(typedInFill.trim());
-    await expect(editor).not.toContainText(words.overview);
+    await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
+    await expect.poll(() => blockText(other)).toBe(`${before}${typedInFill}`);
     await expect(undo).toHaveCount(0);
     await app.close();
   });
@@ -626,7 +625,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(panel.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
         timeout: 60_000,
       });
-      await expect(editor.locator("p").filter({ hasText: words.overview })).toHaveCount(1, {
+      await expect(editor.locator("h2").filter({ hasText: words.overview })).toHaveCount(1, {
         timeout: 15_000,
       });
       const undo = panel.getByTestId("note-ask-undo");
@@ -668,10 +667,10 @@ for (const language of ["en", "zh-CN"] as const) {
       // ⌥⌘← goes to My notes, then to the notes, with the focus in them.
       await window.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
       await expect(sheet).toBeHidden();
-      await expect(editor.locator("p").filter({ hasText: words.overview })).toBeHidden();
+      await expect(editor.locator("h2").filter({ hasText: words.overview })).toBeHidden();
       await window.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
       await expect(editor).toBeFocused();
-      await expect(editor.locator("p").filter({ hasText: words.overview })).toBeVisible();
+      await expect(editor.locator("h2").filter({ hasText: words.overview })).toBeVisible();
       await expect(raise).toHaveAttribute("aria-expanded", "false");
 
       if (round === 1) {

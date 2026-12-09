@@ -46,11 +46,11 @@ const CALLS = {
   },
   zh: {
     buyer: ["企业版能便宜一点吗？", "Enterprise 每个席位多少钱，包含单点登录吗？"],
-    mine: ["企业版每个席位每月 45 美元，包含单点登录。"],
+    mine: ["已确认的企业版报价为每个席位每月 45 美元，包含单点登录。"],
     say: "我该怎么说？",
     answer: "回答对方的问题",
     sumUp: "到目前为止的总结",
-    question: "Enterprise 每个席位多少钱？",
+    question: "已确认的企业版报价是多少？",
     reply: "每个席位每月 45 美元",
     ask: "追问",
     note: "笔记",
@@ -124,6 +124,24 @@ for (const language of ["en", "zh"] as const) {
     // Choosing a mode is a click on a button: the meeting app keeps the keyboard.
     expect(await panelFocused(app, panel)).toBe(false);
 
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async (needle) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const live = (await bridge.listMeetings()).find((each) => each.status !== "stopped");
+            const documentId = live?.transcript?.documentId;
+            if (!documentId) return false;
+            try {
+              const doc = await bridge.readDocumentText(documentId);
+              return doc.pages.some((page) => page.text.includes(needle));
+            } catch {
+              return false;
+            }
+          }, said.reply),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
     const answer = await askInPanel(panel, said.question);
     await expect(answer.getByTestId("help-option-say").first()).toContainText(said.reply);
     await expect(field).toHaveValue("");
