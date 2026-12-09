@@ -16,7 +16,6 @@ import { createPortal } from "react-dom";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
-  type ChangedQuote,
   type CitationAttributes,
   type CitationCheck,
   type CitationRecheck,
@@ -84,7 +83,7 @@ import { useKeptInside } from "../turnWall";
 import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
 import { CitationGroupCard } from "./CitationGroupCard";
-import { CitationQuotedWords } from "./CitationQuotedWords";
+import { ChangedWords, CitationQuotedWords } from "./CitationQuotedWords";
 import { CitationRunPager, focusRunStep } from "./CitationRunPager";
 import { cameBack, enterCard, goingElsewhere, isSpaceKey, returnAtEnds } from "./cardFocus";
 import { citationClusters, clusterPlaceOf, memberMarker } from "./citationClusters";
@@ -106,8 +105,8 @@ import {
   useScannedText,
 } from "./citationScan";
 import { sentenceAround } from "./citationSentence";
-import { pressesWords, underlineFocused } from "./citedWords";
-import { badgeCorner, lineBoxAnchor } from "./claimCardPlace";
+import { citedWordsOf, drawnRange, pressesWords, underlineFocused } from "./citedWords";
+import { badgeCorner, citedRangeAnchor, claimCardPlace } from "./claimCardPlace";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -822,15 +821,25 @@ export function CitationView({
     pointer.pointAt(target);
   };
 
+  const getPosRef = useRef(getPos);
+  getPosRef.current = getPos;
   const cardAnchor = useMemo(
     () =>
       cardShown && marker.current
-        ? unnumbered
-          ? lineBoxAnchor(marker.current)
-          : marker.current
+        ? citedRangeAnchor(marker.current, () => {
+            const pos = editor.isDestroyed ? undefined : getPosRef.current();
+            if (pos === undefined) return null;
+            try {
+              const words = citedWordsOf(editor.state, pos);
+              return words ? Array.from(drawnRange(editor.view, words).getClientRects()) : null;
+            } catch {
+              return null;
+            }
+          })
         : null,
-    [cardShown, unnumbered],
+    [cardShown, editor],
   );
+  const pager = run ? <CitationRunPager run={run} /> : null;
 
   return (
     <NodeViewWrapper
@@ -989,7 +998,8 @@ export function CitationView({
         createPortal(
           <Popover
             anchor={cardAnchor}
-            placement="top"
+            placement="bottom"
+            middleware={() => claimCardPlace(cardAnchor)}
             follows={() => badgeCorner(cardAnchor)}
             onDismiss={(how) => {
               // Cards of pressed words came from the Note, whose caret Esc goes back to, even if
@@ -1032,7 +1042,6 @@ export function CitationView({
               marker.current?.focus();
             }}
           >
-            {run && <CitationRunPager run={run} />}
             {many ? (
               <CitationGroupCard
                 card={cardRef}
@@ -1051,6 +1060,7 @@ export function CitationView({
                 onOpenAll={() => openFromCard()}
                 onOpenOne={openMember}
                 note={noteOf(formatting, inCluster)}
+                pager={pager}
                 hint={<CardKeyHint shown={byKeyboard && !pinned && !inCard} />}
               />
             ) : onScreen ? (
@@ -1059,6 +1069,7 @@ export function CitationView({
                 state={state}
                 badgeText={badgeText}
                 menu={{ target: { kind: "citation", id: menuId }, here }}
+                pager={pager}
               />
             ) : (
               <CitationCard
@@ -1109,6 +1120,7 @@ export function CitationView({
                 note={noteOf(formatting, inCluster)}
                 signOff={signOff}
                 onSignOff={canSignOff ? toggleSignOff : null}
+                pager={pager}
                 hint={<CardKeyHint shown={byKeyboard && !pinned && !inCard} />}
               />
             )}
@@ -1147,10 +1159,12 @@ function CitationCard({
   menu,
   signOff,
   onSignOff,
+  pager,
   hint,
 }: {
   /** The card's own element, for Tab from the marker to reach its buttons. */
   card: RefObject<HTMLDivElement | null>;
+  pager?: ReactNode;
   /** The key that goes into the card, the last thing in it (#3102). */
   hint: ReactNode;
   /** The User's own check of it (#1933), apart from IncarnaMind's. */
@@ -1284,27 +1298,30 @@ function CitationCard({
       contentEditable={false}
     >
       <div data-testid="citation-card-head" className="citation-card-head">
-        <p
-          data-testid="citation-badge"
-          data-check={state.check}
-          data-recheck={recheckAsked || undefined}
-          className="citation-badge"
-        >
-          {recheckAsked ? (
-            <ClaimMarkIcon state="needs-recheck" className="citation-badge-icon" />
-          ) : (
-            // A scan's unsure word takes the grey "?" of a check that asks for a look (#535).
-            <CheckStateIcon
-              check={
-                state.check === "cant-check" && state.reason === "unsure-word"
-                  ? "not-found"
-                  : state.check
-              }
-              className="citation-badge-icon"
-            />
-          )}
-          <span>{badgeText}</span>
-        </p>
+        <div className="citation-card-top">
+          <p
+            data-testid="citation-badge"
+            data-check={state.check}
+            data-recheck={recheckAsked || undefined}
+            className="citation-badge"
+          >
+            {recheckAsked ? (
+              <ClaimMarkIcon state="needs-recheck" className="citation-badge-icon" />
+            ) : (
+              // A scan's unsure word takes the grey "?" of a check that asks for a look (#535).
+              <CheckStateIcon
+                check={
+                  state.check === "cant-check" && state.reason === "unsure-word"
+                    ? "not-found"
+                    : state.check
+                }
+                className="citation-badge-icon"
+              />
+            )}
+            <span>{badgeText}</span>
+          </p>
+          {pager}
+        </div>
         {source && (
           <p
             data-testid="citation-source"
@@ -1561,26 +1578,5 @@ function CitationCard({
       </div>
       {hint}
     </div>
-  );
-}
-
-function ChangedWords({ words }: { words: ChangedQuote }) {
-  const t = useT();
-  return (
-    <>
-      <p className="citation-card-note">{t("citation.changed.words")}</p>
-      <figure className="citation-card-quote">
-        <blockquote data-testid="citation-changed-words" className="citation-card-changed-words">
-          {words.parts.map((part, index) => {
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
-            if (part.kind === "removed") return <del key={index}>{part.text}</del>;
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
-            if (part.kind === "added") return <ins key={index}>{part.text}</ins>;
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
-            return <span key={index}>{part.text}</span>;
-          })}
-        </blockquote>
-      </figure>
-    </>
   );
 }

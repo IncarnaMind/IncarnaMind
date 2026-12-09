@@ -445,17 +445,27 @@ for (const language of ["en", "zh-CN"] as const) {
       // Low in the view, the card opens above its chip and grows upward from it, so a line that
       // goes from its foot would carry Open down.
       await editor.evaluate((dom) => {
-        const { commands } = (dom as unknown as { editor: Editor }).editor;
-        commands.insertContentAt(
-          0,
-          Array.from({ length: 40 }, () => ({
-            type: "paragraph",
-            content: [{ type: "text", text: "·" }],
-          })),
-        );
+        const note = (dom as unknown as { editor: Editor }).editor;
+        const filler = Array.from({ length: 40 }, () => ({
+          type: "paragraph",
+          content: [{ type: "text", text: "·" }],
+        }));
+        note.commands.insertContentAt(0, filler);
+        note.commands.insertContentAt(note.state.doc.content.size, filler.slice(0, 12));
+        const chipEl = dom.querySelector<HTMLElement>('[data-testid="citation-chip"]');
+        const scroller = dom.closest(".mind-scroller");
+        if (chipEl && scroller) {
+          // Put the caret just before the chip and scroll the chip near the foot of the viewport so
+          // Tab keeps it there (instead of centring it) and the card flips above its chip (#4309).
+          const pos = note.view.posAtDOM(chipEl, 0);
+          note.commands.setTextSelection(Math.max(1, pos - 1));
+          const s = scroller.getBoundingClientRect();
+          const c = chipEl.getBoundingClientRect();
+          scroller.scrollTop += c.bottom - (s.bottom - 80);
+        }
       });
+      await editor.focus();
       const card = window.getByTestId("citation-card");
-      await caretAtStart(window, editor);
       await window.keyboard.press("Tab");
       await expect(card).toHaveCount(1);
       const chip = await window.getByTestId(CHIP).first().boundingBox();
