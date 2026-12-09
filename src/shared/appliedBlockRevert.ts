@@ -58,6 +58,7 @@ export interface FragmentBlockSnapshot {
 export function snapshotFragment(
   blocks: Y.XmlFragment,
   beforeAcceptMatch?: ProposalMatch,
+  { editableOnly = false }: { editableOnly?: boolean } = {},
 ): Map<string, FragmentBlockSnapshot> {
   const ordered: FragmentBlockSnapshot[] = [];
   for (const child of blocks.toArray()) {
@@ -70,7 +71,7 @@ export function snapshotFragment(
     if (typeof id !== "string" || id === "") continue;
     ordered.push({
       id,
-      snapshot: snapshotXmlElement(child, beforeAcceptMatch),
+      snapshot: snapshotXmlElement(child, beforeAcceptMatch, { editableOnly }),
       prevBlockId: null,
       nextBlockId: null,
     });
@@ -150,6 +151,8 @@ export function diffFragmentSnapshots(
   if (JSON.stringify(entries).length > MAX_REVERT_JSON) return undefined;
   return entries;
 }
+
+export { mergeRevertEntries } from "./mergeRevertEntries";
 
 function findBlockIndex(blocks: Y.XmlFragment, blockId: string): number {
   const items = blocks.toArray();

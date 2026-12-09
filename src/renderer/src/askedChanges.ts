@@ -563,6 +563,30 @@ async function finishIn(
   await applyTurn(answer.id, row, factsOf, options);
 }
 
+function recordAndApply(
+  turnId: string,
+  row: ChangedMind,
+  requests: ReadonlySet<string>,
+  facts: ChangedMind,
+  apply: (facts: ChangedMind) => "applied" | "held" | null,
+): void {
+  const key = keyOf(turnId, row.mindId);
+  const previous = asked.get(key);
+  const each: Asked = {
+    answerId: turnId,
+    mindId: row.mindId,
+    requests,
+    requested: row.requests,
+    facts,
+    applied: null,
+    application: null,
+  };
+  asked.set(key, each);
+  const outcome = apply(facts);
+  if (outcome === "held") setOutcome(each, "held");
+  else if (outcome === null && previous) asked.set(key, previous);
+}
+
 /**
  * Applies the changes one turn asked for in one Note at once, as one step of its Undo with the
  * applied-edit line over them: in its open editor, or in the core with the Note opened beside the
@@ -595,24 +619,11 @@ export async function applyTurn(
         });
         return;
       }
-      const facts = factsOf(requests);
-      const each: Asked = {
-        answerId: turnId,
-        mindId: row.mindId,
-        requests,
-        requested: row.requests,
-        facts,
-        applied: null,
-        application: null,
-      };
-      asked.set(keyOf(turnId, row.mindId), each);
-      if (
+      recordAndApply(turnId, row, requests, factsOf(requests), (facts) =>
         applyArrivedInHistory(kept.doc, kept.history, row.mindId, requests, facts, {
           turn: turnId,
-        }) === "held"
-      ) {
-        setOutcome(each, "held");
-      }
+        }),
+      );
       // An assistant Answer opens the changed Note beside the one in view; a Note-input turn never
       // pulls focus back from the tab the User moved to (#3839).
       if (!askedTabId) {
@@ -674,20 +685,9 @@ export async function applyTurn(
     });
     return;
   }
-  const facts = factsOf(requests);
-  const each: Asked = {
-    answerId: turnId,
-    mindId: row.mindId,
-    requests,
-    requested: row.requests,
-    facts,
-    applied: null,
-    application: null,
-  };
-  asked.set(keyOf(turnId, row.mindId), each);
-  if (applyArrived(editor, row.mindId, requests, facts, { turn: turnId }) === "held") {
-    setOutcome(each, "held");
-  }
+  recordAndApply(turnId, row, requests, factsOf(requests), (facts) =>
+    applyArrived(editor, row.mindId, requests, facts, { turn: turnId }),
+  );
 }
 
 async function recover(each: Asked, editor: Editor): Promise<void> {

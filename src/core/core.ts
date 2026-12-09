@@ -8983,7 +8983,8 @@ export function createCore(adapters: CoreAdapters): Core {
       if (accessFor(mind.kind, content.contentVersion(mind.id)) === "read-only") return;
       settleUnfinished(mind.id);
     },
-    saveCheckpoint: async (mindId, reason) => checkpoints.save(mindId, reason),
+    saveCheckpoint: async (mindId, reason, options) =>
+      checkpoints.save(mindId, reason, null, options?.turnId ?? null),
     listCheckpoints: async (mindId) => checkpoints.list(mindId),
     compareCheckpoints: async (input) => checkpoints.compare(input),
     restoreCheckpoint: async (mindId, checkpointId) => checkpoints.restore(mindId, checkpointId),

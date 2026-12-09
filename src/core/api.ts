@@ -15158,7 +15158,11 @@ export interface CoreApi extends VersionsApi {
    * text for as long as it is kept. Throws NotFoundError for an unknown or
    * deleted Mind.
    */
-  saveCheckpoint(mindId: string, reason: CheckpointReason): Promise<Checkpoint>;
+  saveCheckpoint(
+    mindId: string,
+    reason: CheckpointReason,
+    options?: { turnId?: string },
+  ): Promise<Checkpoint>;
   /** A Mind's Checkpoints, newest first, and which holds it as it is now. */
   listCheckpoints(mindId: string): Promise<CheckpointList>;
   /**

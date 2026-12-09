@@ -40,7 +40,13 @@ export interface VersionsDeps {
   content: Pick<MindContent, "storedState" | "peek">;
   checkpoints: {
     list(mindId: string): CheckpointList;
-    save(mindId: string, reason: CheckpointReason): Checkpoint;
+    save(
+      mindId: string,
+      reason: CheckpointReason,
+      sent?: { file: string; state: Uint8Array } | null,
+      turnId?: string | null,
+    ): Checkpoint;
+    forTurn?(mindId: string, turnId: string): Checkpoint | null;
     rename(mindId: string, checkpointId: string, name: string | null): RenamedCheckpoint;
     compare(input: { mindId: string; from: string; to: string | null }): MindComparison;
     restore(mindId: string, checkpointId: string): RestoredCheckpoint;
@@ -269,7 +275,9 @@ export function createVersions(deps: VersionsDeps) {
     /** Saves a Note checkpoint after an AI/assistant change and stamps its provenance. */
     saveAiCheckpoint(mindId: string, provenance: CheckpointProvenance): void {
       try {
-        const saved = deps.checkpoints.save(mindId, "accept");
+        const turnId = provenance.turnId ?? null;
+        const existing = turnId ? (deps.checkpoints.forTurn?.(mindId, turnId) ?? null) : null;
+        const saved = existing ?? deps.checkpoints.save(mindId, "accept", null, turnId);
         stampCheckpoint(deps.db, saved.id, provenance, deps.now());
         deps.changed({ kind: "mind", id: mindId });
       } catch (error) {
