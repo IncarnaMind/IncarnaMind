@@ -629,3 +629,185 @@ test("a reply in a Note's own-AI conversation keeps its chips while the Note's a
     await removeDataFolder(scenarioDir);
   }
 });
+
+const HARBOUR_REPORT = buildPdf([
+  { lines: ["Harbour Operations Manual", "The South Berth Upgrade cost £3.1 million in 2026."] },
+  {
+    lines: ["Kestrel Bay Budget", "The budget table lists 3,100,000 for the South Berth Upgrade."],
+  },
+  { lines: ["North Pier Audit", "The North Pier audit report records £2.4 million spent."] },
+]);
+
+const AI_SPACE_COPY = {
+  en: {
+    oneBeforeComma: "The Harbour Operations Manual says it cost £3.1 million ",
+    oneBetween: ", and the North Pier audit report says £2.4 million ",
+    comma: ",",
+    stop: ".",
+    threeBeforeCommaPrefix: "The Kestrel Bay budget table lists ",
+    threeBold: "3,100,000 ",
+    threeBetween: ", while all three reports confirm £2.4 million ",
+    typedBeforeComma: "Typed notes say £3.1 million ",
+    typedBetween: ", and typed notes confirm £2.4 million ",
+    problemBefore: "An unchecked figure says £9.9 million ",
+  },
+  "zh-CN": {
+    oneBeforeComma: "港口运营手册称其费用为 310 万英镑 ",
+    oneBetween: "，而北码头审计报告称为 240 万英镑 ",
+    comma: "，",
+    stop: "。",
+    threeBeforeCommaPrefix: "茶隼湾预算表列出了 ",
+    threeBold: "310 万 ",
+    threeBetween: "，而三份报告均确认 240 万英镑 ",
+    typedBeforeComma: "手动笔记记录为 310 万英镑 ",
+    typedBetween: "，手动笔记确认 240 万英镑 ",
+    problemBefore: "未核实的数字为 990 万英镑 ",
+  },
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`AI-written cited text collapses its lead space when numbers are hidden and keeps it when Numbered (${language})`, async () => {
+    test.setTimeout(180_000);
+    const copy = AI_SPACE_COPY[language];
+    await writeFile(join(sources, "Harbour.pdf"), HARBOUR_REPORT);
+    const { app, window } = await launchApp(dataDir, { citationNumbers: false });
+    try {
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 1100, 900);
+      await addDocuments(window, [join(sources, "Harbour.pdf")]);
+      const [harbour] = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+      );
+      const cite = (page: number, quote: string, check = "found") => ({
+        type: "citation",
+        attrs: {
+          documentId: harbour?.id,
+          documentName: "Harbour",
+          contentHash: harbour?.contentHash,
+          pageFrom: page,
+          pageTo: page,
+          location: null,
+          quote,
+          check,
+          checkReason: null,
+        },
+      });
+      const c1 = cite(1, "The South Berth Upgrade cost £3.1 million in 2026.");
+      const c2 = cite(2, "The budget table lists 3,100,000 for the South Berth Upgrade.");
+      const c3 = cite(3, "The North Pier audit report records £2.4 million spent.");
+      const problem = cite(1, "The South Berth Upgrade cost £9.9 million.", "not-found");
+      const ai = (value: string, extraMarks: object[] = []) => ({
+        type: "text",
+        text: value,
+        marks: [{ type: "generated" }, ...extraMarks],
+      });
+
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor");
+      await editor.evaluate(
+        (dom, content) => {
+          (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, content);
+        },
+        [
+          // 0: AI-written, one Citation before comma and one before full stop.
+          paragraph(ai(copy.oneBeforeComma), c1, ai(copy.oneBetween), c3, ai(copy.stop)),
+          // 1: AI-written (with nested bold mark on the first), three side-by-side Citations before comma and before full stop.
+          paragraph(
+            ai(copy.threeBeforeCommaPrefix),
+            ai(copy.threeBold, [{ type: "bold" }]),
+            c1,
+            ai(" "),
+            c2,
+            ai(" "),
+            c3,
+            ai(copy.threeBetween),
+            c1,
+            ai(" "),
+            c2,
+            ai(" "),
+            c3,
+            ai(copy.stop),
+          ),
+          // 2: Person-typed, one Citation before comma and three side-by-side before full stop.
+          paragraph(
+            text(copy.typedBeforeComma),
+            c1,
+            text(copy.typedBetween),
+            c1,
+            text(" "),
+            c2,
+            text(" "),
+            c3,
+            text(copy.stop),
+          ),
+          // 3: AI-written with a visible problem Citation (stays visible when numbers are hidden).
+          paragraph(ai(copy.problemBefore), problem, ai(copy.stop)),
+        ],
+      );
+
+      await expect(editor.getByTestId("citation")).toHaveCount(13);
+      await expect(hiddenChips(editor)).toHaveCount(12);
+      await screenshot(window, `ai-citation-space-hidden-${language}`);
+
+      const measureParagraphs = () =>
+        editor.evaluate((dom) =>
+          [...dom.querySelectorAll("p")].slice(0, 4).map((p) => ({
+            lead: [...p.querySelectorAll(".citation-lead-space")].map(
+              (el) => el.getBoundingClientRect().width,
+            ),
+            gap: [...p.querySelectorAll(".citation-gap-space")].map(
+              (el) => el.getBoundingClientRect().width,
+            ),
+          })),
+        );
+
+      const hidden = await measureParagraphs();
+      // AI-written one Citation before comma and before full stop: both lead spaces collapse to 0.
+      expect(hidden[0]?.lead).toEqual([0, 0]);
+      // AI-written three side-by-side Citations (including nested bold+generated): lead and gap spaces all 0.
+      expect(hidden[1]?.lead).toEqual([0, 0]);
+      expect(hidden[1]?.gap).toEqual([0, 0, 0, 0]);
+      // Person-typed text behaves identically.
+      expect(hidden[2]?.lead).toEqual([0, 0]);
+      expect(hidden[2]?.gap).toEqual([0, 0]);
+      // A visible problem Citation keeps its lead space even in AI-written text.
+      expect(hidden[3]?.lead).toHaveLength(1);
+      expect(hidden[3]?.lead[0]).toBeGreaterThan(0);
+
+      // Copying an AI-written cited sentence keeps the numbered footnote markers as today.
+      await editor.evaluate((dom) => {
+        const instance = (dom as unknown as { editor: Editor }).editor;
+        const firstParagraph = instance.state.doc.child(0);
+        instance.commands.setTextSelection({ from: 1, to: 1 + firstParagraph.content.size });
+      });
+      await window.keyboard.press("ControlOrMeta+c");
+      const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+      expect(copied).toContain(`${copy.oneBeforeComma}[1]${copy.oneBetween}[2]${copy.stop}`);
+      await editor.evaluate((dom) => {
+        (dom as unknown as { editor: Editor }).editor.commands.setTextSelection(1);
+      });
+
+      // Show Citation numbers (Numbered): every lead space returns while gap spaces stay 0.
+      await runCommandNamed(window, "mind.citationNumbers", "citation.numbers.show");
+      await expect(hiddenChips(editor)).toHaveCount(0);
+      await screenshot(window, `ai-citation-space-numbered-${language}`);
+
+      const numbered = await measureParagraphs();
+      for (const widthsOfLine of [
+        numbered[0]?.lead ?? [],
+        numbered[1]?.lead ?? [],
+        numbered[2]?.lead ?? [],
+        numbered[3]?.lead ?? [],
+      ]) {
+        expect(widthsOfLine.length).toBeGreaterThan(0);
+        for (const width of widthsOfLine) expect(width).toBeGreaterThan(0);
+      }
+      expect(numbered[1]?.gap).toEqual([0, 0, 0, 0]);
+      expect(numbered[2]?.gap).toEqual([0, 0]);
+    } finally {
+      await app.close();
+    }
+  });
+}
