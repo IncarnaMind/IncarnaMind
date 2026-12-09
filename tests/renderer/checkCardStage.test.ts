@@ -16,6 +16,7 @@ import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { formatDateTime } from "../../src/shared/dates";
 import { translate } from "../../src/shared/i18n";
+import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
 
 const CHECKED_AT = "2026-11-02T21:00:00.000Z";
 const RUN_AT = "2026-11-02T21:04:00.000Z";
@@ -48,6 +49,7 @@ const health = (parts: Partial<NoteHealth>): NoteHealth => ({
   checkedAt: null,
   unexamined: [],
   unchecked: [],
+  skipped: 0,
   ...parts,
 });
 
@@ -230,5 +232,30 @@ describe("where the card says the Note's check stands", () => {
     });
     expect(stage).toEqual({ kind: "not-checked", sentences: 1, inRow: true });
     expect(rowShownAt(stage, "toCheck")).toBe(true);
+  });
+
+  // protects=countSentence tracks sentences skipped by a check as nothing-to-check so CheckBadge and HealthCard can show Checked / Check done instead of unavailable (#4278); fails_when=health.skipped stays 0 for skippedByCheck sentences
+  test("countSentence increments health.skipped only when skippedByCheck is true (#4278)", () => {
+    const counted = emptyHealth();
+    countSentence(counted, {
+      from: 1,
+      text: "Thank you for reading.",
+      claim: null,
+      citations: [],
+      inTable: false,
+      state: { kind: "not-claim" },
+      skippedByCheck: true,
+    });
+    countSentence(counted, {
+      from: 21,
+      text: "Thanks!",
+      claim: null,
+      citations: [],
+      inTable: false,
+      state: { kind: "not-claim" },
+    });
+    expect(counted.skipped).toBe(1);
+    expect(counted.checkable).toBe(0);
+    expect(noteStateOf(counted, 0)).toBeNull();
   });
 });
