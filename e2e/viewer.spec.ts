@@ -1316,3 +1316,233 @@ test("a Citation's quote is washed in its check's colour, with its mark beside t
   ).toMatch(/^"Source Serif 4"/);
   await app.close();
 });
+
+test("Check, ⋯, and page steps never clip or disappear across narrow and fractional widths, and folded tools sit at the top of ⋯ (#4239)", async () => {
+  const guide = join(sources, "Guide.pdf");
+  const photo = join(sources, "Scan.jpg");
+  const transcript = join(sources, "Briefing.vtt");
+  await writeFile(guide, GUIDE);
+  await copyFile(join(__dirname, "../tests/fixtures/scans/en-clean.jpg"), photo);
+  await writeFile(
+    transcript,
+    "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nSpeaker 1: Harbour operations review.\n",
+  );
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  await useLocalChatModel(window);
+  if (await window.getByTestId("assistant-fold").isVisible()) {
+    await pointAndClick(window, window.getByTestId("assistant-fold"));
+    await motionSettled(window);
+  }
+  await addDocuments(window, [guide, transcript]);
+  await window.getByTestId("add-documents-input").setInputFiles([photo]);
+  await expect
+    .poll(async () =>
+      (await coreOf(window)).evaluate(async (core) =>
+        (await core.listDocuments()).some((each) => each.name === "Scan"),
+      ),
+    )
+    .toBe(true);
+  await newMind(window);
+  await openDocumentBeside(window, "Guide");
+
+  const ensureSidebarOpen = async () => {
+    const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hidden.count()) > 0) {
+      await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+      await expect(hidden).toHaveCount(0);
+    }
+    await motionSettled(window);
+  };
+  const equalizeSplit = async () => {
+    await expect(window.getByTestId("tab-group")).toHaveCount(2);
+    await motionSettled(window);
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const groups = document.querySelector('[data-testid="tab-groups"]');
+      if (!groups) throw new Error("No groups.");
+      const half = (groups.getBoundingClientRect().width - 1) / 2;
+      await bridge.changeLayout("main", { type: "resize", widths: [half, half] });
+    });
+    await motionSettled(window);
+  };
+  const assertHeaderClear = async (header: Locator, where: string, isPdf = true) => {
+    await motionSettled(window);
+    await expectToolbarClear(header, where);
+    const headerBox = await boxOf(header);
+    const check = header.getByTestId("note-check");
+    const more = header.getByTestId("document-file-menu");
+    await expect(check, `${where}: Check visible`).toBeVisible();
+    await expect(more, `${where}: ⋯ visible`).toBeVisible();
+    if (isPdf) {
+      await expect(header.getByTestId("pdf-previous-page"), `${where}: Prev visible`).toBeVisible();
+      await expect(header.getByTestId("pdf-next-page"), `${where}: Next visible`).toBeVisible();
+    }
+    const checkBox = await boxOf(check);
+    const moreBox = await boxOf(more);
+    expect(checkBox.x, `${where}: Check left`).toBeGreaterThanOrEqual(headerBox.x - 0.5);
+    expect(checkBox.x + checkBox.width, `${where}: Check right`).toBeLessThanOrEqual(
+      headerBox.x + headerBox.width + 0.5,
+    );
+    expect(moreBox.x, `${where}: ⋯ left`).toBeGreaterThanOrEqual(headerBox.x - 0.5);
+    expect(moreBox.x + moreBox.width, `${where}: ⋯ right`).toBeLessThanOrEqual(
+      headerBox.x + headerBox.width + 0.5,
+    );
+  };
+  const setExactViewerWidth = async (wanted: number) => {
+    await expect(window.getByTestId("tab-group")).toHaveCount(2);
+    await motionSettled(window);
+    await window.evaluate(async (target) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const groups = document.querySelector('[data-testid="tab-groups"]');
+      if (!groups) throw new Error("No groups.");
+      const room = groups.getBoundingClientRect().width - 1;
+      await bridge.changeLayout("main", { type: "resize", widths: [target, room - target] });
+    }, wanted);
+    await expect
+      .poll(async () => {
+        const w = await window
+          .getByTestId("viewer")
+          .getByTestId("viewer-header")
+          .evaluate((el) => el.getBoundingClientRect().width);
+        return Math.abs(w - wanted);
+      })
+      .toBeLessThan(0.35);
+  };
+
+  const viewer = window.getByTestId("viewer");
+  const header = viewer.getByTestId("viewer-header");
+  for (const language of ["en", "zh-CN"] as const) {
+    await setLanguage(window, language);
+    await setWindowSize(app, window, 1440, 800);
+    await ensureSidebarOpen();
+    if (!(await header.isVisible())) await openDocumentBeside(window, "Guide");
+    await equalizeSplit();
+
+    // Sweep the full range including 1212-1320px where English Check + Keep + AI used to overflow.
+    for (const width of [
+      900, 1100, 1212, 1216, 1220, 1224, 1255, 1260, 1265, 1270, 1275, 1280, 1300, 1320,
+    ]) {
+      await setWindowSize(app, window, width, 800);
+      await expect.poll(() => window.evaluate(() => globalThis.innerWidth)).toBe(width);
+      await ensureSidebarOpen();
+      await expect(header).toBeVisible();
+      await assertHeaderClear(header, `${language} at ${width}px`);
+    }
+
+    // Verify fractional x.5 widths right below every fold threshold: zero half-pixel gap,
+    // every hidden tool offered at the TOP of ⋯, and page steps still visible at 306px.
+    await setWindowSize(app, window, 1440, 800);
+    await ensureSidebarOpen();
+
+    await setExactViewerWidth(499.5);
+    await assertHeaderClear(header, `${language} at 499.5px`);
+    await expect(header.getByTestId("pdf-find")).toBeHidden();
+    await expect(header.getByTestId("viewer-area-select")).toBeHidden();
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    const actions = window.getByTestId("document-file-actions");
+    await expect(actions.getByTestId("viewer-menu-area-select")).toBeVisible();
+    await expect(actions.getByTestId("pdf-menu-find")).toBeVisible();
+    const topIdsAt499 = await actions
+      .locator('[role="menuitem"]')
+      .evaluateAll((els) => els.slice(0, 2).map((el) => el.getAttribute("data-testid")));
+    expect(topIdsAt499).toEqual(["viewer-menu-area-select", "pdf-menu-find"]);
+    await pointAndClick(window, actions.getByTestId("pdf-menu-find"));
+    await expect(viewer.getByTestId("pdf-find-bar")).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(viewer.getByTestId("pdf-find-bar")).toHaveCount(0);
+
+    await setExactViewerWidth(409.5);
+    await assertHeaderClear(header, `${language} at 409.5px`);
+    await expect(header.getByTestId("pdf-zoom-in")).toBeHidden();
+    await expect(header.getByTestId("pdf-zoom-out")).toBeHidden();
+    await expect(header.getByTestId("pdf-fit-width")).toBeHidden();
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    await expect(actions.getByTestId("pdf-menu-zoom-in")).toBeVisible();
+    await expect(actions.getByTestId("pdf-menu-zoom-out")).toBeVisible();
+    await expect(actions.getByTestId("pdf-menu-fit-width")).toBeVisible();
+    await window.keyboard.press("Escape");
+
+    await setExactViewerWidth(354.5);
+    await assertHeaderClear(header, `${language} at 354.5px`);
+    await expect(header.getByTestId("viewer-keep")).toBeHidden();
+    await expect(header.getByTestId("viewer-open-externally")).toBeHidden();
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    await expect(actions.getByTestId("viewer-menu-keep")).toBeVisible();
+    await expect(actions.getByTestId("viewer-menu-area-select")).toBeVisible();
+    await expect(actions.getByTestId("pdf-menu-find")).toBeVisible();
+    await expect(actions.getByTestId("pdf-menu-zoom-in")).toBeVisible();
+    await expect(actions.getByTestId("pdf-menu-zoom-out")).toBeVisible();
+    await expect(actions.getByTestId("pdf-menu-fit-width")).toBeVisible();
+    const firstIdAt354 = await actions
+      .locator('[role="menuitem"]')
+      .first()
+      .getAttribute("data-testid");
+    expect(firstIdAt354).toBe("viewer-menu-keep");
+    await window.keyboard.press("Escape");
+
+    await setExactViewerWidth(306);
+    await assertHeaderClear(header, `${language} at 306px minimum pane`);
+  }
+
+  // Also cover uncheckable files (an image and a transcript): their disabled Check pill still
+  // counts as Check for the fold widths, and 306px never overflows.
+  await setLanguage(window, "en");
+  await setWindowSize(app, window, 1440, 800);
+  await ensureSidebarOpen();
+  for (const name of ["Scan", "Briefing"] as const) {
+    await openDocumentBeside(window, name);
+    await expect(header.getByTestId("note-check")).toBeDisabled();
+    await setExactViewerWidth(354.5);
+    await assertHeaderClear(header, `${name} at 354.5px`, false);
+    await expect(header.getByTestId("viewer-keep")).toBeHidden();
+    await pointAndClick(window, header.getByTestId("document-file-menu"));
+    await expect(
+      window.getByTestId("document-file-actions").getByTestId("viewer-menu-keep"),
+    ).toBeVisible();
+    await window.keyboard.press("Escape");
+    await setExactViewerWidth(306);
+    await assertHeaderClear(header, `${name} at 306px minimum pane`, false);
+  }
+
+  await app.close();
+});
+
+test("opening a 300-page PDF citation spanning pages 146-148 lands on page 148 where the quote lives (#4239)", async () => {
+  const quote = "Kestrel Bay morning crossing carried 412 passengers on average in Q3 2026.";
+  const pages = Array.from({ length: 300 }, (_, idx) => {
+    const num = idx + 1;
+    if (num === 146) {
+      return { lines: ["Section 14.6: Harbour approaches and tidal gates.", "Opening overview."] };
+    }
+    if (num === 147) {
+      return { lines: ["Section 14.7: Mid-section operational notes.", "Ramp maintenance log."] };
+    }
+    if (num === 148) {
+      return { lines: ["Section 14.8: Crossing performance summary.", quote] };
+    }
+    return { lines: [`Harbour Manual page ${num}`, `Routine inspection record ${num}.`] };
+  });
+  const manual = join(sources, "Harbour-Manual-300.pdf");
+  await writeFile(manual, buildPdf(pages));
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1600, 900);
+    await addDocuments(window, [manual]);
+    const documentId = await documentIdOf(window, "Harbour-Manual-300");
+    await openDocumentAt(window, {
+      documentId,
+      pageFrom: 146,
+      pageTo: 148,
+      quote,
+    });
+    const viewer = window.getByTestId("viewer");
+    await expect(window.getByTestId("pdf-page-number")).toHaveValue("148", { timeout: 15_000 });
+    const highlight = viewer.locator('[data-page-number="148"] [data-quote-highlight]').first();
+    await expect(highlight).toBeVisible({ timeout: 15_000 });
+    await expect(highlight).toBeInViewport();
+  } finally {
+    await app.close();
+  }
+});

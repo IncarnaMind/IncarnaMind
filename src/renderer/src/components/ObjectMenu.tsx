@@ -365,6 +365,8 @@ export function ObjectMenu({
     return commandItem(entry);
   };
 
+  const firstItems = menu.open && first ? first(menu.close) : null;
+
   return (
     <>
       <button
@@ -392,16 +394,16 @@ export function ObjectMenu({
           if (event.key === "Escape") focusRow(button.current);
         }}
       >
-        {menu.open && first && (
+        {firstItems && (
           <>
-            {first(menu.close)}
+            {firstItems}
             {entries.length > 0 && <div className={menuRuleClass} />}
           </>
         )}
         {entries.slice(0, dangerAt).map((entry, index) => itemOf(entry, index))}
         {menu.open && more && (
           <>
-            {(first || dangerAt > 0) && !moreInGroup && <div className={menuRuleClass} />}
+            {(firstItems || dangerAt > 0) && !moreInGroup && <div className={menuRuleClass} />}
             {more(menu.close)}
           </>
         )}
@@ -409,7 +411,7 @@ export function ObjectMenu({
         {menu.open && foot && (
           // A long menu scrolls; its foot stays in view, covering the menu's bottom padding.
           <div className="sticky -bottom-1 -mb-1 bg-sheet pb-1">
-            {(entries.length > 0 || more || first) && <div className={menuRuleClass} />}
+            {(entries.length > 0 || more || firstItems) && <div className={menuRuleClass} />}
             {typeof foot === "function" ? foot(menu.close) : foot}
           </div>
         )}

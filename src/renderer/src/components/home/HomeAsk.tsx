@@ -2,7 +2,9 @@ import { type KeyboardEvent, useState } from "react";
 import { type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
 import {
   askFirstAgent,
-  useAgentsToAskRead,
+  noteAgentsNow,
+  ownAiRunsHereNow,
+  useConnectedAgentsRead,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } from "../../askYourAi";
@@ -49,7 +51,7 @@ async function discardNote(mindId: string): Promise<void> {
 export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean }) {
   const t = useT();
   useReadAgentsToAsk(null);
-  const agents = useAgentsToAskRead(null);
+  const agents = useConnectedAgentsRead(null);
   const ownAiOnly = useOwnAiOnly() === true;
   const runsHere = useOwnAiRunsHere();
   const pickDocuments = useAppStore((state) => state.pickDocuments);
@@ -75,7 +77,10 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     let mindId: string | null = null;
     try {
       mindId = (await core.createMind()).id;
-      const went = runsInBackground(agent, runsHere)
+      const runsInNote =
+        noteAgentsNow(null).some((each) => each.id === agent.id) ||
+        runsInBackground(agent, ownAiRunsHereNow());
+      const went = runsInNote
         ? await askInNote(
             mindId,
             { words: typed, quote: "", selection: null, caret: "" },
@@ -211,7 +216,7 @@ function ConnectLine({ testId }: { testId: string }) {
 /** Home's foot once it has Notes, with no AI app connected and no model: the line to connect one. */
 export function HomeFootConnect() {
   useReadAgentsToAsk(null);
-  const agents = useAgentsToAskRead(null);
+  const agents = useConnectedAgentsRead(null);
   const ownAiOnly = useOwnAiOnly() === true;
   if (agents === null || agents.length > 0 || !ownAiOnly) return null;
   return (

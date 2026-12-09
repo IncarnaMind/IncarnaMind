@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useAgentsToAskRead, useReadAgentsToAsk } from "../askYourAi";
+import { useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
 import { useGap, useT } from "../i18n";
 import { useOwnAiOnly } from "../ownAiPanel";
 import { allExamples, useAppStore } from "../store";
@@ -25,7 +25,7 @@ export function ExampleLine({ mindId }: { mindId: string }) {
   const openSettings = useAppStore((state) => state.openSettings);
   const ownAiOnly = useOwnAiOnly() === true;
   useReadAgentsToAsk(null);
-  const connected = useAgentsToAskRead(null);
+  const connected = useConnectedAgentsRead(null);
   // Shown, the example has been seen: an empty note of the User's own keeps no guide after that (#1940).
   useEffect(() => {
     if (unseen) updateGettingStarted({ seen: true });

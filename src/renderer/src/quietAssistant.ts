@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { useAgentsToAskRead, useReadAgentsToAsk } from "./askYourAi";
+import { useConnectedAgentsRead, useReadAgentsToAsk } from "./askYourAi";
 import { useComposer } from "./composer";
 import { useConversations } from "./conversations";
 import { noModelSetUp } from "./noModelSetUp";
@@ -59,7 +59,7 @@ export function useAskPillShown(): boolean {
     (state) => state.chatReadiness !== null && !noModelSetUp(state.chatReadiness),
   );
   useReadAgentsToAsk(null);
-  const connected = (useAgentsToAskRead(null)?.length ?? 0) > 0;
+  const connected = (useConnectedAgentsRead(null)?.length ?? 0) > 0;
   if (!legacyAssistantPanelAllowed()) return false;
   return quiet && !hidden && modelSetUp && !connected;
 }

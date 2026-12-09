@@ -259,6 +259,61 @@
       @apply min-w-0;
     }
   }
+  /*
+   * Narrower still (e.g. two panes with the sidebar open at 1100 or 900px): Check and ⋯ never
+   * clip or scroll out of sight. Secondary tools fold into the top of the ⋯ menu
+   * (`narrowToolsMenu.tsx`), and the item's name (already in the tab above) gives way as space
+   * tightens, while Previous/Next page arrows stay visible down to the pane minimum.
+   */
+  @container viewer (width < 560px) {
+    .viewer-header--check-pill .viewer-kind {
+      @apply hidden;
+    }
+    .viewer-header--check-pill .viewer-title {
+      @apply min-w-10;
+    }
+  }
+  @container viewer (width < 460px) {
+    .viewer-header .viewer-area-select,
+    .viewer-header .viewer-secondary-tool {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 500px) {
+    .viewer-header--check-pill .viewer-area-select,
+    .viewer-header--check-pill .viewer-secondary-tool,
+    .viewer-header--check-pill .viewer-title-slot:not(:has(input)) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 405px) {
+    .viewer-header .viewer-kind,
+    .viewer-header .viewer-title-slot:not(:has(input)) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 325px) {
+    .viewer-header .viewer-zoom-tool {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 410px) {
+    .viewer-header--check-pill .viewer-zoom-tool {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 300px) {
+    .viewer-header .viewer-open-externally,
+    .viewer-header .viewer-keep {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 355px) {
+    .viewer-header--check-pill .viewer-open-externally,
+    .viewer-header--check-pill .viewer-keep {
+      @apply hidden;
+    }
+  }
 
   /*
    * The outline: rows like the sidebar's, muted; the entry being read in ink with a thin line at

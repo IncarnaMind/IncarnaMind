@@ -171,15 +171,22 @@ export function SidebarConversations({ navRef }: { navRef?: RefObject<Conversati
   const minds = useAppStore((state) => state.minds);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [pinnedIndex, setPinnedIndex] = useState<number | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const pendingFocus = useRef<number | null>(null);
-  const body = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLUListElement>(null);
   useEffect(() => {
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
   }, []);
   const rows = conversationRows(list, minds, t("noteColumn.title"));
   const count = rows.length;
+  const focusedIndex =
+    focusedId !== null ? rows.findIndex((entry) => entry.conversation.id === focusedId) : -1;
   const lines = useCallback(() => count, [count]);
   const view = useWindowed(scroller, body, lines, ROW_HEIGHT, null);
+
+  useEffect(() => {
+    if (focusedId !== null && focusedIndex === -1) setFocusedId(null);
+  }, [focusedId, focusedIndex]);
 
   const focusIndex = useCallback(
     (raw: number) => {
@@ -286,7 +293,10 @@ export function SidebarConversations({ navRef }: { navRef?: RefObject<Conversati
     };
   }, [navRef, count, focusIndex]);
 
-  const indices = drawnConversationIndices(view.from, view.to, count, pinnedIndex);
+  const indices = drawnConversationIndices(view.from, view.to, count, [
+    pinnedIndex,
+    focusedIndex >= 0 ? focusedIndex : null,
+  ]);
   return (
     <section
       data-testid="sidebar-conversations"
@@ -299,15 +309,29 @@ export function SidebarConversations({ navRef }: { navRef?: RefObject<Conversati
         data-testid="sidebar-conversations-scroller"
         className="thin-scrollbar relative flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
       >
-        <div ref={body} className="relative shrink-0" style={{ height: count * ROW_HEIGHT }}>
+        <ul
+          ref={body}
+          aria-label={t("sidebar.conversations")}
+          className="relative m-0 shrink-0 list-none p-0"
+          style={{ height: count * ROW_HEIGHT }}
+        >
           {indices.map((index) => {
             const entry = rows[index];
             if (!entry) return null;
+            const id = entry.conversation.id;
             return (
-              <div
-                key={entry.conversation.id}
+              <li
+                key={id}
+                aria-setsize={count}
+                aria-posinset={index + 1}
                 className="absolute inset-x-0"
                 style={{ top: index * ROW_HEIGHT }}
+                onFocus={() => setFocusedId(id)}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setFocusedId((current) => (current === id ? null : current));
+                  }
+                }}
               >
                 <ConversationRow
                   conversation={entry.conversation}
@@ -315,10 +339,10 @@ export function SidebarConversations({ navRef }: { navRef?: RefObject<Conversati
                   name={entry.name}
                   index={index}
                 />
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
         {loaded && count === 0 && (
           <p data-testid="sidebar-conversations-empty" className="px-2 text-small text-ink-meta">
             {t("sidebar.conversations.empty")}
