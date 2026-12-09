@@ -1411,6 +1411,102 @@ async function run(message) {
       end(chinese ? "我已把笔记缩短。" : "I made the note shorter.");
       return;
     }
+    if (mode.startsWith("order-")) {
+      const other = readOr(`${modeFile}.other`, "");
+      const failedResult = {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        result: "API Error: 529 Overloaded",
+      };
+      const appendWrite = async (target, text) => {
+        const read = await use("read_mind", { mindId: target, named: true });
+        const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
+          Number(each[1]),
+        );
+        return use("propose_changes", {
+          mindId: target,
+          version: read?.version,
+          changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
+        });
+      };
+      const finish = async (failed) => {
+        await agent.close();
+        if (failed) say(failedResult);
+        else say({ type: "result", subtype: "success", is_error: false, result: "I wrote it." });
+      };
+      if (mode === "order-one") {
+        await appendWrite(mindId, "Order write 1.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-three") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order write 2.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 3.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-one") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-two") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 2.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-three") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 2.");
+        await gate(3);
+        await appendWrite(mindId, "Order write 3.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-one-fail") {
+        await appendWrite(mindId, "Order write 1.");
+        await finish(true);
+        return;
+      }
+      if (mode === "order-two-fail") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order write 2.");
+        await finish(true);
+        return;
+      }
+      if (mode === "order-two-notes") {
+        await appendWrite(mindId, "Order A write 1.");
+        await appendWrite(other, "Order B write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order A write 2.");
+        await appendWrite(other, "Order B write 2.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-add-strike") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        const read2 = await use("read_mind", { mindId, named: true });
+        await use("propose_changes", {
+          mindId,
+          version: read2?.version,
+          changes: [{ paragraph: "¶1", text: "Typed before AI, now fixed by the AI." }],
+        });
+        await finish(false);
+        return;
+      }
+    }
     if (mode === "summary-two") {
       const told = [];
       // Each change at the Note's end, as the instructions say for a note with named paragraphs.
