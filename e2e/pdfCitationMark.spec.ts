@@ -4,18 +4,22 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
-  placeAssistant,
   pointAt,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A PDF Citation whose quoted line runs nearly to the page's right margin (#2459): the margin past
@@ -41,21 +45,29 @@ const BRIEF = buildPdf([
 ]);
 
 /**
- * Window widths, with the assistant open beside one group, between which the page widens with
- * the window: past the wider the Document opens beside the Note, below the narrower the sidebar
- * folds away.
+ * Window widths with the Document open beside the Note (two groups), between which the Document
+ * pane widens across where the mark's label stops fitting.
  */
-const ONE_GROUP = { narrow: 1010, wide: 1310 };
+const TWO_GROUPS = { narrow: 1020, wide: 1600 };
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 async function screenshot(window: Page, name: string): Promise<void> {
@@ -138,9 +150,9 @@ async function labelEdge(
 ): Promise<{ shown: number; hidden: number }> {
   const groups = window.getByTestId("tab-group");
   const fromShown = await atWidth(app, window, from);
-  await expect(groups, `one group at ${from}px`).toHaveCount(1);
+  await expect(groups, `two groups at ${from}px`).toHaveCount(2);
   const toShown = await atWidth(app, window, to);
-  await expect(groups, `one group at ${to}px`).toHaveCount(1);
+  await expect(groups, `two groups at ${to}px`).toHaveCount(2);
   expect(toShown, `the label shows at one of ${from}px and ${to}px, not both`).toBe(!fromShown);
   let [shown, hidden] = fromShown ? [from, to] : [to, from];
   while (Math.abs(shown - hidden) > 1) {
@@ -155,18 +167,34 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a PDF Citation opens at its quote at 1280 × 800 and through window widths either side of where its mark's label stops fitting (${language})`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Harbour Survey Brief.pdf"), BRIEF);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const claude = await installOwnAiDriverShim(bin);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+    });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     if (language === "zh-CN") await setLanguage(window, "zh-CN");
     await setWindowSize(app, window, 1280, 800);
     await addDocuments(window, [join(sources, "Harbour Survey Brief.pdf")]);
+    const docId = await documentIdOf(window, "Harbour Survey Brief");
+    await writeOwnAiScenario(scenario, {
+      mode: "cite-script",
+      entries: [{ docId, quoteMatch: BUDGET, text: `${BUDGET} {{H}}` }],
+    });
     await newMind(window);
-    await window.getByTestId("mind-editor").click();
-    const answer = await askInAssistant(window, QUESTION);
+    await askNoteOwnAi(window, QUESTION);
 
     // Citation › Open the page, as a person does it, at the default window size.
-    await pointAt(window, answer.getByTestId("citation").first().getByTestId("citation-chip"));
+    await pointAt(
+      window,
+      window
+        .getByTestId("mind-editor")
+        .getByTestId("citation")
+        .first()
+        .getByTestId("citation-chip"),
+    );
     const card = window.getByTestId("citation-card");
     await expect(card.locator("blockquote")).toHaveText(BUDGET);
     await card.getByTestId("citation-open").click();
@@ -176,9 +204,16 @@ for (const language of ["en", "zh-CN"] as const) {
 
     for (const width of [1310, 1290, 1280, 1310]) await atWidth(app, window, width);
 
+    // Show the sidebar alongside the two groups so the Document pane sweeps cleanly across where
+    // the mark's label stops fitting in both English and Chinese.
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(window.locator('[data-testid="sidebar-panel"][data-hidden="true"]')).toHaveCount(
+      0,
+    );
+
     // Then across the edge and back, a few pixels clear of it: the text layer, made again at
     // each scale, can move the quote's end by a fraction of a pixel.
-    const edge = await labelEdge(app, window, ONE_GROUP.wide, ONE_GROUP.narrow);
+    const edge = await labelEdge(app, window, TWO_GROUPS.wide, TWO_GROUPS.narrow);
     const away = Math.sign(edge.shown - edge.hidden) * 4;
     expect(await atWidth(app, window, edge.hidden - away)).toBe(false);
     await screenshot(window, `pdf-citation-${language}-label-hidden`);
@@ -186,7 +221,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await screenshot(window, `pdf-citation-${language}-label-shown`);
     expect(await atWidth(app, window, edge.hidden - away)).toBe(false);
 
-    await placeAssistant(window, { folded: true });
+    // Also with the Document alone in one group across the default window sizes.
+    await window.getByTestId("mind-tab").getByTestId("tab-close").first().click();
+    await expect(window.getByTestId("tab-group")).toHaveCount(1);
     for (const width of [1310, 1290, 1280, 1310]) await atWidth(app, window, width);
     await app.close();
   });

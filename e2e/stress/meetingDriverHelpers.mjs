@@ -275,6 +275,7 @@ async function collectTranscriptHandles(callTool, documentId, targetCount) {
   return handles;
 }
 
+<<<<<<< HEAD
 /** Extracts template section headings from an own-AI Write notes prompt, if a template was chosen (#4270). */
 function extractTemplateSections(prompt) {
   const match = String(prompt ?? "").match(
@@ -304,6 +305,19 @@ function earlierAiParagraphs(markdown) {
     ai.push(`¶${num}`);
   }
   return ai;
+=======
+function isSubstantiveQuote(quote) {
+  const text = String(quote ?? "").trim();
+  if (!text) return false;
+  const latinWords = text.toLowerCase().match(/[a-z]{4,}|\d+(?:[.,]\d+)?/g) ?? [];
+  if (latinWords.length >= 3) return true;
+  const hanRuns = text.match(/\p{Script=Han}+/gu) ?? [];
+  let bigrams = 0;
+  for (const run of hanRuns) {
+    if (run.length >= 2) bigrams += run.length - 1;
+  }
+  return bigrams >= 2;
+>>>>>>> origin/main
 }
 
 /** Fills a meeting Note from its saved Transcript Document using real [:P.Sxx] handles. */
@@ -334,8 +348,10 @@ export async function runMeetingFill({
     scenario.targetCitations ?? process.env.STRESS_TARGET_CITATIONS ?? 12,
   );
   const handles = documentId
-    ? await collectTranscriptHandles(callTool, documentId, targetCitations)
+    ? await collectTranscriptHandles(callTool, documentId, Math.max(targetCitations * 2, 16))
     : [];
+  const substantive = handles.filter((h) => isSubstantiveQuote(h.quote));
+  const pool = substantive.length > 0 ? substantive : handles;
 
   const userRequest =
     prompt.match(/the User's request:\s*([^\n]*)/)?.[1] ?? prompt.trim().split("\n").at(-1) ?? "";
@@ -343,34 +359,38 @@ export async function runMeetingFill({
     scenario.lang === "zh" ||
     scenario.lang === "zh-CN" ||
     /[\u4e00-\u9fff]/.test(userRequest) ||
-    handles.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
+    pool.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
 
   const templateSections = extractTemplateSections(prompt);
+  const ungrounded =
+    Boolean(scenario.ungrounded) || process.env.STRESS_MEETING_FILL_UNGROUNDED === "1";
+
   const lines = [];
   let totalItems = 0;
 
   if (templateSections && templateSections.length > 0) {
     const activeSections =
-      handles.length > 0
-        ? templateSections.slice(0, Math.min(templateSections.length, handles.length))
+      pool.length > 0
+        ? templateSections.slice(0, Math.min(templateSections.length, pool.length))
         : templateSections.slice(0, 1);
-    if (handles.length > 0) {
+    if (pool.length > 0) {
       const buckets = activeSections.map(() => []);
-      for (let i = 0; i < handles.length; i++) {
-        buckets[i % activeSections.length].push(handles[i]);
+      for (let i = 0; i < pool.length; i++) {
+        buckets[i % activeSections.length].push(pool[i]);
       }
       for (let s = 0; s < activeSections.length; s++) {
         if (s > 0) lines.push("");
         lines.push(`## ${activeSections[s]}`, "");
         for (const item of buckets[s]) {
-          lines.push(`- ${item.quote} ${item.handle}`);
+          const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
+          lines.push(`- ${clean} ${item.handle}${zh ? "。" : "."}`);
           totalItems += 1;
         }
       }
     } else {
       lines.push(`## ${activeSections[0]}`);
     }
-  } else {
+  } else if (ungrounded) {
     lines.push(
       zh ? "## 会议摘要" : "## Meeting Summary",
       "",
@@ -381,16 +401,15 @@ export async function runMeetingFill({
       zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
       "",
     );
-
-    totalItems = handles.length > 0 ? Math.max(targetCitations, handles.length) : 0;
+    totalItems = handles.length > 0 ? targetCitations : 0;
     for (let i = 0; i < totalItems; i++) {
       const item = handles[i % handles.length];
-      const point = zh
-        ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
-        : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`;
-      lines.push(point);
+      lines.push(
+        zh
+          ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
+          : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`,
+      );
     }
-
     if (handles.length > 0) {
       const last = handles[handles.length - 1];
       lines.push(
@@ -401,6 +420,14 @@ export async function runMeetingFill({
           ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
           : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
       );
+    }
+  } else {
+    lines.push(zh ? "## 会议笔记" : "## Meeting notes", "");
+    totalItems = pool.length > 0 ? targetCitations : 0;
+    for (let i = 0; i < totalItems; i++) {
+      const item = pool[i % pool.length];
+      const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
+      lines.push(`- ${clean} ${item.handle}${zh ? "。" : "."}`);
     }
   }
 

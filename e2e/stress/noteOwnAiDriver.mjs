@@ -960,6 +960,104 @@ async function runTurn(message) {
     return;
   }
 
+  // Generic scripted citation writer / replier for #4256 e2e specs
+  if (scenario.mode === "cite-script") {
+    const entries = Array.isArray(scenario.entries) ? scenario.entries : [];
+    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+    const stripHandles = (line) => line.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "").trim();
+    const readAllPassages = async (docId) => {
+      const out = [];
+      let from;
+      for (let page = 0; page < 40; page += 1) {
+        const read = await callTool("read_passages", {
+          documentId: docId,
+          cited: true,
+          ...(from !== undefined ? { from } : {}),
+        });
+        const passages = Array.isArray(read?.passages) ? read.passages : [];
+        out.push(...passages);
+        if (!read?.next || passages.length === 0) break;
+        from = read.next;
+      }
+      return out;
+    };
+    const parts = [];
+    for (const entry of entries) {
+      let token = "";
+      if (entry.docId) {
+        const passages = await readAllPassages(entry.docId);
+        const passage =
+          (entry.quoteMatch
+            ? passages.find((p) => String(p.text ?? "").includes(entry.quoteMatch))
+            : null) ??
+          passages[0] ??
+          null;
+        if (passage && (entry.citeQuote || entry.rowSpan)) {
+          let quote = entry.citeQuote ?? "";
+          if (!quote && entry.rowSpan) {
+            const lines = String(passage.text ?? "")
+              .split("\n")
+              .map(stripHandles)
+              .filter(Boolean);
+            const at = entry.quoteMatch
+              ? lines.findIndex((line) => line.includes(entry.quoteMatch))
+              : 0;
+            const start = at >= 0 ? at : 0;
+            quote = lines.slice(start, start + entry.rowSpan).join("\n");
+          }
+          const cited = await callTool("cite", {
+            citations: [{ passageId: passage.passageId, quote }],
+          });
+          const first = Array.isArray(cited?.citations) ? cited.citations[0] : null;
+          token = first?.cite ? String(first.cite) : "";
+        } else if (passage && entry.rawPassageQuote) {
+          token = `[cite:${passage.passageId}: ${entry.rawPassageQuote}]`;
+        } else if (passage) {
+          const text = String(passage.text ?? "");
+          if (entry.quoteMatch && text.includes(entry.quoteMatch)) {
+            const before = text.slice(0, text.indexOf(entry.quoteMatch));
+            const allBefore = before.match(handleRe);
+            token = allBefore?.at(-1) ?? "";
+          }
+          if (!token) {
+            const match = text.match(handleRe);
+            token = match?.[0] ?? "";
+          }
+        }
+      }
+      if (typeof entry.text === "string") {
+        parts.push(entry.text.replaceAll("{{H}}", token));
+      } else {
+        parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
+      }
+    }
+    const sep = scenario.join === "inline" ? "" : "\n\n";
+    const assembled = parts.join(sep);
+    const target = scenario.target ?? "note";
+    if (target === "note" || target === "both") {
+      const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+      const hasContent = Array.isArray(read?.paragraphs) && read.paragraphs.length > 0;
+      await callTool("propose_changes", {
+        mindId: targetMindId,
+        ...(read?.version ? { version: read.version } : {}),
+        changes: [
+          {
+            paragraph: scenario.paragraph ?? (hasContent ? "¶end+" : "¶0+"),
+            text: assembled,
+          },
+        ],
+      });
+    }
+    const replyText =
+      target === "reply" || target === "both"
+        ? assembled
+        : (scenario.reply ?? "Added to the Note.");
+    if (target === "reply" || target === "both") sayText(replyText);
+    await agent.close();
+    finish(replyText);
+    return;
+  }
+
   // Meeting Note fill via Write notes or explicit meeting-fill scenario mode (#4256)
   if (
     scenario.mode === "meeting-fill" ||

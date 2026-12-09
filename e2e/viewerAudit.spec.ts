@@ -24,6 +24,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * UI audit fixes for the Document viewer (4.1, 4.2, 4.3, 4.4) and new-window focus (12.1).
@@ -170,12 +171,12 @@ for (const cfg of MATRIX) {
     await writeFile(longPath, LONG_PDF);
 
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       extraEnv: NO_FOCUS,
     });
     try {
       await setWindowSize(app, window, cfg.w, cfg.h);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, cfg.lang);
       await setAppearance(window, cfg.appearance);
       await addDocuments(window, [shortPath, longPath]);
@@ -472,12 +473,12 @@ for (const lang of ["en", "zh-CN"] as const) {
     await writeFile(topPath, TOP_HEADER_PDF);
 
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       extraEnv: NO_FOCUS,
     });
     try {
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, lang);
       await addDocuments(window, [topPath]);
       await expectReadyDocuments(window, 1);
