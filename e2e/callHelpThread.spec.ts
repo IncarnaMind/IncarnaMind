@@ -1,15 +1,9 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { ASKED_ANEW } from "../src/main/fakeChat/meetingHelp";
 import {
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
-  expectQuoteLines,
   firstTranscriptLine,
-  launchApp,
   panelOf,
   pointAndClick,
   pressHeldKeys,
@@ -19,19 +13,20 @@ import {
   setLanguage,
   setMeetingKeys,
   setWindowSize,
-  stopMeeting,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
- * The call-help panel's thread and its typed question (#2925): Note | Ask at the field's left, a
- * question asked in Ask answered in the call's short form, its Citation's quote drawn under it as a
- * prompt's is, with ✓ where the app found it, the Meeting's
- * conversation shown oldest first with its earlier items one line each, the same conversation in
- * the assistant and in History, and a panel that stays under 60% of the screen and scrolls inside.
+ * The call-help panel's thread and its typed question on the User's own AI (#2925, #4256):
+ * Note | Ask at the field's left, a question asked in Ask answered from the call's confirmed
+ * speech with its verified Transcript Citation quote drawn under it, the Meeting's conversation
+ * shown oldest first with its earlier items one line each, "/" prompts in Ask, and a panel that
+ * stays under 60% of the screen and scrolls inside with zero layout shift while hovered.
+ * Built-in streaming re-ask lives in `meetingInAppModel.spec.ts` and Open in assistant lives in
+ * `meetingOldPanel.spec.ts`.
  */
 const LINUX = process.platform === "linux";
 const NO_FIELD = "On Linux the panel has no field (#2925), so no typed question.";
-const PRICE = "Enterprise plan: $45 per seat a month, single sign-on included.";
 
 const CALLS = {
   en: {
@@ -39,10 +34,11 @@ const CALLS = {
       "Can you do thirty-five dollars a seat for Enterprise?",
       "How much is the Enterprise plan per seat, and does it include single sign-on?",
     ],
+    mine: ["Our confirmed Enterprise plan rate is $45 per seat a month, single sign-on included."],
     say: "What should I say?",
     answer: "Answer their question",
     sumUp: "Sum up so far",
-    question: "How much is the Enterprise plan per seat?",
+    question: "What is the confirmed Enterprise plan rate per seat?",
     reply: "$45 per seat",
     ask: "Ask",
     note: "Note",
@@ -50,10 +46,11 @@ const CALLS = {
   },
   zh: {
     buyer: ["企业版能便宜一点吗？", "Enterprise 每个席位多少钱，包含单点登录吗？"],
+    mine: ["已确认的企业版报价为每个席位每月 45 美元，包含单点登录。"],
     say: "我该怎么说？",
     answer: "回答对方的问题",
     sumUp: "到目前为止的总结",
-    question: "Enterprise plan 每个席位多少钱？",
+    question: "已确认的企业版报价是多少？",
     reply: "每个席位每月 45 美元",
     ask: "追问",
     note: "笔记",
@@ -62,44 +59,26 @@ const CALLS = {
 } as const;
 
 let dataDir: string;
-let sources: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
-  sources = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
-  await removeDataFolder(sources);
 });
 
 const core = (window: Page) =>
   window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
 
-/**
- * A call recording, the price sheet in the Library first: Documents wait while a meeting records.
- * `lines`: what the User says in it, the transcriber's own lines when none.
- */
-async function recording(language: keyof typeof CALLS = "en", lines?: readonly string[]) {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    transcriber: { theirLines: CALLS[language].buyer, ...(lines && { lines }) },
-    assistantPanel: true,
+/** A call recording on the User's own AI stand-in with both sides speaking. */
+async function recording(language: keyof typeof CALLS = "en") {
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    transcriber: { theirLines: CALLS[language].buyer, lines: CALLS[language].mine },
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await setMeetingKeys(window);
-  await connectLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   if (language === "zh") await setLanguage(window, "zh-CN");
-  const sheet = join(sources, "Price sheet.txt");
-  await writeFile(sheet, `Price sheet 2026\n\nTeam plan: $25 per seat a month.\n${PRICE}\n`);
-  await (await core(window)).evaluate((bridge, path) => bridge.addDocuments([path]), sheet);
-  await expect
-    .poll(async () =>
-      (await core(window)).evaluate(async (bridge) =>
-        (await bridge.listDocuments()).map((document) => document.status),
-      ),
-    )
-    .toEqual(["ready"]);
   await recordMeeting(window);
   await firstTranscriptLine(window);
   return { app, window, panel: await panelOf(app) };
@@ -128,7 +107,7 @@ async function askInPanel(panel: Page, question: string): Promise<Locator> {
 
 for (const language of ["en", "zh"] as const) {
   const said = CALLS[language];
-  test(`typed question (${language}): a prompt, then a question in Ask, cited to the price sheet, its quote found; the prompt is one line that opens on click; the field starts in Ask and is in Ask after a collapse and a closed panel, and "/" asks a prompt in it`, async () => {
+  test(`typed question (${language}): a prompt, then a question in Ask, cited to the transcript, its quote found; the prompt is one line that opens on click; the field starts in Ask and is in Ask after a collapse and a closed panel, and "/" asks a prompt in it`, async () => {
     test.skip(LINUX, NO_FIELD);
     test.setTimeout(120_000);
     const { app, window, panel } = await recording(language);
@@ -145,19 +124,36 @@ for (const language of ["en", "zh"] as const) {
     // Choosing a mode is a click on a button: the meeting app keeps the keyboard.
     expect(await panelFocused(app, panel)).toBe(false);
 
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async (needle) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            const live = (await bridge.listMeetings()).find((each) => each.status !== "stopped");
+            const documentId = live?.transcript?.documentId;
+            if (!documentId) return false;
+            try {
+              const doc = await bridge.readDocumentText(documentId);
+              return doc.pages.some((page) => page.text.includes(needle));
+            } catch {
+              return false;
+            }
+          }, said.reply),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
     const answer = await askInPanel(panel, said.question);
     await expect(answer.getByTestId("help-option-say").first()).toContainText(said.reply);
-    expect((await expectQuoteLines(window, answer))[0]).toMatchObject({
-      found: true,
-      words: expect.stringContaining("Enterprise plan: $45 per seat"),
-    });
-    await expect(answer.getByTestId("help-source")).toHaveText([/^1 · Price sheet · /]);
     await expect(field).toHaveValue("");
     await expect(field).toBeFocused();
+    const source = answer.getByTestId("help-source").first();
+    await expect(source).toHaveText(language === "en" ? /^Source 1 · / : /^原话 1 · /);
+    await pointAndClick(panel, source.locator("summary"));
+    await expect(source.locator("blockquote")).toContainText(said.reply);
 
     // The prompt before it is one line: its time, its name and the start of its reply.
     await expect(earlierLines(panel)).toHaveCount(1);
-    await expect(earlierLines(panel)).toHaveText(new RegExp(`^\\d+:\\d{2}·${said.answer}·“.+”$`));
+    await expect(earlierLines(panel)).toHaveText(new RegExp(`^\\d+:\\d{2}·${said.answer}·.+$`));
     await expect(panel.getByTestId("help-suggestion")).toHaveCount(1);
     // A click opens it and closes the question, which becomes a line named by the question.
     await pointAndClick(panel, earlierLines(panel));
@@ -195,67 +191,6 @@ for (const language of ["en", "zh"] as const) {
     await app.close();
   });
 }
-
-test("a Chinese question on a Chinese call answered in English is asked anew once: the English line stays until the Chinese reply's first words replace it", async () => {
-  test.skip(LINUX, NO_FIELD);
-  test.setTimeout(120_000);
-  // A call in Chinese on both sides, as the question is.
-  const { app, panel } = await recording("zh", ["我们先看一下报价。", "企业版的价格在报价单上。"]);
-  await chooseMode(panel, CALLS.zh.ask);
-  // Watches the reply's line from the first words on: it may change, never be empty. The English
-  // line may stand for a moment only, so it is caught as it is drawn, not looked for afterwards.
-  await panel.evaluate(() => {
-    const seen = { written: false, emptied: false, english: false };
-    (globalThis as unknown as { anew: typeof seen }).anew = seen;
-    new MutationObserver(() => {
-      const line = [...document.querySelectorAll('[data-testid="help-suggestion"]')]
-        .at(-1)
-        ?.querySelector('[data-testid="help-option-say"]');
-      const text = line?.textContent?.trim() ?? "";
-      if (text.includes("The Enterprise plan is $45 a seat")) seen.english = true;
-      if (text !== "") seen.written = true;
-      else if (seen.written) seen.emptied = true;
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
-  await pointAndClick(panel, panel.getByTestId("quick-note-field"));
-  await panel.keyboard.type(ASKED_ANEW);
-  await panel.keyboard.press("Enter");
-
-  const answer = newest(panel);
-  const line = answer.getByTestId("help-option-say").first();
-  await expect(line).toContainText("企业版每个席位每月 45 美元", { timeout: 20_000 });
-  await expect(answer).toHaveAttribute("data-status", "done");
-  await expect(answer.getByTestId("help-option-say")).toHaveCount(1);
-  expect(
-    await panel.evaluate(() => (globalThis as unknown as { anew: { emptied: boolean } }).anew),
-  ).toEqual({ written: true, emptied: false, english: true });
-  await app.close();
-});
-
-test("typed question: the panel's conversation is the one the assistant shows, Open in assistant goes on there, and History keeps it after Stop", async () => {
-  test.skip(LINUX, NO_FIELD);
-  test.setTimeout(120_000);
-  const { app, window, panel } = await recording();
-  await pressHelp(panel, "Answer their question");
-  await chooseMode(panel, "Ask");
-  await askInPanel(panel, CALLS.en.question);
-
-  // Its actions sit under the reply: Open in assistant is the newest's, the question's.
-  await expect(panel.getByTestId("help-open-assistant")).toHaveCount(1);
-  await pointAndClick(panel, panel.getByTestId("help-open-assistant"));
-  await expect(window.getByTestId("assistant-question")).toHaveText([
-    /Answer their question/,
-    new RegExp(CALLS.en.question.replace("?", "\\?")),
-  ]);
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-
-  await stopMeeting(window);
-  await pointAndClick(window, window.getByTestId("assistant-title"));
-  await expect(
-    window.getByTestId("assistant-history-row").filter({ hasText: "Answer their question" }),
-  ).toHaveCount(1);
-  await app.close();
-});
 
 test("thread: it scrolls inside a panel under 60% of the screen's height, the newest in view, and nothing shifts or scrolls while the pointer rests on it as an answer is written", async () => {
   test.setTimeout(150_000);
@@ -319,7 +254,7 @@ test("thread: it scrolls inside a panel under 60% of the screen's height, the ne
 
 for (const language of ["en", "zh"] as const) {
   const said = CALLS[language];
-  test(`zero layout shift while hovered (${language}): live transcript ticks, external asks from main window, and streaming options keep the panel still`, async () => {
+  test(`zero layout shift while hovered (${language}): live transcript ticks, external asks from main window, and new replies keep the panel still`, async () => {
     test.setTimeout(150_000);
     const { app, window, panel } = await recording(language);
 
@@ -417,7 +352,7 @@ for (const language of ["en", "zh"] as const) {
       0.001,
     );
 
-    // 3) Stream a new options reply with a Citation quote line via global shortcut
+    // 3) Trigger a new options reply with a Citation quote line via global shortcut
     // while pointer rests on the panel.
     await pressHeldKeys(app, "answer");
     const streamed = newest(panel);

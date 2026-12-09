@@ -1,7 +1,9 @@
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
+import { type LaunchOptions, launchApp, type RunningApp } from "./app";
 
 export const OWN_AI_DRIVER_PATH = resolve(__dirname, "stress/noteOwnAiDriver.mjs");
 
@@ -61,6 +63,35 @@ export async function connectOwnAiStandIn(
   );
 }
 
+/**
+ * Launches the app with the scripted User's own AI stand-in wired (no built-in model set up in the
+ * app), asserts `assertNoBuiltInChatModel`, and removes the temporary shim folder on `app.close()`.
+ */
+export async function launchWithOwnAi(
+  dataDir: string,
+  options: Omit<LaunchOptions, "fakeChat"> = {},
+): Promise<RunningApp> {
+  const binDir = await mkdtemp(join(tmpdir(), "incarnamind-own-ai-bin-"));
+  let running: RunningApp;
+  try {
+    const shim = options.ownAi ?? (await installOwnAiDriverShim(binDir));
+    running = await launchApp(dataDir, { ...options, fakeChat: false, ownAi: shim });
+  } catch (error) {
+    await rm(binDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  const close = running.app.close.bind(running.app);
+  let closing: Promise<void> | undefined;
+  running.app.close = () => {
+    closing ??= close().finally(() =>
+      rm(binDir, { recursive: true, force: true }).catch(() => undefined),
+    );
+    return closing;
+  };
+  await assertNoBuiltInChatModel(running.window);
+  return running;
+}
+
 /** Per-check scenario overrides read by e2e/stress/checkDriverHelper.mjs from INCARNAMIND_STRESS_SCENARIO_DIR. */
 export interface OwnAiCheckConfig {
   mode?: "normal" | "wait" | "signed-out" | "limit" | "error" | "stray-tool";
@@ -94,10 +125,17 @@ export async function writeOwnAiCheckConfig(
   await writeFile(target, JSON.stringify(config));
 }
 
-/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`, `version`). */
+/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`, `version`, `summaryFail`, `callHelpFail`, `callHelpEmpty`). */
 export async function writeOwnAiControl(
   scenarioDir: string,
-  control: { signedOut?: boolean; versionFail?: boolean; version?: string } | null,
+  control: {
+    signedOut?: boolean;
+    versionFail?: boolean;
+    version?: string;
+    summaryFail?: boolean;
+    callHelpFail?: boolean;
+    callHelpEmpty?: boolean;
+  } | null,
 ): Promise<void> {
   await mkdir(scenarioDir, { recursive: true });
   const target = join(scenarioDir, "control.json");
@@ -166,17 +204,34 @@ export async function writeOwnAiScenario(
   await writeFile(target, JSON.stringify(scenario));
 }
 
+/** Opens the Note's own-AI conversation drawer/column if a reply is currently folded. */
+export async function ensureReplyOpen(window: Page): Promise<void> {
+  const reply = window.getByTestId("note-column-reply");
+  if ((await reply.count()) > 0 && (await reply.last().isVisible())) return;
+  const opener = window
+    .getByTestId("note-ask-pill-open")
+    .or(window.getByTestId("note-ask-handle-toggle"))
+    .first();
+  if ((await opener.count()) > 0) await opener.click();
+  await expect(reply.last()).toBeVisible({ timeout: 15_000 });
+}
+
 /** Sends a request through the Note's own-AI input and waits for the turn to settle. */
 export async function askNoteOwnAi(
   window: Page,
   prompt: string,
   options?: { openReply?: boolean },
 ): Promise<void> {
-  const input = window.getByTestId("note-ask-input");
+  const input = window
+    .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]:visible')
+    .or(window.locator('[data-testid="note-ask-input"]:visible'))
+    .first();
   await expect(input).toBeVisible();
-  const mindId = await window.evaluate(
-    () =>
-      document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ?? null,
+  const mindId = await input.evaluate(
+    (el) =>
+      el.getAttribute("data-mind-id") ??
+      el.closest<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
+      null,
   );
   const countTurns = () =>
     window.evaluate(async (id) => {
@@ -202,15 +257,5 @@ export async function askNoteOwnAi(
     .toBe("landed");
   const stop = window.getByTestId("note-ask-stop");
   await expect(stop).toHaveCount(0, { timeout: 15_000 });
-  if (options?.openReply) {
-    const reply = window.getByTestId("note-column-reply");
-    if ((await reply.count()) === 0) {
-      const opener = window
-        .getByTestId("note-ask-pill-open")
-        .or(window.getByTestId("note-ask-handle-toggle"))
-        .first();
-      await opener.click();
-    }
-    await expect(reply.last()).toBeVisible({ timeout: 15_000 });
-  }
+  if (options?.openReply) await ensureReplyOpen(window);
 }

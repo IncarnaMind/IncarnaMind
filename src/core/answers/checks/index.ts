@@ -123,7 +123,7 @@ import {
   createClaimCheck,
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
-import { withCourtDecisions, withExcludedSameText } from "./excludedOutside";
+import { enrichOutsideResult } from "./excludedOutside";
 import { createFastPaths } from "./fastPaths";
 import { withFileChecks } from "./fileChecks";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
@@ -1698,12 +1698,10 @@ export function createChecks(given: ChecksOptions) {
     titleOf,
     withResult: (check, result, at, blocks, targetId, sourceText) => {
       const id = scopeMindOf(targetId);
-      const excluded = () =>
-        options.originalOf(id) ? scopeOf(id, false).check.scope.excluded : null;
-      const withExcluded = withExcludedSameText(result, excluded, options.documents);
-      const next = withCourtDecisions(
+      const next = enrichOutsideResult(
         check.text,
-        withExcluded,
+        result,
+        () => scopeOf(id, false).check.scope.excluded,
         () => scopeOf(id, check.scope.widened).check.scope.documentIds,
         options.documents,
       );
