@@ -1,20 +1,14 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import type { Meeting, NoteTurn } from "../../core/api";
-import { translate } from "../../shared/i18n";
+import { isMeetingWriteNotesRequest } from "../../shared/meetingWriteNotes";
 import { core } from "./core";
 import { useNoteAsks } from "./ownAiInNote";
 import { useAppStore } from "./store";
 
-/** The words Write notes asks with, in either language: the Note's conversation keeps them. */
-const REQUESTS: ReadonlySet<string> = new Set(
-  (["en", "zh-CN"] as const).flatMap((language) => [
-    translate(language, "meetings.foot.writeNotesRequest"),
-    translate(language, "meetings.memo.writeNotesRequest"),
-  ]),
-);
-
-export type CallStop = Pick<Meeting, "id" | "mindId" | "stoppedAt">;
+export type CallStop = Pick<Meeting, "id" | "mindId" | "stoppedAt"> & {
+  transcript?: { documentId: string | null } | null;
+};
 
 /**
  * Write notes asked and not settled yet, or handed to the User's own app by its link, which the
@@ -35,7 +29,7 @@ const sinceStop = (at: string | null, meeting: CallStop) =>
   meeting.stoppedAt === null || (at !== null && Date.parse(at) >= Date.parse(meeting.stoppedAt));
 
 const asksForNotes = (words: string, state: NoteTurn["outcome"]) =>
-  REQUESTS.has(words) && (state === "working" || state === "landed");
+  isMeetingWriteNotesRequest(words) && (state === "working" || state === "landed");
 
 /**
  * Whether Write notes was asked for the call since its last Stop, read from the Note's turns, so

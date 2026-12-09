@@ -1,6 +1,8 @@
 import { expect, test, vi } from "vitest";
 import type { SystemCalendarEvent } from "../../src/core/adapters";
 import { createFakeSystemCalendar } from "../../src/core/calendars/fakeSystem";
+import { createEventHub } from "../../src/core/events";
+import { createBriefPreparation } from "../../src/core/meetings/prepareBrief";
 import { captureLog } from "../helpers/agents";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -541,7 +543,98 @@ test("upcoming brief fallback enforces hosted-agents consent, prefers the first 
     await expect(core.prepareMeetingBrief(mindId, claude.id)).rejects.toMatchObject({
       wording: { key: "error.meeting.briefChanged" },
     });
+
+    // 5. Chosen AI whose agreement was taken back wins over the earlier choice: no route, nothing sent (#4267).
+    await core.updateSettings({ device: { meetingNotesAgentId: claude.id } });
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toBeNull();
+    const callsBeforeRevokedChosen = calls.length;
+    await expect(core.prepareMeetingBrief(mindId, claude.id)).rejects.toMatchObject({
+      wording: { key: "error.meeting.briefChanged" },
+    });
+    expect(calls).toHaveLength(callsBeforeRevokedChosen);
+    // Re-allowing in Settings › Privacy restores the chosen AI's route.
+    await core.allowDataFlow("hosted-agents", `agent:${claude.id}`);
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toMatchObject({
+      id: claude.id,
+      client: true,
+      label: "Claude Code",
+    });
+
+    // 6. Chosen Check-only Codex also loses its route if its hosted agreement is taken back.
+    await core.updateSettings({ device: { meetingNotesAgentId: newerCodex.id } });
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toBeNull();
+    await expect(core.prepareMeetingBrief(mindId, newerCodex.id)).rejects.toMatchObject({
+      wording: { key: "error.meeting.briefChanged" },
+    });
+    expect(calls).toHaveLength(callsBeforeRevokedChosen);
   } finally {
     core.close();
   }
+});
+
+test("taking agreement back between preparing and generating sends nothing (#4267)", async () => {
+  const events = createEventHub();
+  let route: { id: string; label: string; external: true; client: true } | null = {
+    id: "claude-1",
+    label: "Claude Code",
+    external: true,
+    client: true,
+  };
+  let releaseHistory = () => {};
+  const generate = vi.fn(async () => "[]");
+  const lifetime = new AbortController();
+  const prep = createBriefPreparation({
+    events,
+    lifetime: lifetime.signal,
+    questionsHidden: () => false,
+    context: () => ({
+      event: {
+        eventId: "ev-1",
+        title: "Harbour review",
+        startsAt: "2026-12-09T10:00:00.000Z",
+        endsAt: "2026-12-09T10:30:00.000Z",
+        attendees: [],
+        joinUrl: null,
+      },
+      route,
+      documents: [{ id: "doc-1", title: "Harbour contract", contentHash: "h1", invited: true }],
+      prior: [],
+      language: "en",
+    }),
+    history: () =>
+      new Promise((resolve) => {
+        releaseHistory = () => resolve([]);
+      }),
+    search: () => [],
+    first: () => [
+      {
+        passageId: "p-1",
+        documentId: "doc-1",
+        documentName: "Harbour contract",
+        documentKind: "text",
+        contentHash: "h1",
+        seq: 0,
+        position: 0,
+        windowFrom: 0,
+        windowTo: 0,
+        text: "The annual rate is $540.",
+        pageFrom: 1,
+        pageTo: 1,
+      },
+    ],
+    passage: () => null,
+    cite: () => null,
+    generate,
+  });
+
+  const pending = prep.prepare("mind-1", "claude-1");
+  // Agreement is taken back while prepare() is still gathering history, before generate() runs.
+  route = null;
+  events.emit("dataFlows.changed", []);
+  releaseHistory();
+
+  await expect(pending).rejects.toMatchObject({
+    wording: { key: "error.meeting.briefChanged" },
+  });
+  expect(generate).not.toHaveBeenCalled();
 });

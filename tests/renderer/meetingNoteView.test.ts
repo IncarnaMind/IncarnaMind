@@ -1574,4 +1574,148 @@ describe("the meeting's control and sheet after #3762's review", () => {
       expect(actions.openSettings).toHaveBeenCalledWith("meetings");
     },
   );
+
+  test.each(["en", "zh-CN"] as const)(
+    "MeetingBrief says to allow your AI in Settings › Privacy when the chosen AI had its agreement taken back (%s)",
+    async (language) => {
+      const { MeetingBrief } = await import(
+        "../../src/renderer/src/components/meetings/MeetingBrief"
+      );
+      actions.language = language;
+      actions.openSettings.mockClear();
+      useAppStore.setState({
+        settings: {
+          device: { meetingNotesAgentId: "claude-revoked" },
+          user: { chatModel: null },
+        } as unknown as AppState["settings"],
+      });
+      actions.core.listAgentsToAsk = () =>
+        Promise.resolve([
+          {
+            id: "claude-revoked",
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [],
+            createdAt: "2026-11-25T09:00:00.000Z",
+          },
+        ]);
+      actions.core.listNoteAgents = () => Promise.resolve([]);
+      actions.core.getMeetingBriefHistory = () =>
+        Promise.resolve([
+          {
+            meetingId: "earlier-1",
+            itemId: "item-1",
+            text: "Confirm the renewal price.",
+            title: "Earlier call",
+            citation: {
+              passageId: "p-1",
+              documentId: "d-1",
+              documentName: "Earlier call",
+              contentHash: "h-1",
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: "Confirm the renewal price.",
+              check: "found",
+              checkReason: null,
+            },
+          },
+        ]);
+      actions.core.getMeetingBriefPreparation = () =>
+        Promise.resolve({
+          route: null,
+          invitation: [],
+          questions: [],
+          prepared: true,
+        });
+      await act(async () =>
+        root?.render(createElement(MeetingBrief, { mindId: "mind-brief-revoked" })),
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const note = find("meeting-brief-needs-ai");
+      expect(note.textContent).toContain(translate(language, "meetings.brief.allowAi"));
+      const button = find("meeting-brief-allow-ai");
+      expect(button.textContent).toBe(translate(language, "meetings.brief.settingsPrivacy"));
+      await act(async () => button.click());
+      expect(actions.openSettings).toHaveBeenCalledWith("privacy");
+    },
+  );
+
+  test.each(["en", "zh-CN"] as const)(
+    "MeetingAgentNotes uses voice memo ready text and Write notes label for a stopped memo (%s)",
+    async (language) => {
+      const { MeetingAgentNotes } = await import(
+        "../../src/renderer/src/components/meetings/MeetingAgentNotes"
+      );
+      actions.language = language;
+      actions.core.listAgentsToAsk = () =>
+        Promise.resolve([
+          {
+            id: "claude-memo",
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [],
+            createdAt: "2026-11-25T09:00:00.000Z",
+          },
+        ]);
+      const memo = meetingOf({
+        id: `memo-${language}`,
+        kind: "memo",
+        status: "stopped",
+        transcript: {
+          state: "saved",
+          documentId: "doc-memo",
+          lines: 2,
+          partials: [],
+          problem: null,
+          separating: false,
+        },
+        fill: { state: "own-ai", agentId: "claude-memo", problem: null },
+      } as unknown as Partial<Meeting>);
+      await act(async () =>
+        root?.render(createElement(MeetingAgentNotes, { meeting: memo, agentId: "claude-memo" })),
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const line = find("meeting-agent-notes");
+      expect(line.textContent).toContain(translate(language, "memos.notesAgent.ready"));
+      expect(line.textContent).not.toContain(translate(language, "meetings.notesAgent.ready"));
+      const button = line.querySelector("button");
+      expect(button?.textContent).toBe(translate(language, "meetings.foot.writeNotes"));
+    },
+  );
+
+  test.each(["en", "zh-CN"] as const)(
+    "a stopped voice memo's empty Note hint changes from recording hint to Start writing (%s)",
+    async (language) => {
+      const { buildNoteHintText } = await import("../../src/renderer/src/editor/EndHint");
+      const t = translate.bind(null, language);
+      const recording = buildNoteHintText({
+        t,
+        place: "empty",
+        meetingKind: "memo",
+        meetingStopped: false,
+        explained: true,
+        noteAskShown: true,
+        shortcut: "⌘J",
+      });
+      expect(recording.before).toBe(translate(language, "memos.hint"));
+      const stopped = buildNoteHintText({
+        t,
+        place: "empty",
+        meetingKind: "memo",
+        meetingStopped: true,
+        explained: true,
+        noteAskShown: true,
+        shortcut: "⌘J",
+      });
+      expect(stopped.before).toBe(translate(language, "editor.hint.empty.plain"));
+      expect(stopped.before).not.toBe(translate(language, "memos.hint"));
+    },
+  );
 });

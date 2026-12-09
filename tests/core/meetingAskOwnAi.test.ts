@@ -10,6 +10,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import type { NoteTurnEvent } from "../../src/core/api";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { answerEnded } from "../helpers/citations";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
@@ -407,7 +408,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       const { ended } = turnsOf(started.core);
       await started.core.askInNote({
         mindId: started.meeting.mindId,
-        words: "Write notes from the Transcript.",
+        words: translate("en", "meetings.foot.writeNotesRequest"),
       });
       await ended();
       const prompt = runner.runs[0]?.prompt ?? "";
@@ -417,12 +418,26 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(prompt).toContain("every transcript line it draws on");
       expect(prompt).not.toContain("meeting being recorded");
       expect(prompt).not.toContain("never cite them");
+
+      // A later unrelated request in the same stopped meeting Note carries none of those lines (#4267).
+      const { ended: followEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Fix the typo in the heading",
+      });
+      await followEnded();
+      const unrelatedPrompt = runner.runs[1]?.prompt ?? "";
+      expect(unrelatedPrompt).not.toContain("This note is for a recorded meeting.");
+      expect(unrelatedPrompt).not.toContain("every transcript line it draws on");
+      expect(unrelatedPrompt).not.toContain(
+        "keep offers, suggestions, plans, wishes and conditions",
+      );
     } finally {
       started.core.close();
     }
   });
 
-  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing", async () => {
+  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing only on Write notes", async () => {
     const runner = ownAi(answered);
     const started = await startLiveAgentMeeting(
       vi.fn<Summarize>(),
@@ -460,7 +475,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       const { ended } = turnsOf(started.core);
       await started.core.askInNote({
         mindId: memo.mindId,
-        words: "Write the notes from the recording",
+        words: translate("en", "meetings.memo.writeNotesRequest"),
       });
       await ended();
       const prompt = runner.runs[0]?.prompt ?? "";
@@ -468,6 +483,76 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(prompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
       expect(prompt).toContain("in the User's own words");
       expect(prompt).not.toContain("This note is for a recorded meeting.");
+
+      // An unrelated request in the same stopped voice memo Note carries none of the memo lines (#4267).
+      const { ended: followEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: memo.mindId,
+        words: "Fix the typo in the heading",
+      });
+      await followEnded();
+      const unrelatedPrompt = runner.runs[1]?.prompt ?? "";
+      expect(unrelatedPrompt).not.toContain("This note is for a voice memo.");
+      expect(unrelatedPrompt).not.toContain("in the User's own words");
+      expect(unrelatedPrompt).not.toContain("every transcript line it draws on");
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=with Codex chosen for meeting notes and Claude Code also connected, both a stopped meeting and a stopped voice memo record Codex as their agentId and Write notes with pairingId runs Codex (or returns link when Codex is outside-only), never Claude Code (#4267); fails_when=Claude Code runs instead of chosen Codex
+  test("chosen Codex runs on Write notes instead of Claude Code, for both meetings and voice memos", async () => {
+    const runner = ownAi(answered);
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      [monday, friday],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    try {
+      const [folderId] = started.pairing.folderIds;
+      const { pairing: codex } = await started.core.connectAgent({
+        name: "Codex CLI",
+        client: "codex",
+        folderIds: folderId ? [folderId] : [],
+      });
+      await started.core.updateSettings({ device: { meetingNotesAgentId: codex.id } });
+
+      // 1. Stopped meeting gets fill.agentId === codex.id; if Codex's hosted consent was taken back, askInNote with pairingId returns link (never falls back to Claude Code).
+      await started.core.revokeConsent("hosted-agents", `agent:${codex.id}`);
+      started.push(2500);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      const meetingFill = await stoppedFill(started);
+      expect(meetingFill).toMatchObject({ state: "own-ai", agentId: codex.id, problem: null });
+      const outsideStart = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        pairingId: codex.id,
+      });
+      expect(outsideStart).toEqual({ kind: "link" });
+      expect(runner.runs).toHaveLength(0);
+
+      // 2. Once Codex has hosted consent, Write notes with pairingId: codex.id runs Codex (not Claude Code).
+      await started.core.allowDataFlow("hosted-agents", `agent:${codex.id}`);
+      const { ended } = turnsOf(started.core);
+      const hostedStart = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        pairingId: codex.id,
+      });
+      expect(hostedStart).toMatchObject({ kind: "started" });
+      await ended();
+      expect(runner.runs).toHaveLength(1);
+      expect(runner.runs[0]?.client).toBe("codex");
+
+      // 3. Stopped voice memo also honors chosen meetingNotesAgentId === codex.id instead of Claude Code.
+      const memo = await started.core.recordMemo(folderId ? { folderId } : undefined);
+      await until(started.core, memo.id, (state) => state.cloud === "soniox");
+      started.push(2500, "microphone");
+      await until(started.core, memo.id, (state) => state.lines >= 1);
+      const memoFill = await stoppedFill({ ...started, meeting: memo });
+      expect(memoFill).toMatchObject({ state: "own-ai", agentId: codex.id, problem: null });
     } finally {
       started.core.close();
     }

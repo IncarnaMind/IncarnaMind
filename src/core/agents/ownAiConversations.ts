@@ -17,6 +17,7 @@ import type * as Y from "yjs";
 import { fixRequestWords } from "../../shared/fixRequest";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
+import { isMeetingWriteNotesRequest } from "../../shared/meetingWriteNotes";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
@@ -395,8 +396,8 @@ export interface OwnAiConversationsOptions {
   agentName(pairingId: string): string;
   /** Client program of a connection, for program-specific delete confirmation wording (#4049). */
   agentClient?(pairingId: string): AgentClientId | null;
-  /** The Note's meeting while it records or is paused; null for a Note with none. */
-  liveMeeting?(mindId: string): OwnAiLiveMeeting | null;
+  /** The Note's meeting while live, or once stopped when `includeStopped` is set; else null. */
+  liveMeeting?(mindId: string, includeStopped?: boolean): OwnAiLiveMeeting | null;
   /** The interface's language, by its English name, for the lines the User reads. */
   language?(): string;
   /** Whether Settings › AI checks what the AI writes as it lands. */
@@ -3005,7 +3006,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       // About the whole Note, as the record keeps it: the selection was the first request's.
-      const meeting = options.liveMeeting?.(mindId) ?? null;
+      const meeting = options.liveMeeting?.(mindId, isMeetingWriteNotesRequest(wordsNow)) ?? null;
       notePromptDisclosures(conversation.id, meeting);
       return promptOf(
         options.titleOf(mindId),
@@ -4813,7 +4814,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Delivery still uses the freshly gated request text.
         }
       }
-      const meeting = options.liveMeeting?.(mindId) ?? null;
+      const meeting = options.liveMeeting?.(mindId, isMeetingWriteNotesRequest(wordsNow)) ?? null;
       const folderParts =
         options.noteFolderParts?.(
           pairing.id,

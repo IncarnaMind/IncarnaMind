@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { askFirstAgent } from "../../src/renderer/src/askYourAi";
+import type { AgentPairing } from "../../src/core/api";
+import type { askAgent, askFirstAgent } from "../../src/renderer/src/askYourAi";
 import type { checkFromAssistant } from "../../src/renderer/src/mindCheck";
 import type { askInNote, NoteAsk, turnApplied } from "../../src/renderer/src/ownAiInNote";
 
@@ -34,17 +35,24 @@ const asks = vi.hoisted(() => {
   };
 });
 const ask = vi.hoisted(() => vi.fn<typeof askInNote>());
+const askByPairing = vi.hoisted(() => vi.fn<typeof askAgent>());
 const link = vi.hoisted(() => vi.fn<typeof askFirstAgent>());
+const listAgentsToAsk = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
 const check = vi.hoisted(() => vi.fn<typeof checkFromAssistant>());
 const applied = vi.hoisted(() => vi.fn<typeof turnApplied>());
 const reportError = vi.hoisted(() => vi.fn());
-vi.mock("../../src/renderer/src/core", () => ({ core: {} }));
+vi.mock("../../src/renderer/src/core", () => ({
+  core: { listAgentsToAsk },
+}));
 vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   askInNote: ask,
   useNoteAsks: asks,
   turnApplied: applied,
 }));
-vi.mock("../../src/renderer/src/askYourAi", () => ({ askFirstAgent: link }));
+vi.mock("../../src/renderer/src/askYourAi", () => ({
+  askAgent: askByPairing,
+  askFirstAgent: link,
+}));
 vi.mock("../../src/renderer/src/mindCheck", () => ({ checkFromAssistant: check }));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => ({ reportError }) },
@@ -94,6 +102,8 @@ beforeEach(() => {
   check.mockResolvedValue(undefined);
   applied.mockResolvedValue(undefined);
   link.mockResolvedValue("asked");
+  askByPairing.mockResolvedValue(true);
+  listAgentsToAsk.mockResolvedValue([]);
 });
 
 describe("Write notes", () => {
@@ -224,5 +234,59 @@ describe("Write notes", () => {
     expect(await press).toBe(true);
     expect(check).toHaveBeenCalledTimes(1);
     expect(check).toHaveBeenCalledWith(meeting.mindId);
+  });
+
+  // protects=when a specific AI (e.g. Codex) is named for meeting notes, Write notes passes its pairingId to askInNote and on link fallback hands the request to that AI, never another connected AI like Claude Code (#4267); fails_when=askInNote runs without pairingId or link fallback calls askFirstAgent
+  test("passes the chosen agentId to askInNote and hands link fallback to that exact pairing", async () => {
+    const claude = {
+      id: "claude-1",
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [],
+      createdAt: "2026-11-25T09:00:00.000Z",
+    } as unknown as AgentPairing;
+    const codex = {
+      id: "codex-1",
+      name: "Codex",
+      client: "codex",
+      folderIds: [],
+      createdAt: "2026-11-25T09:05:00.000Z",
+    } as unknown as AgentPairing;
+
+    // 1. Hosted turn: askInNote receives { pairingId: codex.id } and auto-Check runs on landed changes.
+    ask.mockImplementationOnce(async () => {
+      told("turn-codex", "landed", 2);
+      return "started";
+    });
+    expect(await writeMeetingNotes(meeting, WORDS, codex.id)).toBe(true);
+    expect(ask).toHaveBeenCalledWith(
+      meeting.mindId,
+      { words: WORDS, quote: "", selection: null, caret: "" },
+      { pairingId: codex.id },
+    );
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(link).not.toHaveBeenCalled();
+
+    // 2. Link fallback: hands off to Codex via askAgent, never askFirstAgent (which would pick Claude Code).
+    ask.mockResolvedValueOnce("link");
+    listAgentsToAsk.mockResolvedValueOnce([claude, codex]);
+    const withTranscript = {
+      ...meeting,
+      transcript: {
+        documentId: "doc-t1",
+        state: "saved" as const,
+        lines: 2,
+        partials: [],
+        problem: null,
+        separating: false,
+      },
+    };
+    expect(await writeMeetingNotes(withTranscript, WORDS, codex.id)).toBe(true);
+    expect(listAgentsToAsk).toHaveBeenCalledWith(meeting.mindId, "doc-t1");
+    expect(askByPairing).toHaveBeenCalledWith(codex, meeting.mindId, {
+      kind: "meeting",
+      meetingId: meeting.id,
+    });
+    expect(link).not.toHaveBeenCalled();
   });
 });

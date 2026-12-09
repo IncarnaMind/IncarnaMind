@@ -423,7 +423,7 @@ import {
   transcriptsApart,
   undoMeetingJoin,
 } from "./meetings/oneItem";
-import { BRIEF_SENDS, briefAgentPairing, createBriefPreparation } from "./meetings/prepareBrief";
+import * as briefPrep from "./meetings/prepareBrief";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -6675,8 +6675,10 @@ export function createCore(adapters: CoreAdapters): Core {
         // Write notes runs the User's own AI as the Note's input does, on one that runs here in the
         // background first; one asked only in its own app keeps its link (ADR-0034). Never one that
         // doesn't read this Note: the line says so instead (#3762).
-        const agent = (await ownAiRunsOn(mindId)) ?? agents.askable(mindId)[0];
-        if (agent) return { agentId: agent.id, problem: noModel };
+        const agentId =
+          settings.get().device.meetingNotesAgentId ??
+          ((await ownAiRunsOn(mindId)) ?? agents.askable(mindId)[0])?.id;
+        if (agentId) return { agentId, problem: noModel };
         const connected = agents.askable(null);
         const away = connected.find((each) => each.client === "claude-code") ?? connected[0];
         if (!away) return { problem: noModel };
@@ -6946,14 +6948,15 @@ export function createCore(adapters: CoreAdapters): Core {
       unconfirmed: now.transcript?.partials ?? [],
     };
   };
-  /** A Note's meeting, while recording/paused or once stopped with a Transcript (#3762, #3156). */
-  const liveMeetingOf = (mindId: string): OwnAiLiveMeeting | null => {
+  /** A Note's meeting, while recording/paused or (for Write notes) once stopped with a Transcript. */
+  const liveMeetingOf = (mindId: string, includeStopped = false): OwnAiLiveMeeting | null => {
     const meeting = meetings
       .list()
       .find(
         (each) =>
           each.mindId === mindId &&
-          (each.status === "stopped" || (each.kind === "meeting" && isLive(each))),
+          ((includeStopped && each.status === "stopped") ||
+            (each.kind === "meeting" && isLive(each))),
       );
     if (!meeting) return null;
     const documentId = meeting.transcript?.documentId ?? null;
@@ -7973,10 +7976,11 @@ export function createCore(adapters: CoreAdapters): Core {
     });
   }
 
-  const ownBriefAgentAllowed = (pairing: AgentPairing) =>
-    consent.covers("hosted-agents", serviceOf(pairing), BRIEF_SENDS);
+  const ownBriefAgentAllowed = briefPrep.briefAgentAllowed(consent, serviceOf);
+  const briefPairing = (mindId: string, chosen: string | null, hasModel: boolean, id?: string) =>
+    briefPrep.briefAgentPairing(agents.askable(mindId), chosen, hasModel, ownBriefAgentAllowed, id);
 
-  const briefPreparation = createBriefPreparation({
+  const briefPreparation = briefPrep.createBriefPreparation({
     events,
     lifetime: lifetime.signal,
     questionsHidden: (mindId) =>
@@ -7993,7 +7997,7 @@ export function createCore(adapters: CoreAdapters): Core {
           : null;
       const pairing =
         !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
-          ? briefAgentPairing(agents.askable(mindId), chosen, choice !== null, ownBriefAgentAllowed)
+          ? briefPairing(mindId, chosen, choice !== null)
           : null;
       const route = pairing
         ? { id: pairing.id, label: pairing.name, external: true, client: true as const }
@@ -8063,13 +8067,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const chosen = settings.get().device.meetingNotesAgentId;
       const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       if (chosen || (!choice && route.client)) {
-        const agent = briefAgentPairing(
-          agents.askable(mindId),
-          chosen,
-          choice !== null,
-          ownBriefAgentAllowed,
-          route.id,
-        );
+        const agent = briefPairing(mindId, chosen, choice !== null, route.id);
         if (!adapters.summarizeWithMeetingAgent || !agent)
           throw new InvalidInputError({ key: "error.meeting.briefChanged" });
         check();
