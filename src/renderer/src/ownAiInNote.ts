@@ -796,7 +796,11 @@ function heard(event: NoteTurnEvent): void {
   else if (event.doing?.kind === "landed" && event.doing.what === "written") applyLanded(event);
 }
 
+// Early apply during the closing turn is off until cross-tab, ownership, and pending-proposal orders are solved (#4213).
+const EARLY_APPLY_ON_LANDED = false;
+
 function applyLanded(event: NoteTurnEvent): void {
+  if (!EARLY_APPLY_ON_LANDED) return;
   if (!askedHere.has(event.turnId)) return;
   applyTurnChanges(event, askedTab.get(event.turnId), { early: true });
 }
