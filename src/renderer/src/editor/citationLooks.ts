@@ -14,6 +14,10 @@ export interface CitationLook {
   check: CitationCheck;
   /** Its Document has a newer version where its quote isn't as cited (#99). */
   recheck: boolean;
+  /** Its ProseMirror position in the Note, when known. */
+  pos?: number;
+  /** True when the cited quote is gone in the Document's new version and needs a look (#4285). */
+  gone?: boolean;
   /** Its card's state line. */
   badge: string;
   quote: string;
@@ -56,6 +60,24 @@ export function showLook(view: EditorView, look: CitationLook): () => void {
     looks.byKey.delete(look.key);
     for (const listener of looks.listeners) listener();
   };
+}
+
+/** Subscribes to changes in the editor's Citation looks (`showLook`). */
+export function onCitationLooksChange(view: EditorView, listener: () => void): () => void {
+  const { listeners } = looksOf(view);
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Positions of Citations whose quote is gone in their Document's new version (#4285). */
+export function goneCitationPositions(view: EditorView): ReadonlySet<number> {
+  const looks = editors.get(view);
+  const out = new Set<number>();
+  if (!looks) return out;
+  for (const look of looks.byKey.values()) {
+    if (look.gone && look.pos !== undefined) out.add(look.pos);
+  }
+  return out;
 }
 
 /** The looks of these Citations, in their order, as each node view last showed it. */

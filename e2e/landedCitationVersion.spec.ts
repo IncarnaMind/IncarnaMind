@@ -77,6 +77,8 @@ const LANGUAGES = {
     update: "Update the sentence",
     updated: "Now citing the new version",
     notUpdated: "The sentence wasn’t updated.",
+    gone: "Its quote is no longer in the new version.",
+    needsLook: "needs a look",
     needsAi: "Asking needs your AI",
     keep: "Keep citing the old version",
     kept: "Kept citing the old version",
@@ -90,6 +92,8 @@ const LANGUAGES = {
     update: "更新这句话",
     updated: "已改为引用新版本",
     notUpdated: "未能更新这句话。",
+    gone: "新版本中已找不到这条引文。",
+    needsLook: "需要留意",
     needsAi: "提问需要你的 AI",
     keep: "继续引用旧版本",
     kept: "已继续引用旧版本",
@@ -716,6 +720,23 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toBe(true);
       await expect(editor).toContainText("forty-five (45)");
       await expect(editor.getByTestId("citation-chip")).toHaveCount(1);
+      // Exact sentence text and Citation placement: no stray space before the full stop (#4285).
+      const rewritten = await editor.evaluate((dom) => {
+        const first = (dom as unknown as { editor: Editor }).editor.state.doc.firstChild;
+        return first ? first.textBetween(0, first.content.size, " ", "").trim() : null;
+      });
+      expect(rewritten).toBe(`${NEW} Either party may end it in writing.`);
+
+      // Undo restores the old sentence + old Citation + re-check state together.
+      await focusSettled(window, editor);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor).toContainText("sixty (60)");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      expect(await storedCitation(editor)).toEqual({
+        contentHash: cited,
+        quote: OLD,
+        keptOver: null,
+      });
     } finally {
       await app.close();
     }
@@ -793,24 +814,35 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       await expect(notice).toContainText(words.notUpdated);
 
-      // 4. Clause removed from the new version: Update the sentence is still offered and updates
-      // the sentence, and Undo restores the old sentence + old Citation + re-check state together.
+      // 4. AI attempts to delete the sentence via propose_changes: core refuses it, the sentence
+      // and Citation stay untouched, and the plain notice says the sentence was not updated.
+      await writeOwnAiScenario(scenarioDir, { mode: "update-citation", updateMode: "delete" });
+      turnsBefore = await noteTurnCount(window);
+      card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      await expect(editor).toContainText("sixty (60)");
+      expect(await storedCitation(editor)).toEqual({
+        contentHash: cited,
+        quote: OLD,
+        keptOver: null,
+      });
+      await expect(notice).toContainText(words.notUpdated);
+
+      // 5. Clause removed from the new version: Update the sentence is NOT offered (never deletes
+      // the sentence, zero AI requests); the sentence stays as written, the Citation stays on the
+      // old version saying the quote is no longer in the new version, and the Note counts it as
+      // needing a look.
       const prevHash = await contentHashOf(window, file);
       await writeFile(file, amendmentWithoutNotice());
       await utimes(file, CHANGED, CHANGED);
       await expect.poll(() => contentHashOf(window, file), { timeout: 15_000 }).not.toBe(prevHash);
       await untilRead(window, file);
-      await writeOwnAiScenario(scenarioDir, { mode: "update-citation", updateMode: "update" });
       turnsBefore = await noteTurnCount(window);
       card = await showCitationCard(window, chip);
-      await expect(card.getByTestId("citation-update")).toBeVisible();
-      await pointAndClick(window, card.getByTestId("citation-update"));
-      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
-      await expect(editor).not.toContainText("sixty (60)");
-      await expect(editor.getByTestId("citation-chip")).toHaveCount(0);
-
-      await focusSettled(window, editor);
-      await window.keyboard.press("ControlOrMeta+z");
+      await expect(card.getByTestId("citation-update")).toHaveCount(0);
+      await expect(card.getByTestId("citation-changed-quote")).toHaveText(words.gone);
       await expect(editor).toContainText("sixty (60)");
       await expect(chip).toHaveAttribute("data-recheck", "true");
       expect(await storedCitation(editor)).toEqual({
@@ -818,6 +850,11 @@ for (const language of ["en", "zh-CN"] as const) {
         quote: OLD,
         keptOver: null,
       });
+      expect(await noteTurnCount(window)).toBe(turnsBefore);
+      await expect(window.getByTestId("note-head-badge").getByTestId("note-check")).toHaveAttribute(
+        "title",
+        new RegExp(words.needsLook),
+      );
     } finally {
       await app.close();
     }

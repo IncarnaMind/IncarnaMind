@@ -13593,6 +13593,14 @@ export function createAgentAccess(
           neutralSettled: settledOf(blocks, pairing.id, () => false).version,
           waitingInNote: waitingChanges(blocks, forUser),
         });
+        const proposeBase = {
+          request,
+          cited: (token: string) => tokens.get(token)?.cited ?? null,
+          notFound: t("agents.answer.notFound"),
+          visuals,
+          newId: deps.newId,
+          updateCitation: madeFor?.purpose?.kind === "update-citation",
+        };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
         if (immediate && resolvedAsked.some((each) => each.kind !== "add")) {
@@ -13605,7 +13613,7 @@ export function createAgentAccess(
                 Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
                 const copyBlocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
                 proposeNamed(copyBlocks, note, placed, {
-                  request,
+                  ...proposeBase,
                   made: {
                     source: "outside-agent",
                     agent: pairing.name,
@@ -13617,10 +13625,6 @@ export function createAgentAccess(
                         instruction: madeFor.words,
                       }),
                   },
-                  cited: (token) => tokens.get(token)?.cited ?? null,
-                  notFound: t("agents.answer.notFound"),
-                  visuals,
-                  newId: deps.newId,
                   allowEmptyTab: true,
                 });
                 return waitsForUser(copy, new Set([request]), mind.id);
@@ -13672,7 +13676,7 @@ export function createAgentAccess(
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
-            request,
+            ...proposeBase,
             made: revise.outsideAgentMade(
               pairing,
               deps.now(),
@@ -13682,10 +13686,6 @@ export function createAgentAccess(
               mode,
               fromFixAsk,
             ),
-            cited: (token) => tokens.get(token)?.cited ?? null,
-            notFound: t("agents.answer.notFound"),
-            visuals,
-            newId: deps.newId,
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
             ...((askedHere || reviseTarget !== null) && {

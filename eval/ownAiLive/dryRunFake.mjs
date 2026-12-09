@@ -309,17 +309,27 @@ async function handleUpdateCitationPrompt(session, sessionId, promptText, mindId
     const handles = extractHandles(found?.passages ?? []);
     handle = findHandle(handles, newQuote);
   }
-  const replacement = newQuote
-    ? `${newQuote}${handle ? ` ${handle}` : ""}`
+  let replacementText = newQuote
+    ? newQuote
     : zh
       ? `新版《${docName || "文档"}》已不再包含该条款。`
       : `The new version of ${docName || "the document"} no longer includes this clause.`;
-  const escapedOld = oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const sentenceWithCites = new RegExp(
-    `${escapedOld}(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*`,
-  );
+  if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
+    replacementText += ".";
+  }
+  const replacement = handle
+    ? replacementText.endsWith(".")
+      ? `${replacementText.slice(0, -1)}${handle}.`
+      : `${replacementText}${handle}`
+    : replacementText;
+  const citeSeq = "(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*";
+  const oldEndMatch = oldSentence.match(/([.!?。！？])$/);
+  const sentencePattern = oldEndMatch
+    ? `${oldSentence.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}${oldEndMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`
+    : `${oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`;
+  const sentenceWithCites = new RegExp(sentencePattern);
   const updatedBody = sentenceWithCites.test(matchedBody)
-    ? matchedBody.replace(sentenceWithCites, replacement)
+    ? matchedBody.replace(sentenceWithCites, () => replacement)
     : replacement;
 
   await session.mcp.callTool("propose_changes", {

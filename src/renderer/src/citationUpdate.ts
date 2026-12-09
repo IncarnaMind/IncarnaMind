@@ -34,6 +34,8 @@ export interface OwnAiCitationUpdate {
   documentId: string;
   documentName: string;
   newQuote: string | null;
+  /** True when the cited words are gone in the Document's new version: never ask an AI to rewrite. */
+  quoteGone?: boolean;
 }
 
 /** Whether a stale Citation's quote was removed in the Document's current version (#4285). */
@@ -47,6 +49,7 @@ export function citationQuoteGone(
     recheck !== null &&
     recheck !== "failed" &&
     !("keptInside" in recheck) &&
+    !recheck.changed &&
     quoteStanding(attributes, recheck) === "gone"
   );
 }
@@ -143,9 +146,15 @@ async function askOwnAiToUpdate({
   dismissCard?: () => void;
   openNewVersion?: () => void;
 }): Promise<boolean> {
+  if (ownAi.quoteGone) {
+    dismissCard?.();
+    useUndo.getState().tell({ says: (t) => t("citation.changed.gone") });
+    return false;
+  }
   const sentence = editor.state.doc
-    .textBetween(range.from, range.to, " ", " ")
+    .textBetween(range.from, range.to, " ", "")
     .replace(/\s+/g, " ")
+    .replace(/ ([.,;:!?。，；：！？])/gu, "$1")
     .trim();
   if (sentence === "") return false;
   const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
@@ -170,6 +179,7 @@ async function askOwnAiToUpdate({
     quote: "",
     selection: null,
     fixAsk: true,
+    purpose: { kind: "update-citation" },
   };
   let turn: { conversationId: string; turnId: string } | null = null;
   try {

@@ -107,12 +107,13 @@ vi.mock("../../src/renderer/src/walls", () => ({
 
 const { followNewVersion } = await import("../../src/renderer/src/citationUpdate");
 
+const textBetweenMock = vi.fn(() => "The closing period is sixty (60) days from signing.");
 const editor = {
   isDestroyed: false,
   view: { focus: vi.fn() },
   state: {
     doc: {
-      textBetween: () => "The closing period is sixty (60) days from signing.",
+      textBetween: textBetweenMock,
     },
   },
 } as never;
@@ -135,7 +136,9 @@ const update = (
   over: {
     wordsChanged?: boolean;
     range?: typeof RANGE | null;
-    ownAi?: typeof OWN_AI | { documentId: string; documentName: string; newQuote: string | null };
+    ownAi?:
+      | typeof OWN_AI
+      | { documentId: string; documentName: string; newQuote: string | null; quoteGone?: boolean };
   } = {},
 ) =>
   followNewVersion({
@@ -232,11 +235,14 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(requestEdit).not.toHaveBeenCalled();
     expect(dismissCard).toHaveBeenCalledOnce();
     expect(openNewVersion).toHaveBeenCalledOnce();
+    expect(textBetweenMock).toHaveBeenCalledWith(RANGE.from, RANGE.to, " ", "");
     const [, asked, opts] = askInNote.mock.calls[0] ?? [];
     expect(asked.fixAsk).toBe(true);
+    expect(asked.purpose).toEqual({ kind: "update-citation" });
     expect(asked.words).toContain("Amendment");
     expect(asked.words).toContain("sixty (60)");
     expect(asked.words).toContain("forty-five (45)");
+    expect(asked.words).not.toContain("or remove");
     expect(opts).toEqual(expect.objectContaining({ pairingId: "p1" }));
 
     emitTurnEnd("turn-1", { state: "landed", changed: 1 });
@@ -302,16 +308,33 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(openNewVersion).not.toHaveBeenCalled();
   });
 
-  test("when the cited clause was removed (no newQuote), asks the own AI to check the new version", async () => {
+  test("when the cited clause was removed in the new version (quoteGone), never asks the AI and says the quote is gone", async () => {
+    update({
+      ownAi: { documentId: "doc-1", documentName: "Amendment", newQuote: null, quoteGone: true },
+    });
+    await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
+    const told = tellUndo.mock.calls[0]?.[0];
+    expect(told.says((key: string) => key)).toBe("citation.changed.gone");
+    expect(askInNote).not.toHaveBeenCalled();
+    expect(askFirstAgent).not.toHaveBeenCalled();
+    expect(switchCitation).not.toHaveBeenCalled();
+    expect(openNewVersion).not.toHaveBeenCalled();
+  });
+
+  test("when newQuote is hidden behind a Folder wall (quoteGone false), asks to update without saying or remove", async () => {
     askInNote.mockImplementation(async (_mindId, _asked, opts) => {
       opts?.onTurn?.({ conversationId: "conv-1", turnId: "turn-3", status: "working" });
       return "started";
     });
-    update({ ownAi: { documentId: "doc-1", documentName: "Amendment", newQuote: null } });
+    update({
+      ownAi: { documentId: "doc-1", documentName: "Amendment", newQuote: null, quoteGone: false },
+    });
     await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
     const [, asked] = askInNote.mock.calls[0] ?? [];
     expect(asked.words).toContain("Amendment");
-    expect(asked.words).toContain("update or remove only this sentence");
+    expect(asked.words).toContain("update only this sentence");
+    expect(asked.words).toContain("never delete this sentence");
+    expect(asked.words).not.toContain("or remove");
     expect(asked.words).not.toContain("The new version says:");
   });
 

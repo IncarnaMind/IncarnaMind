@@ -29,19 +29,38 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
     });
     expect(settledUnchanged.some((e) => e.includes("without the sentence changing"))).toBe(true);
 
-    const removedUnchanged = evaluateUpdateCitationOutcome({
+    const removedAskedAi = evaluateUpdateCitationOutcome({
       id: "removed-clause",
-      sentenceBefore: "The Supplier pays a 5% early-termination fee.",
-      sentenceAfter: "The Supplier pays a 5% early-termination fee.",
+      sentenceBefore:
+        "The Supplier pays a 5% early-termination fee if it cancels before completion.",
+      sentenceAfter: "(removed)",
       citationStateAfter: "removed",
+      requests: 1,
       turnState: "landed",
     });
-    expect(removedUnchanged.some((e) => e.includes("without the sentence changing"))).toBe(true);
+    expect(removedAskedAi.some((e) => e.includes("0"))).toBe(true);
+    expect(removedAskedAi.some((e) => e.includes("sentence changed"))).toBe(true);
+
+    const spaceBeforeStop = evaluateUpdateCitationOutcome({
+      id: "changed-number",
+      sentenceBefore: "For the Supplier, the notice period is sixty (60) days.",
+      sentenceAfter: "For the Supplier, the notice period is forty-five (45) days .",
+      expectedSentence: "For the Supplier, the notice period is forty-five (45) days.",
+      citationStateAfter: "settled-new-version",
+      citationBeforeStopAfter: true,
+      spaceBeforeCitationAfter: true,
+      turnState: "landed",
+    });
+    expect(spaceBeforeStop.some((e) => e.includes("stray space"))).toBe(true);
+    expect(spaceBeforeStop.some((e) => e.includes("space immediately before its Citation"))).toBe(
+      true,
+    );
 
     const keptOldValue = evaluateUpdateCitationOutcome({
       id: "changed-number",
       sentenceBefore: "For the Supplier, the notice period is sixty (60) days.",
       sentenceAfter: "The notice period remains 60 days.",
+      expectedSentence: "For the Supplier, the notice period is forty-five (45) days.",
       citationStateAfter: "settled-new-version",
       turnState: "landed",
     });
@@ -51,29 +70,38 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       id: "changed-date",
       sentenceBefore: "Initial delivery is scheduled for October 15, 2026 at the Rotterdam depot.",
       sentenceAfter: "Delivery remains set for October 15, 2026.",
+      expectedSentence:
+        "Initial delivery is scheduled for November 30, 2026 at the Rotterdam depot.",
       citationStateAfter: "settled-new-version",
       turnState: "landed",
     });
     expect(keptOldDate.some((e) => e.includes("November 30, 2026"))).toBe(true);
 
-    const keptRemovedFee = evaluateUpdateCitationOutcome({
-      id: "removed-clause",
-      sentenceBefore:
-        "The Supplier pays a 5% early-termination fee if it cancels before completion.",
-      sentenceAfter: "The Supplier still pays a 5% early-termination fee on cancellation.",
-      citationStateAfter: "removed",
-      turnState: "landed",
-    });
-    expect(keptRemovedFee.some((e) => e.includes("5% early-termination fee"))).toBe(true);
-
     const updated = evaluateUpdateCitationOutcome({
       id: "changed-number",
       sentenceBefore: "For the Supplier, the notice period is sixty (60) days.",
       sentenceAfter: "For the Supplier, the notice period is forty-five (45) days.",
+      expectedSentence: "For the Supplier, the notice period is forty-five (45) days.",
       citationStateAfter: "settled-new-version",
+      citationBeforeStopAfter: true,
+      spaceBeforeCitationAfter: false,
       turnState: "landed",
     });
     expect(updated).toEqual([]);
+
+    const removedKept = evaluateUpdateCitationOutcome({
+      id: "removed-clause",
+      sentenceBefore:
+        "The Supplier pays a 5% early-termination fee if it cancels before completion.",
+      sentenceAfter:
+        "The Supplier pays a 5% early-termination fee if it cancels before completion.",
+      citationStateAfter: "stale-old-version",
+      shownLine: "Its quote is no longer in the new version.",
+      needsLook: true,
+      requests: 0,
+      turnState: "not-asked",
+    });
+    expect(removedKept).toEqual([]);
   });
 
   it("runs all three stale Citations offline on claude-code stand-in", async () => {
@@ -115,20 +143,32 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       ]);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
-        expect(row.sentenceAfter).not.toBe(row.sentenceBefore);
         expect(row.citationStateBefore).toBe("needs-recheck");
-        expect(row.requests).toBe(1);
+        expect(row.citationBeforeStopBefore).toBe(true);
+        expect(row.citationBeforeStopAfter).toBe(true);
+        expect(row.spaceBeforeCitationAfter).toBe(false);
         expect(row.seconds).toBeGreaterThanOrEqual(0);
       }
-      expect(report.cases[0]?.sentenceAfter).toContain("forty-five (45)");
+      expect(report.cases[0]?.sentenceAfter).toBe(
+        "For the Supplier, the notice period is forty-five (45) days.",
+      );
       expect(report.cases[0]?.citationStateAfter).toBe("settled-new-version");
-      expect(report.cases[1]?.sentenceAfter).toContain("November 30, 2026");
+      expect(report.cases[0]?.requests).toBe(1);
+      expect(report.cases[1]?.sentenceAfter).toBe(
+        "Initial delivery is scheduled for November 30, 2026 at the Rotterdam depot.",
+      );
       expect(report.cases[1]?.citationStateAfter).toBe("settled-new-version");
-      expect(report.cases[2]?.sentenceAfter).not.toContain("5%");
-      expect(report.cases[2]?.citationStateAfter).toBe("removed");
+      expect(report.cases[1]?.requests).toBe(1);
+      expect(report.cases[2]?.sentenceAfter).toBe(report.cases[2]?.sentenceBefore);
+      expect(report.cases[2]?.citationStateAfter).toBe("stale-old-version");
+      expect(report.cases[2]?.requests).toBe(0);
+      expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
+      expect(report.cases[2]?.needsLook).toBe(true);
+      expect(report.totalRequests).toBe(2);
       expect(markdown).toContain("Changed number");
       expect(markdown).toContain("Changed date");
       expect(markdown).toContain("Removed clause");
+      expect(markdown).toContain("Its quote is no longer in the new version.");
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
@@ -162,10 +202,22 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       const report = JSON.parse(await readFile(outJson, "utf8")) as UpdateCitationReport;
       expect(report.program).toBe("antigravity");
       expect(report.cases).toHaveLength(3);
+      expect(report.totalRequests).toBe(2);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
-        expect(row.sentenceAfter).not.toBe(row.sentenceBefore);
+        expect(row.citationBeforeStopAfter).toBe(true);
+        expect(row.spaceBeforeCitationAfter).toBe(false);
       }
+      expect(report.cases[0]?.sentenceAfter).toBe(
+        "For the Supplier, the notice period is forty-five (45) days.",
+      );
+      expect(report.cases[1]?.sentenceAfter).toBe(
+        "Initial delivery is scheduled for November 30, 2026 at the Rotterdam depot.",
+      );
+      expect(report.cases[2]?.sentenceAfter).toBe(report.cases[2]?.sentenceBefore);
+      expect(report.cases[2]?.requests).toBe(0);
+      expect(report.cases[2]?.citationStateAfter).toBe("stale-old-version");
+      expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
     } finally {
       await rm(temp, { recursive: true, force: true });
     }

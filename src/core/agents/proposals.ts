@@ -138,6 +138,7 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
+import { rejectsUpdateCitationDelete, tightenStopCitationSpaces } from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -1553,6 +1554,8 @@ export interface ProposeOptions {
   checkpoint?(): void;
   /** True when the change will apply at once even though its Checkpoint is saved on the editor thread (#3839). */
   allowEmptyTab?: boolean;
+  /** True during Update the sentence: refuses sentence deletion and closes stray stop-Citation space (#4285). */
+  updateCitation?: boolean;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
@@ -1574,6 +1577,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
+      | "agents.propose.updateCitationNoDelete"
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
       | "agents.propose.visualKept"
@@ -1747,7 +1751,7 @@ function withTokens(
 export function newBlocks(
   written: string,
   name: string,
-  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals">,
+  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals" | "updateCitation">,
   before: NodeJSON | null = null,
   keeps?: Keeps,
 ): { nodes: NodeJSON[]; cited: Attributes[]; refused: VisualRefused[]; kept: Kept } {
@@ -1892,7 +1896,7 @@ export function newBlocks(
     const at = attributes ? cited.indexOf(attributes) : -1;
     if (at >= 0) cited.splice(at, 1);
   }
-  const parsedNodes = placed.blocks;
+  const parsedNodes = tightenStopCitationSpaces(placed.blocks, options.updateCitation === true);
   const { nodes, refused } = options.visuals
     ? placeVisuals(parsedNodes, pictures, options.visuals, before)
     : { nodes: parsedNodes, refused: [] };
@@ -2078,9 +2082,10 @@ export function proposeNamed(
   options: ProposeOptions,
 ): Written {
   const doc = blocks.doc;
-  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks) {
+  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks)
     throw new Error("The Note's Blocks aren't in its document.");
-  }
+  if (options.updateCitation && rejectsUpdateCitationDelete(changes, note))
+    throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
   // This one Note, already in the caller's transaction: any id names it.
   const notes: Pick<MindContent, "read" | "edit"> = {
     read: (_mindId, look) => look(blocks),

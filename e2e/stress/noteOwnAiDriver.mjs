@@ -1066,21 +1066,48 @@ async function runTurn(message) {
       }
     }
 
-    const replacement = newQuote
-      ? `${newQuote}${handle ? ` ${handle}` : ""}`
+    if (updateMode === "delete" || scenario.mode === "update-citation-delete") {
+      try {
+        await callTool("propose_changes", {
+          mindId: targetMindId,
+          version: read.version,
+          changes: [{ remove: matchedPara }],
+        });
+      } catch {
+        // Core refuses sentence deletion during Update the sentence (#4285).
+      }
+      const refusedMsg = zhPrompt ? "未能删除该句。" : "Could not delete the sentence.";
+      sayText(refusedMsg);
+      await agent.close();
+      finish(refusedMsg);
+      return;
+    }
+
+    let replacementText = newQuote
+      ? newQuote
       : (scenario.removedReplacement ??
         (zhPrompt
           ? `新版《${docName || "文档"}》已不再包含该条款。`
           : `The new version of ${docName || "the document"} no longer includes this clause.`));
+    if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
+      replacementText += ".";
+    }
+    const replacement = handle
+      ? replacementText.endsWith(".")
+        ? `${replacementText.slice(0, -1)}${handle}.`
+        : `${replacementText}${handle}`
+      : replacementText;
 
-    // Replace only the targeted sentence (plus its immediately following citation token(s)) when
-    // the paragraph holds other sentences, or replace the whole paragraph if it is a single sentence.
-    const escapedOld = oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const sentenceWithCites = new RegExp(
-      `${escapedOld}(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*`,
-    );
+    // Replace only the targeted sentence (allowing inline citation tokens right before or after
+    // its closing punctuation) when the paragraph holds other sentences.
+    const citeSeq = "(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*";
+    const oldEndMatch = oldSentence.match(/([.!?。！？])$/);
+    const sentencePattern = oldEndMatch
+      ? `${oldSentence.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}${oldEndMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`
+      : `${oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`;
+    const sentenceWithCites = new RegExp(sentencePattern);
     const updatedBody = sentenceWithCites.test(matchedBody)
-      ? matchedBody.replace(sentenceWithCites, replacement)
+      ? matchedBody.replace(sentenceWithCites, () => replacement)
       : replacement;
 
     await callTool("propose_changes", {

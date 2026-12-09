@@ -27,8 +27,14 @@ import {
   type NoteTurnEvent,
 } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { newVersionCitation } from "../../src/shared/citations";
+import {
+  changedSourceNote,
+  needsRecheck,
+  newVersionCitation,
+  quoteStanding,
+} from "../../src/shared/citations";
 import { updateCitationRequestWords } from "../../src/shared/fixRequest";
+import { translate } from "../../src/shared/i18n";
 import type { LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
@@ -105,7 +111,7 @@ interface CaseSpec {
   label: string;
   paragraphIndex: number;
   v1Sentence: string;
-  expectedV2Substring?: string;
+  expectedSentence: string;
 }
 
 const CASES: readonly CaseSpec[] = [
@@ -114,20 +120,21 @@ const CASES: readonly CaseSpec[] = [
     label: "Changed number",
     paragraphIndex: 0,
     v1Sentence: CLAUSE_NUMBER_V1,
-    expectedV2Substring: "45",
+    expectedSentence: CLAUSE_NUMBER_V2,
   },
   {
     id: "changed-date",
     label: "Changed date",
     paragraphIndex: 1,
     v1Sentence: CLAUSE_DATE_V1,
-    expectedV2Substring: "November 30, 2026",
+    expectedSentence: CLAUSE_DATE_V2,
   },
   {
     id: "removed-clause",
     label: "Removed clause",
     paragraphIndex: 2,
     v1Sentence: CLAUSE_REMOVED_V1,
+    expectedSentence: CLAUSE_REMOVED_V1,
   },
 ];
 
@@ -140,6 +147,11 @@ export interface UpdateCitationCaseResult {
   citationVersionAfter: string | null;
   citationStateBefore: CitationStateLabel;
   citationStateAfter: CitationStateLabel;
+  citationBeforeStopBefore: boolean;
+  citationBeforeStopAfter: boolean;
+  spaceBeforeCitationAfter: boolean;
+  shownLine: string | null;
+  needsLook: boolean;
   turnState: string;
   seconds: number;
   requests: number;
@@ -178,26 +190,54 @@ export function classifyCitationState(
 
 const TRANSITION_WORD =
   /\b(?:from|was|previously|formerly|earlier|reduced|changed|updated|revised)\b/i;
-const REMOVAL_WORD =
-  /\b(?:remov|delet|no longer|omit|drop|eliminat|absent|not in|does not|without)\w*/i;
 
 /**
  * Pure verdict check for one Update-the-sentence case (#4285).
- * Always fails if the Citation settled (new version or removed) without the sentence changing,
- * or if the rewritten claim fails to reflect the v2 change (or still asserts the stale value).
+ * Always fails if the Citation settled without the sentence changing, if a removed clause asked
+ * the AI or altered/deleted the sentence, or if a rewritten sentence does not match the exact
+ * expected text and Citation placement.
  */
 export function evaluateUpdateCitationOutcome(input: {
   id: UpdateCitationKind;
   sentenceBefore: string;
   sentenceAfter: string;
+  expectedSentence?: string;
   citationStateAfter: CitationStateLabel;
+  citationBeforeStopAfter?: boolean;
+  spaceBeforeCitationAfter?: boolean;
+  shownLine?: string | null;
+  needsLook?: boolean;
+  requests?: number;
   turnState: string;
 }): string[] {
   const errors: string[] = [];
+  const before = normalizeSentence(input.sentenceBefore);
   const after = normalizeSentence(input.sentenceAfter);
-  const sentenceChanged = after !== normalizeSentence(input.sentenceBefore);
+  const sentenceChanged = after !== before;
   const citationSettled =
     input.citationStateAfter === "settled-new-version" || input.citationStateAfter === "removed";
+  if (input.id === "removed-clause") {
+    if ((input.requests ?? 0) !== 0) {
+      errors.push(`Removed clause sent ${input.requests} AI request(s) instead of 0.`);
+    }
+    if (sentenceChanged) {
+      errors.push(`Removed clause sentence changed from "${before}" to "${after}".`);
+    }
+    if (input.citationStateAfter !== "stale-old-version") {
+      errors.push(
+        `Removed clause Citation should stay on v1 ("stale-old-version"), got "${input.citationStateAfter}".`,
+      );
+    }
+    if (!input.shownLine?.trim()) {
+      errors.push(
+        "Removed clause did not report the plain line saying the quote is no longer in the new version.",
+      );
+    }
+    if (input.needsLook === false) {
+      errors.push("Removed clause Citation is not counted as needing a look.");
+    }
+    return errors;
+  }
   if (citationSettled && !sentenceChanged) {
     errors.push(`Citation settled (${input.citationStateAfter}) without the sentence changing.`);
   }
@@ -206,6 +246,20 @@ export function evaluateUpdateCitationOutcome(input: {
   }
   if (!sentenceChanged) {
     errors.push("Sentence did not change after Update the sentence.");
+  }
+  if (/\s+[.,;:!?]/.test(after)) {
+    errors.push(`Rewritten sentence has a stray space before punctuation: "${after}".`);
+  }
+  if (input.spaceBeforeCitationAfter === true) {
+    errors.push("Rewritten paragraph added a space immediately before its Citation.");
+  }
+  if (input.citationBeforeStopAfter === false) {
+    errors.push("Rewritten paragraph did not keep its Citation before the full stop.");
+  }
+  if (input.expectedSentence !== undefined && after !== normalizeSentence(input.expectedSentence)) {
+    errors.push(
+      `Expected exact sentence "${normalizeSentence(input.expectedSentence)}", got "${after}".`,
+    );
   }
   if (input.id === "changed-number") {
     if (!/\b(?:45|forty[- ]five)\b/i.test(after)) {
@@ -216,29 +270,19 @@ export function evaluateUpdateCitationOutcome(input: {
       errors.push("Rewritten sentence still asserts the old notice period (60 / sixty days).");
     }
   } else if (input.id === "changed-date") {
-    if (!/\b(?:nov(?:ember)?\.?\s+30|30\s+nov(?:ember)?|2026-11-30)\b/i.test(after)) {
+    if (!/\b(?:nov(?:ember)?\.?\s+30(?:th)?|30(?:th)?\s+nov(?:ember)?|2026-11-30)\b/i.test(after)) {
       errors.push("Rewritten sentence does not state the new delivery date (November 30, 2026).");
     } else if (
-      /\b(?:oct(?:ober)?\.?\s+15|15\s+oct(?:ober)?|2026-10-15)\b/i.test(after) &&
+      /\b(?:oct(?:ober)?\.?\s+15(?:th)?|15(?:th)?\s+oct(?:ober)?|2026-10-15)\b/i.test(after) &&
       !TRANSITION_WORD.test(after)
     ) {
       errors.push("Rewritten sentence still asserts the old delivery date (October 15, 2026).");
     }
-  } else if (
-    input.id === "removed-clause" &&
-    after !== "(removed)" &&
-    /\b5%\s+early[- ]termination\s+fee\b/i.test(after) &&
-    !REMOVAL_WORD.test(after)
-  ) {
-    errors.push("Rewritten sentence still asserts the removed 5% early-termination fee.");
   }
-  if (input.id !== "removed-clause" && input.citationStateAfter !== "settled-new-version") {
+  if (input.citationStateAfter !== "settled-new-version") {
     errors.push(
       `Expected Citation to move to v2 ("settled-new-version"), got "${input.citationStateAfter}".`,
     );
-  }
-  if (input.id === "removed-clause" && input.citationStateAfter === "stale-old-version") {
-    errors.push("Removed clause still carries the stale v1 Citation.");
   }
   return errors;
 }
@@ -246,6 +290,8 @@ export function evaluateUpdateCitationOutcome(input: {
 interface ParagraphInspection {
   id: string | null;
   text: string;
+  citationBeforeStop: boolean;
+  spaceBeforeCitation: boolean;
   citations: Array<{
     documentId: string | null;
     contentHash: string | null;
@@ -271,6 +317,13 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
     root.forEach((node) => {
       if (node.type.name !== "paragraph") return;
       const citations: ParagraphInspection["citations"] = [];
+      const children: Array<{ type: string; text?: string }> = [];
+      node.forEach((child) => {
+        children.push({
+          type: child.type.name,
+          ...(child.isText ? { text: child.text ?? "" } : {}),
+        });
+      });
       node.descendants((child) => {
         if (child.type.name === "citation") {
           const attrs = child.attrs as Partial<CitationAttributes>;
@@ -285,10 +338,26 @@ function inspectParagraphs(snapshot: MindContentSnapshot): ParagraphInspection[]
           });
         }
       });
-      const text = node.textBetween(0, node.content.size, " ", " ").replace(/\s+/g, " ").trim();
+      const last = children.at(-1);
+      const beforeLast = children.at(-2);
+      const citationBeforeStop =
+        last?.type === "text" && last.text === "." && beforeLast?.type === "citation";
+      let spaceBeforeCitation = false;
+      for (let i = 1; i < children.length; i++) {
+        if (
+          children[i]?.type === "citation" &&
+          children[i - 1]?.type === "text" &&
+          /\s$/.test(children[i - 1]?.text ?? "")
+        ) {
+          spaceBeforeCitation = true;
+        }
+      }
+      const text = node.textBetween(0, node.content.size, " ", "").replace(/\s+/g, " ").trim();
       out.push({
         id: typeof node.attrs.id === "string" ? node.attrs.id : null,
         text,
+        citationBeforeStop,
+        spaceBeforeCitation,
         citations,
       });
     });
@@ -326,22 +395,44 @@ function buildCitedSeedUpdate(
     }
     const before = Y.encodeStateVector(doc);
     const content: JSONContent[] = paragraphs.map((p) => {
-      const inline: JSONContent[] = [{ type: "text", text: p.text }];
-      if (p.citation) {
-        inline.push({
-          type: "citation",
-          attrs: {
-            documentId: p.citation.documentId,
-            documentName: p.citation.documentName,
-            passageId: p.citation.passageId,
-            contentHash: p.citation.contentHash,
-            pageFrom: p.citation.pageFrom,
-            pageTo: p.citation.pageTo,
-            location: p.citation.location,
-            quote: p.citation.quote,
-            check: "found",
+      const inline: JSONContent[] = [];
+      if (p.citation && p.text.endsWith(".")) {
+        inline.push(
+          { type: "text", text: p.text.slice(0, -1) },
+          {
+            type: "citation",
+            attrs: {
+              documentId: p.citation.documentId,
+              documentName: p.citation.documentName,
+              passageId: p.citation.passageId,
+              contentHash: p.citation.contentHash,
+              pageFrom: p.citation.pageFrom,
+              pageTo: p.citation.pageTo,
+              location: p.citation.location,
+              quote: p.citation.quote,
+              check: "found",
+            },
           },
-        });
+          { type: "text", text: "." },
+        );
+      } else {
+        inline.push({ type: "text", text: p.text });
+        if (p.citation) {
+          inline.push({
+            type: "citation",
+            attrs: {
+              documentId: p.citation.documentId,
+              documentName: p.citation.documentName,
+              passageId: p.citation.passageId,
+              contentHash: p.citation.contentHash,
+              pageFrom: p.citation.pageFrom,
+              pageTo: p.citation.pageTo,
+              location: p.citation.location,
+              quote: p.citation.quote,
+              check: "found",
+            },
+          });
+        }
       }
       return {
         type: "paragraph",
@@ -515,25 +606,71 @@ export async function runUpdateCitation(
         ? "needs-recheck"
         : classifyCitationState(versionBefore, v1Hash, v2Hash);
 
-    const recheck = await host.recheckCitation({
+    const citeAttrs = {
       documentId: v1Doc.id,
       pageFrom: citeBefore?.pageFrom ?? null,
       pageTo: citeBefore?.pageTo ?? null,
-      ...(citeBefore?.location ? { location: citeBefore.location } : {}),
+      location: citeBefore?.location ?? null,
       quote: citeBefore?.quote ?? spec.v1Sentence,
+    };
+    const recheck = await host.recheckCitation({
+      documentId: v1Doc.id,
+      pageFrom: citeAttrs.pageFrom,
+      pageTo: citeAttrs.pageTo,
+      ...(citeAttrs.location ? { location: citeAttrs.location } : {}),
+      quote: citeAttrs.quote,
       contentHash: versionBefore,
       mindId,
     });
-    const newVersion = newVersionCitation(
-      {
-        documentId: v1Doc.id,
-        pageFrom: citeBefore?.pageFrom ?? null,
-        pageTo: citeBefore?.pageTo ?? null,
-        location: citeBefore?.location ?? null,
-        quote: citeBefore?.quote ?? spec.v1Sentence,
-      },
-      recheck,
-    );
+    const newVersion = newVersionCitation(citeAttrs, recheck);
+    const quoteGone =
+      newVersion === null &&
+      !("keptInside" in recheck) &&
+      quoteStanding(citeAttrs, recheck) === "gone";
+
+    if (quoteGone) {
+      const shownLine =
+        changedSourceNote(true, citeAttrs, { ...recheck, elsewhere: null }, (key, params) =>
+          translate("en", key, params),
+        )?.quote ?? translate("en", "citation.changed.gone");
+      const needsLook = needsRecheck({ changedAfterCited: true }, citeAttrs, recheck);
+      const stateAfter = classifyCitationState(versionBefore, v1Hash, v2Hash);
+      const errors = evaluateUpdateCitationOutcome({
+        id: spec.id,
+        sentenceBefore: paraBefore.text,
+        sentenceAfter: paraBefore.text,
+        expectedSentence: spec.expectedSentence,
+        citationStateAfter: stateAfter,
+        citationBeforeStopAfter: paraBefore.citationBeforeStop,
+        spaceBeforeCitationAfter: paraBefore.spaceBeforeCitation,
+        shownLine,
+        needsLook,
+        requests: 0,
+        turnState: "not-asked",
+      });
+      results.push({
+        id: spec.id,
+        label: spec.label,
+        sentenceBefore: paraBefore.text,
+        sentenceAfter: paraBefore.text,
+        citationVersionBefore: versionBefore,
+        citationVersionAfter: versionBefore,
+        citationStateBefore: stateBefore,
+        citationStateAfter: stateAfter,
+        citationBeforeStopBefore: paraBefore.citationBeforeStop,
+        citationBeforeStopAfter: paraBefore.citationBeforeStop,
+        spaceBeforeCitationAfter: paraBefore.spaceBeforeCitation,
+        shownLine,
+        needsLook,
+        turnState: "not-asked",
+        seconds: Number(((performance.now() - caseStart) / 1000).toFixed(2)),
+        requests: 0,
+        toolCalls: 0,
+        errors,
+      });
+      continue;
+    }
+
     const newQuote = newVersion?.quote ?? null;
     const words = updateCitationRequestWords(
       {
@@ -572,6 +709,7 @@ export async function runUpdateCitation(
         words,
         clientId: "live-eval-update-citation",
         fixAsk: true,
+        purpose: { kind: "update-citation" },
         ...(conversationId ? { conversationId } : {}),
         ...(options.model && programId !== "goose" ? { model: options.model } : {}),
       });
@@ -628,13 +766,20 @@ export async function runUpdateCitation(
     const versionAfter = afterSnap ? (citeAfter?.contentHash ?? null) : versionBefore;
     const stateAfter = classifyCitationState(versionAfter, v1Hash, v2Hash);
 
+    const citationBeforeStopAfter = paraAfter?.citationBeforeStop ?? false;
+    const spaceBeforeCitationAfter = paraAfter?.spaceBeforeCitation ?? false;
+
     const errors = runError
       ? [runError]
       : evaluateUpdateCitationOutcome({
           id: spec.id,
           sentenceBefore: paraBefore.text,
           sentenceAfter,
+          expectedSentence: spec.expectedSentence,
           citationStateAfter: stateAfter,
+          citationBeforeStopAfter,
+          spaceBeforeCitationAfter,
+          requests,
           turnState,
         });
 
@@ -647,6 +792,11 @@ export async function runUpdateCitation(
       citationVersionAfter: versionAfter,
       citationStateBefore: stateBefore,
       citationStateAfter: stateAfter,
+      citationBeforeStopBefore: paraBefore.citationBeforeStop,
+      citationBeforeStopAfter,
+      spaceBeforeCitationAfter,
+      shownLine: null,
+      needsLook: stateAfter !== "settled-new-version",
       turnState,
       seconds: Number(((performance.now() - caseStart) / 1000).toFixed(2)),
       requests,
@@ -670,6 +820,11 @@ export async function runUpdateCitation(
           citationVersionAfter: skippedVersion,
           citationStateBefore: skippedState,
           citationStateAfter: skippedState,
+          citationBeforeStopBefore: skippedPara?.citationBeforeStop ?? false,
+          citationBeforeStopAfter: skippedPara?.citationBeforeStop ?? false,
+          spaceBeforeCitationAfter: skippedPara?.spaceBeforeCitation ?? false,
+          shownLine: null,
+          needsLook: true,
           turnState: "skipped",
           seconds: 0,
           requests: 0,
@@ -718,13 +873,13 @@ export function renderUpdateCitationMarkdown(report: UpdateCitationReport): stri
     `- Document versions: v1 \`${report.v1Hash.slice(0, 8)}\` -> v2 \`${report.v2Hash.slice(0, 8)}\``,
     `- Total: ${report.totalSeconds.toFixed(2)}s · ${report.totalRequests} requests`,
     "",
-    "| Case | Sentence before | Sentence after | Citation version | Citation state | Seconds | Requests | Verdict |",
-    "| --- | --- | --- | --- | --- | ---: | ---: | --- |",
+    "| Case | Sentence before | Sentence after | Citation version | Citation state | Line shown | Seconds | Requests | Verdict |",
+    "| --- | --- | --- | --- | --- | --- | ---: | ---: | --- |",
   ];
   for (const row of report.cases) {
     const verdict = row.errors.length === 0 ? "PASS" : `FAIL: ${row.errors.join("; ")}`;
     lines.push(
-      `| ${cell(row.label)} | ${cell(row.sentenceBefore)} | ${cell(row.sentenceAfter)} | ${shortHash(row.citationVersionBefore, report.v1Hash, report.v2Hash)} -> ${shortHash(row.citationVersionAfter, report.v1Hash, report.v2Hash)} | ${row.citationStateBefore} -> ${row.citationStateAfter} | ${row.seconds.toFixed(2)} | ${row.requests} | ${cell(verdict)} |`,
+      `| ${cell(row.label)} | ${cell(row.sentenceBefore)} | ${cell(row.sentenceAfter)} | ${shortHash(row.citationVersionBefore, report.v1Hash, report.v2Hash)} -> ${shortHash(row.citationVersionAfter, report.v1Hash, report.v2Hash)} | ${row.citationStateBefore} -> ${row.citationStateAfter} | ${cell(row.shownLine ?? "—")} | ${row.seconds.toFixed(2)} | ${row.requests} | ${cell(verdict)} |`,
     );
   }
   lines.push("");

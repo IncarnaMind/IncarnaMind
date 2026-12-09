@@ -3039,6 +3039,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       words: turn.request,
       folder: null,
       ...(turn.fixAsk && { fixAsk: true as const }),
+      ...(turn.purpose && { purpose: turn.purpose }),
       ...(turn.reviseProposal && { reviseProposal: turn.reviseProposal }),
     };
     let lastEnd = null as NoteTurnEvent | null;
@@ -3642,6 +3643,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         front.words = taken.words;
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
+        if (taken.purpose) front.purpose = taken.purpose;
+        else delete front.purpose;
         if (taken.reviseProposal) front.reviseProposal = taken.reviseProposal;
         else delete front.reviseProposal;
       }

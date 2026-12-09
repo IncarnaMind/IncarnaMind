@@ -49,7 +49,6 @@ import {
 } from "../../../shared/locations";
 import { checkedByMe } from "../../../shared/signOffs";
 import { useAnswers } from "../answers";
-import { useNoModel } from "../askYourAi";
 import { CallStartsContext, OtherCallsContext, useTranscriptStart } from "../callStarts";
 import { useMindFormatting } from "../citationFormatting";
 import { citationQuoteGone, followNewVersion, openUpdatedCitationTarget } from "../citationUpdate";
@@ -559,14 +558,12 @@ export function CitationView({
     offerEditorUndo(editor, (t) => t("citation.keptOld"));
     if (!groupsMerged()) editor.view.focus();
   };
-  const noModelNow = useNoModel();
   const quoteGone = citationQuoteGone(attributes, recheck, lookedAt);
   const wordsChanged =
-    quoteGone ||
-    (lookedAt !== null && recheck !== null && recheck !== "failed" && !!recheck.changed);
+    lookedAt !== null && recheck !== null && recheck !== "failed" && !!recheck.changed;
   const updateSentence = () => {
     const documentId = state.documentId ?? attributes.documentId;
-    if ((!newVersion && !(noModelNow && quoteGone)) || !documentId) return;
+    if (!newVersion || !documentId) return;
     const at = getPos();
     const sentence = at === undefined ? null : sentenceAround(editor.state.doc, at);
     const openNewVersion = () =>
@@ -591,7 +588,7 @@ export function CitationView({
       ownAi: {
         documentId,
         documentName: shown.documentName ?? attributes.documentName ?? "",
-        newQuote: newVersion?.quote ?? null,
+        newQuote: newVersion.quote ?? null,
       },
       switchCitation: () => {
         if (!newVersion) return;
@@ -664,7 +661,7 @@ export function CitationView({
     },
   });
   const choices = {
-    update: recheckAsked && (newVersion || (noModelNow && quoteGone)) ? updateSentence : null,
+    update: recheckAsked && newVersion ? updateSentence : null,
     keepOld: recheckAsked && lookedAt ? keepOldVersion : null,
     pageChecked: pageCheck,
     useDocumentWording,
@@ -732,7 +729,7 @@ export function CitationView({
   const markerCheck =
     state.check === "cant-check" && state.reason === "unsure-word" ? "not-found" : state.check;
   const hasFix = choices.update !== null;
-  const lookKey = group?.key ?? null;
+  const lookKey = group?.key ?? (citationAt !== undefined ? `pos:${citationAt}` : null);
   const changed =
     recheckAsked && recheck !== null && recheck !== "failed" ? (recheck.changed ?? null) : null;
   useEffect(() => {
@@ -741,6 +738,8 @@ export function CitationView({
       key: lookKey,
       check: markerCheck,
       recheck: recheckAsked,
+      pos: citationAt,
+      gone: recheckAsked && quoteGone,
       badge: badgeText,
       quote: attributes.quote ?? "",
       pageFrom: attributes.pageFrom ?? null,
@@ -754,6 +753,8 @@ export function CitationView({
   }, [
     editor,
     lookKey,
+    citationAt,
+    quoteGone,
     markerCheck,
     recheckAsked,
     badgeText,

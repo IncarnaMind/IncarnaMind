@@ -1,11 +1,13 @@
 import { InvalidInputError } from "../errors";
 
-/** Why a specialized Note request was sent, carried on the turn as data (#4267). */
-export type NoteRequestPurpose = {
-  kind: "meeting-notes";
-  /** Optional meeting template id when filling notes with a template (#4270). */
-  templateId?: string | null;
-};
+/** Why a specialized Note request was sent, carried on the turn as data (#4267, #4285). */
+export type NoteRequestPurpose =
+  | {
+      kind: "meeting-notes";
+      /** Optional meeting template id when filling notes with a template (#4270). */
+      templateId?: string | null;
+    }
+  | { kind: "update-citation" };
 
 const CONTROL = /[\p{Cc}\p{Cf}]/u;
 const MAX_TEMPLATE_ID = 200;
@@ -17,6 +19,7 @@ export function parseNoteRequestPurpose(value: unknown): NoteRequestPurpose | un
     throw new InvalidInputError({ key: "error.agent.askRequest" });
   }
   const raw = value as Record<string, unknown>;
+  if (raw.kind === "update-citation") return { kind: "update-citation" };
   if (raw.kind !== "meeting-notes") {
     throw new InvalidInputError({ key: "error.agent.askRequest" });
   }
