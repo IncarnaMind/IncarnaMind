@@ -2,6 +2,7 @@ import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Checkpoint, CoreBridge } from "../src/core/api";
+import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
   acceptPlainTextKeys,
   askInNote,
@@ -29,6 +30,9 @@ let dataDir: string;
 let sources: string;
 let home: string;
 let bin: string;
+
+test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
+test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
 
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
