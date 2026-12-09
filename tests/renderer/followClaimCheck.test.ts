@@ -2,6 +2,9 @@ import { Editor } from "@tiptap/core";
 import { DOMParser } from "linkedom";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ClaimChecks, markKeyOf, shownClaims } from "../../src/renderer/src/editor/claimChecks";
+
+vi.mock("../../src/renderer/src/core", () => ({ core: { on: () => () => undefined } }));
+
 import { followClaimCard } from "../../src/renderer/src/editor/followClaimCheck";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 
@@ -213,5 +216,26 @@ describe("followClaimCard", () => {
     expect(openId).toBe(newKey);
     done(false);
     editor.destroy();
+  });
+
+  // protects=opening the Note check card closes any open sentence card in the same pane, and opening a sentence card closes the Note check card so the two cards never overlap (#4278); fails_when=cardOpen and openClaim stay truthy at the same time in the same place
+  it("keeps check-card and claim-card mutually exclusive within a pane (#4278)", async () => {
+    const { setCheckCardOpen, setOpenClaim, useChecks } = await import(
+      "../../src/renderer/src/checks"
+    );
+    const place = "pane-overlap-test";
+    setOpenClaim(place, "claim-1");
+    expect(useChecks.getState().openClaim[place]).toBe("claim-1");
+    expect(useChecks.getState().cardOpen[place]).toBeFalsy();
+
+    setCheckCardOpen(place, true);
+    expect(useChecks.getState().cardOpen[place]).toBe(true);
+    expect(useChecks.getState().openClaim[place]).toBeUndefined();
+
+    setOpenClaim(place, "claim-2");
+    expect(useChecks.getState().openClaim[place]).toBe("claim-2");
+    expect(useChecks.getState().cardOpen[place]).toBeFalsy();
+
+    setOpenClaim(place, null);
   });
 });

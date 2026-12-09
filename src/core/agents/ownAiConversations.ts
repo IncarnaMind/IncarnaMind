@@ -103,6 +103,14 @@ import type {
   SingleSentenceCheckScope,
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
+import {
+  clearLeaseTimer,
+  retireStaleWarmLeases,
+  type ScopedWarmLease,
+  scheduleWarmLeaseIdle,
+  waitOrAbort,
+  warmLeaseKey,
+} from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -839,29 +847,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   };
   const WARM_LEASE_IDLE_MS = options.warmLeaseIdleMs ?? 65_000;
   type ConversationLease = ReturnType<NonNullable<OwnAiConversationsOptions["conversationLease"]>>;
-  interface WarmLeaseEntry {
-    key: string;
-    pairingId: string;
+  interface WarmLeaseEntry extends ScopedWarmLease {
     client: OwnAiClient;
-    conversationId: string;
-    mindId: string;
     lease: ConversationLease;
-    inUse: boolean;
-    idleTimer: ReturnType<typeof setTimeout> | null;
   }
   const warmLeases = new Map<string, WarmLeaseEntry>();
-  const warmLeaseKey = (
-    pairingId: string,
-    client: OwnAiClient,
-    conversationId: string,
-    mindId: string,
-  ) => `${client}:${pairingId}:${conversationId}:${mindId}`;
-  const clearLeaseTimer = (entry: WarmLeaseEntry) => {
-    if (entry.idleTimer !== null) {
-      clearTimeout(entry.idleTimer);
-      entry.idleTimer = null;
-    }
-  };
+  const retiringWarms = new Map<string, Promise<void>>();
   const closeLeaseEntry = async (entry: WarmLeaseEntry) => {
     clearLeaseTimer(entry);
     if (warmLeases.get(entry.key) === entry) warmLeases.delete(entry.key);
@@ -871,16 +862,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
     });
   };
-  const scheduleLeaseIdle = (entry: WarmLeaseEntry) => {
-    clearLeaseTimer(entry);
-    const timer = setTimeout(() => {
-      if (!entry.inUse && warmLeases.get(entry.key) === entry) {
-        void closeLeaseEntry(entry);
-      }
-    }, WARM_LEASE_IDLE_MS);
-    timer.unref?.();
-    entry.idleTimer = timer;
-  };
+  const scheduleLeaseIdle = (entry: WarmLeaseEntry) =>
+    scheduleWarmLeaseIdle(warmLeases, entry, WARM_LEASE_IDLE_MS, closeLeaseEntry);
   const closeWarmLeases = async (filter?: {
     pairingId?: string;
     client?: OwnAiClient;
@@ -1004,37 +987,31 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     client: OwnAiClient,
     conversationId: string,
     mindId: string,
-  ): WarmLeaseEntry | null => {
+  ): { entry: WarmLeaseEntry | null; retiring: Promise<void> | null } => {
     if (
       !options.conversationLease ||
       !options.runner?.closeWarm ||
       !isWarmSessionClient(client) ||
       options.lifetime.aborted
     ) {
-      return null;
+      return { entry: null, retiring: null };
     }
-    // Cross-Note continuation of the same conversation gets a distinct Note-scoped lease; close
-    // any idle lease left by an earlier Note on the same conversation so nothing lingers.
-    for (const each of [...warmLeases.values()]) {
-      if (
-        each.pairingId === pairingId &&
-        each.client === client &&
-        each.conversationId === conversationId &&
-        each.mindId !== mindId
-      ) {
-        if (each.inUse) return null;
-        void closeLeaseEntry(each);
-        void options.runner?.closeWarm?.(each.client, each.conversationId)?.catch(() => {});
-      }
-    }
+    const retired = retireStaleWarmLeases(
+      [...warmLeases.values()],
+      retiringWarms,
+      { pairingId, client, conversationId, mindId },
+      closeLeaseEntry,
+      () => options.runner?.closeWarm?.(client, conversationId) ?? Promise.resolve(),
+    );
+    if (retired.busy) return { entry: null, retiring: null };
+    const { retiring } = retired;
     const key = warmLeaseKey(pairingId, client, conversationId, mindId);
     const existing = warmLeases.get(key);
     if (existing) {
-      // Never share an active lease across concurrent turns.
-      if (existing.inUse) return null;
+      if (existing.inUse) return { entry: null, retiring };
       clearLeaseTimer(existing);
       existing.inUse = true;
-      return existing;
+      return { entry: existing, retiring };
     }
     const lease = options.conversationLease(pairingId, { conversationId, mindId });
     const entry: WarmLeaseEntry = {
@@ -1048,7 +1025,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       idleTimer: null,
     };
     warmLeases.set(key, entry);
-    return entry;
+    return { entry, retiring };
   };
   options.lifetime.addEventListener(
     "abort",
@@ -4745,7 +4722,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...(turn.narrow && { narrow: turn.narrow }),
     };
     const sealedCheck = isSealedCheckClient(client);
-    const warmEntry = acquireWarmLease(pairing.id, client, conversation.id, mindId);
+    const { entry: warmEntry, retiring: retiringWarm } = acquireWarmLease(
+      pairing.id,
+      client,
+      conversation.id,
+      mindId,
+    );
     const leaseKey = warmEntry?.lease.id;
     const grant = warmEntry
       ? {
@@ -4999,20 +4981,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let listening: ReturnType<typeof setInterval> | undefined;
     try {
       listening = listen();
-      end = await runOnce(willResume, sessionId);
-      if (end.kind === "finished" && !signal.aborted) begun();
-      if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
-        // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
-        drafts.clearConversation(conversation.id);
-        fresh = true;
-        sessionStartTurnId = turnId;
-        if (current) {
-          current.compacted = true;
-          current.tracker.resetOnCompaction();
+      if (retiringWarm && !signal.aborted) await waitOrAbort(retiringWarm, signal);
+      if (!signal.aborted) {
+        end = await runOnce(willResume, sessionId);
+        if (end.kind === "finished" && !signal.aborted) begun();
+        if (end.kind === "failed" && end.reason === "lost-conversation" && !signal.aborted) {
+          // Claude Code's own sweep, or the User, removed it: a new one starts, under a new id.
+          drafts.clearConversation(conversation.id);
+          fresh = true;
+          sessionStartTurnId = turnId;
+          if (current) {
+            current.compacted = true;
+            current.tracker.resetOnCompaction();
+          }
+          sessions.restart(conversation.id);
+          renewId();
+          end = await runOnce(false, sessionId);
         }
-        sessions.restart(conversation.id);
-        renewId();
-        end = await runOnce(false, sessionId);
       }
     } finally {
       if (!signal.aborted && !lost && current && current.lastToldReply === "") {
@@ -5061,7 +5046,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           scheduleLeaseIdle(warmEntry);
         } else {
           await closeLeaseEntry(warmEntry);
-          await options.runner?.closeWarm?.(client, conversation.id)?.catch(() => undefined);
+          if (!(retiringWarm && end === undefined)) {
+            await options.runner?.closeWarm?.(client, conversation.id)?.catch(() => undefined);
+          }
         }
       }
       if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
