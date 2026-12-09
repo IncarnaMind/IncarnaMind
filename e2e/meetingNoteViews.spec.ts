@@ -5,6 +5,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   focusSettled,
+  noteCheck,
   pointAndClick,
   recordMeeting,
   removeDataFolder,
@@ -219,9 +220,11 @@ test("a meeting's ⌘K views retain its editor under the Transcript sheet, also 
     expect(undone.connected && undone.sameEditor).toBe(true);
     await expectSameTab();
 
-    // Own-AI Write notes edits the Note and keeps the same editor instance under the Transcript sheet.
+    // Own-AI Write notes edits the Note and runs its automatic Check (the typed tides line needs a look);
+    // once settled, the same editor instance and its doc stay unchanged under the Transcript sheet.
     await pointAndClick(window, window.getByTestId("meeting-write-notes"));
     await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 45_000 });
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "look", { timeout: 45_000 });
     const afterEdit = await noteState();
     expect(afterEdit.connected && afterEdit.sameEditor).toBe(true);
     await runCommand(window, "meeting.showTranscript", "Show the Transcript");
