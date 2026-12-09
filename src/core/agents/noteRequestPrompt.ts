@@ -42,6 +42,8 @@ export interface OwnAiLiveMeeting {
   documentId?: string | null;
   /** True once Stop ended the recording: the Transcript is complete and read whole for notes. */
   stopped?: boolean;
+  /** `"memo"` for a Voice memo; omitted or `"meeting"` for a Meeting. */
+  kind?: "meeting" | "memo";
   /**
    * The speech being transcribed now, as the window shows it, oldest first: in no Passage yet, so
    * it can be read but not cited. `startMs` is its time in the meeting; `speaker` as a line's
@@ -64,6 +66,13 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
       meeting.transcript === null
         ? `Its Transcript (documentId: ${meeting.documentId})`
         : `Its Transcript is “${meeting.transcript}” (documentId: ${meeting.documentId})`;
+    if (meeting.kind === "memo") {
+      return [
+        `This note is for a voice memo. ${transcript}. Read it with read_passages (cited: true) before writing notes.`,
+        "Write the notes in the User's own words, keeping their voice, meaning, figures, dates, and qualifiers while cleaning up filler and repetition — never invent facts not spoken.",
+        "Cite every sentence and bullet with the [:…] sentence handles from read_passages (cited: true) (or existing [cite:…] tokens) for every transcript line it draws on.",
+      ];
+    }
     return [
       `This note is for a recorded meeting. ${transcript}. Read it with read_passages (cited: true) before writing notes.`,
       "When writing notes from the Transcript: “Me” is the User, “Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.",

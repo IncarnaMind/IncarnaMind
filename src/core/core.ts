@@ -6963,6 +6963,7 @@ export function createCore(adapters: CoreAdapters): Core {
       transcript: transcript ? displayName(transcript) : null,
       ...(documentId && { documentId }),
       ...(meeting.status === "stopped" && { stopped: true }),
+      ...(meeting.kind === "memo" && { kind: "memo" as const }),
       unconfirmed: meeting.status === "stopped" ? [] : (meeting.transcript?.partials ?? []),
     };
   };
@@ -8606,9 +8607,7 @@ export function createCore(adapters: CoreAdapters): Core {
     meetingTranscript(meetingId, mindId) {
       try {
         const meeting = meetings.get(meetingId);
-        return meeting.mindId === mindId &&
-          meeting.kind === "meeting" &&
-          meeting.transcript?.state === "saved"
+        return meeting.mindId === mindId && meeting.transcript?.state === "saved"
           ? meeting.transcript.documentId
           : null;
       } catch (error) {

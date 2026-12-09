@@ -422,13 +422,14 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
     }
   });
 
-  test("a voice memo with the User's own AI connected enters own-ai state instead of dumping raw transcript", async () => {
+  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing", async () => {
+    const runner = ownAi(answered);
     const started = await startLiveAgentMeeting(
       vi.fn<Summarize>(),
       false,
       [monday, friday],
       "claude-code",
-      { ownAi: ownAi(answered).adapter },
+      { ownAi: runner.adapter },
     );
     try {
       await started.core.updateSettings({ device: { meetingNotesAgentId: null } });
@@ -444,6 +445,29 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         agentId: started.pairing.id,
         problem: null,
       });
+      const saved = await until(
+        started.core,
+        memo.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      const handoff = await started.core.askAgent({
+        pairingId: started.pairing.id,
+        mindId: memo.mindId,
+        ask: { kind: "meeting", meetingId: memo.id },
+      });
+      expect(handoff.kind).toBe("copy");
+
+      const { ended } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: memo.mindId,
+        words: "Write the notes from the recording",
+      });
+      await ended();
+      const prompt = runner.runs[0]?.prompt ?? "";
+      expect(prompt).toContain("This note is for a voice memo.");
+      expect(prompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
+      expect(prompt).toContain("in the User's own words");
+      expect(prompt).not.toContain("This note is for a recorded meeting.");
     } finally {
       started.core.close();
     }
