@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { type KeyboardEvent, useEffect, useRef } from "react";
 import type { AllItem } from "../../allItems";
 import { selectedOn, useSelection } from "../../selection";
 import { refKey } from "../../selectionModel";
@@ -27,19 +27,37 @@ export function useAllKeys(
   scroller: HTMLElement | null,
   reveal: (index: number) => void,
 ) {
+  const pendingFocus = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (pendingFocus.current !== null) cancelAnimationFrame(pendingFocus.current);
+    },
+    [],
+  );
+
   const focusAt = (index: number) => {
     const item = shown[index];
     if (!item) return;
+    if (pendingFocus.current !== null) {
+      cancelAnimationFrame(pendingFocus.current);
+      pendingFocus.current = null;
+    }
     reveal(index);
+    const immediate = openerOf(scroller, item.key);
+    if (immediate) {
+      immediate.focus();
+      return;
+    }
     // Once its line is drawn: an item scrolled far into view is made a few frames later, after
     // the scroll event has reached the list.
     let frames = 0;
     const focus = () => {
+      pendingFocus.current = null;
       const opener = openerOf(scroller, item.key);
       if (opener) opener.focus();
-      else if (++frames < 20) requestAnimationFrame(focus);
+      else if (++frames < 20) pendingFocus.current = requestAnimationFrame(focus);
     };
-    requestAnimationFrame(focus);
+    pendingFocus.current = requestAnimationFrame(focus);
   };
 
   return (event: KeyboardEvent<HTMLElement>) => {

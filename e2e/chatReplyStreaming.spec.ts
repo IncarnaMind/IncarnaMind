@@ -442,7 +442,10 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       finishStep: 2,
     };
 
-    const p95Samples: number[] = [];
+    const p95LagSamples: number[] = [];
+    const tbtSamples: number[] = [];
+    const maxLongTaskSamples: number[] = [];
+    const rafP95Samples: number[] = [];
     for (let sample = 0; sample < 3; sample += 1) {
       if (sample > 0) {
         await pointAndClick(window, window.getByTestId("conversation-new-button").first());
@@ -458,25 +461,62 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply).toContainText("[cite:deadbeef]");
       await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
 
-      // Mark the first body row DOM element and install a rAF interval recorder while rows 101..500 stream in.
+      // Mark the first body row DOM element and install main-thread responsiveness recorders
+      // (event-loop timer lag + W3C longtask observer + rAF) while rows 101..500 stream in.
       await reply.evaluate((el) => {
         const rows = el.querySelectorAll("tbody tr");
         const first = rows[1];
         if (first) first.setAttribute("data-preserved-row", "yes");
-        const intervals: number[] = [];
-        let last = performance.now();
+
+        const rafIntervals: number[] = [];
+        let lastRaf = performance.now();
         let active = true;
-        const tick = (now: number) => {
+        const tickRaf = (now: number) => {
           if (!active) return;
-          intervals.push(now - last);
-          last = now;
-          requestAnimationFrame(tick);
+          rafIntervals.push(now - lastRaf);
+          lastRaf = now;
+          requestAnimationFrame(tickRaf);
         };
-        requestAnimationFrame(tick);
-        (window as unknown as Record<string, unknown>).__streamFrames = {
+        requestAnimationFrame(tickRaf);
+
+        const STEP_MS = 10;
+        const timerLags: number[] = [];
+        let expected = performance.now() + STEP_MS;
+        let timerId: number | null = null;
+        const tickTimer = () => {
+          if (!active) return;
+          const now = performance.now();
+          timerLags.push(Math.max(0, now - expected));
+          expected = now + STEP_MS;
+          timerId = window.setTimeout(tickTimer, STEP_MS);
+        };
+        timerId = window.setTimeout(tickTimer, STEP_MS);
+
+        const longTasks: number[] = [];
+        let observer: PerformanceObserver | null = null;
+        try {
+          observer = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              longTasks.push(entry.duration);
+            }
+          });
+          observer.observe({ type: "longtask", buffered: false });
+        } catch {
+          observer = null;
+        }
+
+        const startedAt = performance.now();
+        (window as unknown as Record<string, unknown>).__streamMetrics = {
           stop: () => {
             active = false;
-            return intervals;
+            if (timerId !== null) clearTimeout(timerId);
+            observer?.disconnect();
+            return {
+              elapsedMs: performance.now() - startedAt,
+              rafIntervals,
+              timerLags,
+              longTasks,
+            };
           },
         };
       });
@@ -485,29 +525,63 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply.locator("tbody tr")).toHaveCount(501, { timeout: 30_000 });
 
       const stats = await reply.evaluate((el) => {
-        const api = (window as unknown as { __streamFrames?: { stop: () => number[] } })
-          .__streamFrames;
-        const intervals = (api?.stop() ?? []).filter((n) => n > 0);
-        intervals.sort((a, b) => a - b);
-        const p95 =
-          intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * 0.95))] ?? 0;
+        const api = (
+          window as unknown as {
+            __streamMetrics?: {
+              stop: () => {
+                elapsedMs: number;
+                rafIntervals: number[];
+                timerLags: number[];
+                longTasks: number[];
+              };
+            };
+          }
+        ).__streamMetrics;
+        const raw = api?.stop() ?? {
+          elapsedMs: 0,
+          rafIntervals: [],
+          timerLags: [],
+          longTasks: [],
+        };
+        const percentile = (values: number[], p: number) => {
+          if (values.length === 0) return 0;
+          const sorted = [...values].sort((a, b) => a - b);
+          return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+        };
+        const positiveRaf = raw.rafIntervals.filter((n) => n > 0);
+        const tbtMs = raw.longTasks.reduce((sum, dur) => sum + Math.max(0, dur - 50), 0);
+        const maxLongTaskMs = raw.longTasks.reduce((m, dur) => Math.max(m, dur), 0);
         const firstRowStillSame = el
           .querySelectorAll("tbody tr")[1]
           ?.getAttribute("data-preserved-row");
         const textLen = (el.textContent ?? "").length;
         return {
-          count: intervals.length,
-          p95,
-          max: intervals.at(-1) ?? 0,
+          elapsedMs: raw.elapsedMs,
+          rafCount: positiveRaf.length,
+          rafP95: percentile(positiveRaf, 0.95),
+          lagCount: raw.timerLags.length,
+          p50Lag: percentile(raw.timerLags, 0.5),
+          p95Lag: percentile(raw.timerLags, 0.95),
+          maxLag: percentile(raw.timerLags, 1),
+          longTaskCount: raw.longTasks.length,
+          tbtMs,
+          maxLongTaskMs,
           firstRowStillSame,
           textLen,
         };
       });
 
-      expect(stats.count).toBeGreaterThan(0);
+      console.log(
+        `[chatReplyStreaming sample=${sample + 1}] elapsed=${stats.elapsedMs.toFixed(1)}ms lagCount=${stats.lagCount} p50Lag=${stats.p50Lag.toFixed(1)}ms p95Lag=${stats.p95Lag.toFixed(1)}ms maxLag=${stats.maxLag.toFixed(1)}ms longTasks=${stats.longTaskCount} tbt=${stats.tbtMs.toFixed(1)}ms maxLT=${stats.maxLongTaskMs.toFixed(1)}ms rafP95=${stats.rafP95.toFixed(1)}ms`,
+      );
+
+      expect(stats.lagCount).toBeGreaterThan(0);
       expect(stats.firstRowStillSame).toBe("yes");
       expect(stats.textLen).toBeGreaterThan(25_000);
-      p95Samples.push(stats.p95);
+      p95LagSamples.push(stats.p95Lag);
+      tbtSamples.push(stats.tbtMs);
+      maxLongTaskSamples.push(stats.maxLongTaskMs);
+      rafP95Samples.push(stats.rafP95);
 
       await stepTo(2);
       await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
@@ -521,10 +595,15 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
     }
 
-    const medianP95 = [...p95Samples].sort((a, b) => a - b)[1] ?? Number.POSITIVE_INFINITY;
-    // Allow software-rendered Linux CI runners headroom (~4–5 frames) while still catching full-doc rebuilds (>200 ms);
-    // taking the median of three streams resists a single neighbor-worker launch spike without loosening the bound.
-    expect(medianP95).toBeLessThan(100);
+    const medianOf = (values: number[]) =>
+      [...values].sort((a, b) => a - b)[1] ?? Number.POSITIVE_INFINITY;
+    const medianP95Lag = medianOf(p95LagSamples);
+    const medianTbt = medianOf(tbtSamples);
+    const medianMaxLongTask = medianOf(maxLongTaskSamples);
+    console.log(
+      `[chatReplyStreaming summary] medianP95Lag=${medianP95Lag.toFixed(1)}ms medianTbt=${medianTbt.toFixed(1)}ms medianMaxLT=${medianMaxLongTask.toFixed(1)}ms rafP95s=[${rafP95Samples.map((v) => v.toFixed(1)).join(",")}]`,
+    );
+    expect(medianP95Lag).toBeLessThan(60);
   } finally {
     await app.close();
   }
