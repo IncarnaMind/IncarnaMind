@@ -1,6 +1,6 @@
 /**
  * Editor decorations for Change Cards (#3655):
- * 1. Opening or hovering a Change Card marks every Proposal in that card's group in the Note
+ * 1. Opening a Change Card marks every Proposal in that card's group in the Note
  *    (`.proposal-current`), even when the editor selection is elsewhere.
  * 2. Persisted applied AI changes (`MIND_SETTINGS_FIELD.appliedChange`) stay quietly marked on
  *    their Blocks (`.applied-change-block`) across typing elsewhere and across reloads.
@@ -12,19 +12,28 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../../core/api";
 import { APPLIED_CHANGE_KEY, appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
-import { proposalsIn } from "./proposalReview";
+import { groupChangeCards } from "./changeCards";
+import {
+  type PendingProposal,
+  pendingAtSelection,
+  pendingIn,
+  proposalReviewKey,
+  proposalsAt,
+  proposalsIn,
+} from "./proposalReview";
 
 interface CardMarksState {
   selectedIds: ReadonlySet<string>;
-  hoveredIds: ReadonlySet<string>;
   steppedIds: ReadonlySet<string>;
+  shortcutTargetIds: ReadonlySet<string>;
+  currentIds: ReadonlySet<string>;
   decorations: DecorationSet;
 }
 
 type CardMarksMeta =
   | { selectedIds: ReadonlySet<string> }
-  | { hoveredIds: ReadonlySet<string> }
   | { steppedIds: ReadonlySet<string> }
+  | { shortcutTargetIds: ReadonlySet<string> }
   | { refresh: true };
 
 export const changeCardMarksKey = new PluginKey<CardMarksState>("changeCardMarks");
@@ -35,18 +44,68 @@ function yDocOf(state: EditorState): Y.Doc | null {
   return ySyncPluginKey.getState(state)?.binding?.doc ?? null;
 }
 
+function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+  return true;
+}
+
+function liveIdsOf(
+  proposals: readonly PendingProposal[],
+  preferred: ReadonlySet<string>,
+): ReadonlySet<string> | null {
+  if (preferred.size === 0) return null;
+  for (const proposal of proposals) {
+    if (preferred.has(proposal.id)) return preferred;
+  }
+  return null;
+}
+
+function cardIdsForProposal(
+  state: EditorState,
+  proposals: readonly PendingProposal[],
+  proposalId: string,
+): ReadonlySet<string> {
+  const card = groupChangeCards(state.doc, proposals).find((each) => each.ids.includes(proposalId));
+  return new Set(card ? card.ids : [proposalId]);
+}
+
+/**
+ * Single source of truth for `.proposal-current` (#4243): at most one Change Card is drawn as
+ * current at a time, matching what a boundary shortcut resolves and what the margin opens.
+ */
+function resolveCurrentHighlightIds(
+  state: EditorState,
+  proposals: readonly PendingProposal[],
+  selectedIds: ReadonlySet<string>,
+  steppedIds: ReadonlySet<string>,
+  shortcutTargetIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (proposals.length === 0) return EMPTY_IDS;
+  const explicit = liveIdsOf(proposals, selectedIds) ?? liveIdsOf(proposals, steppedIds);
+  if (explicit) return explicit;
+  const atSel = proposalsAt(proposals, state.selection);
+  if (atSel.length === 0) return EMPTY_IDS;
+  if (shortcutTargetIds.size > 0) {
+    const targeted = atSel.find((each) => shortcutTargetIds.has(each.id));
+    if (targeted) return cardIdsForProposal(state, proposals, targeted.id);
+  }
+  const first = atSel[0];
+  return first ? cardIdsForProposal(state, proposals, first.id) : EMPTY_IDS;
+}
+
 function buildDecorations(
   state: EditorState,
-  selectedIds: ReadonlySet<string>,
-  hoveredIds: ReadonlySet<string>,
-  steppedIds: ReadonlySet<string>,
+  proposals: readonly PendingProposal[],
+  currentIds: ReadonlySet<string>,
 ): DecorationSet {
   const decorations: Decoration[] = [];
-  if (selectedIds.size > 0 || hoveredIds.size > 0 || steppedIds.size > 0) {
-    for (const proposal of proposalsIn(state.doc)) {
-      const marked =
-        selectedIds.has(proposal.id) || hoveredIds.has(proposal.id) || steppedIds.has(proposal.id);
-      if (!marked) continue;
+  if (currentIds.size > 0) {
+    for (const proposal of proposals) {
+      if (!currentIds.has(proposal.id)) continue;
       for (const range of proposal.ranges) {
         if (range.from >= range.to) continue;
         decorations.push(
@@ -81,35 +140,64 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
   return new Plugin<CardMarksState>({
     key: changeCardMarksKey,
     state: {
-      init: (_config, state) => ({
-        selectedIds: EMPTY_IDS,
-        hoveredIds: EMPTY_IDS,
-        steppedIds: EMPTY_IDS,
-        decorations: buildDecorations(state, EMPTY_IDS, EMPTY_IDS, EMPTY_IDS),
-      }),
+      init: (_config, state) => {
+        const review = proposalReviewKey.getState(state);
+        const proposals = review ? review.proposals : proposalsIn(state.doc);
+        const currentIds = resolveCurrentHighlightIds(
+          state,
+          proposals,
+          EMPTY_IDS,
+          EMPTY_IDS,
+          EMPTY_IDS,
+        );
+        return {
+          selectedIds: EMPTY_IDS,
+          steppedIds: EMPTY_IDS,
+          shortcutTargetIds: EMPTY_IDS,
+          currentIds,
+          decorations: buildDecorations(state, proposals, currentIds),
+        };
+      },
       apply(tr, value, _oldState, state): CardMarksState {
         const meta = tr.getMeta(changeCardMarksKey) as CardMarksMeta | undefined;
-        let { selectedIds, hoveredIds, steppedIds } = value;
+        let { selectedIds, steppedIds, shortcutTargetIds } = value;
         if (meta && "selectedIds" in meta) selectedIds = meta.selectedIds;
-        if (meta && "hoveredIds" in meta) hoveredIds = meta.hoveredIds;
         if (meta && "steppedIds" in meta) steppedIds = meta.steppedIds;
-        if (tr.selectionSet && !meta) {
+        if (meta && "shortcutTargetIds" in meta) shortcutTargetIds = meta.shortcutTargetIds;
+        const syncMeta = tr.getMeta(ySyncPluginKey) as { isChangeOrigin?: boolean } | undefined;
+        if (tr.selectionSet && !meta && !syncMeta?.isChangeOrigin) {
           selectedIds = EMPTY_IDS;
+          shortcutTargetIds = EMPTY_IDS;
         }
+        const review = proposalReviewKey.getState(state);
+        const proposals = review ? review.proposals : proposalsIn(state.doc);
+        const currentIds = resolveCurrentHighlightIds(
+          state,
+          proposals,
+          selectedIds,
+          steppedIds,
+          shortcutTargetIds,
+        );
+        const currentUnchanged = sameIdSet(currentIds, value.currentIds);
         if (
           !meta &&
           !tr.docChanged &&
+          currentUnchanged &&
           selectedIds === value.selectedIds &&
-          hoveredIds === value.hoveredIds &&
-          steppedIds === value.steppedIds
+          steppedIds === value.steppedIds &&
+          shortcutTargetIds === value.shortcutTargetIds
         ) {
           return value;
         }
         return {
           selectedIds,
-          hoveredIds,
           steppedIds,
-          decorations: buildDecorations(state, selectedIds, hoveredIds, steppedIds),
+          shortcutTargetIds,
+          currentIds,
+          decorations:
+            !tr.docChanged && currentUnchanged && !(meta && "refresh" in meta)
+              ? value.decorations
+              : buildDecorations(state, proposals, currentIds),
         };
       },
     },
@@ -156,31 +244,67 @@ export const ChangeCardMarks = Extension.create({
   },
 });
 
-export function setSelectedCardIds(editor: Editor, ids: readonly string[]): void {
+function dispatchMarkMeta(editor: Editor, meta: CardMarksMeta): void {
   if (editor.isDestroyed) return;
-  const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
-  editor.view.dispatch(
-    editor.state.tr.setMeta(changeCardMarksKey, { selectedIds: next } satisfies CardMarksMeta),
-  );
+  editor.view.dispatch(editor.state.tr.setMeta(changeCardMarksKey, meta));
 }
 
-export function setHoveredCardIds(editor: Editor, ids: readonly string[]): void {
-  if (editor.isDestroyed) return;
-  const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
-  editor.view.dispatch(
-    editor.state.tr.setMeta(changeCardMarksKey, { hoveredIds: next } satisfies CardMarksMeta),
-  );
-}
+const toIdSet = (ids: readonly string[]): ReadonlySet<string> =>
+  ids.length > 0 ? new Set(ids) : EMPTY_IDS;
+
+export const setSelectedCardIds = (editor: Editor, ids: readonly string[]): void =>
+  dispatchMarkMeta(editor, { selectedIds: toIdSet(ids) });
 
 export function setSteppedCardIds(editor: Editor, ids: readonly string[]): void {
   if (editor.isDestroyed) return;
   const current = changeCardMarksKey.getState(editor.state)?.steppedIds ?? EMPTY_IDS;
   if (current.size === ids.length && ids.every((id) => current.has(id))) return;
-  const next = ids.length > 0 ? new Set(ids) : EMPTY_IDS;
-  editor.view.dispatch(
-    editor.state.tr.setMeta(changeCardMarksKey, { steppedIds: next } satisfies CardMarksMeta),
-  );
+  dispatchMarkMeta(editor, { steppedIds: toIdSet(ids) });
 }
+
+export const setShortcutTargetIds = (editor: Editor, ids: readonly string[]): void =>
+  dispatchMarkMeta(editor, { shortcutTargetIds: toIdSet(ids) });
 
 export const selectedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
   changeCardMarksKey.getState(state)?.selectedIds ?? EMPTY_IDS;
+
+export const steppedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
+  changeCardMarksKey.getState(state)?.steppedIds ?? EMPTY_IDS;
+
+export const shortcutTargetIdsIn = (state: EditorState): ReadonlySet<string> =>
+  changeCardMarksKey.getState(state)?.shortcutTargetIds ?? EMPTY_IDS;
+
+/**
+ * Proposal ids targeted by a keyboard Accept/Reject shortcut at the current selection:
+ * - For a non-empty selection, every proposal the selection touches (range review).
+ * - For a collapsed caret sitting on a shared boundary between two adjacent proposals (e.g. after
+ *   advancing onto a single-character insertion whose `from` equals the preceding proposal's `to`),
+ *   narrows to the focused/stepped card (or selection-bound shortcutTargetIds when the narrow foot
+ *   bar hides) so the adjacent preceding proposal is not resolved too.
+ */
+export function shortcutProposalIdsIn(state: EditorState): string[] {
+  const atSel = pendingAtSelection(state);
+  if (atSel.length <= 1 || !state.selection.empty) {
+    return atSel.map((each) => each.id);
+  }
+  const marks = changeCardMarksKey.getState(state);
+  for (const preferred of [
+    marks?.selectedIds ?? EMPTY_IDS,
+    marks?.steppedIds ?? EMPTY_IDS,
+    marks?.shortcutTargetIds ?? EMPTY_IDS,
+  ]) {
+    if (preferred.size === 0) continue;
+    const matched = atSel.filter((each) => preferred.has(each.id));
+    if (matched.length > 0) return matched.map((each) => each.id);
+  }
+  const first = atSel[0];
+  if (!first) return [];
+  const card = groupChangeCards(state.doc, pendingIn(state)).find((each) =>
+    each.ids.includes(first.id),
+  );
+  if (card) {
+    const matched = atSel.filter((each) => card.ids.includes(each.id));
+    if (matched.length > 0) return matched.map((each) => each.id);
+  }
+  return [first.id];
+}

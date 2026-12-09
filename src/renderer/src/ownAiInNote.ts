@@ -39,13 +39,11 @@ import {
   useNoteAgents,
   useOwnAiRunsHere,
 } from "./askYourAi";
-import type { ChangedMind } from "./changedMinds";
 import { clientId } from "./clientId";
 import { pairingRunnerName as nameIn, turnAgentName } from "./components/noteAsk/turnAgent";
 import { core } from "./core";
 import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
 import { drawApplying } from "./editor/proposalReview";
-import { currentTabOf } from "./layoutSlice";
 import {
   connectNoteAskState,
   consumeNoteHistoryRequest,
@@ -68,6 +66,13 @@ import {
 } from "./noteConversations";
 import { useNotices } from "./notices";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
+import {
+  applyTurnChanges,
+  finishTurnApplyTracking,
+  isRequestAppliedEarly,
+  turnApplied,
+  unappliedWritingChanges,
+} from "./ownAiTurnApply";
 import { useAppStore } from "./store";
 import { UndoRefused, useUndo } from "./undo";
 
@@ -357,8 +362,7 @@ export function queuedPreviewOf(
   return items;
 }
 
-/** By turn: the changes of a turn asked here that ended, being applied in this window. */
-const applying = new Map<string, Promise<void>>();
+export { turnApplied };
 
 /**
  * Whether a change just come into `mindId` is one a running request is making there as asked: it
@@ -366,6 +370,7 @@ const applying = new Map<string, Promise<void>>();
  * applies with the rest of the request once it ends (#3885, #3901).
  */
 export function writingAsAsked(doc: Y.Doc, mindId: string, request: string): boolean {
+  if (isRequestAppliedEarly(request)) return false;
   const made = proposalRequestOf(doc, request);
   if (made?.source !== "outside-agent" || made.requested !== "edit") return false;
   const trails = useNoteTrails.getState().byTurn;
@@ -401,7 +406,7 @@ onMindEditorOpen((mindId) => {
 function drawHeard(event: NoteTurnEvent): void {
   if (event.state === "working") {
     if (useNoteAsks.getState().endedByTurn[event.turnId]) return;
-    const writing = event.applied.filter((each) => !each.own);
+    const writing = unappliedWritingChanges(event.turnId, event.applied);
     // A request sent into a run from another Note writes in the Note the run was asked from.
     writingNow.set(event.turnId, {
       mindId: event.mindId,
@@ -425,13 +430,6 @@ function drawHeard(event: NoteTurnEvent): void {
   }
   drawWriting(ran.writing, false);
 }
-
-/**
- * Once a turn asked here ended, its changes applied in this window: until then the core holds
- * them as waiting, so what reads the Note after the turn, such as its Check, waits for this.
- */
-export const turnApplied = (turnId: string): Promise<void> =>
-  applying.get(turnId) ?? Promise.resolve();
 
 /** The background-runnable connected AI that can read `mindId`, or null. */
 export function useBackgroundAgent(mindId: string): AgentPairing | null {
@@ -665,23 +663,6 @@ const nameOf = (mindId: string, pairingId: string) => {
   );
 };
 
-/** One Note's changes of a turn, as the applied-edit line counts them. */
-const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMind => ({
-  mindId,
-  created: false,
-  filled: false,
-  requests: applied.map((each) => each.request),
-  wrote: sum(applied, "added"),
-  changed: sum(applied, "changed"),
-  tables: sum(applied, "tables"),
-  ...(sum(applied, "tablesRemoved") > 0 && { tablesRemoved: true as const }),
-  charts: 0,
-  chartNotDrawn: null,
-  unlinkedSources: 0,
-  droppedSources: 0,
-  extraCells: 0,
-});
-
 function heard(event: NoteTurnEvent): void {
   keepTrail(event);
   drawHeard(event);
@@ -707,8 +688,9 @@ function heard(event: NoteTurnEvent): void {
     ((was.state !== "working" || was.queued.includes(event.turnId)) &&
       (was.startedAt === null || event.startedAt >= was.startedAt));
   if (!shown) {
-    // Not the line's, an ended request asked here still has its changes applied.
+    // Not the line's, an ended or landed request asked here still has its changes applied.
     if (event.state !== "working") applyEnded(event);
+    else if (event.doing?.kind === "landed" && event.doing.what === "written") applyLanded(event);
     return;
   }
   // A turn that ended stays ended: nothing of it said later takes it back to working.
@@ -808,6 +790,12 @@ function heard(event: NoteTurnEvent): void {
     selectConversation(event.pairingId, event.conversationId);
   }
   if (event.state !== "working") applyEnded(event);
+  else if (event.doing?.kind === "landed" && event.doing.what === "written") applyLanded(event);
+}
+
+function applyLanded(event: NoteTurnEvent): void {
+  if (!askedHere.has(event.turnId)) return;
+  applyTurnChanges(event, askedTab.get(event.turnId), { early: true });
 }
 
 /** An ended request asked in this window: its changes in the Notes, applied here once. */
@@ -816,37 +804,9 @@ function applyEnded(event: NoteTurnEvent): void {
   const askedTabId = askedTab.get(event.turnId);
   askedTab.delete(event.turnId);
   sentHere.delete(event.turnId);
-  // Claude Code no longer had the Note's conversation, so this request began a new one.
   if (event.fresh) useNotices.getState().confirm("noteAsk.fresh");
-  const byNote = new Map<string, NoteChangeApplied[]>();
-  // A change in a Note the agent wrote applied already, with its own Undo there.
-  for (const each of event.applied.filter((change) => !change.own))
-    byNote.set(each.mindId, [...(byNote.get(each.mindId) ?? []), each]);
-  const askedFrom = currentTabOf(useAppStore.getState().layout)?.item ?? null;
-  const { turnId } = event;
-  // Loaded when a turn ends: the selection menu's edits load this module, and the assistant's
-  // applied edits load the menu's.
-  const applied = import("./askedChanges")
-    .then(async ({ applyTurn }) => {
-      // One Note that fails never lets what reads the Notes after the turn start on the rest early.
-      const settled = await Promise.allSettled(
-        [...byNote].map(([mindId, changes]) => {
-          const row = rowOf(mindId, changes);
-          return applyTurn(turnId, row, () => row, {
-            made: false,
-            created: false,
-            askedFrom,
-            ...(askedTabId && { askedTabId }),
-          });
-        }),
-      );
-      for (const each of settled) {
-        if (each.status === "rejected") useAppStore.getState().reportError(each.reason);
-      }
-    })
-    .catch(useAppStore.getState().reportError)
-    .finally(() => applying.delete(turnId));
-  applying.set(turnId, applied);
+  applyTurnChanges(event, askedTabId);
+  finishTurnApplyTracking(event.turnId);
 }
 
 let listening = false;

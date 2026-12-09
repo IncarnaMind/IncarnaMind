@@ -615,7 +615,7 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
   }
 });
 
-test("unavailable program at preflight clears Working, shows Not sent in the conversation, and opens the program link in EN and ZH", async () => {
+test("previously installed program missing at preflight clears Working, shows Not sent and missing problem without opening a link in EN and ZH (#4243)", async () => {
   test.setTimeout(180_000);
   const launch = async () => {
     const launched = await launchApp(dataDir, {
@@ -661,23 +661,18 @@ test("unavailable program at preflight clears Working, shows Not sent in the con
 
     await nextMode("missing");
 
-    const checkIn = async (lang: "en" | "zh-CN", requestText: string, expectedLinks: number) => {
+    const checkIn = async (lang: "en" | "zh-CN", requestText: string) => {
       await setLanguage(running.window, lang);
       await pointAndClick(running.window, input());
-      await running.window.keyboard.type(requestText);
+      await input().fill(requestText);
       await running.window.keyboard.press("Enter");
-      await expect
-        .poll(async () =>
-          (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
-        )
-        .toHaveLength(expectedLinks);
-      const links = (await urlsOpened(running.app)).filter((url) =>
-        url.startsWith("claude-cli://"),
-      );
-      expect(new URL(links.at(-1) ?? "").searchParams.get("q") ?? "").toContain(requestText);
-      await expect(running.window.getByTestId("copied-line")).toHaveText(
-        translate(lang, "agents.ask.opened", { agent: "Claude Code" }),
-      );
+      await expect(
+        group().locator('[data-testid="note-ask-pill"][data-state="failed"]'),
+      ).toContainText(translate(lang, "noteAsk.problem.missing", { agent: "Claude Code" }));
+      expect(
+        (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
+      ).toHaveLength(0);
+      await expect(input()).toHaveValue(requestText);
       await expect(
         group().locator('[data-testid="note-ask-pill"][data-state="working"]'),
       ).toHaveCount(0);
@@ -690,8 +685,8 @@ test("unavailable program at preflight clears Working, shows Not sent in the con
       ).toHaveText(lang === "en" ? "Not sent" : "未发送");
     };
 
-    await checkIn("en", "Check the morning timetable", 1);
-    await checkIn("zh-CN", "检查早班渡轮时刻表", 2);
+    await checkIn("en", "Check the morning timetable");
+    await checkIn("zh-CN", "检查早班渡轮时刻表");
 
     await running.window.reload();
     await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {

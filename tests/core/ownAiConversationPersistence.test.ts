@@ -409,6 +409,71 @@ describe("own-AI note conversation state lives in the core", () => {
     ]);
   });
 
+  // protects=a program seen installed whose status check then returns missing reports missing instead of handing off by link (#4243); fails_when=the status.kind === missing branch ignores everInstalled and returns kind link
+  it("reports missing when status returns missing for a previously installed program (status branch) while a never-installed program keeps link fallback", async () => {
+    // Branch :2631 — installed() reports present (cold, never warm, not ticked-only), then status() returns missing.
+    const disappearingRun = makeRunner(
+      async () => ({ kind: "finished", reply: "Unused" }),
+      async () => ({ kind: "missing" }),
+    );
+    const seen = await setup({
+      ...disappearingRun.adapter,
+      installed: async () => true,
+    });
+    expect(
+      (await seen.core.listNoteAgents(seen.noteA.id)).some((each) => each.id === seen.claude.id),
+    ).toBe(true);
+    const statusMissing = await seen.core.askInNote({
+      mindId: seen.noteA.id,
+      pairingId: seen.claude.id,
+      conversationId: null,
+      words: "Keep these words when status finds missing",
+    });
+    expect(statusMissing).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+      pairing: { id: seen.claude.id },
+    });
+    expect(seen.events.map((e) => [e.state, e.problem])).toEqual([
+      ["working", null],
+      ["failed", "missing"],
+    ]);
+
+    // Never-installed negative control — installed() is false from the start -> still falls back to link.
+    const absentRun = makeRunner(
+      async () => ({ kind: "finished", reply: "Unused" }),
+      async () => ({ kind: "missing" }),
+    );
+    const absent = await setup({
+      ...absentRun.adapter,
+      installed: async () => false,
+    });
+    const linkResult = await absent.core.askInNote({
+      mindId: absent.noteA.id,
+      pairingId: absent.claude.id,
+      conversationId: null,
+      words: "Never installed program",
+    });
+    expect(linkResult).toEqual({ kind: "link" });
+
+    // Ticked-only pairing whose program is not installed (cold, never warm/installed) reports missing, not link.
+    const ticked = await absent.core.setOwnAiProgram("gemini-cli", true);
+    const geminiPairing = ticked.pairings.find((each) => each.client === "gemini-cli");
+    expect(geminiPairing).toBeDefined();
+    expect(ticked.tickedOnly).toContain(geminiPairing?.id);
+    const tickedMissing = await absent.core.askInNote({
+      mindId: absent.noteA.id,
+      pairingId: geminiPairing?.id ?? "",
+      conversationId: null,
+      words: "Ticked-only missing program",
+    });
+    expect(tickedMissing).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+      pairing: { id: geminiPairing?.id },
+    });
+  });
+
   it("sends a queued follow-up when Stop interrupts the first turn during status preflight", async () => {
     const statusGate = gate();
     let statusCalls = 0;
