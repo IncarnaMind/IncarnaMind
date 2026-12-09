@@ -42,7 +42,6 @@ import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/re
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
 import { namePartCitations } from "../../../shared/signOffs";
 import { judgesUnreliably } from "../../../shared/smallModel";
-import { recordCheckUnread } from "../../../shared/unreadFiles";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import {
   type ChatModelChoice,
@@ -77,7 +76,6 @@ import {
   type SearchScope,
   type TextPlace,
   type TextStretch,
-  type UnreadFile,
   type UnsupportedReason,
 } from "../../api";
 import type { Consent } from "../../consent";
@@ -125,6 +123,7 @@ import {
   createClaimCheck,
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
+import { withExcludedSameText } from "./excludedOutside";
 import { createFastPaths } from "./fastPaths";
 import { withFileChecks } from "./fileChecks";
 import {
@@ -141,6 +140,7 @@ import {
   unplacedRecordCites,
   withRecordCites,
 } from "./recordCites";
+import { recordUnreadForBlocks as recordUnread } from "./recordOutsideMeta";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
 import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
 import type { BatchCall } from "./sentenceBatch";
@@ -1116,12 +1116,6 @@ export function createChecks(given: ChecksOptions) {
     });
   }
 
-  function recordUnread(blocks: Y.XmlFragment, request: string, files: readonly UnreadFile[]) {
-    if (!blocks.doc) return;
-    const requests = new Set(markedSentences(blocks).map(({ check }) => check.request));
-    recordCheckUnread(blocks.doc, request, files, requests);
-  }
-
   function leftOutOf(mindId: string, checked: CheckedDocument = {}): CheckedDocument {
     const original = options.originalOf(mindId);
     return {
@@ -1669,21 +1663,16 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (check, result, at, blocks, targetId, sourceText) =>
-      noteResult(
-        check,
-        result,
-        at,
-        blocks,
-        scopeMindOf(targetId),
-        sourceText,
-        undefined,
-        null,
-        undefined,
-        false,
-      ),
+    withResult: (check, result, at, blocks, targetId, sourceText) => {
+      const id = scopeMindOf(targetId);
+      const excluded = () =>
+        options.originalOf(id) ? scopeOf(id, false).check.scope.excluded : null;
+      const next = withExcludedSameText(result, excluded, options.documents);
+      return noteResult(check, next, at, blocks, id, sourceText, undefined, null, undefined, false);
+    },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
+    unread: options.unread,
     onRetainError: (targetId, error) => {
       options.watch.log.warn("checks.retainEvidence.failed", {
         mindId: targetId,

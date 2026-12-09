@@ -1,4 +1,5 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
@@ -6,10 +7,10 @@ import type { CoreBridge } from "../src/core/api";
 import { lockedPdf } from "../tests/helpers/lockedPdf";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -23,6 +24,7 @@ import {
   slideSelect,
   tokenColor,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /*
  * A note says when it is done (#1915, #3794): the Note's Check button, the note's row in Home and
@@ -68,20 +70,31 @@ const WORDS = {
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenarioDir);
 });
 
 async function launchWithTides() {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(bin);
+  const running = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(running.window);
   await dismissChatSetup(running.window);
-  await connectLocalChatModel(running.window);
+  await connectOwnAiStandIn(running.window);
   await addDocuments(running.window, [join(sources, "Tides.pdf")]);
   return running;
 }
@@ -276,7 +289,12 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     await expect(editor).toContainText("slowly");
 
+    const holdFile = join(scenarioDir, "hold");
+    const readyFile = join(scenarioDir, "ready");
+    await writeFile(holdFile, "1");
+    await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
     await checkNote(window);
+    await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
     await expect(window.getByTestId("note-check-stop")).toBeVisible({ timeout: 30_000 });
     await expect(button(window)).toHaveAttribute("data-state", "checking");
 
@@ -296,6 +314,8 @@ for (const language of ["en", "zh-CN"] as const) {
     }
 
     // Every sentence holds when the run ends, so the line is gone.
+    await rm(holdFile, { force: true });
+    await writeOwnAiCheckConfig(scenarioDir, null);
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
     await expect(button(window)).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
     await window.keyboard.press("Escape");
@@ -352,10 +372,16 @@ for (const language of ["en", "zh-CN"] as const) {
         lockedPdf(["Harbour fees rise in May."], "harbour"),
       );
       await writeFile(join(library, "Scan.pdf"), buildPdf([{ image: true }]));
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, home: library });
+      const claude = await installOwnAiDriverShim(bin);
+      const { app, window } = await launchApp(dataDir, {
+        home: library,
+        ownAi: claude,
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+      });
       await setWindowSize(app, window, 1440, 900);
+      await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
       await window.evaluate(async (path) => {
         await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.addLinkedFolder(
@@ -448,10 +474,16 @@ for (const language of ["en", "zh-CN"] as const) {
         lockedPdf(["Harbour fees rise in May."], "harbour"),
       );
       await writeFile(join(library, "Scan.pdf"), buildPdf([{ image: true }]));
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, home: library });
+      const claude = await installOwnAiDriverShim(bin);
+      const { app, window } = await launchApp(dataDir, {
+        home: library,
+        ownAi: claude,
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+      });
       await setWindowSize(app, window, 1440, 900);
+      await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
       await window.evaluate(async (path) => {
         await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.addLinkedFolder(

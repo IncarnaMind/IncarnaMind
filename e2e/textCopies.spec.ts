@@ -14,13 +14,17 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * A file's Check (#2216, #4170): a PDF of the Word file being checked, also in the Library, holds the
  * same text in other bytes. It is never the check's evidence, and a claim's card names it with
- * its reason. The scripted model (src/main/fakeChat/) supports a claim only when a line of a
+ * its reason. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) supports a claim only when a line of a
  * Document it is handed shares three words with it, and the other Document shares none.
  * Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
@@ -59,13 +63,19 @@ const CASES: readonly {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 for (const each of CASES) {
@@ -77,33 +87,42 @@ for (const each of CASES) {
     await writeFile(word, wordOf(file, each.language));
     await writeFile(pdf, printedPdf([file], each.language).bytes);
     await writeFile(tides, TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await dismissChatSetup(window);
-    await setLanguage(window, each.ui);
-    await useLocalChatModel(window);
-    await setWindowSize(app, window, 1440, 900);
-    await addDocuments(window, [pdf, tides, word]);
+    const claude = await installOwnAiDriverShim(ownBin);
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    try {
+      await dismissChatSetup(window);
+      await setLanguage(window, each.ui);
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
+      await setWindowSize(app, window, 1440, 900);
+      await addDocuments(window, [pdf, tides, word]);
 
-    await openAll(window);
-    await pointAndClick(
-      window,
-      documentInAll(window, each.name).filter({ hasNotText: each.copy }).getByTestId("all-open"),
-    );
-    const check = window.getByTestId("file-check").getByTestId("note-check");
-    await expect(check).toHaveAttribute("data-state", "check");
-    await pointAndClick(window, check);
-    await expect(check).not.toHaveAttribute("data-state", /check|checking/, { timeout: 60_000 });
+      await openAll(window);
+      await pointAndClick(
+        window,
+        documentInAll(window, each.name).filter({ hasNotText: each.copy }).getByTestId("all-open"),
+      );
+      const check = window.getByTestId("file-check").getByTestId("note-check");
+      await expect(check).toHaveAttribute("data-state", "check");
+      await pointAndClick(window, check);
+      await expect(check).not.toHaveAttribute("data-state", /check|checking/, { timeout: 60_000 });
 
-    // Its own PDF never supports the file's claims: none is supported, and each is unsupported.
-    const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
-    await expect(marks.and(window.locator('[data-check="supported"]'))).toHaveCount(0);
-    const unsupported = marks.and(window.locator('[data-check="unsupported"]'));
-    await expect(unsupported.first()).toBeVisible();
-    await window.keyboard.press("Escape");
-    await pointAndClick(window, unsupported.first());
-    const claimCard = window.getByTestId("claim-card");
-    await expect(claimCard).toBeVisible();
-    await expect(claimCard.getByTestId("claim-left-out")).toHaveText(each.line);
-    await screenshot(window, `same-text-${each.language}`);
+      // Its own PDF never supports the file's claims: none is supported, and each is unsupported.
+      const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");
+      await expect(marks.and(window.locator('[data-check="supported"]'))).toHaveCount(0);
+      const unsupported = marks.and(window.locator('[data-check="unsupported"]'));
+      await expect(unsupported.first()).toBeVisible();
+      await window.keyboard.press("Escape");
+      await pointAndClick(window, unsupported.first());
+      const claimCard = window.getByTestId("claim-card");
+      await expect(claimCard).toBeVisible();
+      await expect(claimCard.getByTestId("claim-left-out")).toHaveText(each.line);
+      await screenshot(window, `same-text-${each.language}`);
+    } finally {
+      await app.close();
+    }
   });
 }
