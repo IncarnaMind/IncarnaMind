@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
@@ -17,12 +17,16 @@ import {
   paintOf,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
   showEveryCheckResult,
   tokenColor,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * A Shift-press extends a Note's selection to where it landed, through a
@@ -291,9 +295,10 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1600, 900] as const) {
     for (const paused of [true, false] as const) {
       test(`a Shift-press after a Citation, or on it, extends the selection through it (${language}, ${width}px, ${paused ? "after the menu shows" : "at once"})`, async () => {
-        const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+        const { app, window } = await launchApp(dataDir, { examples: true });
         try {
           await openExample(window);
+          await assertNoBuiltInChatModel(window);
           await setWindowSize(app, window, width, 900);
           await setLanguage(window, language);
           await leaveFirstOpen(window);
@@ -413,9 +418,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Shift-press before the selection keeps its far end, and one in another table cell selects cells (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { examples: true });
     try {
       await openExample(window);
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, language === "en" ? 1600 : 900, 900);
       await setLanguage(window, language);
       await leaveFirstOpen(window);
@@ -707,11 +713,13 @@ for (const language of ["en", "zh-CN"] as const) {
       test.setTimeout(120_000);
       const words = SENTENCES[language];
       const sources = await createDataFolder();
-      const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+      const binDir = await realpath(await createDataFolder());
+      const claudeBin = await installOwnAiDriverShim(binDir);
+      const { app, window } = await launchApp(dataDir, { ownAi: claudeBin });
       try {
         await dismissChatSetup(window);
-        // With no model and no AI there is no assistant (#3767).
-        await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+        // Connect the User's own AI so the Note foot holds its input for focus transfer below.
+        await connectOwnAiStandIn(window);
         const paths: string[] = [];
         for (const [name, text] of Object.entries(SOURCES)) {
           const path = join(sources, `${name}.md`);
@@ -836,8 +844,8 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(await background(marks.first())).toBe(wash);
         expect(await background(outside)).toBe(await tokenColor(window, "--color-chip"));
 
-        // The Note loses the focus to the assistant's input: the selection stays, in the grey a window not in front draws.
-        await window.getByTestId("composer-input").click();
+        // The Note loses the focus to the Note's own-AI input: the selection stays, in the grey a window not in front draws.
+        await window.getByTestId("note-ask-input").click();
         await expect
           .poll(() => gaps(line.top + 2), { message: "The page shows through the held selection." })
           .toBe(0);
@@ -847,6 +855,7 @@ for (const language of ["en", "zh-CN"] as const) {
       } finally {
         await app.close();
         await removeDataFolder(sources);
+        await removeDataFolder(binDir);
       }
     });
   }

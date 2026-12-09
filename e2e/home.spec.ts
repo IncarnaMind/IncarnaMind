@@ -24,11 +24,11 @@ import {
   openSettings,
   pointAt,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
   showSettingsPage,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -99,10 +99,11 @@ for (const [language, width] of [
 ] as const) {
   test(`a first run opens on Home, the example Mind made and one press away in a sidebar of Home and Search; the next launch opens on Home with a welcome, and Coming up only once a meeting is coming (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
-    let { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+    let { app, window } = await launchApp(dataDir, { examples: true });
     try {
       await setWindowSize(app, window, width, 760);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       const sidebar = window.getByTestId("sidebar");
       await expectHomeInFront(window);
       await expect(window.getByTestId("mind-pane")).toHaveCount(0);
@@ -130,7 +131,7 @@ for (const [language, width] of [
       await expect(window.getByTestId("example-line")).toContainText(t("examples.line.credit"));
       await app.close();
 
-      ({ app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true }));
+      ({ app, window } = await launchApp(dataDir, { examples: true }));
       await setWindowSize(app, window, width, 760);
       // Reopening keeps the open Note in front (#3819); Home opens from the sidebar.
       await expect(window.getByTestId("mind-pane")).toBeVisible();
@@ -167,17 +168,16 @@ for (const [language, width] of [
     }
   });
 
-  test(`New note on Home makes a Mind in one click, the cursor in its title; its ▾ opens the sidebar's New menu by mouse and keyboard; ⌘J goes to the assistant and Home stays (${language}, ${width}px)`, async () => {
+  test(`New note on Home makes a Mind in one click, the cursor in its title; its ▾ opens the sidebar's New menu by mouse and keyboard; ⌘J focuses Connect your AI on Home and Home stays (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
-    let { app, window } = await launchApp(dataDir, { assistantPanel: true });
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    let { app, window } = await launchApp(dataDir);
     await makeMinds(window, ["Ledger"]);
     await app.close();
-    ({ app, window } = await launchApp(dataDir, { assistantPanel: true }));
+    ({ app, window } = await launchApp(dataDir));
     try {
       await setWindowSize(app, window, width, 760);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await expectHomeInFront(window);
 
       const morning = new Date(2026, 9, 19, 9, 30);
@@ -264,9 +264,9 @@ for (const [language, width] of [
 
       await window.getByTestId("home-greeting").click();
       await window.keyboard.press("ControlOrMeta+j");
-      await expect(window.getByTestId("composer-input")).toBeFocused();
+      await expect(window.getByTestId("home-foot-connect")).toBeFocused();
       await expectHomeInFront(window);
-      await expect(window.getByTestId("composer-scope-all")).toBeVisible();
+      await expect(window.getByTestId("assistant")).toBeHidden();
     } finally {
       await app.close();
     }
@@ -276,10 +276,11 @@ for (const [language, width] of [
 for (const language of ["en", "zh-CN"] as const) {
   test(`on a first run's Home, a new Note's Get started guide opens the example Note (${language})`, async () => {
     const t = (key: MessageKey) => translate(language, key);
-    const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { examples: true });
     try {
       await setWindowSize(app, window, 1440, 800);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await expectHomeInFront(window);
       await expect(window.getByTestId("mind-tab")).toHaveCount(0);
 
@@ -305,7 +306,7 @@ for (const [language, width] of [
   test(`Recent lists the User's Minds newest first, six and then See all, kept with the scroll when Home comes back; each Folder is a card in the sidebar's order; rows and cards open by mouse and keyboard, rename with F2 and have the shared menu (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     await writeFile(join(sources, "Budget.txt"), "Budget for the harbour project.\n");
-    let { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    let { app, window } = await launchApp(dataDir);
     const finance = await makeFolder(window, "Finance");
     await makeMinds(window, ["Q3 review"], finance);
     await makeMinds(window, ["Ideas", "Tides", "Moorings", "Dredging", "Pilots", "Ferries"]);
@@ -325,7 +326,7 @@ for (const [language, width] of [
       if (budget) await core.assignDocumentGroup(budget.id, folderId);
     }, finance);
     await app.close();
-    ({ app, window } = await launchApp(dataDir, { assistantPanel: true }));
+    ({ app, window } = await launchApp(dataDir));
     try {
       await setWindowSize(app, window, width, 760);
       await setLanguage(window, language);
@@ -470,12 +471,12 @@ for (const [language, width] of [
 ] as const) {
   test(`Recent rows and Folder cards select as the sidebar's rows do: ⌘-click, Shift-click, ⌘A and Esc, the count in the menu, and a middle click opening a tab behind Home (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
-    let { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    let { app, window } = await launchApp(dataDir);
     await makeFolder(window, "Finance");
     await makeFolder(window, "Research");
     await makeMinds(window, ["Ideas", "Tides", "Moorings"]);
     await app.close();
-    ({ app, window } = await launchApp(dataDir, { assistantPanel: true }));
+    ({ app, window } = await launchApp(dataDir));
     try {
       await setWindowSize(app, window, width, 900);
       await setLanguage(window, language);
@@ -579,10 +580,10 @@ for (const [language, width] of [
 }
 
 test("Home beside a Mind follows it as it is saved, and tabs opened behind Home keep the order they were clicked in", async () => {
-  let { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  let { app, window } = await launchApp(dataDir);
   await makeMinds(window, ["Ideas", "Tides", "Moorings"]);
   await app.close();
-  ({ app, window } = await launchApp(dataDir, { assistantPanel: true }));
+  ({ app, window } = await launchApp(dataDir));
   try {
     await setWindowSize(app, window, 1440, 900);
     await expectHomeInFront(window);
@@ -640,12 +641,12 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       ownAi: join(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-      assistantPanel: true,
     });
     try {
       await acceptPlainTextKeys(window);
       await setWindowSize(app, window, 1440, 900);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await window.evaluate(async (all) => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         await core.setAgentsEnabled(true);
@@ -671,6 +672,10 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       await expect(ask.getByTestId("home-new-mind")).toHaveText(t("menu.newMind"));
       await expect(window.getByTestId("home-next-step")).toHaveCount(0);
+
+      await window.getByTestId("home-greeting").click();
+      await window.keyboard.press("ControlOrMeta+j");
+      await expect(input).toBeFocused();
 
       await writeFile(join(bin, "mode"), "summary");
       await pointAt(window, input);
@@ -712,11 +717,11 @@ test("Home's input keeps the question: no AI to read a new note is said, and a f
   const { app, window } = await launchApp(dataDir, {
     ownAi: join(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-    assistantPanel: true,
   });
   try {
     await acceptPlainTextKeys(window);
     await setWindowSize(app, window, 1440, 900);
+    await assertNoBuiltInChatModel(window);
     const connect = (folderIds: string[]) =>
       window.evaluate(async (ids) => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;

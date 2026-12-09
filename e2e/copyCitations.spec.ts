@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
@@ -6,8 +6,6 @@ import type { CoreBridge, Document } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   clickEndOf,
   createDataFolder,
   dismissChatSetup,
@@ -18,8 +16,13 @@ import {
   removeDataFolder,
   setWindowSize,
   stubClipboard,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /**
  * Copying Blocks with Citations (#102): HTML that Word and Google Docs paste as footnotes, a
@@ -36,13 +39,20 @@ const TIDES = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await realpath(await createDataFolder());
+  scenarioDir = await realpath(await createDataFolder());
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
-  await removeDataFolder(dataDir);
-  await removeDataFolder(sources);
+  for (const dir of [dataDir, sources, binDir, scenarioDir]) {
+    await removeDataFolder(dir);
+  }
 });
 
 const bridge = (window: Page) => ({
@@ -127,9 +137,12 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Lease agreement.txt"), "Spring rent is due at the new moon.");
   const article = await readFile(join(__dirname, "../tests/fixtures/web/article.html"), "utf8");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1200, 800);
   await addDocuments(window, [join(sources, "Tides.pdf"), join(sources, "Lease agreement.txt")]);
   const saved = await bridge(window).saveWebPage(article);
@@ -142,11 +155,22 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
     return found;
   };
 
-  // A Mind with the Answer's Citation of Tides, one of a web page, and one a pending change adds.
+  // A Mind with the own-AI Citation of Tides, one of a web page, and one a pending change adds.
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await pointAndClick(window, editor);
-  await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId: named("Tides").id,
+        quoteMatch: "Spring tides happen",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen?");
   await expect(editor.getByTestId("citation")).toHaveCount(1);
   await editor.evaluate(
     (dom, blocks) => {
@@ -205,7 +229,7 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   expect(copied.text).not.toContain("Lease");
 
   // The text: markers, and a Sources list.
-  expect(copied.text).toMatch(/Your Documents answer this.*\[1\]/s);
+  expect(copied.text).toMatch(/Spring tides happen.*\[1\]/s);
   expect(copied.text).toMatch(/Tea began in the Han era \[2\] and cakes \./);
   expect(copied.text).toMatch(
     /\n\nSources\n\[1\] Tides, p\. 2\n\[2\] Tea, The Open Encyclopedia, § History, ¶.2, https:\/\/encyclopedia\.example\/tea, accessed \d{1,2} \w+ \d{4}$/,
@@ -234,7 +258,8 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   // The Bibliography: "/" Bibliography, at the end of the Mind. A Numbered Mind has none until asked.
   const references = window.getByTestId("references");
   await expect(references).toHaveCount(0);
-  await clickEndOf(window, editor.locator(":scope > p").last());
+  await editor.locator(":scope > p").last().click();
+  await window.keyboard.press("End");
   await window.keyboard.press("Enter");
   await window.keyboard.type("/biblio");
   const item = window.getByTestId("slash-item-bibliography");

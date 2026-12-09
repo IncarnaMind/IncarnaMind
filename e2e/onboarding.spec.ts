@@ -12,7 +12,6 @@ import {
 } from "./all";
 import {
   acceptPlainTextKeys,
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   exampleRow,
@@ -29,21 +28,32 @@ import {
   openExample,
   paletteFound,
   removeDataFolder,
-  useCloudChatModel as saveCloudChatModel,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 /**
@@ -102,9 +112,10 @@ async function expectPlainWords(regions: Locator[]): Promise<void> {
 }
 
 test("a first run's example, opened from its row, is the credit paper with no model set up: its Citations are found and open the PDF at the quote, and its wrong figure's card says what the results say", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
   await setWindowSize(app, window, 1440, 900);
+  await assertNoBuiltInChatModel(window);
 
   const pane = window.getByTestId("mind-pane");
   await expect(window.getByTestId("mind-editor").locator("h1")).toHaveText(
@@ -193,9 +204,10 @@ test("a first run's example, opened from its row, is the credit paper with no mo
 });
 
 test("removing the examples deletes the example Mind, its Documents and the copies of their files, and they aren't made again", async () => {
-  const first = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const first = await launchApp(dataDir, { examples: true });
   await openExample(first.window);
   const window = first.window;
+  await assertNoBuiltInChatModel(window);
   await leaveFirstOpen(window);
 
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
@@ -216,7 +228,7 @@ test("removing the examples deletes the example Mind, its Documents and the copi
     .toBe("gone");
   await first.app.close();
 
-  const again = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const again = await launchApp(dataDir, { examples: true });
   await expect(again.window.getByTestId("home")).toBeVisible();
   await expectNoteCount(again.window, 0);
   await again.window.evaluate(async () => {
@@ -230,8 +242,9 @@ test("removing the examples deletes the example Mind, its Documents and the copi
 test("with no model and no AI connected, the footer never asks for a model to tag, even once a Document of the User's own carries a Tag (#1942, #3767)", async () => {
   const own = join(sources, "Harbour notes.md");
   await writeFile(own, "# Harbour notes\n\nThe harbour master publishes the tide tables.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
+  await assertNoBuiltInChatModel(window);
   await leaveFirstOpen(window);
   const notice = window.getByTestId("sidebar-footer").getByTestId("tagging-waiting");
 
@@ -280,50 +293,53 @@ test("an empty Mind of one's own shows no start guide once the example was seen,
     join(sources, "Harbour notes.md"),
     "# Harbour notes\n\nThe harbour master publishes the tide tables every January.\n",
   );
-  const { window } = await launchApp(dataDir, {
+  const shim = await installOwnAiDriverShim(binDir);
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [{ text: "The tide tables are published every January." }],
+    reply: "The tide tables are published every January.",
+  });
+  const { app, window } = await launchApp(dataDir, {
     examples: true,
-    fakeChat: true,
-    assistantPanel: true,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
-  await openExample(window);
-  await expect(window.getByTestId("example-line")).toBeVisible();
+  try {
+    await acceptPlainTextKeys(window);
+    await openExample(window);
+    await expect(window.getByTestId("example-line")).toBeVisible();
 
-  await newMind(window);
-  await dismissChatSetup(window);
-  // The example has been seen: an empty note of one's own shows no second guide (#1940).
-  const editor = frontMind(window).getByTestId("mind-editor");
-  await expect(window.getByTestId("start-guide")).toHaveCount(0);
-  await expect(editor).not.toContainText("Start in three steps");
-  await expect(editor).not.toContainText("Connect an app…");
+    await newMind(window);
+    await dismissChatSetup(window);
+    // The example has been seen: an empty note of one's own shows no second guide (#1940).
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await expect(window.getByTestId("start-guide")).toHaveCount(0);
+    await expect(editor).not.toContainText("Start in three steps");
+    await expect(editor).not.toContainText("Connect an app…");
 
-  await window
-    .getByTestId("add-documents-input")
-    .setInputFiles([join(sources, "Harbour notes.md")]);
-  await expect.poll(() => gettingStarted(window)).toMatchObject({ indexed: true });
+    await window
+      .getByTestId("add-documents-input")
+      .setInputFiles([join(sources, "Harbour notes.md")]);
+    await expect.poll(() => gettingStarted(window)).toMatchObject({ indexed: true });
 
-  await useLocalChatModel(window);
-  const hint = window.getByTestId("end-hint");
-  await expect(hint).toHaveAttribute("data-place", "empty");
-  await pointAndClick(window, window.getByTestId("mind-editor").locator("p").first());
-  await expect(hint).toHaveAttribute("data-armed", "true");
-  await pointAndClick(window, hint.getByTestId("end-hint-ask"));
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type("When are the tide tables published?");
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("assistant-question")).toContainText(
-    "When are the tide tables published?",
-  );
-  await expect(assistantAnswers(window)).toHaveAttribute("data-status", "done", {
-    timeout: 15_000,
-  });
-  await expect.poll(() => gettingStarted(window)).toMatchObject({ askedOwn: true });
-  await expect(window.getByTestId("mind-editor").getByTestId("question")).toHaveCount(0);
-  await expect(window.getByTestId("start-guide")).toHaveCount(0);
+    await connectOwnAiStandIn(window);
+    await askNoteOwnAi(window, "When are the tide tables published?", { openReply: true });
+    await expect(window.getByTestId("note-column-reply").last()).toContainText(
+      "published every January",
+    );
+    await expect.poll(() => gettingStarted(window)).toMatchObject({ askedOwn: true });
+    await expect(editor.getByTestId("question")).toHaveCount(0);
+    await expect(window.getByTestId("start-guide")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
 });
 
 test("the first screens and the example's line speak plainly, and an empty note of one's own shows no start guide, in English and Chinese (#766)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   const pane = window.getByTestId("mind-pane");
   const checks = pane.getByTestId("mind-editor").getByTestId("citation-chip");
@@ -369,7 +385,8 @@ test("Remove the examples or a deleted example ends the first open, after a rest
     await expect(window.getByTestId("sidebar").getByTestId("sidebar-status")).toHaveCount(1);
   };
   const removing = await createDataFolder();
-  const second = await launchApp(removing, { examples: true, assistantPanel: true });
+  const second = await launchApp(removing, { examples: true });
+  await assertNoBuiltInChatModel(second.window);
   await pointAndClick(
     second.window,
     (await examplesMenu(second.window)).getByTestId("examples-remove"),
@@ -378,14 +395,14 @@ test("Remove the examples or a deleted example ends the first open, after a rest
   await dismissChatSetup(second.window);
   await shellIsBack(second.window);
   await second.app.close();
-  const afterRemoving = await launchApp(removing, { examples: true, assistantPanel: true });
+  const afterRemoving = await launchApp(removing, { examples: true });
   await dismissChatSetup(afterRemoving.window);
   await shellIsBack(afterRemoving.window);
   await afterRemoving.app.close();
   await removeDataFolder(removing);
 
   const deleting = await createDataFolder();
-  const third = await launchApp(deleting, { examples: true, assistantPanel: true });
+  const third = await launchApp(deleting, { examples: true });
   await openExample(third.window);
   await expect(third.window.getByTestId("example-line")).toBeVisible();
   await third.window.evaluate(async () => {
@@ -394,29 +411,29 @@ test("Remove the examples or a deleted example ends the first open, after a rest
     if (mindId) await bridge.deleteMind(mindId);
   });
   await third.app.close();
-  const afterDeleting = await launchApp(deleting, { examples: true, assistantPanel: true });
+  const afterDeleting = await launchApp(deleting, { examples: true });
   await dismissChatSetup(afterDeleting.window);
   await shellIsBack(afterDeleting.window);
   await afterDeleting.app.close();
   await removeDataFolder(deleting);
 });
 
-test("with a model set up, a first checked Citation from the User's own file takes four steps (#3767)", async () => {
+test("with the User's own AI connected, a first checked Citation from the User's own file takes four steps (#3767)", async () => {
   const notes = join(sources, "Harbour notes.md");
   await writeFile(
     notes,
     "# Harbour notes\n\nThe harbour master publishes the tide tables every Monday morning.\n",
   );
+  const shim = await installOwnAiDriverShim(binDir);
   const { app, window } = await launchApp(dataDir, {
     examples: true,
-    fakeChat: true,
-    assistantPanel: true,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
   try {
     await setWindowSize(app, window, 1440, 900);
     await acceptPlainTextKeys(window);
-    // The interface sets no model up (#3767): the profile's is saved through the bridge.
-    await saveCloudChatModel(window, { cap: false });
+    await connectOwnAiStandIn(window);
     await expectHomeInFront(window);
     const taken: string[] = [];
     const step = async (name: string, action: () => Promise<unknown>) => {
@@ -428,43 +445,56 @@ test("with a model set up, a first checked Citation from the User's own file tak
       window.getByTestId("add-documents-input").setInputFiles([notes]),
     );
     await expectDocumentStatus(window, "Harbour notes");
-    // ⇧⌘O opens the assistant, which asks the model set up in IncarnaMind.
-    await step("⇧⌘O", () => window.keyboard.press("Shift+ControlOrMeta+o"));
-    await expect(window.getByTestId("composer-input")).toBeFocused();
+    const docId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listDocuments()).find((each) => each.name === "Harbour notes")?.id ?? "";
+    });
+    expect(docId).not.toBe("");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId,
+          quoteMatch: "every Monday morning",
+          citeQuote: "The harbour master publishes the tide tables every Monday morning.",
+          text: "The tide tables are published every Monday morning {{H}}.",
+        },
+      ],
+      reply: "Added the tide-table schedule to the Note.",
+    });
+
+    const homeInput = window.getByTestId("home-ask-input");
+    await step("focus Home input", () => homeInput.click());
+    await expect(homeInput).toBeFocused();
     await step("type the Question", () =>
       window.keyboard.type("When does the harbour master publish the tide tables?"),
     );
     await step("Enter", () => window.keyboard.press("Enter"));
 
-    const citation = assistantAnswers(window).last().getByTestId("citation").first();
-    await expect(citation).toHaveAttribute("data-check", "found", { timeout: 20_000 });
-    await expect(citation.getByTestId("citation-chip")).toHaveAttribute(
-      "aria-label",
-      /Harbour notes/,
-    );
+    const citation = frontMind(window)
+      .getByTestId("mind-editor")
+      .getByTestId("citation-chip")
+      .first();
+    await expect(citation).toHaveAttribute("data-check", "found", { timeout: 30_000 });
+    await expect(citation).toHaveAttribute("aria-label", /Harbour notes/);
     expect(taken).toHaveLength(4);
   } finally {
     await app.close();
   }
 });
 
-test("scrolled to the end, the example's last line sits above the Ask pill, and the page fades out above it (#1027)", async () => {
-  const { app, window } = await launchApp(dataDir, {
-    examples: true,
-    fakeChat: true,
-    assistantPanel: true,
-  });
+test("scrolled to the end, the example's last line sits above the Note foot (#1027)", async () => {
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
-  // The Ask pill asks IncarnaMind's own model, so it floats where one is set up (#3791).
-  await useLocalChatModel(window);
-  const pill = window.getByTestId("ask-pill");
-  const fade = window.getByTestId("ask-pill-fade");
+  await assertNoBuiltInChatModel(window);
+  const foot = window.getByTestId("note-ask-no-ai");
   for (const [width, height] of [
     [1440, 900],
     [1100, 760],
   ] as const) {
     await setWindowSize(app, window, width, height);
-    await expect(pill).toBeVisible();
+    await expect(foot).toBeVisible();
     await window
       .getByTestId("mind-pane")
       .evaluate((pane) => pane.parentElement?.scrollTo({ top: pane.parentElement.scrollHeight }));
@@ -472,55 +502,53 @@ test("scrolled to the end, the example's last line sits above the Ask pill, and 
     await expect
       .poll(async () => {
         const line = await lastLine.boundingBox();
-        const ask = await pill.boundingBox();
+        const ask = await foot.boundingBox();
         return line && ask ? ask.y - (line.y + line.height) : null;
       })
       .toBeGreaterThanOrEqual(0);
-    const ask = await pill.boundingBox();
-    const faded = await fade.boundingBox();
-    expect(ask && faded && faded.y <= ask.y - 56 + 1).toBe(true);
   }
   await app.close();
 });
 
-test("the example has no hint at its end, and Add to note asks which note instead of filling the example (#1940, #3791)", async () => {
-  const { window } = await launchApp(dataDir, {
-    examples: true,
-    fakeChat: true,
-    assistantPanel: true,
+test("the example has no hint at its end, and asking beside it leaves the example untouched (#1940, #3791)", async () => {
+  const shim = await installOwnAiDriverShim(binDir);
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [{ text: "Online gross margin was the main drag in Q3." }],
+    reply: "Online gross margin was the main drag in Q3.",
   });
-  await openExample(window);
-  const editor = window.getByTestId("mind-editor");
-  // The example is asked at its foot, as a Note of one's own is: no line at its end says ⌘J.
-  await expect(window.getByTestId("example-line")).toBeVisible();
-  await expect(window.getByTestId("end-hint")).toHaveCount(0);
-  await expect(editor.getByTestId("question")).toHaveCount(1);
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await openExample(window);
+    const editor = window.getByTestId("mind-editor");
+    // The example is asked at its foot, as a Note of one's own is: no line at its end says ⌘J.
+    await expect(window.getByTestId("example-line")).toBeVisible();
+    await expect(window.getByTestId("end-hint")).toHaveCount(0);
+    await expect(editor.getByTestId("question")).toHaveCount(1);
 
-  // A Question asked in the assistant beside it is answered there, the example left as it was.
-  await useLocalChatModel(window);
-  await editor.click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type("What was the online gross margin in Q3?");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-  await expect(editor.getByTestId("question")).toHaveCount(1);
-  await expect(editor.locator('[data-origin="conversation"]')).toHaveCount(0);
-  // The example is never a target of Add to note (#1940): it asks which note, and nothing goes in.
-  await expect(answer.getByTestId("answer-add-label")).toHaveText("Add to note");
-  await pointAndClick(window, answer.getByTestId("answer-add"));
-  await expect(window.getByTestId("add-to-picker")).toBeVisible();
-  await window.keyboard.press("Escape");
-  await expect(window.getByTestId("add-to-picker")).toHaveCount(0);
-  await expect(editor.locator('[data-origin="conversation"]')).toHaveCount(0);
-  await expect(editor.getByTestId("question")).toHaveCount(1);
+    await connectOwnAiStandIn(window);
+    await askNoteOwnAi(window, "What was the online gross margin in Q3?", { openReply: true });
+    await expect(window.getByTestId("note-column-reply").last()).toContainText(
+      "Online gross margin was the main drag",
+    );
+    await expect(editor.getByTestId("question")).toHaveCount(1);
+    await expect(editor.locator('[data-origin="conversation"]')).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
 });
 
 test("the Examples row's ⋯ offers the other examples in an order picked once per install; each opens in a new tab and is made once (#123)", async () => {
-  const first = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const first = await launchApp(dataDir, { examples: true });
   await openExample(first.window);
   const { app, window } = first;
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1100, 720);
   await expect(window.getByTestId("example-line")).toBeVisible();
 
@@ -555,7 +583,7 @@ test("the Examples row's ⋯ offers the other examples in an order picked once p
   await app.close();
 
   // The same order after a restart.
-  const again = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const again = await launchApp(dataDir, { examples: true });
   const credit = again.window.getByTestId("mind-tab").getByTestId("tab-title").first();
   await expect(credit).toHaveText("Draft: credit committee paper");
   const menu = await examplesMenu(again.window);
@@ -568,8 +596,9 @@ test("the Examples row's ⋯ offers the other examples in an order picked once p
 });
 
 test("Remove the examples removes every example Mind made, and Undo brings them back (#123)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
+  await assertNoBuiltInChatModel(window);
   const menu = await examplesMenu(window);
   await pointAndClick(window, menu.locator('[data-group="papers"]'));
   await expectNoteCount(window, 2);
@@ -584,8 +613,9 @@ test("Remove the examples removes every example Mind made, and Undo brings them 
 });
 
 test("Undo after Remove the examples brings back the same Minds and Documents, and leaves nothing of them in Recently deleted (#1292)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
+  await assertNoBuiltInChatModel(window);
   const menu = await examplesMenu(window);
   await pointAndClick(window, menu.locator('[data-group="papers"]'));
   await expectNoteCount(window, 2);
@@ -648,8 +678,9 @@ const helpItem = (app: ElectronApplication) =>
   });
 
 test("the Examples row's ⋯ removes the examples with Undo, and the commands show only in the right state (#123)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
+  await assertNoBuiltInChatModel(window);
   await expect(window.getByTestId("example-line")).toBeVisible();
 
   await askPalette(window, "the examples");

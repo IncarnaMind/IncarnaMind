@@ -179,22 +179,33 @@ export async function writeOwnAiScenario(
   await writeFile(target, JSON.stringify(scenario));
 }
 
+/** Opens the Note's own-AI conversation drawer/column if a reply is currently folded. */
+export async function ensureReplyOpen(window: Page): Promise<void> {
+  const reply = window.getByTestId("note-column-reply");
+  if ((await reply.count()) > 0 && (await reply.last().isVisible())) return;
+  const opener = window
+    .getByTestId("note-ask-pill-open")
+    .or(window.getByTestId("note-ask-handle-toggle"))
+    .first();
+  if ((await opener.count()) > 0) await opener.click();
+  await expect(reply.last()).toBeVisible({ timeout: 15_000 });
+}
+
 /** Sends a request through the Note's own-AI input and waits for the turn to settle. */
 export async function askNoteOwnAi(
   window: Page,
   prompt: string,
   options?: { openReply?: boolean },
 ): Promise<void> {
-  const input = window.getByTestId("note-ask-input");
+  const input = window
+    .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]:visible')
+    .or(window.locator('[data-testid="note-ask-input"]:visible'))
+    .first();
   await expect(input).toBeVisible();
-  const mindId = await window.evaluate(
-    () =>
-      document
-        .querySelector<HTMLElement>(
-          '[data-testid="tab-group"][data-focused] [data-testid="mind-pane"]',
-        )
-        ?.getAttribute("data-mind-id") ??
-      document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
+  const mindId = await input.evaluate(
+    (el) =>
+      el.getAttribute("data-mind-id") ??
+      el.closest<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
       null,
   );
   const countTurns = () =>
@@ -221,15 +232,5 @@ export async function askNoteOwnAi(
     .toBe("landed");
   const stop = window.getByTestId("note-ask-stop");
   await expect(stop).toHaveCount(0, { timeout: 15_000 });
-  if (options?.openReply) {
-    const reply = window.getByTestId("note-column-reply");
-    if ((await reply.count()) === 0) {
-      const opener = window
-        .getByTestId("note-ask-pill-open")
-        .or(window.getByTestId("note-ask-handle-toggle"))
-        .first();
-      await opener.click();
-    }
-    await expect(reply.last()).toBeVisible({ timeout: 15_000 });
-  }
+  if (options?.openReply) await ensureReplyOpen(window);
 }

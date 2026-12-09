@@ -5,17 +5,23 @@ import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { allItem, allPage, documentInAll, documentsInAll, openAll } from "./all";
 import {
-  askInAssistant,
+  acceptPlainTextKeys,
   createDataFolder,
   dismissChatSetup,
+  frontMind,
   launchApp,
   leaveFirstOpen,
   linkFolderFromSidebar,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /**
  * Day one (#1942): a newcomer's Documents are listed in All beside the example,
@@ -103,11 +109,11 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       examples: true,
       home: sources,
-      assistantPanel: true,
     });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
     await setLanguage(window, language);
+    await assertNoBuiltInChatModel(window);
     await addFiles(window, paths);
 
     // All lists the three, under its Added by you filter, and nothing else new: no Linked folders,
@@ -144,54 +150,80 @@ for (const language of ["en", "zh-CN"] as const) {
       path,
       buildPdf([{ lines: ["The Moon raises two bulges of water on the Earth."] }]),
     );
+    const bin = await createDataFolder();
+    const scenarioDir = await createDataFolder();
+    const shim = await installOwnAiDriverShim(bin);
     const { app, window } = await launchApp(dataDir, {
       examples: true,
-      fakeChat: true,
       home: sources,
-      assistantPanel: true,
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
-    await setWindowSize(app, window, 900, 900);
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
-    await setLanguage(window, language);
-    await addFiles(window, [path]);
+    try {
+      await setWindowSize(app, window, 900, 900);
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await connectOwnAiStandIn(window);
+      await addFiles(window, [path]);
 
-    // The note is written from an Answer, as a newcomer does: one Note and one Document.
-    const answer = await askInAssistant(window, "How do tides rise?");
-    await answer.getByTestId("answer-write-note").click();
-    await expect(answer.getByTestId("answer-added-undo")).toBeVisible();
-    const noteTitle = "How do tides rise";
+      const noteTitle = "How do tides rise";
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "note",
+        entries: [
+          {
+            text: `# ${noteTitle}\n\nThe Moon raises two bulges of water on the Earth.`,
+          },
+        ],
+        reply: "Added to the Note.",
+      });
 
-    // Under Added by you, All shows the User's Documents and Notes; Made by AI holds none.
-    await openAll(window);
-    await window.locator('[data-testid="all-filter"][data-value="added"]').click();
-    await expect(documentsInAll(window)).toHaveCount(3);
-    await expect(documentInAll(window, "Tides")).toHaveCount(1);
-    await expect(allItem(window, noteTitle)).toHaveCount(1);
-    await expect(allItem(window, words.exampleNote)).toHaveCount(1);
-    await window.locator('[data-testid="all-filter"][data-value="ai"]').click();
-    await expect(allPage(window).locator('[data-kind="note"]')).toHaveCount(0);
-    await window.locator('[data-testid="all-filter"][data-value="all"]').click();
-    await expect(allItem(window, noteTitle)).toHaveCount(1);
-    await expect(allItem(window, words.exampleNote)).toHaveCount(1);
-    await shot(window, `day-one-note-${language}-900`);
+      // The note is written by asking from Home, as a newcomer does: one Note and one Document.
+      await window.getByTestId("sidebar-home").click();
+      const input = window.getByTestId("home-ask-input");
+      await expect(input).toBeVisible();
+      await input.fill("How do tides rise?");
+      await input.press("Enter");
+      await expect(frontMind(window)).toContainText("The Moon raises two bulges", {
+        timeout: 30_000,
+      });
+      await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
 
-    // At 1,600 px too, and the Note is in ⌘K.
-    await setWindowSize(app, window, 1600, 1000);
-    await expect(allItem(window, noteTitle)).toHaveCount(1);
-    await shot(window, `day-one-note-${language}-1600`);
-    await window.keyboard.press("ControlOrMeta+k");
-    await expect(window.getByTestId("palette-search")).toBeFocused();
-    await window.keyboard.type(noteTitle);
-    await expect(
-      window
-        .locator('[data-testid="palette-group"][data-group="minds"]')
-        .getByTestId("palette-item")
-        .filter({ hasText: noteTitle }),
-    ).toBeVisible();
-    await window.keyboard.press("Escape");
-    await expect(window.getByTestId("palette")).toHaveCount(0);
-    await app.close();
+      // Under Added by you, All shows the User's Documents and Notes; Made by AI holds none.
+      await openAll(window);
+      await window.locator('[data-testid="all-filter"][data-value="added"]').click();
+      await expect(documentsInAll(window)).toHaveCount(3);
+      await expect(documentInAll(window, "Tides")).toHaveCount(1);
+      await expect(allItem(window, noteTitle)).toHaveCount(1);
+      await expect(allItem(window, words.exampleNote)).toHaveCount(1);
+      await window.locator('[data-testid="all-filter"][data-value="ai"]').click();
+      await expect(allPage(window).locator('[data-kind="note"]')).toHaveCount(0);
+      await window.locator('[data-testid="all-filter"][data-value="all"]').click();
+      await expect(allItem(window, noteTitle)).toHaveCount(1);
+      await expect(allItem(window, words.exampleNote)).toHaveCount(1);
+      await shot(window, `day-one-note-${language}-900`);
+
+      // At 1,600 px too, and the Note is in ⌘K.
+      await setWindowSize(app, window, 1600, 1000);
+      await expect(allItem(window, noteTitle)).toHaveCount(1);
+      await shot(window, `day-one-note-${language}-1600`);
+      await window.keyboard.press("ControlOrMeta+k");
+      await expect(window.getByTestId("palette-search")).toBeFocused();
+      await window.keyboard.type(noteTitle);
+      await expect(
+        window
+          .locator('[data-testid="palette-group"][data-group="minds"]')
+          .getByTestId("palette-item")
+          .filter({ hasText: noteTitle }),
+      ).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(window.getByTestId("palette")).toHaveCount(0);
+    } finally {
+      await app.close();
+      await removeDataFolder(bin);
+      await removeDataFolder(scenarioDir);
+    }
   });
 }
 
@@ -201,11 +233,11 @@ test("Undo takes the add on day one back", async () => {
   const { app, window } = await launchApp(dataDir, {
     examples: true,
     home: sources,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 900, 900);
   await dismissChatSetup(window);
   await setLanguage(window, "en");
+  await assertNoBuiltInChatModel(window);
   await addFiles(window, paths);
   await openAll(window);
   await expect(documentsInAll(window)).toHaveCount(PDFS.length + 2);
@@ -233,10 +265,10 @@ test("a Linked folder of the User's own is its Folder only, never the example's,
   const { app, window } = await launchApp(dataDir, {
     examples: true,
     home: sources,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await setLanguage(window, "en");
+  await assertNoBuiltInChatModel(window);
   await linkFolderFromSidebar(app, window, folder);
 
   // Its Folder, made by linking, is the one Folder All filters by, never the example's (#3613).

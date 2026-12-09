@@ -19,11 +19,12 @@ import {
   setWindowSize,
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
-const STAND_INS = { fakeChat: true, ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
+const STAND_INS = { ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
 
 async function shot(window: Page, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
@@ -77,6 +78,7 @@ test("First Run offers one-press Claude Code install in EN and ZH-CN when no com
   });
   app = launched.app;
   const { window } = launched;
+  await assertNoBuiltInChatModel(window);
   await interceptOpenPath(app);
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 1440, 900);
@@ -153,6 +155,7 @@ test("empty states and Settings › AI offer Install Claude Code, Cancel restore
   });
   app = launched.app;
   const { window } = launched;
+  await assertNoBuiltInChatModel(window);
   await interceptOpenPath(app);
   await interceptOpenExternal(app);
   await dismissChatSetup(window);
@@ -266,6 +269,7 @@ test("failure, retry, browser sign-in handoff, plan without Claude Code, and Con
   });
   app = launched.app;
   const { window } = launched;
+  await assertNoBuiltInChatModel(window);
   await acceptPlainTextKeys(window);
   await interceptOpenPath(app);
   await interceptOpenExternal(app);

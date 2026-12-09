@@ -1,33 +1,75 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
 import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
-  askInAssistant,
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
-  openSteps,
-  placeAssistant,
   pointAndClick,
-  pointAt,
   removeDataFolder,
-  setCheck,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  type CiteScriptEntry,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /** Three short pages: the line about spring tides is on page 2. */
 const TIDES = buildPdf([
   { lines: ["Tides and the Moon", "The Moon raises two bulges of water on the Earth."] },
   { lines: ["Spring and neap tides", "Spring tides happen at new moon and at full moon."] },
   { lines: ["Tide tables", "Harbours publish the times of high water every year."] },
+]);
+
+/** Three longer pages so page 2 is its own Passage when testing a page-2 misquote. */
+const TIDES_PAGED = buildPdf([
+  {
+    lines: [
+      "Tides and the Moon",
+      ...Array.from(
+        { length: 45 },
+        (_, i) =>
+          `Section ${i + 1}: The Moon raises two tidal bulges of water across the oceans of the Earth every lunar day while coastal observers measure sea levels.`,
+      ),
+    ],
+  },
+  {
+    lines: [
+      "Spring and neap tides",
+      ...Array.from(
+        { length: 20 },
+        (_, i) =>
+          `Prelude ${i + 1}: Lunar alignment shifts the amplitude of daily high water along every estuary and rocky coastline in the region.`,
+      ),
+      "Spring tides happen at new moon and at full moon.",
+      ...Array.from(
+        { length: 30 },
+        (_, i) =>
+          `Observation ${i + 1}: Coastal stations record the widest tidal range during spring tides and the narrowest during neap tides across the year.`,
+      ),
+    ],
+  },
+  {
+    lines: [
+      "Tide tables",
+      ...Array.from(
+        { length: 45 },
+        (_, i) =>
+          `Record ${i + 1}: Harbours publish the times of high water and low water for mariners every calendar year with updated datum tables.`,
+      ),
+    ],
+  },
 ]);
 
 /** Two short pages, so one Passage covers both: the line about spring tides is on page 1. */
@@ -38,46 +80,78 @@ const TWO_PAGES = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
-/** Asks a Question in the assistant, beside a new Mind, and waits for its Answer to finish. */
-async function ask(window: Page, text: string) {
+const ownAiOptions = () => ({
+  ownAi: claudeBin,
+  extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+});
+
+/** Mutates the first Citation node's check attributes inside `container` (reply or Note editor). */
+const setCitationCheck = (container: Locator, patch: { check: string; verdict?: string | null }) =>
+  container.evaluate((dom, attributes) => {
+    const prose = dom.matches(".ProseMirror") ? dom : dom.querySelector(".ProseMirror");
+    const { view } = (prose as unknown as { editor: Editor }).editor;
+    view.state.doc.descendants((node, pos) => {
+      if (node.type.name !== "citation") return true;
+      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attributes }));
+      return false;
+    });
+  }, patch);
+
+/** Asks in a new Mind via the own-AI stand-in and returns the reply (or Note editor when `target === "note"`). */
+async function ask(
+  window: Page,
+  text: string,
+  entry: CiteScriptEntry,
+  target: "reply" | "note" = "reply",
+): Promise<Locator> {
   await newMind(window);
   await window.getByTestId("mind-editor").click();
-  return askInAssistant(window, text);
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target,
+    entries: [
+      {
+        ...entry,
+        text: entry.text ?? "Your Documents answer this {{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, text, { openReply: target === "reply" });
+  return target === "reply"
+    ? window.getByTestId("note-column-reply").last()
+    : window.getByTestId("mind-editor");
 }
 
 test("an Answer cites a PDF: its badge says the quote was found, and clicking it opens the page with the quote highlighted", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const tidesId = await documentIdOf(window, "Tides");
 
-  const answer = await ask(window, "When do spring tides happen?");
-
-  // Its steps say that it searched the Documents, and what for.
-  await expect(answer.getByTestId("answer-steps")).toContainText("Searched");
-  const steps = await openSteps(window, answer);
-  await expect(steps.locator('[data-step="search"]')).toContainText(
-    "for “When do spring tides happen?”",
-  );
-
-  // Added to a Note, the sentence keeps its Citation, check result and all.
-  const editor = window.getByTestId("mind-editor");
-  await pointAt(window, answer.getByTestId("assistant-answer-text"));
-  await pointAndClick(window, answer.getByTestId("answer-add"));
-  const note = editor.locator(":scope > p").first();
-  await expect(note).toContainText("Your Documents answer this");
-  await expect(note.getByTestId("citation")).toHaveAttribute("data-check", "found");
-  await expect(editor.getByTestId("answer")).toHaveCount(0);
+  const answer = await ask(window, "When do spring tides happen?", {
+    docId: tidesId,
+    quoteMatch: "Spring tides happen",
+  });
 
   // The marker became a Citation whose quote was found on page 2: numbered 1 in the text,
   // its label naming the Document, the page and the check.
@@ -92,8 +166,16 @@ test("an Answer cites a PDF: its badge says the quote was found, and clicking it
   await expect(answer).toContainText("Your Documents answer this");
   await expect(answer).not.toContainText("[^1]");
 
+  // Added to a Note, the sentence keeps its Citation, check result and all.
+  const editor = window.getByTestId("mind-editor");
+  await pointAndClick(window, answer.getByTestId("note-column-put-in-note"));
+  const note = editor.locator(":scope > p").first();
+  await expect(note).toContainText("Your Documents answer this");
+  await expect(note.getByTestId("citation")).toHaveAttribute("data-check", "found");
+  await expect(editor.getByTestId("answer")).toHaveCount(0);
+
   // Clicking it shows its badge and opens the viewer at that page, the quote highlighted.
-  await citation.getByTestId("citation-chip").click();
+  await note.getByTestId("citation").getByTestId("citation-chip").click();
   await expect(window.getByTestId("citation-badge")).toHaveText("Quote found on p. 2");
   const viewer = window.getByTestId("viewer");
   await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
@@ -112,12 +194,16 @@ test("an Answer cites a PDF: its badge says the quote was found, and clicking it
 
 test("a quote on page 1 of a Passage that runs onto page 2 is labelled p. 1, as the page it opens at", async () => {
   await writeFile(join(sources, "Tides.pdf"), TWO_PAGES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const tidesId = await documentIdOf(window, "Tides");
 
-  const answer = await ask(window, "When do spring tides happen? Name no page.");
+  const answer = await ask(window, "When do spring tides happen? Name no page.", {
+    docId: tidesId,
+    quoteMatch: "Spring tides happen",
+  });
 
   const chip = answer.getByTestId("citation").getByTestId("citation-chip");
   await expect(chip).toHaveAttribute("aria-label", "Citation 1: Tides, p. 1. Quote found on p. 1");
@@ -128,13 +214,19 @@ test("a quote on page 1 of a Passage that runs onto page 2 is labelled p. 1, as 
 });
 
 test("a quote that isn't on its page says so, and the page can still be opened, or the Citation removed", async () => {
-  await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  await writeFile(join(sources, "Tides.pdf"), TIDES_PAGED);
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const tidesId = await documentIdOf(window, "Tides");
 
-  const answer = await ask(window, "When do spring tides happen? Misquote it.");
+  const answer = await ask(window, "When do spring tides happen? Misquote it.", {
+    docId: tidesId,
+    quoteMatch: "Spring tides happen",
+    rawPassageQuote: "Spring tides never happen at full moon.",
+  });
 
   const citation = answer.getByTestId("citation");
   await expect(citation).toHaveAttribute("data-check", "not-found");
@@ -149,23 +241,22 @@ test("a quote that isn't on its page says so, and the page can still be opened, 
   await expect(window.getByTestId("pdf-page-number")).toHaveValue("2");
   await expect(window.getByTestId("viewer").locator("[data-quote-highlight]")).toHaveCount(0);
 
-  // An Answer in the assistant can't be edited: its card offers no removing.
+  // A read-only reply can't be edited: its card offers no removing.
+  const toggle = window
+    .getByTestId("note-ask-pill-open")
+    .or(window.getByTestId("note-ask-handle-toggle"))
+    .first();
+  if (!(await citation.isVisible()) && (await toggle.count()) > 0) await toggle.click();
   await citation.getByTestId("citation-chip").click();
   await expect(
     window.getByTestId("citation-card").getByTestId("citation-open-anyway"),
   ).toBeVisible();
   await expect(window.getByTestId("citation-card").getByTestId("citation-remove")).toHaveCount(0);
-
-  // Regenerating from the card writes the Answer again, where it is.
-  await window.getByTestId("citation-card").getByTestId("citation-regenerate").click();
-  await expect(answer).toHaveAttribute("data-status", "streaming");
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-  await expect(assistantAnswers(window)).toHaveCount(1);
+  await window.keyboard.press("Escape");
 
   // Added to the note, the Citation is checked again there, and can be removed from the note.
   const editor = window.getByTestId("mind-editor");
-  await pointAt(window, answer.getByTestId("assistant-answer-text"));
-  await pointAndClick(window, answer.getByTestId("answer-add"));
+  await pointAndClick(window, answer.getByTestId("note-column-put-in-note"));
   const added = editor.getByTestId("citation");
   await expect(added).toHaveAttribute("data-check", "not-found");
   await added.getByTestId("citation-chip").click();
@@ -183,16 +274,20 @@ for (const [width, side] of [
 ] as const) {
   test(`at ${width}px a Citation's card opens on hover and on focus, and Open shows the page beside the Mind`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, ownAiOptions());
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
+    const tidesId = await documentIdOf(window, "Tides");
     await setWindowSize(app, window, width, 800);
-    // At 1,000px the page opens beside the Mind with the assistant at the bottom (#253).
-    if (side && width < 1400) await placeAssistant(window, { dock: "bottom" });
 
-    const answer = await ask(window, "When do spring tides happen?");
-    const chip = answer.getByTestId("citation-chip");
+    const note = await ask(
+      window,
+      "When do spring tides happen?",
+      { docId: tidesId, quoteMatch: "Spring tides happen" },
+      "note",
+    );
+    const chip = note.getByTestId("citation-chip");
     const card = window.getByTestId("citation-card");
 
     // Hovering shows the card, and nothing else opens.
@@ -239,13 +334,19 @@ for (const [width, side] of [
 
 test("a Citation's badge in an Answer opens its card, and every state has its word", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const tidesId = await documentIdOf(window, "Tides");
   await setWindowSize(app, window, 1600, 800);
 
-  const answer = await ask(window, "When do spring tides happen?");
+  const answer = await ask(
+    window,
+    "When do spring tides happen?",
+    { docId: tidesId, quoteMatch: "Spring tides happen" },
+    "note",
+  );
   const mark = answer.getByTestId("citation-chip");
   const card = window.getByTestId("citation-card");
   await expect(mark).toHaveAttribute("aria-label", /Quote found/);
@@ -265,7 +366,7 @@ test("a Citation's badge in an Answer opens its card, and every state has its wo
     ],
   ] as const;
   for (const [check, word, verdict] of states) {
-    await setCheck(answer, { check, verdict: verdict || null });
+    await setCitationCheck(answer, { check, verdict: verdict || null });
     await expect(answer.getByTestId("citation")).toHaveAttribute("data-check", check);
     await expect(mark).toHaveAttribute("data-check", check);
     await expect(mark).toHaveAttribute("aria-label", new RegExp(word));
@@ -288,15 +389,21 @@ test("a Citation's badge in an Answer opens its card, and every state has its wo
 
 test("a contradicted Citation's words are outlined in red on the page, never washed green, with the ≠ mark", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const tidesId = await documentIdOf(window, "Tides");
   await setWindowSize(app, window, 1440, 800);
-  const answer = await ask(window, "When do spring tides happen?");
+  const answer = await ask(
+    window,
+    "When do spring tides happen?",
+    { docId: tidesId, quoteMatch: "Spring tides happen" },
+    "note",
+  );
 
   // #96 will produce this for real; here the Citation is given the state.
-  await setCheck(answer, { check: "contradicted" });
+  await setCitationCheck(answer, { check: "contradicted" });
   await answer.getByTestId("citation-chip").click();
   await window.getByTestId("citation-card").getByTestId("citation-open").click();
 
@@ -333,15 +440,20 @@ test("in Chinese, a Citation of a Chinese sheet's row has no space between Chine
       },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "年报.xlsx")]);
   await expectDocumentStatus(window, undefined, "ready", {
     timeout: 30_000,
   });
+  const sheetId = await documentIdOf(window, "年报");
 
-  const answer = await ask(window, "What is the net profit, in rows?");
+  const answer = await ask(window, "What is the net profit, in rows?", {
+    docId: sheetId,
+    quoteMatch: "Net profit",
+    rowSpan: 1,
+  });
   const chip = answer.getByTestId("citation-chip");
   await expect(chip).toHaveCount(1);
   await window.evaluate(() =>
