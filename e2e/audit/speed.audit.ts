@@ -15,6 +15,13 @@ import * as Y from "yjs";
 import type { AgentLaunch, CoreBridge } from "../../src/core/api";
 import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { AGENT_SOCKET_ENV, AGENT_TOKEN_ENV, handshakeLine } from "../../src/shared/agentSocket";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
 import { writeFixtures } from "./fixtures";
 import {
   allItemNamed,
@@ -85,8 +92,8 @@ function pageTimings(window: Page) {
 }
 
 /** One launch: wall-clock launch → FCP and → interactive, plus the renderer's own timings. */
-async function timedLaunch(dataDir: string, readyTestId: string, fakeChat = false) {
-  const launched = await launch(dataDir, { readyTestId, fakeChat });
+async function timedLaunch(dataDir: string, readyTestId: string) {
+  const launched = await launch(dataDir, { readyTestId });
   const page = await pageTimings(launched.window);
   const { launchMs, interactiveMs } = launched.timing;
   const fcpAbs =
@@ -323,27 +330,40 @@ async function streamIntoMind(
 }
 
 /**
- * Beside the open, focused Mind: asks a Question in the assistant (answered
- * with Citations by the fake model) and adds its Answer to the note with
- * ⌘⇧A, as a person keeps one (#201).
+ * In the open, focused Mind: asks the User's own AI stand-in to write cited sentences into the
+ * Note (`CiteScriptScenario`, `target: "note"`), then pastes their cited sentences and Notes
+ * through the editor's own clipboard HTML until it has ~300 top-level blocks.
  */
-async function askAndKeep(window: Page, question: string, index: number, timeout: number) {
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type(question, { delay: 20 });
-  await window.keyboard.press("Enter");
-  const answer = window.getByTestId("assistant-answer").nth(index);
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout });
-  await window.keyboard.press("ControlOrMeta+Shift+A");
-  await expect(answer.getByTestId("answer-added")).toBeVisible();
+async function writeCitedViaOwnAi(
+  window: Page,
+  scenarioDir: string,
+  questions: string[],
+): Promise<void> {
+  const docIds = await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listDocuments())
+      .filter((d) => d.status === "ready")
+      .slice(0, 3)
+      .map((d) => d.id);
+  });
+  for (const [i, question] of questions.entries()) {
+    const docId = docIds[i % Math.max(1, docIds.length)];
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId,
+          text: `Harbour survey finding ${i + 1}: ${question} {{H}}.`,
+        },
+      ],
+    });
+    await askNoteOwnAi(window, question);
+  }
 }
 
-/**
- * In the open, focused Mind: asks Questions and keeps their Answers
- * (`askAndKeep`), then pastes their cited sentences and Notes through the
- * editor's own clipboard HTML until it has ~300 top-level blocks.
- */
-async function buildLongMind(window: Page, questions: string[]) {
-  for (const [i, question] of questions.entries()) await askAndKeep(window, question, i, 60_000);
+async function buildLongMind(window: Page, scenarioDir: string, questions: string[]) {
+  await writeCitedViaOwnAi(window, scenarioDir, questions);
   await window.getByTestId("mind-editor").evaluate((dom) => {
     const { view, commands } = (dom as unknown as { editor: Editor }).editor;
     const sentences: string[] = [];
@@ -481,37 +501,50 @@ test("B1 startup: cold (fresh data folder) and warm, 3× each", async () => {
   }
   record("speed.startup.cold", cold);
 
-  // Warm: the same data folder, with a Linked folder, a Mind and an Answer, relaunched.
+  // Warm: the same data folder, with a Linked folder, a Mind and a cited own-AI reply, relaunched.
   const dataDir = tempDir("data");
   const root = tempDir("fixtures");
+  const binDir = tempDir("bin");
+  const scenarioDir = tempDir("scenario");
+  const shim = await installOwnAiDriverShim(binDir);
   const fixtures = writeFixtures(root, 0);
   let first: Launched | undefined;
   try {
-    first = await launch(dataDir, { fakeChat: true, readyTestId: "plus-menu" });
+    first = await launch(dataDir, {
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+      readyTestId: "plus-menu",
+    });
     await sealShell(first.app);
+    await connectOwnAiStandIn(first.window);
     await first.window.evaluate(async (folder) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
       await bridge.addLinkedFolder(folder);
     }, fixtures.formats);
     await documentsReady(first.window, 14, 120_000);
     await click(first.window, first.window.getByTestId("plus-menu"));
     await click(first.window, first.window.getByTestId("plus-new-mind"));
     await click(first.window, first.window.getByTestId("mind-editor"));
-    await askAndKeep(first.window, "When do spring tides happen?", 0, 30_000);
+    await writeCitedViaOwnAi(first.window, scenarioDir, ["When do spring tides happen?"]);
     await first.window.waitForTimeout(1500);
   } finally {
     if (first) await close(first);
   }
   const warm: unknown[] = [];
   for (let i = 0; i < RUNS; i++) {
-    // A later launch opens on Home, the Mind it had in front still in its tab beside it.
-    const { launched, result } = await timedLaunch(dataDir, "home", true);
-    await launched.window.getByTestId("mind-tab").click();
-    // The Mind's Citations, kept from the Answer, are back on screen.
+    // A later launch restores the Mind that was in front before quitting (#3819, #3937).
+    const { launched, result } = await timedLaunch(dataDir, "mind-editor");
+    // The Mind's Citations, kept from the own-AI reply, are back on screen (#4155 hides the
+    // verified chip number by default, so check both the visible cited text and the found Citation).
+    await expect(launched.window.getByTestId("mind-editor")).toContainText(
+      "Harbour survey finding 1:",
+    );
     await expect(
-      launched.window.getByTestId("mind-editor").getByTestId("citation").first(),
-    ).toBeVisible();
+      launched.window
+        .getByTestId("mind-editor")
+        .locator('[data-testid="citation"][data-check="found"]')
+        .first(),
+    ).toBeAttached();
     warm.push({ ...result, answerShownMs: Date.now() - launched.timing.launchMs });
     if (i === 0) await shot(launched.window, "B01-warm-start");
     await close(launched);
@@ -534,20 +567,29 @@ test("B1 startup: cold (fresh data folder) and warm, 3× each", async () => {
   });
   removeDir(dataDir);
   removeDir(root);
+  removeDir(binDir);
+  removeDir(scenarioDir);
 });
 
 test("B2 typing: a short Mind and a long one (~300 blocks, many Citations)", async () => {
   test.setTimeout(15 * 60_000);
   const dataDir = tempDir("data");
   const root = tempDir("fixtures");
+  const binDir = tempDir("bin");
+  const scenarioDir = tempDir("scenario");
+  const shim = await installOwnAiDriverShim(binDir);
   const fixtures = writeFixtures(root, 0);
-  const app = await launch(dataDir, { fakeChat: true, readyTestId: "plus-menu" });
+  const app = await launch(dataDir, {
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    readyTestId: "plus-menu",
+  });
   const { window } = app;
   try {
     await sealShell(app.app);
+    await connectOwnAiStandIn(window);
     await window.evaluate(async (folder) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
       await bridge.addLinkedFolder(folder);
     }, fixtures.formats);
     await documentsReady(window, 14, 120_000);
@@ -599,17 +641,15 @@ test("B2 typing: a short Mind and a long one (~300 blocks, many Citations)", asy
       await bridge.updateSettings({ user: { suggestWhileWriting: false } });
     });
 
-    // A long Mind: Questions answered with Citations in the assistant and kept in the note,
-    // then their cited sentences and Notes pasted (through the editor's own clipboard HTML)
-    // until ~300 blocks.
+    // A long Mind: Questions answered with Citations via the User's own AI stand-in and kept in
+    // the note, then their cited sentences and Notes pasted (through the editor's own clipboard
+    // HTML) until ~300 blocks.
     await window.keyboard.press("Enter");
-    for (const [i, question] of [
+    await writeCitedViaOwnAi(window, scenarioDir, [
       "When do spring tides happen?",
       "What does each document say about tides and the harbour?",
       "What does each report say about the harbour survey rows?",
-    ].entries()) {
-      await askAndKeep(window, question, i, 30_000);
-    }
+    ]);
     const blocks = await window.getByTestId("mind-editor").evaluate((dom) => {
       const { view, commands } = (dom as unknown as { editor: Editor }).editor;
       const sentences: string[] = [];
@@ -728,113 +768,30 @@ test("B2 typing: a short Mind and a long one (~300 blocks, many Citations)", asy
     await close(app);
     removeDir(dataDir);
     removeDir(root);
+    removeDir(binDir);
+    removeDir(scenarioDir);
   }
 });
 
-// Shorten applies at once now, so no changes wait for `changes-foot-position` to count (#2926).
-test.fixme("B2b typing with 500 changes from Edit with AI waiting in the Mind (#93)", async () => {
-  test.setTimeout(10 * 60_000);
-  const dataDir = tempDir("data");
-  const app = await launch(dataDir, { fakeChat: true, readyTestId: "plus-menu" });
-  const { window } = app;
-  try {
-    await sealShell(app.app);
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
-    });
-    await click(window, window.getByTestId("plus-menu"));
-    await click(window, window.getByTestId("plus-new-mind"));
-    await click(window, window.getByTestId("mind-editor"));
-    // 50 paragraphs with 10 "very" each: Shorten (the scripted model drops them) gives 500 changes.
-    await window.getByTestId("mind-editor").evaluate((dom) => {
-      const { view } = (dom as unknown as { editor: Editor }).editor;
-      const words = [
-        "high",
-        "strong",
-        "wet",
-        "cold",
-        "late",
-        "calm",
-        "deep",
-        "grey",
-        "loud",
-        "slow",
-      ];
-      let html = "";
-      for (let n = 0; n < 50; n++) {
-        html += `<p>${words.map((word, i) => `At site ${n} mark ${i} the tide was very ${word}`).join(", ")}.</p>`;
-      }
-      view.pasteHTML(html);
-    });
-    // Half of it at a time (one request takes up to 12,000 characters), selected as a person
-    // would: a click at the start, then Shift and a click at the end.
-    const paragraphs = window.getByTestId("mind-editor").locator(":scope > p");
-    for (const [first, end, count] of [
-      [0, 24, 250],
-      [25, 49, 500],
-    ] as const) {
-      // In the middle of the view: the bar of changes at the Mind's top covers its first lines.
-      await paragraphs
-        .nth(first)
-        .evaluate((element) => element.scrollIntoView({ block: "center" }));
-      await click(window, paragraphs.nth(first), { x: 1, y: 12 });
-      await paragraphs.nth(end).evaluate((element) => element.scrollIntoView({ block: "center" }));
-      const box = await paragraphs.nth(end).boundingBox();
-      await window.keyboard.down("Shift");
-      await click(window, paragraphs.nth(end), {
-        x: (box?.width ?? 2) - 2,
-        y: (box?.height ?? 24) - 12,
-      });
-      await window.keyboard.up("Shift");
-      await click(window, window.getByTestId("selection-action-shorten"));
-      await expect(window.getByTestId("changes-foot-position")).toContainText(`of ${count}`, {
-        timeout: 60_000,
-      });
-    }
-    const session = await cdp(window);
-    await installKeyLatency(window);
-
-    // Type in the middle of the Mind, and at its end.
-    const middle = window.getByTestId("mind-editor").locator(":scope > p").nth(25);
-    await middle.evaluate((element) => element.scrollIntoView({ block: "center" }));
-    await click(window, middle, { x: 20 });
-    await window.keyboard.press("End");
-    await takeKeyLatency(window);
-    const m0 = await cdpMetrics(session);
-    const stopFrames = await startFrames(window);
-    await typeFor(window, 160);
-    const frames = await stopFrames();
-    record("speed.typing.proposals500", {
-      ...(await takeKeyLatency(window)),
-      frames,
-      mainThread: busy(m0, await cdpMetrics(session)),
-    });
-    await shot(window, "B11-proposals-500");
-
-    // Accept all: one step, however many.
-    const started = Date.now();
-    await click(window, window.getByTestId("proposals-accept-all"));
-    await expect(window.getByTestId("proposals-bar")).toHaveCount(0, { timeout: 30_000 });
-    record("speed.proposals500.acceptAllMs", Date.now() - started);
-  } finally {
-    await close(app);
-    removeDir(dataDir);
-  }
-});
-
-test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a warm start", async () => {
+test("B3 2,000 Documents: linking, the sidebar, the Library, and a warm start", async () => {
   test.setTimeout(60 * 60_000);
   const dataDir = tempDir("data");
   const root = tempDir("fixtures");
+  const binDir = tempDir("bin");
+  const scenarioDir = tempDir("scenario");
+  const shim = await installOwnAiDriverShim(binDir);
   const fixtures = writeFixtures(root, 2000);
-  let app = await launch(dataDir, { fakeChat: true, readyTestId: "plus-menu" });
+  let app = await launch(dataDir, {
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    readyTestId: "plus-menu",
+  });
   try {
     let { window } = app;
     await sealShell(app.app);
+    await connectOwnAiStandIn(window);
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const provider = await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
       for (const name of [
         "Coastal ecology",
         "Climate policy",
@@ -848,11 +805,6 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
           description: `Documents about ${name.toLowerCase()}`,
         });
       }
-      // Organize by hand at first, so indexing is measured on its own.
-      await bridge.saveLibrarySettings({
-        classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "fake-model" } },
-        automatic: false,
-      });
     });
     await click(window, window.getByTestId("plus-menu"));
     await click(window, window.getByTestId("plus-new-mind"));
@@ -949,7 +901,7 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
     await click(window, window.getByTestId("plus-menu"));
     await click(window, window.getByTestId("plus-new-mind"));
     await click(window, window.getByTestId("mind-editor"));
-    const longShape = await buildLongMind(window, [
+    const longShape = await buildLongMind(window, scenarioDir, [
       "What does each document say about the harbour tide survey?",
       "What does each memo say about carbon emissions and the levy?",
       "What does each review say about tea plantation export?",
@@ -1011,7 +963,7 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
     // Warm starts with 2,000 Documents.
     const warm: unknown[] = [];
     for (let i = 0; i < RUNS; i++) {
-      const { launched, result } = await timedLaunch(dataDir, "plus-menu", true);
+      const { launched, result } = await timedLaunch(dataDir, "plus-menu");
       const rowsShown = Date.now();
       await launched.window.getByTestId("sidebar-all").click();
       await expect(
@@ -1037,6 +989,8 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, Organize, and a war
     if (app) await close(app);
     removeDir(dataDir);
     removeDir(root);
+    removeDir(binDir);
+    removeDir(scenarioDir);
   }
 });
 
@@ -1045,10 +999,11 @@ test("B4 the viewer: a 300-page PDF, a 50k-cell sheet, a Word file with images (
   const dataDir = tempDir("data");
   const root = tempDir("fixtures");
   const fixtures = writeFixtures(root, 0);
-  const app = await launch(dataDir, { fakeChat: true, readyTestId: "plus-menu" });
+  const app = await launch(dataDir, { readyTestId: "plus-menu" });
   const { window } = app;
   try {
     await sealShell(app.app);
+    await assertNoBuiltInChatModel(window);
     await window.evaluate(async (folder) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.addLinkedFolder(folder);
@@ -1299,9 +1254,10 @@ test("B6 outside agents (#351): an agent's search over 2,000 Documents, through 
   const root = tempDir("fixtures");
   const fixtures = writeFixtures(root, 2000);
   const paths = filesUnder(fixtures.scale);
-  const app = await launch(dataDir, { fakeChat: true, readyTestId: "plus-menu" });
+  const app = await launch(dataDir, { readyTestId: "plus-menu" });
   try {
     const { window } = app;
+    await assertNoBuiltInChatModel(window);
     const folderId = await window.evaluate(async (all) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await bridge.createLibraryGroup({ name: "Research", description: "All" });

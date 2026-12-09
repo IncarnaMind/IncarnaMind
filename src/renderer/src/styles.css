@@ -3649,6 +3649,9 @@
     &:hover:not(:disabled) {
       background: var(--color-ink-strong);
     }
+    &:active:not(:disabled) {
+      transform: scale(0.98);
+    }
     &:disabled {
       background: var(--color-frame);
       color: var(--color-ink-placeholder);

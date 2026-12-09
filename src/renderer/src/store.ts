@@ -2580,11 +2580,17 @@ core.on("answer.finished", ({ answerId, status }) => {
   }
 });
 
-// A request kept for the User's own AI, or a turn of it in a Note, is their ask of it, as an Answer
-// is of the assistant's: the first open ends with it (#3791).
-const askedOwnAi = () => useAppStore.getState().updateGettingStarted({ askedOwn: true });
+// A request kept for the User's own AI, or a landed turn of it in a Note, is their ask of it,
+// as a finished Answer is of the assistant's: the first open ends with it (#3791), and a failed
+// or stopped turn never counts (#766, #4256).
+const askedOwnAi = () => {
+  useAppStore.getState().updateGettingStarted({ askedOwn: true });
+  useAppStore.setState({ ownAnswerArrived: true });
+};
 core.on("agents.request", askedOwnAi);
-core.on("agents.noteTurn", askedOwnAi);
+core.on("agents.noteTurn", ({ state }) => {
+  if (state === "landed") askedOwnAi();
+});
 
 core.on("chatReadiness.changed", (chatReadiness) => {
   pushed("chatReadiness");

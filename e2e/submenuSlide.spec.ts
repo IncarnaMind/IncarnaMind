@@ -12,11 +12,11 @@ import {
   pointAt,
   removeDataFolder,
   savedLine,
-  saveProvider,
   setWindowSize,
   useOutputLocation,
   WINDOW_SIZE,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A submenu stays open while the pointer slides toward it, across the rows
@@ -51,11 +51,9 @@ const rowsEntered = (window: Page) =>
   window.evaluate(() => (globalThis as { rowsEntered?: string[] }).rowsEntered ?? []);
 
 test("Export › More formats stays open while the pointer slides across the rows under it to its last format; resting on a row it crossed lets that row take over", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  // With no model and no AI the card reaches the window's edge and More formats opens leftwards,
-  // not over the assistant's column (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
   await newMind(window);
   await nameMind(window, "Tides");
@@ -72,7 +70,15 @@ test("Export › More formats stays open while the pointer slides across the row
   await expect(more).toBeVisible();
   await motionSettled(window);
 
-  // Down and to the right, over Citation style and Export options…, onto the last format.
+  // Start on the far side of More formats from its submenu so the diagonal slide crosses the rows
+  // under it (Citation style / Export options…) onto Markdown, whichever side the submenu opened on.
+  const [moreRow, moreMenu] = await Promise.all([
+    menu.getByTestId("export-more").boundingBox(),
+    more.boundingBox(),
+  ]);
+  if (!moreRow || !moreMenu) throw new Error("The menu isn't laid out.");
+  const startX = moreMenu.x < moreRow.x ? moreRow.x + moreRow.width - 10 : moreRow.x + 10;
+  await window.mouse.move(startX, moreRow.y + moreRow.height / 2, { steps: 4 });
   await watchRows(window);
   await pointAndClick(window, more.getByTestId("export-as-markdown"));
   expect(await rowsEntered(window)).toEqual(
@@ -89,18 +95,20 @@ test("Export › More formats stays open while the pointer slides across the row
   await pointAt(window, menu.getByTestId("export-more"));
   await expect(more).toBeVisible();
   await motionSettled(window);
-  const submenu = await more.boundingBox();
   const options = await menu.getByTestId("export-citation-style-menu").boundingBox();
-  if (!submenu || !options) throw new Error("The menu isn't laid out.");
-  await window.mouse.move(submenu.x - 12, options.y + options.height / 2, { steps: 8 });
+  if (!options) throw new Error("The menu isn't laid out.");
+  await window.mouse.move(options.x + options.width / 2, options.y + options.height / 2, {
+    steps: 8,
+  });
   await expect(more).toBeHidden();
   await expect(menu).toBeVisible();
   await app.close();
 });
 
 test("Style › in the page's ⋯ stays open while the pointer slides down to a lower choice, and the choice is made", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await newMind(window);
   await enterContent(window);
