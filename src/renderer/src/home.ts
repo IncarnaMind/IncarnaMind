@@ -34,6 +34,10 @@ export function setHomeAskScope(scope: SearchScope | null, focus = false): void 
   }));
 }
 
+export function clearHomeAskFocus(): void {
+  useHomeView.setState((state) => (state.askFocusSeq === 0 ? state : { askFocusSeq: 0 }));
+}
+
 export function ownMindsOf(
   state: Pick<AppState, "minds" | "examples" | "otherExamples">,
 ): readonly Mind[] {

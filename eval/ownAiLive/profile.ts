@@ -630,7 +630,8 @@ async function runNoteRepeat(options: {
           }
         }
         if (snapshot) {
-          const inspected = inspectNoteSnapshot(snapshot, allDocuments, folderId);
+          const minPoints = testCase.shape === "scoped-docs" ? 2 : 3;
+          const inspected = inspectNoteSnapshot(snapshot, allDocuments, folderId, minPoints);
           if (isWriter) {
             noteSummary = inspected.hasSummary ? "yes" : "no";
             summarySucceeded = noteSummary === "yes";
@@ -658,10 +659,14 @@ async function runNoteRepeat(options: {
       if (testCase.scopeTarget) {
         const nameById = new Map(allDocuments.map((d) => [d.id, d.name]));
         const expected = testCase.expectedDocIds ?? [];
+        const expectedSet = new Set(expected);
         const reading = settledEvent?.reading ?? null;
         const searchedDocs = reading
           ? reading.documents
-              .filter((each) => each.state === "searched" || reading.searchedSet)
+              .filter(
+                (each) =>
+                  each.state === "searched" || (reading.searchedSet && each.state !== "untouched"),
+              )
               .map((each) => each.name)
           : [];
         const readDocs = reading
@@ -669,13 +674,20 @@ async function runNoteRepeat(options: {
               .filter((each) => each.state !== "untouched" && each.state !== "searched")
               .map((each) => `${each.name} (${each.state})`)
           : [];
-        const outsideDocs = reading?.alsoRead ? reading.alsoRead.map((each) => each.name) : [];
+        const outsideDocs = [
+          ...(reading?.alsoRead ? reading.alsoRead.map((each) => each.name) : []),
+          ...(reading
+            ? reading.documents
+                .filter((each) => each.state !== "untouched" && !expectedSet.has(each.documentId))
+                .map((each) => each.name)
+            : []),
+        ];
         scopeReport = {
           target: testCase.scopeTarget,
           expectedDocs: expected.map((id) => nameById.get(id) ?? id),
-          searchedDocs,
+          searchedDocs: [...new Set(searchedDocs)],
           readDocs,
-          outsideDocs,
+          outsideDocs: [...new Set(outsideDocs)],
           inScopeOnly: outsideDocs.length === 0,
         };
       }

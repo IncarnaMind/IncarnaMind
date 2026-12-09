@@ -58,7 +58,10 @@ export function resolveNoteSearchScope(
     const name = docById.get(id);
     return name !== undefined ? [{ id, name }] : [];
   });
-  if (folders.length === 0 && tags.length === 0 && documents.length === 0) return null;
+  // Preserve an empty chosen scope object so callers don't fall back to the Note's Folder when every chosen item became unreachable (#4275).
+  if (folders.length === 0 && tags.length === 0 && documents.length === 0) {
+    return { folders: [], documents: [] };
+  }
   const singleFolder = oneFolderOf(chosen);
   const folderParts =
     singleFolder && allowed.folderIds.includes(singleFolder)

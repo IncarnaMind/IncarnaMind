@@ -112,11 +112,8 @@ export function decideNoneNotice(
       settings: "ai",
     };
   }
-  const revoked =
-    consentTakenBack.length > 0
-      ? pairings.filter((each) => takenBackSet.has(each.id))
-      : pairings.filter((each) => !tickedOnly.includes(each.id));
-  if (consentTakenBack.length > 0 || (enabled && revoked.length > 0)) {
+  if (consentTakenBack.length > 0) {
+    const revoked = pairings.filter((each) => takenBackSet.has(each.id));
     return {
       kind: "paused",
       reason: "consent",

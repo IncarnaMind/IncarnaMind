@@ -69,6 +69,7 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
     app = launched.app;
     const window = launched.window;
     await setWindowSize(launched.app, window, 1280, 820);
+    await acceptPlainTextKeys(window);
     await addDocuments(window, [harbourFile, estuaryFile, desertFile]);
 
     const seeded = await window.evaluate(async () => {
@@ -244,7 +245,6 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
     await expect(notePane.getByTestId("claim-mark")).toHaveCount(0);
 
     // Flow D: Outside-only AI with "Connect AI agents" switched off -> distinct paused notice + Settings › AI.
-    await acceptPlainTextKeys(window);
     await window.evaluate(async ({ claudeCodeId, harbourId }) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.disconnectAgent(claudeCodeId);

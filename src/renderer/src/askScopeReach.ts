@@ -43,6 +43,20 @@ export function targetFolderForScope(
   return null;
 }
 
+function wallsInScope(
+  scope: SearchScope,
+  groups: readonly GroupRow[],
+  folderByDoc: ReadonlyMap<string, string | null>,
+): Set<string | null> {
+  const walls = new Set<string | null>();
+  for (const id of scope.folderIds) walls.add(folderWallOf(groups, id));
+  for (const id of scope.documentIds) {
+    const folderId = folderByDoc.get(id);
+    walls.add(folderId ? folderWallOf(groups, folderId) : null);
+  }
+  return walls;
+}
+
 export function agentReachesScopeForNote(
   agent: AgentPairing,
   scope: SearchScope | null,
@@ -50,6 +64,8 @@ export function agentReachesScopeForNote(
   folderByDoc: ReadonlyMap<string, string | null>,
 ): boolean {
   if (!scope || !hasSearchScope(scope)) return agent.folderIds.includes(ALL_SHARED_ID);
+  const walls = wallsInScope(scope, groups, folderByDoc);
+  if (walls.size > 1 && [...walls].some((each) => each !== null)) return false;
   const reachesFolders = scope.folderIds.every((id) =>
     folderReachable(groups, agent.folderIds, id),
   );

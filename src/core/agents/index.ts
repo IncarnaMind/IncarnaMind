@@ -507,12 +507,14 @@ export function createAgents(options: AgentsOptions) {
       const service = serviceOf(pairing);
       const hostedAllowed = options.consent.allows("hosted-agents", service);
       const outsideAllowed =
-        !tickedOnly.has(pairing.id) && options.consent.status("agents", service) === "accepted";
+        options.offered &&
+        !tickedOnly.has(pairing.id) &&
+        options.consent.status("agents", service) === "accepted";
       if (
         !hostedAllowed &&
         !outsideAllowed &&
         (options.consent.takenBack("hosted-agents", service) ||
-          options.consent.takenBack("agents", service))
+          (options.offered && options.consent.takenBack("agents", service)))
       ) {
         consentTakenBack.push(pairing.id);
       }

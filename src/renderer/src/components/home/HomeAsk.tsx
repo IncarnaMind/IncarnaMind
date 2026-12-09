@@ -17,7 +17,7 @@ import { menuKeysLabel } from "../../commands/keymap";
 import { commands } from "../../commands/registry";
 import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
-import { setHomeAskScope, useHomeView } from "../../home";
+import { clearHomeAskFocus, setHomeAskScope, useHomeView } from "../../home";
 import { useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
 import { runsInBackground, useOwnAiOnly } from "../../ownAiPanel";
@@ -80,6 +80,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   useEffect(() => {
     if (askFocusSeq === 0 || !agent) return;
     inputRef.current?.focus();
+    clearHomeAskFocus();
   }, [askFocusSeq, agent]);
 
   const send = async () => {
@@ -186,6 +187,18 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
               />
             </div>
           )}
+        </div>
+      )}
+      {!agent && activeScope && (
+        <div data-testid="home-ask-scope" className="px-1">
+          <AskScopeChips
+            scope={activeScope}
+            onChange={(next) => {
+              setHomeAskScope(next);
+              setRefused(false);
+            }}
+            testIdPrefix="home-ask-scope"
+          />
         </div>
       )}
       {cantRead && agents && (
