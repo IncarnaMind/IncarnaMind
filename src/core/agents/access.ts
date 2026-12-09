@@ -10547,6 +10547,7 @@ export function createAgentAccess(
         pairing.id,
         (id, tok) => deps.citations.find(id, tok),
         deps.citationsMade,
+        (error) => reportHookError("citationsMade", "(reply)", pairing, error),
       );
     }
 
@@ -13925,7 +13926,9 @@ export function createAgentAccess(
         if (written.kinds.length === 0) {
           hears?.clearDraft?.(mind.id, callId);
         }
-        recordLandedCitations(tokens, deps.citationsMade);
+        recordLandedCitations(tokens, deps.citationsMade, (error) =>
+          reportHookError("citationsMade", mind.id, pairing, error),
+        );
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
@@ -14148,7 +14151,9 @@ export function createAgentAccess(
             createdAt: deps.now(),
           });
         });
-        recordLandedCitations(tokens, deps.citationsMade);
+        recordLandedCitations(tokens, deps.citationsMade, (error) =>
+          reportHookError("citationsMade", mind.id, pairing, error),
+        );
         try {
           deps.noteChanged({
             mindId: mind.id,

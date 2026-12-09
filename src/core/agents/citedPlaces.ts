@@ -26,6 +26,7 @@ export function citedPlaceOf(attributes: Readonly<Record<string, unknown>>): Cit
 export function recordLandedCitations(
   tokens: ReadonlyMap<string, { cited: CitedToken | null }>,
   citationsMade: ((citations: readonly CitedPlace[]) => void) | undefined,
+  onError?: (error: unknown) => void,
 ): void {
   if (!citationsMade) return;
   const places: CitedPlace[] = [];
@@ -34,7 +35,13 @@ export function recordLandedCitations(
     const place = citedPlaceOf(entry.cited.attributes);
     if (place) places.push(place);
   }
-  if (places.length > 0) citationsMade(places);
+  if (places.length === 0) return;
+  try {
+    citationsMade(places);
+  } catch (error) {
+    if (onError) onError(error);
+    else throw error;
+  }
 }
 
 /** Records emitted and pre-minted Citations in a persisted own-AI reply (#4256). */
@@ -44,6 +51,7 @@ export function recordReplyCitations(
   pairingId: string,
   getKept: (pairingId: string, token: string) => AgentCitation | null,
   citationsMade: ((citations: readonly CitedPlace[]) => void) | undefined,
+  onError?: (error: unknown) => void,
 ): void {
   if (!citationsMade) return;
   const all: CitedPlace[] = [...emitted];
@@ -52,7 +60,13 @@ export function recordReplyCitations(
     const kept = getKept(pairingId, tok);
     if (kept) all.push(kept);
   }
-  if (all.length > 0) citationsMade(all);
+  if (all.length === 0) return;
+  try {
+    citationsMade(all);
+  } catch (error) {
+    if (onError) onError(error);
+    else throw error;
+  }
 }
 
 /** A minted Citation as its Document holds it now; null unless its quote is found there. */

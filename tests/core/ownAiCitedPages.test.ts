@@ -11,6 +11,7 @@ import {
   type CoreAdapters,
   type NoteTurnEvent,
 } from "../../src/core";
+import { recordLandedCitations, recordReplyCitations } from "../../src/core/agents/citedPlaces";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { savedPage } from "../helpers/citedPages";
@@ -168,3 +169,43 @@ test("own-AI propose_changes, create_mind, and Note replies all save cited PDF p
     await agent.close();
   }
 }, 60_000);
+
+test("cited-page recording errors are handed to onError instead of failing completed writes", () => {
+  const boom = new Error("cited_pages transaction failed");
+  const reported: unknown[] = [];
+  const throwing = () => {
+    throw boom;
+  };
+  const tokens = new Map([
+    [
+      "t1",
+      {
+        cited: {
+          attributes: {
+            documentId: "doc-1",
+            contentHash: "hash-1",
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+          },
+          minted: { documentId: "doc-1", quote: "quote", pageFrom: 1 },
+          citable: true,
+        },
+      },
+    ],
+  ]);
+  expect(() =>
+    recordLandedCitations(tokens, throwing, (error) => reported.push(error)),
+  ).not.toThrow();
+  expect(() =>
+    recordReplyCitations(
+      [{ documentId: "doc-1", contentHash: "hash-1", pageFrom: 1, pageTo: 1, location: null }],
+      "text",
+      "pair-1",
+      () => null,
+      throwing,
+      (error) => reported.push(error),
+    ),
+  ).not.toThrow();
+  expect(reported).toEqual([boom, boom]);
+});
