@@ -378,7 +378,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       });
       expect(fill.agentId).toBeUndefined();
       expect(fill.problem?.message).toBe(
-        `${started.pairing.name} wasn’t given this note. Change what it reads in Settings › AI, or choose an AI model.`,
+        `${started.pairing.name} wasn’t given this note. Change what it reads in Settings › AI.`,
       );
     } finally {
       started.core.close();
@@ -417,6 +417,57 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(prompt).toContain("every transcript line it draws on");
       expect(prompt).not.toContain("meeting being recorded");
       expect(prompt).not.toContain("never cite them");
+    } finally {
+      started.core.close();
+    }
+  });
+
+  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing", async () => {
+    const runner = ownAi(answered);
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      [monday, friday],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    try {
+      await started.core.updateSettings({ device: { meetingNotesAgentId: null } });
+      await started.core.stopMeeting(started.meeting.id);
+      const [folderId] = started.pairing.folderIds;
+      const memo = await started.core.recordMemo(folderId ? { folderId } : undefined);
+      expect(memo.kind).toBe("memo");
+      started.push(2500, "microphone");
+      await until(started.core, memo.id, (state) => state.lines >= 1);
+      const fill = await stoppedFill({ ...started, meeting: memo });
+      expect(fill).toMatchObject({
+        state: "own-ai",
+        agentId: started.pairing.id,
+        problem: null,
+      });
+      const saved = await until(
+        started.core,
+        memo.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      const handoff = await started.core.askAgent({
+        pairingId: started.pairing.id,
+        mindId: memo.mindId,
+        ask: { kind: "meeting", meetingId: memo.id },
+      });
+      expect(handoff.kind).toBe("copy");
+
+      const { ended } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: memo.mindId,
+        words: "Write the notes from the recording",
+      });
+      await ended();
+      const prompt = runner.runs[0]?.prompt ?? "";
+      expect(prompt).toContain("This note is for a voice memo.");
+      expect(prompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
+      expect(prompt).toContain("in the User's own words");
+      expect(prompt).not.toContain("This note is for a recorded meeting.");
     } finally {
       started.core.close();
     }

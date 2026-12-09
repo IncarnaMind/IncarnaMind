@@ -13,7 +13,7 @@ import {
   setWindowSize,
   stopMeeting,
 } from "../../app";
-import { createStressFolder, REPO_ROOT } from "./harness";
+import { assertNoBuiltInChatModel, createStressFolder, REPO_ROOT } from "./harness";
 
 const METRICS_DIR = join(REPO_ROOT, "eval/results/stress-meetings-metrics");
 
@@ -194,6 +194,7 @@ test("Meetings Motion audit: animations, frame times (>32ms), reduced motion, an
       transcriber: { live: true, lines },
     });
     try {
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, 1600, 900);
       await dismissChatSetup(window);
       await window.evaluate(async () => {

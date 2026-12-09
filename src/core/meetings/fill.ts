@@ -1419,7 +1419,7 @@ export function createMeetingFill(options: MeetingFillOptions) {
     }
     // Its note went to Recently deleted meanwhile: the fill waits for it to come back (`restored`).
     if (closed || controller.signal.aborted || meetings.isDeleted(meetingId)) return;
-    if ("problem" in route && meeting.kind === "meeting") {
+    if ("problem" in route && (meeting.kind === "meeting" || route.agentId)) {
       set(
         meetingId,
         route.agentId
