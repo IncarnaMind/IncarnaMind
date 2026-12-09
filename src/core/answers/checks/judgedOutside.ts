@@ -7,7 +7,6 @@
  */
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
-import { recordCheckRead } from "../../../shared/checkRead";
 import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
@@ -77,6 +76,7 @@ import {
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
+import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import {
   claimTextOf,
   everySentence,
@@ -555,6 +555,7 @@ export interface JudgedOutsideOptions {
     versions: readonly RetainVersion[],
   ): { ok: true } | { ok: false; reason: string };
   retainEvidence(mindId: string): void;
+  unread?: UnreadInScope;
   /** Logs a post-edit retention prune failure without throwing after marks were already written (#3961). */
   onRetainError?(mindId: string, error: unknown): void;
   now(): Date;
@@ -2456,14 +2457,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           runPrevInvalid?.delete(item.id);
         }
 
-        if (marked > 0 && blocks.doc && sessionReadIds != null) {
-          const liveOutsideRequests = new Set(
-            markedSentences(blocks)
-              .filter(({ check }) => check.outside === true && check.providerId === null)
-              .map(({ check }) => check.request),
-          );
-          recordCheckRead(blocks.doc, request, sessionReadIds, liveOutsideRequests);
-        }
+        if (marked > 0)
+          recordOutsideMeta(blocks, request, sessionReadIds, options.unread?.(scope.check.wanted));
 
         if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);
         if (unrepaired && unrepaired.size === 0) unrepairedByRun.delete(effectiveRunKey);

@@ -16,8 +16,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn } from "./ownAiStandIn";
 
 /*
  * The card counts sentences, each once, by its one state (#2831): what needs a look, what is
@@ -135,9 +135,9 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the card's summary names what is left, in its rows' words, and says everything checked only then (${language})`, async () => {
     test.setTimeout(180_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 900, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -301,9 +301,9 @@ for (const language of ["en", "zh-CN"] as const) {
 test("Check again on a Note whose checks keep no time says nothing changed, with Check every sentence again; a writer's own view keeps the card from saying All supported (#3756, #3840)", async () => {
   test.setTimeout(180_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   const [tides] = await window.evaluate(() =>
@@ -377,9 +377,9 @@ test("Check again on a Note whose checks keep no time says nothing changed, with
 test("the card keeps one height as a result lands, its body taking what it needs", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 900, 900);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   const [tides] = await window.evaluate(() =>
@@ -429,7 +429,7 @@ test("the card keeps one height as a result lands, its body taking what it needs
   // the card's own Check used to stand (#3794), and the quiet Check again (#3840).
   await expect(card.getByTestId("health-look")).toContainText("1 needs a look");
   const foot = card.getByTestId("check-card-foot");
-  await expect(foot.getByTestId("badge-fix-sentences")).toBeVisible();
+  await expect(foot.getByTestId("check-card-again")).toBeVisible();
   const done = await card.boundingBox();
   const doneBody = await body.boundingBox();
   const footBox = await foot.boundingBox();

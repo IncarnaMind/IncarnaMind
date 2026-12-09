@@ -1,4 +1,5 @@
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
@@ -10,7 +11,6 @@ import {
   addDocuments,
   checkCard,
   closeSettings,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -25,14 +25,18 @@ import {
   pointAndClick,
   releaseReading,
   removeDataFolder,
-  saveProviderUnasked,
   setLanguage,
   setWindowSize,
   slideSelect,
   tokenColor,
   writeNote,
 } from "./app";
-import { holdModel, modelHeld } from "./heldModel";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+} from "./ownAiStandIn";
 
 /*
  * The check on a Note is one button in the Note's row of controls (#3794): the word Check and the
@@ -42,7 +46,7 @@ import { holdModel, modelHeld } from "./heldModel";
  * has just written into the Note, the same Check stands on the line above the input, beside Undo.
  * When the row runs out of room Export loses its word first and Check keeps its mark and number; it
  * never goes into the ⋯ menu. A check that can't run yet says why from the same button, with the
- * way to fix it. The scripted model (src/main/fakeChat/checks.ts) finds a sentence supported when
+ * way to fix it. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) finds a sentence supported when
  * it shares three words with a line of a Document, and otherwise unsupported. Set
  * INCARNAMIND_SCREENSHOTS to a folder to also save full-window captures, light and dark.
  */
@@ -90,14 +94,35 @@ const WORDS = {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await realpath(await createDataFolder());
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
+
+async function holdNextCheck() {
+  const holdFile = join(scenarioDir, "hold");
+  const readyFile = join(scenarioDir, "ready");
+  await rm(readyFile, { force: true });
+  await writeFile(holdFile, "1");
+  await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
+  return {
+    waitHeld: () => expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true),
+    release: async () => {
+      await rm(holdFile, { force: true });
+      await writeOwnAiCheckConfig(scenarioDir, null);
+    },
+  };
+}
 
 const SIZES = [
   [1440, 900],
@@ -184,9 +209,14 @@ async function noteOf(window: Page, sentences: readonly string[]) {
 
 async function launchWithTides(language: "en" | "zh-CN") {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const running = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(running.window);
   await dismissChatSetup(running.window);
-  await connectLocalChatModel(running.window);
+  await connectOwnAiStandIn(running.window);
   await setLanguage(running.window, language);
   await addDocuments(running.window, [join(sources, "Tides.pdf")]);
   await setWindowSize(running.app, running.window, SIZES[0][0], SIZES[0][1]);
@@ -214,9 +244,9 @@ for (const language of ["en", "zh-CN"] as const) {
       });
 
       // One press: no card first, the run's progress on the button, and Stop beside it.
-      await holdModel(app, "hold", true);
+      const held = await holdNextCheck();
       await pointAndClick(window, button);
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await held.waitHeld();
       await expect(button).toHaveAttribute("data-state", "checking");
       await expect(card).toHaveCount(0);
       const stop = frontStrip(window).getByTestId("note-check-stop");
@@ -230,7 +260,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // Stop stops it; the button is Check again, its sentences still waiting.
       await pointAndClick(window, stop);
       await expect(stop).toHaveCount(0);
-      await holdModel(app, "hold", false);
+      await held.release();
       await expect(button).toHaveAttribute("data-state", "check");
       await expect(
         window.getByTestId("claim-mark").and(window.locator('[data-check="checking"]')),
@@ -351,16 +381,16 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(narrow).toHaveAccessibleName(words.check);
       await shot(window, `tight-least-${language}-1440`);
       // While it runs: its mark and Stop stay in the row.
-      await holdModel(app, "hold", true);
+      const held = await holdNextCheck();
       await pointAndClick(window, narrow);
-      await expect.poll(() => modelHeld(app)).toBe(true);
+      await held.waitHeld();
       await expect(narrow).toHaveAttribute("data-state", "checking");
       await holds();
       const stop = strip.getByTestId("note-check-stop");
       expect(await hittable(stop)).toBe(true);
       expect(await insideOf(stop, strip)).toBe(true);
       await shot(window, `tight-running-${language}-1440`);
-      await holdModel(app, "hold", false);
+      await held.release();
       await expect(narrow).toHaveAttribute("data-state", "look", { timeout: 30_000 });
       await holds();
       await expect(narrow.locator(".note-check-short")).toHaveText("2");
@@ -374,6 +404,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir);
     try {
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await writeFile(join(sources, "Tides.pdf"), TIDES);
       await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -407,29 +438,16 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  // protects=#3794: a check whose service the User declined says so from the button, with the way to allow it; fails_when=the press sends the Note's text unasked, or ends with no line
+  // protects=#3794: a check held back because the User hasn't allowed sending outside says why from the same button, with the way to allow it; fails_when=the press sends the Note's text unasked, or ends with no line
   test(`a check the User hasn't allowed to send says why from the same button, with the way to allow it (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchWithTides(language);
     try {
-      await dismissChatSetup(window);
-      await acceptPlainTextKeys(window);
-      await setLanguage(window, language);
-      await saveProviderUnasked(window, {
-        kind: "anthropic",
-        apiKey: "sk-ant-made-up",
-        modelId: "claude-haiku-5-5",
-      });
-      await writeFile(join(sources, "Tides.pdf"), TIDES);
-      await addDocuments(window, [join(sources, "Tides.pdf")]);
-      await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
+      await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setLocalOnly(true),
+      );
       await noteOf(window, UNSUPPORTED);
       const button = noteCheck(window);
       await pointAndClick(window, button);
-      // Nothing is sent: the User says no where the service is asked for.
-      const consent = window.getByTestId("consent-dialog");
-      await expect(consent).toBeVisible();
-      await pointAndClick(window, consent.getByTestId("consent-decline"));
-      await expect(consent).toBeHidden();
       const card = window.getByTestId("check-card");
       const problem = card.getByTestId("checks-problem");
       await expect(problem).toBeVisible({ timeout: 15_000 });
@@ -447,6 +465,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`on the example with no AI, the Check is in the Note's row from the start, and its press says checking needs the User's AI (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { examples: true });
     try {
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
       await openExample(window);
@@ -554,6 +573,7 @@ test.describe("with the User's own AI", () => {
       try {
         await acceptPlainTextKeys(window);
         await dismissChatSetup(window);
+        await assertNoBuiltInChatModel(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
         const folderId = await connected(window, home);
@@ -639,6 +659,7 @@ test.describe("with the User's own AI", () => {
       try {
         await acceptPlainTextKeys(window);
         await dismissChatSetup(window);
+        await assertNoBuiltInChatModel(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
         // Claude Code connected to everything, with no file of the User's own and nothing asked.
@@ -698,6 +719,7 @@ test.describe("with the User's own AI", () => {
       try {
         await acceptPlainTextKeys(window);
         await dismissChatSetup(window);
+        await assertNoBuiltInChatModel(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
         await window.evaluate(async (all) => {
@@ -787,6 +809,7 @@ test.describe("with the User's own AI", () => {
       try {
         await acceptPlainTextKeys(window);
         await dismissChatSetup(window);
+        await assertNoBuiltInChatModel(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
         await window.evaluate(async (all) => {
