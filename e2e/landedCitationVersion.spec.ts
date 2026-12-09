@@ -821,6 +821,17 @@ for (const language of ["en", "zh-CN"] as const) {
       card = await showCitationCard(window, chip);
       await pointAndClick(window, card.getByTestId("citation-update"));
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+      const deleteReply = await window.evaluate(async () => {
+        const mindId =
+          document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
+          null;
+        if (!mindId) return "";
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const convId = await bridge.latestNoteConversation(mindId);
+        if (!convId) return "";
+        return (await bridge.noteConversation(convId)).at(-1)?.reply ?? "";
+      });
+      expect(deleteReply).toMatch(/can’t delete the sentence|不能删去原句/);
       await expect(chip).toHaveAttribute("data-recheck", "true");
       await expect(editor).toContainText("sixty (60)");
       expect(await storedCitation(editor)).toEqual({

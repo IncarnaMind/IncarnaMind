@@ -138,7 +138,7 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
-import { rejectsUpdateCitationDelete, tightenStopCitationSpaces } from "./updateCitationGuard";
+import * as citeGuard from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -1720,7 +1720,7 @@ function rewriteText(
     throw new ChangeRefused("agents.propose.formula", name);
   }
   return {
-    text: rewrite.text,
+    text: citeGuard.tightenStopCitationText(rewrite.text, options.updateCitation === true),
     fresh: rewrite.fresh,
     kept: rewrite.kept,
   };
@@ -1896,7 +1896,7 @@ export function newBlocks(
     const at = attributes ? cited.indexOf(attributes) : -1;
     if (at >= 0) cited.splice(at, 1);
   }
-  const parsedNodes = tightenStopCitationSpaces(placed.blocks, options.updateCitation === true);
+  const parsedNodes = citeGuard.tightenStopCitationSpaces(placed.blocks, !!options.updateCitation);
   const { nodes, refused } = options.visuals
     ? placeVisuals(parsedNodes, pictures, options.visuals, before)
     : { nodes: parsedNodes, refused: [] };
@@ -2084,8 +2084,6 @@ export function proposeNamed(
   const doc = blocks.doc;
   if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks)
     throw new Error("The Note's Blocks aren't in its document.");
-  if (options.updateCitation && rejectsUpdateCitationDelete(changes, note))
-    throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
   // This one Note, already in the caller's transaction: any id names it.
   const notes: Pick<MindContent, "read" | "edit"> = {
     read: (_mindId, look) => look(blocks),
@@ -2493,6 +2491,8 @@ function writeNamed(
   const own = options.own;
   const tabled = tableChangesIn(blocks, note, asked, own);
   const changes = tabled.changes;
+  if (options.updateCitation && citeGuard.rejectsUpdateCitationDelete(changes, note, tabled.tables))
+    throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
   if (!own || !hasOwnProposals(own)) return writeChanges(blocks, note, changes, options, tabled);
   // What this change does to a table never leaves an earlier change of the run undecidable (#3958).
   return keepingTablesDecidable(

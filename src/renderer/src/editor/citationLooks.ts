@@ -40,6 +40,7 @@ interface Looks {
 const editors = new WeakMap<EditorView, Looks>();
 
 const NO_LOOKS: readonly CitationLook[] = [];
+const NO_POSITIONS: ReadonlySet<number> = new Set();
 
 function looksOf(view: EditorView): Looks {
   let looks = editors.get(view);
@@ -51,7 +52,8 @@ function looksOf(view: EditorView): Looks {
 }
 
 /** Puts a Citation's look where its group's chip reads it; the returned function takes it back. */
-export function showLook(view: EditorView, look: CitationLook): () => void {
+export function showLook(view: EditorView | null | undefined, look: CitationLook): () => void {
+  if (!view) return () => {};
   const looks = looksOf(view);
   looks.byKey.set(look.key, look);
   for (const listener of looks.listeners) listener();
@@ -63,17 +65,22 @@ export function showLook(view: EditorView, look: CitationLook): () => void {
 }
 
 /** Subscribes to changes in the editor's Citation looks (`showLook`). */
-export function onCitationLooksChange(view: EditorView, listener: () => void): () => void {
+export function onCitationLooksChange(
+  view: EditorView | null | undefined,
+  listener: () => void,
+): () => void {
+  if (!view) return () => {};
   const { listeners } = looksOf(view);
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
 /** Positions of Citations whose quote is gone in their Document's new version (#4285). */
-export function goneCitationPositions(view: EditorView): ReadonlySet<number> {
+export function goneCitationPositions(view: EditorView | null | undefined): ReadonlySet<number> {
+  if (!view) return NO_POSITIONS;
   const looks = editors.get(view);
+  if (!looks) return NO_POSITIONS;
   const out = new Set<number>();
-  if (!looks) return out;
   for (const look of looks.byKey.values()) {
     if (look.gone && look.pos !== undefined) out.add(look.pos);
   }

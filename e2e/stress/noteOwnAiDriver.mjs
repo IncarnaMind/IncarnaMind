@@ -1067,16 +1067,25 @@ async function runTurn(message) {
     }
 
     if (updateMode === "delete" || scenario.mode === "update-citation-delete") {
+      let refusedText = "";
       try {
-        await callTool("propose_changes", {
-          mindId: targetMindId,
-          version: read.version,
-          changes: [{ remove: matchedPara }],
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetMindId,
+            version: read.version,
+            changes: [{ paragraph: matchedPara, remove: true }],
+          },
         });
-      } catch {
-        // Core refuses sentence deletion during Update the sentence (#4285).
+        if (res.isError) {
+          refusedText = (res.content ?? [])
+            .map((part) => (typeof part.text === "string" ? part.text : ""))
+            .join(" ");
+        }
+      } catch (err) {
+        refusedText = String(err instanceof Error ? err.message : err);
       }
-      const refusedMsg = zhPrompt ? "未能删除该句。" : "Could not delete the sentence.";
+      const refusedMsg = refusedText || (zhPrompt ? "删除未被拒绝。" : "Delete was not refused.");
       sayText(refusedMsg);
       await agent.close();
       finish(refusedMsg);
