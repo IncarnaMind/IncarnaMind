@@ -12,12 +12,20 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { cantBeChecked, checkedWith, claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
+import { checkUnreadOf } from "../../src/shared/unreadFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  linkAndProcess,
+  writeSourceFile,
+} from "../helpers/documents";
+import { lockedPdf } from "../helpers/lockedPdf";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
+import { buildPdf } from "../helpers/pdf";
 
 const TIDES = [
   "# Tides",
@@ -409,5 +417,33 @@ describe("a check the User asks of their own AI, on a Note they wrote (#3622)", 
       state: "needs-recheck",
       why: "library",
     });
+  });
+
+  it("an own-AI check records the files its scope couldn't read alongside the marks", async () => {
+    const { core, coast, mindId, client, claude, press } = await written();
+    const linked = await createSourceFolder();
+    await writeSourceFile(linked, "Contract.doc", "binary");
+    await writeSourceFile(linked, "Locked.pdf", lockedPdf(["Harbour fees rise."], "harbour"));
+    await writeSourceFile(linked, "Scan.pdf", buildPdf([{ image: true }]));
+    await linkAndProcess(core, linked, { groupId: coast.id });
+
+    await press(claude);
+    const given = structured<Task>(await task(claude.agent, mindId));
+    const n = (text: string) => given.sentences.find((each) => each.text === text)?.n ?? -1;
+    const reported = structured<{ marked: number }>(
+      await report(claude.agent, mindId, given.task, [
+        { n: n(SPRING), verdict: "supported", cites: [await cited(claude.agent, TWICE)] },
+      ]),
+    );
+    expect(reported.marked).toBe(1);
+
+    await client.settled();
+    const requests = claimSpans(readMind(client), null).map((span) => span.check.request);
+    const unread = checkUnreadOf(client.doc, requests);
+    expect(unread.map((each) => ({ name: each.name, reason: each.reason }))).toEqual([
+      { name: "Contract.doc", reason: "format" },
+      { name: "Locked.pdf", reason: "password" },
+      { name: "Scan.pdf", reason: "scan" },
+    ]);
   });
 });
