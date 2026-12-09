@@ -13,7 +13,11 @@ import * as Y from "yjs";
 import {
   type AgentPairing,
   BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
+  CLAIM_CHECK_MARK,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
   type NoteRequestInput,
   type NoteRequestStart,
   type NoteTurnEvent,
@@ -40,6 +44,7 @@ if (!view) throw new Error("Expected DOM defaultView");
 const claude = { id: "p1", name: "Claude Code", client: "claude-code" } as AgentPairing;
 const bridge = {
   turns: [] as ((event: NoteTurnEvent) => void)[],
+  savedCheckpoints: [] as Array<{ mindId: string; reason: string; turnId?: string }>,
   on: (event: string, listener: (event: NoteTurnEvent) => void) => {
     if (event === "agents.noteTurn") bridge.turns.push(listener);
     return () => undefined;
@@ -56,6 +61,21 @@ const bridge = {
   noteRunningTurns: async () => [],
   noteConversations: async () => [],
   applyAskedChanges: async () => null,
+  saveCheckpoint: async (mindId: string, reason: string, options?: { turnId?: string }) => {
+    bridge.savedCheckpoints.push({
+      mindId,
+      reason,
+      ...(options?.turnId !== undefined && { turnId: options.turnId }),
+    });
+    return {
+      id: `cp-${bridge.savedCheckpoints.length}`,
+      mindId,
+      reason,
+      createdAt: "2026-12-09T08:00:00.000Z",
+      name: null,
+      file: null,
+    };
+  },
 };
 const methods = new Proxy(bridge, {
   get: (each, name) =>
@@ -103,7 +123,7 @@ const { AppliedEditLine, appliedLineIn } = await import(
 );
 const { undoStackOf } = await import("../../src/renderer/src/editor/editorUndo");
 const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
-const { useAskedChanges } = await import("../../src/renderer/src/askedChanges");
+const { undoAsked, useAskedChanges } = await import("../../src/renderer/src/askedChanges");
 const { applyArrived, undoAppliedChange } = await import("../../src/renderer/src/appliedEdits");
 
 const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({
@@ -243,6 +263,7 @@ const paragraphs = (editor: Editor): string[] => {
 };
 
 beforeEach(() => {
+  bridge.savedCheckpoints.length = 0;
   useNoteAsks.setState({
     byConversation: {},
     pendingByPairing: {},
@@ -675,6 +696,194 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       reopenedEditor?.destroy();
       if (!win1.editor.isDestroyed) win1.done();
       doc2.destroy();
+    }
+  });
+
+  // protects=IncarnaMind's own metadata writes (check mark, resolved Citation attrs, generated mark, settings) between write 1 and write 2 of one turn still fold into one Undo step and one History Checkpoint, and persisted Undo after reopen removes both AI writes without touching the check mark on an untouched block (#4272); fails_when=app-owned marks/attrs break the turn fold, save a second Checkpoint, or get reverted by persisted Undo
+  test("folds write 2 into write 1 across an intervening check mark, resolved Citation, generated mark, and settings write", async () => {
+    const { doc, editor, done } = openNote(2);
+    let reopenedEditor: Editor | null = null;
+    let unregisterReopened: (() => void) | null = null;
+    try {
+      // Attach a Citation node on paragraph 2 before the turn starts.
+      doc.transact(() => {
+        const b2 = doc.getXmlFragment(MIND_CONTENT_FIELD).get(1);
+        if (!(b2 instanceof Y.XmlElement)) throw new Error("Expected b2");
+        const cite = new Y.XmlElement(CITATION_NODE);
+        cite.setAttribute("documentId", "doc-1");
+        cite.setAttribute("quote", "ordinary words");
+        b2.insert(b2.length, [cite]);
+      }, "core");
+      await settle();
+
+      const base = await beginTurn("app-metadata-between-writes");
+
+      // Write 1 lands and applies early.
+      writeProposals(doc, "r-meta-1", { adds: ["First AI paragraph."] });
+      const a1 = [row("r-meta-1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(bridge.savedCheckpoints).toEqual([
+        { mindId: "m1", reason: "accept", turnId: base.turnId },
+      ]);
+
+      // Between write 1 and write 2, IncarnaMind writes a check mark on untouched b1, resolves
+      // b2's Citation id/verdict, adds a generated mark on write 1, and updates MIND_SETTINGS_FIELD.
+      doc.transact(() => {
+        const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+        const b1 = blocks.get(0);
+        if (b1 instanceof Y.XmlElement) {
+          const t1 = b1.get(0);
+          if (t1 instanceof Y.XmlText) {
+            t1.format(0, t1.length, {
+              [CLAIM_CHECK_MARK]: { id: "chk-b1", state: "supported" },
+            });
+          }
+        }
+        const b2 = blocks.get(1);
+        if (b2 instanceof Y.XmlElement) {
+          for (const child of b2.toArray()) {
+            if (child instanceof Y.XmlElement && child.nodeName === CITATION_NODE) {
+              child.setAttribute("id", "cite-resolved-1");
+              child.setAttribute("verdict", "supported");
+            }
+          }
+        }
+        const w1 = blocks.get(2);
+        if (w1 instanceof Y.XmlElement) {
+          const tw1 = w1.get(0);
+          if (tw1 instanceof Y.XmlText) tw1.format(0, tw1.length, { [GENERATED_MARK]: {} });
+        }
+        doc.getMap(MIND_SETTINGS_FIELD).set("lastCheckedAt", "2026-12-09T08:00:00.000Z");
+      }, "core");
+      await settle();
+
+      // Write 2 lands in the same turn: must fold into write 1 with no second Checkpoint.
+      writeProposals(doc, "r-meta-2", { adds: ["Second AI paragraph."] });
+      const a2 = [...a1, row("r-meta-2")];
+      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(bridge.savedCheckpoints).toHaveLength(1);
+      expect(paragraphs(editor)).toContain("First AI paragraph.");
+      expect(paragraphs(editor)).toContain("Second AI paragraph.");
+
+      // Snapshot before live Undo to test persisted Undo after reopen as well.
+      const savedBytes = Y.encodeStateAsUpdate(doc);
+
+      // Live one-step Undo removes both writes at once.
+      editor.commands.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("First AI paragraph.");
+      expect(paragraphs(editor)).not.toContain("Second AI paragraph.");
+      expect(paragraphs(editor)).toHaveLength(2);
+
+      // Reopen in a fresh Y.Doc + Editor: persisted Undo removes BOTH writes and preserves b1's check mark.
+      const reopenedDoc = new Y.Doc();
+      Y.applyUpdate(reopenedDoc, savedBytes);
+      reopenedEditor = new Editor({
+        element: document.createElement("div"),
+        injectCSS: false,
+        extensions: [
+          ...noteExtensions(),
+          Collaboration.configure({ document: reopenedDoc, field: MIND_CONTENT_FIELD }),
+          ProposalReview.configure({
+            asked: (_state, request) => writingAsAsked(reopenedDoc, "m1", request),
+          }),
+          AppliedEditLine,
+        ],
+      });
+      reopenedEditor.view.updateState(
+        reopenedEditor.state.reconfigure({ plugins: reopenedEditor.extensionManager.plugins }),
+      );
+      unregisterReopened = registerMindEditor("m1", reopenedEditor);
+
+      const undone = await undoAppliedChange(reopenedEditor, "m1", reopenedDoc);
+      await settle();
+      expect(undone).toBe(true);
+      expect(paragraphs(reopenedEditor)).not.toContain("First AI paragraph.");
+      expect(paragraphs(reopenedEditor)).not.toContain("Second AI paragraph.");
+      const b1After = reopenedDoc.getXmlFragment(MIND_CONTENT_FIELD).get(0);
+      expect(b1After).toBeInstanceOf(Y.XmlElement);
+      if (b1After instanceof Y.XmlElement) {
+        const delta = (b1After.get(0) as Y.XmlText).toDelta() as Array<{
+          attributes?: Record<string, unknown>;
+        }>;
+        expect(delta[0]?.attributes?.[CLAIM_CHECK_MARK]).toBeDefined();
+      }
+      reopenedDoc.destroy();
+    } finally {
+      unregisterReopened?.();
+      reopenedEditor?.destroy();
+      done();
+    }
+  });
+
+  // protects=when write 2's pending Proposal is already staged in Yjs while write 1 applies asynchronously, write 2 still folds into write 1 so one Undo removes both writes (#4272); fails_when=afterBlocks captures write 2's pending Proposal and breaks foldMatch so Undo removes only write 2
+  test("folds write 2 into write 1 when write 2 is already staged in Yjs before write 1 applies", async () => {
+    const { doc, editor, done } = openNote(1);
+    try {
+      const base = await beginTurn("staged-before-w1-apply");
+
+      // Both r1 and r2 are already staged in Yjs before write 1's applyArrived executes.
+      writeProposals(doc, "r-race-1", { adds: ["First raced paragraph."] });
+      writeProposals(doc, "r-race-2", { adds: ["Second raced paragraph."] });
+
+      const a1 = [row("r-race-1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      const a2 = [...a1, row("r-race-2")];
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      expect(paragraphs(editor)).toContain("First raced paragraph.");
+      expect(paragraphs(editor)).toContain("Second raced paragraph.");
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(bridge.savedCheckpoints).toHaveLength(1);
+
+      // Clicking the turn's Undo removes BOTH writes in one step.
+      undoAsked(base.turnId, "m1");
+      await settle();
+      expect(paragraphs(editor)).not.toContain("First raced paragraph.");
+      expect(paragraphs(editor)).not.toContain("Second raced paragraph.");
+      expect(paragraphs(editor)).toEqual([own(1)]);
+    } finally {
+      done();
+    }
+  });
+
+  // protects=a turn that fails after an early apply keeps its saved Checkpoint, keeps what landed, and still lets Undo take it back cleanly (#4272); fails_when=turn failure drops the Undo step or saves a second Checkpoint
+  test("keeps the one Checkpoint and working Undo when a turn fails after an early apply", async () => {
+    const { doc, editor, done } = openNote(1);
+    try {
+      const base = await beginTurn("fail-after-early-apply");
+
+      writeProposals(doc, "r-fail-1", { adds: ["Written before failure."] });
+      const a1 = [row("r-fail-1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(paragraphs(editor)).toContain("Written before failure.");
+      expect(bridge.savedCheckpoints).toEqual([
+        { mindId: "m1", reason: "accept", turnId: base.turnId },
+      ]);
+
+      // Turn fails afterwards during the closing reply.
+      tell(event({ ...base, state: "failed", problem: "failed", applied: a1 }));
+      await settle();
+
+      expect(paragraphs(editor)).toContain("Written before failure.");
+      expect(bridge.savedCheckpoints).toHaveLength(1);
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+
+      editor.commands.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("Written before failure.");
+      expect(paragraphs(editor)).toEqual([own(1)]);
+    } finally {
+      done();
     }
   });
 });

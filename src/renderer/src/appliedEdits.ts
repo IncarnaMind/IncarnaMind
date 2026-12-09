@@ -34,7 +34,7 @@ import {
   snapshotFragment,
 } from "../../shared/appliedBlockRevert";
 import { type AppliedChangeRecord, appliedChangeRecordOf } from "../../shared/appliedChangeRecord";
-import { checkpointBeforeAccept, waitsForUser } from "../../shared/askedChanges";
+import { waitsForUser } from "../../shared/askedChanges";
 import { originMaps } from "../../shared/blockOrigins";
 import { fingerprintOfMind } from "../../shared/mindState";
 import {
@@ -62,11 +62,14 @@ import {
   syncHeldOutsideProposals,
 } from "./appliedHeld";
 import {
+  checkpointForTurnWrite,
   combineTurnFold,
+  finishTurnFoldRevert,
   foldStepsInStack,
   liveStepsOf,
   matchTurnFold,
   rememberTurnFold,
+  snapshotUserEditable,
   type TurnFoldMatch,
 } from "./appliedTurnFold";
 
@@ -1171,7 +1174,7 @@ export function applyArrived(
     let savedCheckpoint: Promise<{ id: string } | null> | undefined;
     let revert: AppliedBlockRevertEntry[] | undefined;
     let beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined;
-    let afterBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined;
+    let afterEditable: ReadonlyMap<string, FragmentBlockSnapshot> | undefined;
     if (application) {
       planned = [];
       const status = coreApplicationStatus(editor, application);
@@ -1195,13 +1198,21 @@ export function applyArrived(
       }
       edit.followed = followCoreUndo(edit, application, current);
     } else {
-      // Checkpoint before the change is sent: FIFO IPC runs it before applyMindUpdate (#3839).
-      if (checkpoint && checkpointBeforeAccept(edit.doc, requests)) {
-        savedCheckpoint = core.saveCheckpoint(mindId, "accept").catch((error) => {
-          useAppStore.getState().reportError(error);
-          return null;
-        });
-      }
+      const contentBlocks = edit.doc.getXmlFragment(MIND_CONTENT_FIELD);
+      ({ foldInto, beforeBlocks } = matchTurnFold(
+        lastApplied.get(owner),
+        mindId,
+        turn,
+        contentBlocks,
+      ));
+      savedCheckpoint = checkpointForTurnWrite(
+        foldInto,
+        edit.doc,
+        mindId,
+        requests,
+        turn,
+        checkpoint,
+      );
       planned = planChanges(editor.state, requests);
       let resolved: ReturnType<typeof writeAccepted> = [];
       const tracked = new AcceptingEdit();
@@ -1209,7 +1220,7 @@ export function applyArrived(
       if (onRollback) {
         rollbackTracker = new Y.UndoManager(
           [
-            edit.doc.getXmlFragment(MIND_CONTENT_FIELD),
+            contentBlocks,
             ...originMaps(edit.doc),
             edit.doc.getMap(MIND_TEXT_ORIGINS_FIELD),
             edit.doc.getMap(MIND_REVISIONS_FIELD),
@@ -1233,14 +1244,6 @@ export function applyArrived(
           },
         );
       }
-      const contentBlocks = edit.doc.getXmlFragment(MIND_CONTENT_FIELD);
-      ({ foldInto, beforeBlocks } = matchTurnFold(
-        lastApplied.get(owner),
-        mindId,
-        turn,
-        contentBlocks,
-        requests,
-      ));
       if (foldInto) edit.steps.push(...liveStepsOf(foldInto.edit));
       asEditStep(edit, editor, () => {
         resolved = writeAccepted(
@@ -1253,8 +1256,7 @@ export function applyArrived(
         );
       });
       if (foldInto) foldSteps(edit, editor);
-      afterBlocks = snapshotFragment(contentBlocks);
-      revert = diffFragmentSnapshots(beforeBlocks, afterBlocks);
+      ({ afterEditable, revert } = finishTurnFoldRevert(foldInto, beforeBlocks, contentBlocks));
       const entries = aiUseOfAccepted(edit.doc, mindId, resolved, new Date().toISOString());
       if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
     }
@@ -1313,7 +1315,7 @@ export function applyArrived(
         }
       } else {
         offer = offerEditorUndo(editor, (t) => changeFact(t, said, null), pageUndoPlace);
-        rememberTurnFold(edit, turn, merged, beforeBlocks, afterBlocks, offer);
+        rememberTurnFold(edit, turn, merged, afterEditable, revert, savedCheckpoint, offer);
       }
     }
     if (onRollback && rollbackTracker) {
@@ -1396,13 +1398,7 @@ export function applyArrivedInHistory(
   }
   const request = pending[0]?.request;
   if (!request) return null;
-  const { foldInto, beforeBlocks } = matchTurnFold(
-    lastApplied.get(history),
-    mindId,
-    turn,
-    blocks,
-    requests,
-  );
+  const { foldInto } = matchTurnFold(lastApplied.get(history), mindId, turn, blocks);
   latest.get(history)?.forget();
   lineWhenHidden.delete(history);
   pendingHidden.delete(history);
@@ -1449,10 +1445,7 @@ export function applyArrivedInHistory(
   history.on("stack-item-popped", popped);
   const stopTaken = onTakenOut(history, takenOut);
   latest.set(history, edit);
-  // Checkpoint before the change is sent: FIFO IPC runs it before applyMindUpdate (#3839).
-  if (checkpointBeforeAccept(doc, requests)) {
-    core.saveCheckpoint(mindId, "accept").catch(useAppStore.getState().reportError);
-  }
+  const savedCheckpoint = checkpointForTurnWrite(foldInto, doc, mindId, requests, turn);
   const schema = hiddenNoteSchema();
   const planned = planChanges(yXmlFragmentToProseMirrorRootNode(blocks, schema), requests);
   let resolved: ReturnType<typeof writeAccepted> = [];
@@ -1492,11 +1485,17 @@ export function applyArrivedInHistory(
     pageUndoPlace,
     undefined,
     undefined,
-    {
-      silent: true,
-    },
+    { silent: true },
   );
-  rememberTurnFold(edit, turn, merged, beforeBlocks, snapshotFragment(blocks), cancelOffer);
+  rememberTurnFold(
+    edit,
+    turn,
+    merged,
+    snapshotUserEditable(blocks),
+    undefined,
+    savedCheckpoint,
+    cancelOffer,
+  );
   return "applied";
 }
 

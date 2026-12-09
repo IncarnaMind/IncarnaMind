@@ -1,20 +1,27 @@
 import * as Y from "yjs";
 import {
+  type AppliedBlockRevertEntry,
+  diffFragmentSnapshots,
   type FragmentBlockSnapshot,
   fragmentSnapshotsEqual,
+  mergeRevertEntries,
   snapshotFragment,
 } from "../../shared/appliedBlockRevert";
+import { checkpointBeforeAccept } from "../../shared/askedChanges";
 import type { ChangeCounts } from "./changeFacts";
+import { core } from "./core";
 import type { planChanges } from "./editor/arrivedChanges";
 import type { FollowedSteps, UndoStack, UndoStep } from "./editor/editorUndo";
+import { useAppStore } from "./store";
 
 export interface TurnFold {
   turn: string;
   requests: ReadonlySet<string>;
   facts: ChangeCounts;
   planned: ReturnType<typeof planChanges>;
-  beforeBlocks?: ReadonlyMap<string, FragmentBlockSnapshot>;
-  afterBlocks?: ReadonlyMap<string, FragmentBlockSnapshot>;
+  afterEditable?: ReadonlyMap<string, FragmentBlockSnapshot>;
+  revert?: AppliedBlockRevertEntry[];
+  checkpoint?: Promise<{ id: string } | null>;
   cancelOffer: (() => void) | null;
 }
 
@@ -31,11 +38,54 @@ export const unmarkTurnFoldable = (turn: string): void => {
   foldableTurns.delete(turn);
 };
 
+const ALL_PENDING = () => true;
+
+/** Snapshots accepted block content stripped of pending Proposals and app-owned metadata (#4272). */
+export const snapshotUserEditable = (blocks: Y.XmlFragment): Map<string, FragmentBlockSnapshot> =>
+  snapshotFragment(blocks, ALL_PENDING, { editableOnly: true });
+
+/** Reuses the prior write's Checkpoint when folding, or saves one `"accept"` Checkpoint for `turn`. */
+export function checkpointForTurnWrite(
+  foldInto: { fold: TurnFold } | null,
+  doc: Y.Doc,
+  mindId: string,
+  requests: ReadonlySet<string>,
+  turn: string | undefined,
+  enabled = true,
+): Promise<{ id: string } | null> | undefined {
+  if (foldInto) return foldInto.fold.checkpoint;
+  if (!enabled || !checkpointBeforeAccept(doc, requests)) return undefined;
+  return core
+    .saveCheckpoint(mindId, "accept", turn ? { turnId: turn } : undefined)
+    .catch((error) => {
+      useAppStore.getState().reportError(error);
+      return null;
+    });
+}
+
+/** Computes the post-accept user-editable snapshot and composed per-request revert entries (#4272). */
+export function finishTurnFoldRevert(
+  foldInto: { fold: TurnFold } | null,
+  beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot>,
+  blocks: Y.XmlFragment,
+): {
+  afterEditable: Map<string, FragmentBlockSnapshot>;
+  revert: AppliedBlockRevertEntry[] | undefined;
+} {
+  const afterEditable = snapshotUserEditable(blocks);
+  const afterBlocks = snapshotFragment(blocks, ALL_PENDING);
+  const stepRevert = diffFragmentSnapshots(beforeBlocks, afterBlocks);
+  const revert = foldInto
+    ? mergeRevertEntries(foldInto.fold.revert, stepRevert, afterBlocks)
+    : stepRevert;
+  return { afterEditable, revert };
+}
+
 export function foldMatch<T extends { mindId: string; followed: { onTop(): boolean } | null }>(
   prior: T | undefined,
   mindId: string,
   turn: string | undefined,
-  currentBefore?: ReadonlyMap<string, FragmentBlockSnapshot>,
+  currentEditable?: ReadonlyMap<string, FragmentBlockSnapshot>,
 ): { edit: T; fold: TurnFold } | null {
   if (
     !prior ||
@@ -48,7 +98,7 @@ export function foldMatch<T extends { mindId: string; followed: { onTop(): boole
   }
   const fold = turnFolds.get(prior);
   if (!fold || fold.turn !== turn) return null;
-  if (currentBefore && !fragmentSnapshotsEqual(fold.afterBlocks, currentBefore)) return null;
+  if (currentEditable && !fragmentSnapshotsEqual(fold.afterEditable, currentEditable)) return null;
   return { edit: prior, fold };
 }
 
@@ -57,14 +107,14 @@ export function matchTurnFold<T extends { mindId: string; followed: { onTop(): b
   mindId: string,
   turn: string | undefined,
   blocks: Y.XmlFragment,
-  requests: ReadonlySet<string>,
 ): {
   foldInto: { edit: T; fold: TurnFold } | null;
   beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot>;
 } {
-  const currentBefore = snapshotFragment(blocks, (ref) => requests.has(ref.request));
-  const foldInto = foldMatch(prior, mindId, turn, currentBefore);
-  return { foldInto, beforeBlocks: foldInto?.fold.beforeBlocks ?? currentBefore };
+  const beforeBlocks = snapshotFragment(blocks, ALL_PENDING);
+  const currentEditable = snapshotUserEditable(blocks);
+  const foldInto = foldMatch(prior, mindId, turn, currentEditable);
+  return { foldInto, beforeBlocks };
 }
 
 export type TurnFoldMatch<T> = { edit: T; fold: TurnFold } | null;
@@ -111,11 +161,21 @@ export function rememberTurnFold(
   edit: object,
   turn: string | undefined,
   merged: Pick<TurnFold, "requests" | "facts" | "planned">,
-  beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined,
-  afterBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined,
+  afterEditable: ReadonlyMap<string, FragmentBlockSnapshot> | undefined,
+  revert: AppliedBlockRevertEntry[] | undefined,
+  checkpoint: Promise<{ id: string } | null> | undefined,
   cancelOffer: (() => void) | null,
 ): void {
-  if (turn) turnFolds.set(edit, { turn, ...merged, beforeBlocks, afterBlocks, cancelOffer });
+  if (turn) {
+    turnFolds.set(edit, {
+      turn,
+      ...merged,
+      afterEditable,
+      revert,
+      checkpoint,
+      cancelOffer,
+    });
+  }
 }
 
 export function liveStepsOf(edit: {

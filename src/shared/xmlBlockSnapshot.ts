@@ -9,6 +9,7 @@ import {
   type ProposalRef,
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
+import { isUserEditableAttr, isUserEditableMark } from "./noteContentOwnership";
 import { readProposalAttribute, readProposalRef } from "./proposals";
 
 export interface XmlTextRunSnapshot {
@@ -82,10 +83,15 @@ function matchingRef(raw: unknown, match: ProposalMatch | undefined): boolean {
   return ref !== null && match(ref);
 }
 
-/** Snapshots one `Y.XmlElement`, optionally reversing matching proposal marks to their pre-accept state. */
+/**
+ * Snapshots one `Y.XmlElement`, optionally reversing matching proposal marks to their pre-accept
+ * state. When `editableOnly` is true, drops app-owned marks and attributes per
+ * `noteContentOwnership.ts` so comparisons reflect only what a person can change.
+ */
 export function snapshotXmlElement(
   element: Y.XmlElement,
   match?: ProposalMatch,
+  { editableOnly = false }: { editableOnly?: boolean } = {},
 ): XmlElementSnapshot | null {
   const rawAttrs = element.getAttributes();
   const attrs: Record<string, unknown> = {};
@@ -97,6 +103,7 @@ export function snapshotXmlElement(
         continue;
       }
     }
+    if (editableOnly && !isUserEditableAttr(element.nodeName, key)) continue;
     const val = rawAttrs[key];
     if (val !== undefined) attrs[key] = canonicalize(val);
   }
@@ -123,6 +130,7 @@ export function snapshotXmlElement(
             if (keyedMarkOf(key) === PROPOSAL_DELETE_MARK && matchingRef(rawMarks[key], match)) {
               continue;
             }
+            if (editableOnly && !isUserEditableMark(key)) continue;
             if (rawMarks[key] !== undefined) cleaned[key] = canonicalize(rawMarks[key]);
           }
           if (Object.keys(cleaned).length > 0) marks = cleaned;
@@ -143,7 +151,7 @@ export function snapshotXmlElement(
         ? readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE))
         : null;
       if (nestedAttr && match?.(nestedAttr) && nestedAttr.kind === "insert") continue;
-      const snap = snapshotXmlElement(child, match);
+      const snap = snapshotXmlElement(child, match, { editableOnly });
       if (!snap) return null;
       children.push(snap);
     } else {

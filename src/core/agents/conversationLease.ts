@@ -14,6 +14,19 @@ export interface LeaseGrantEntry {
   markToolsListed?: (outcome: AgentToolsListOutcome) => void;
 }
 
+/** Waits for `task` to settle or `signal` to abort, cleaning up the abort listener either way. */
+export function waitOrAbort(task: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void task.finally(done);
+  });
+}
+
 export interface ConversationLeaseDeps {
   newId(): string;
   newToken(): string;

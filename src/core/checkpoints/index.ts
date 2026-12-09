@@ -49,6 +49,7 @@ import { docOf } from "../proposals/merge";
 import type { Database } from "../storage";
 import { compareVersions } from "./compare";
 import { idleToThin } from "./thinning";
+import { createTurnCheckpointTracker } from "./turnCheckpoint";
 
 export interface CheckpointsOptions {
   db: Database;
@@ -177,6 +178,7 @@ const writtenIn = (doc: Y.Doc): string =>
 export function createCheckpoints(options: CheckpointsOptions) {
   const { db, content, retention } = options;
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const turns = createTurnCheckpointTracker(db, COLUMNS, toCheckpoint);
 
   const docOfCheckpoint = (mindId: string, checkpointId: unknown): Y.Doc => {
     const row = db.get<{ data: Uint8Array }>(
@@ -247,9 +249,13 @@ export function createCheckpoints(options: CheckpointsOptions) {
     mindInput: unknown,
     reasonInput: unknown,
     sent: { file: string; state: Uint8Array } | null = null,
+    turnInput: unknown = null,
   ): Checkpoint => {
     const reason = parseReason(reasonInput);
     const mindId = options.requireMind(mindInput);
+    const turnId = turns.parse(sent, reason, turnInput);
+    const prior = turnId ? turns.find(mindId, turnId) : null;
+    if (prior) return prior;
     options.rebuildFigureRetention(mindId);
     const state = sent?.state ?? content.storedState(mindId);
     const file = sent?.file ?? null;
@@ -258,25 +264,12 @@ export function createCheckpoints(options: CheckpointsOptions) {
       const snapshot = Y.snapshot(doc);
       const last = newest(mindId);
       if (last && file === null && unchangedSince(last, doc)) {
-        if (last.reason !== "idle" || reason === "idle") return toCheckpoint(last);
-        // Now the state before an AI change: kept for good.
-        db.run("UPDATE mind_checkpoints SET reason = ?, updated_at = ? WHERE id = ?", [
-          reason,
-          options.now(),
-          last.id,
-        ]);
-        options.changed(mindId);
-        return { ...toCheckpoint(last), reason };
+        return turns.reuseUnchanged(last, mindId, reason, turnId, options.now(), options.changed);
       }
       const id = randomUUID();
       const at = options.now();
       db.transaction(() => {
-        db.run(
-          `INSERT INTO mind_checkpoints
-             (id, mind_id, reason, data, snapshot, created_at, updated_at, detail)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [id, mindId, reason, state, Y.encodeSnapshot(snapshot), at, at, file],
-        );
+        turns.insert(id, mindId, reason, state, Y.encodeSnapshot(snapshot), at, file, turnId);
         retention.retain("checkpoint", id, citedIn(doc));
         if (reason === "idle") thin(mindId);
       });
@@ -298,6 +291,8 @@ export function createCheckpoints(options: CheckpointsOptions) {
 
   return {
     save,
+    forTurn: (mindInput: unknown, turnId: string) =>
+      turns.find(options.requireMind(mindInput), turnId),
 
     /** The Note was sent as `file`, as `state` held it: a Checkpoint of it as it went, kept for good. */
     sent(mindId: string, file: string, state: Uint8Array): Checkpoint {
