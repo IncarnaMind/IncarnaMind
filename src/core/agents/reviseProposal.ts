@@ -116,13 +116,14 @@ export const namedOptionsFor = (
   grant: Parameters<typeof reviseTargetFor>[0],
   mindId: string | undefined,
   captured: NoteReviseProposal | null | undefined,
-  users: { wrote: string; changed: string },
+  t: (key: "agents.mind.usersWrote" | "agents.mind.usersChanged") => string,
   noteTranscripts?: readonly { mindId: string }[],
 ) => ({
   title: true,
   ownPending: ownPendingFor(base, grant, mindId, captured),
-  ...((own || (mindId !== undefined && noteTranscripts?.some((each) => each.mindId === mindId))) && {
-    users,
+  ...((own ||
+    (mindId !== undefined && noteTranscripts?.some((each) => each.mindId === mindId))) && {
+    users: { wrote: t("agents.mind.usersWrote"), changed: t("agents.mind.usersChanged") },
   }),
 });
 

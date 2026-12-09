@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { AgentPairing } from "../../src/core/api";
+import type { AgentPairing, Skill } from "../../src/core/api";
 import type { askAgent, askFirstAgent } from "../../src/renderer/src/askYourAi";
 import type { checkFromAssistant } from "../../src/renderer/src/mindCheck";
 import type { askInNote, NoteAsk, turnApplied } from "../../src/renderer/src/ownAiInNote";
+import { translate } from "../../src/shared/i18n";
 
 /*
  * Write notes (#3762): the meeting's Note asks its own AI, as its input does, and checks what it
@@ -38,12 +39,13 @@ const ask = vi.hoisted(() => vi.fn<typeof askInNote>());
 const askByPairing = vi.hoisted(() => vi.fn<typeof askAgent>());
 const link = vi.hoisted(() => vi.fn<typeof askFirstAgent>());
 const listAgentsToAsk = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
+const followMeetingFillUndo = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const check = vi.hoisted(() => vi.fn<typeof checkFromAssistant>());
 const applied = vi.hoisted(() => vi.fn<typeof turnApplied>());
 const selectPairing = vi.hoisted(() => vi.fn());
 const reportError = vi.hoisted(() => vi.fn());
 vi.mock("../../src/renderer/src/core", () => ({
-  core: { listAgentsToAsk },
+  core: { listAgentsToAsk, followMeetingFillUndo },
 }));
 vi.mock("../../src/renderer/src/noteConversations", () => ({
   setSelectedPairingForMind: selectPairing,
@@ -62,7 +64,9 @@ vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => ({ reportError }) },
 }));
 
-const { writeMeetingNotes } = await import("../../src/renderer/src/writeMeetingNotes");
+const { meetingWriteNotesRequest, writeMeetingNotes } = await import(
+  "../../src/renderer/src/writeMeetingNotes"
+);
 
 const meeting = { id: "meeting", mindId: "mind", stoppedAt: "2026-11-25T10:00:00.000Z" };
 const WORDS = "Write the notes of this call.";
@@ -299,5 +303,50 @@ describe("Write notes", () => {
     });
     expect(selectPairing).not.toHaveBeenCalled();
     expect(link).not.toHaveBeenCalled();
+  });
+
+  // protects=Write notes carries the chosen templateId in purpose and reverts writeupTemplateId via followMeetingFillUndo if a tracked refill stops with no changes (#4270); fails_when=templateId is omitted from purpose or a stopped refill leaves writeupTemplateId stale
+  test("passes templateId in purpose and reverts writeupTemplateId when a tracked refill stops without changes", async () => {
+    const teamSkill = {
+      id: "skill-team",
+      name: "meeting-team",
+      enabled: true,
+      meetingTemplate: true,
+    } as unknown as Skill;
+    expect(
+      meetingWriteNotesRequest(
+        { kind: "meeting", writeupTemplateId: teamSkill.id },
+        [teamSkill],
+        (key, params) => translate("en", key, params),
+      ),
+    ).toBe("Write the notes from the call using the “Team sync” template");
+    expect(
+      meetingWriteNotesRequest(
+        { kind: "meeting", writeupTemplateId: teamSkill.id },
+        [teamSkill],
+        (key, params) => translate("zh-CN", key, params),
+      ),
+    ).toBe("按“团队例会”模板根据通话整理笔记");
+
+    followMeetingFillUndo.mockClear();
+    ask.mockImplementationOnce(async () => {
+      told("turn-stop", "stopped", 0);
+      return "started";
+    });
+    expect(
+      await writeMeetingNotes(meeting, WORDS, "agent-1", {
+        templateId: teamSkill.id,
+        trackUndo: true,
+      }),
+    ).toBe(true);
+    expect(ask).toHaveBeenCalledWith(
+      meeting.mindId,
+      { words: WORDS, quote: "", selection: null, caret: "" },
+      { pairingId: "agent-1", purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
+    );
+    expect(followMeetingFillUndo).toHaveBeenCalledWith({
+      meetingId: meeting.id,
+      undone: true,
+    });
   });
 });

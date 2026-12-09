@@ -25,7 +25,11 @@ import {
   type SpeakerReviewOpener,
 } from "../../viewer/TranscriptView";
 import { type ViewerFrame, ViewerFrameContext } from "../../viewer/ViewerHeader";
-import { meetingWriteNotesRequest, useNotesAsked, writeMeetingNotes } from "../../writeMeetingNotes";
+import {
+  meetingWriteNotesRequest,
+  useNotesAsked,
+  writeMeetingNotes,
+} from "../../writeMeetingNotes";
 import { CallEndingLine } from "../CallEndingLine";
 import { CaptureDetails, CaptureDetailsToggle, CaptureProblem } from "../CaptureDetails";
 import {

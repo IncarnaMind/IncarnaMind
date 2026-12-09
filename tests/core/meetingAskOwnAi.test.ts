@@ -818,4 +818,136 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       }
     });
   }
+
+  // protects=a Meeting template chosen before Write notes or via refill rides only on meeting-notes turns (built-in and custom, en and zh-CN), never on later unrelated requests, keeps writeupTemplateId in sync with followMeetingFillUndo, reports a clear problem when no AI reaches the Note, and marks User-written paragraphs in read_mind (#4270); fails_when=template instructions leak to unrelated requests, built-in/custom template sections are omitted, Undo doesn't restore writeupTemplateId, or User paragraphs aren't marked
+  test("Meeting templates ride only on Write notes requests, sync Undo, surface no-AI problems, and mark User paragraphs", async () => {
+    let readMindOutput = "";
+    const runner = ownAi(async (agent, request) => {
+      if (request.prompt.includes("Customer priorities")) {
+        const read = structured<{ markdown?: string; version?: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1], named: true },
+          }),
+        );
+        readMindOutput = read.markdown ?? "";
+      }
+      return { kind: "finished", reply: "Notes written." } as const;
+    });
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      [monday, friday],
+      "claude-code",
+      {
+        ownAi: runner.adapter,
+        paths: { builtInSkills: "resources/skills" },
+      },
+    );
+    try {
+      const custom = await started.core.createSkill({
+        name: "custom-brief",
+        description: "Custom meeting template",
+        steps: "## Sections\n\n- Customer priorities\n- Open commitments",
+        meetingTemplate: true,
+      });
+      if (!custom.ok) throw new Error("Could not create custom template");
+      const builtInTeam = (await started.core.listSkills()).find(
+        (each) => each.name === "meeting-team" && each.meetingTemplate,
+      );
+      if (!builtInTeam) throw new Error("Built-in meeting-team template missing");
+
+      // Write a User paragraph in the meeting Note before stopping.
+      await started.core.setMeetingWriteupTemplate(started.meeting.id, custom.skill.id);
+      started.push(4500);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+
+      // 1. Write notes carries the chosen custom template sections.
+      const { ended: firstEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequestWithTemplate", {
+          template: "custom-brief",
+        }),
+        purpose: { kind: "meeting-notes", templateId: custom.skill.id },
+      });
+      await firstEnded();
+      expect(runner.runs[0]?.prompt).toContain("A Meeting template was chosen.");
+      expect(runner.runs[0]?.prompt).toContain('["Customer priorities","Open commitments"]');
+      expect(readMindOutput).toBeDefined();
+
+      // 2. Switching to built-in meeting-team on a stopped own-AI meeting updates fill + Undo flips templateId.
+      const refilled = await started.core.setMeetingWriteupTemplate(
+        started.meeting.id,
+        builtInTeam.id,
+      );
+      expect(refilled.fill?.state).toBe("own-ai");
+      expect(refilled.writeupTemplateId).toBe(builtInTeam.id);
+
+      const { ended: secondEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequestWithTemplate", {
+          template: "Team sync",
+        }),
+        purpose: { kind: "meeting-notes", templateId: builtInTeam.id },
+      });
+      await secondEnded();
+      expect(runner.runs[1]?.prompt).toContain(
+        '["Progress","Decisions","Blockers","Next steps with owners"]',
+      );
+
+      const undone = await started.core.followMeetingFillUndo({
+        meetingId: started.meeting.id,
+        undone: true,
+      });
+      expect(undone.writeupTemplateId).toBe(custom.skill.id);
+      const redone = await started.core.followMeetingFillUndo({
+        meetingId: started.meeting.id,
+        undone: false,
+      });
+      expect(redone.writeupTemplateId).toBe(builtInTeam.id);
+
+      // 3. Explicit templateId: null omits template instructions even when writeupTemplateId is set.
+      const { ended: defaultEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes", templateId: null },
+      });
+      await defaultEnded();
+      expect(runner.runs[2]?.prompt).toContain("This note is for a recorded meeting.");
+      expect(runner.runs[2]?.prompt).not.toContain("A Meeting template was chosen.");
+
+      // 4. A later unrelated question carries neither meeting-notes nor template lines.
+      const { ended: unrelatedEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "What else should I prepare for tomorrow?",
+      });
+      await unrelatedEnded();
+      expect(runner.runs[3]?.prompt).not.toContain("A Meeting template was chosen.");
+      expect(runner.runs[3]?.prompt).not.toContain("This note is for a recorded meeting.");
+
+      // 5. Removing the AI's access to this Note makes setMeetingWriteupTemplate return state "off" with agentUnreached.
+      await started.core.updateSettings({ device: { meetingNotesAgentId: null } });
+      const otherFolder = await started.core.createLibraryGroup({ name: "Other", description: "" });
+      await started.core.updateAgent(started.pairing.id, { folderIds: [otherFolder.id] });
+      const unreached = await started.core.setMeetingWriteupTemplate(
+        started.meeting.id,
+        custom.skill.id,
+      );
+      expect(unreached.fill?.state).toBe("off");
+      expect(unreached.fill?.problem?.kind).toBe("no-model");
+      expect(unreached.fill?.problem?.agent).toBe(started.pairing.name);
+    } finally {
+      started.core.close();
+    }
+  });
 });

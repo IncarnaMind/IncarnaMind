@@ -26,11 +26,7 @@ import {
   type ProviderErrorKind,
 } from "../api";
 import type { WindowedPassage } from "../documents/search";
-import {
-  ChatNotReadyError,
-  ConsentDeclinedError,
-  ConsentNeededError,
-} from "../errors";
+import { ChatNotReadyError, ConsentDeclinedError, ConsentNeededError } from "../errors";
 import type { Language } from "../language";
 import type { MindContent } from "../mindContent";
 import { inFlow } from "../timing/flows";

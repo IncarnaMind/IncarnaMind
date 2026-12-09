@@ -59,9 +59,7 @@ export const withMeetingTemplate = (
   meeting: OwnAiLiveMeeting | null,
   template: WriteupPlan | null | undefined,
 ): OwnAiLiveMeeting | null =>
-  meeting && meeting.stopped && meeting.kind !== "memo" && template
-    ? { ...meeting, template }
-    : meeting;
+  meeting?.stopped && meeting.kind !== "memo" && template ? { ...meeting, template } : meeting;
 
 /**
  * What a request from a meeting's Note tells the agent of it (#3762, #3156): while it records, its

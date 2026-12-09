@@ -1,11 +1,6 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import type {
-  Meeting,
-  MeetingFillProblem,
-  NoteRequestPurpose,
-  NoteTurn,
-} from "../../core/api";
+import type { Meeting, MeetingFillProblem, NoteRequestPurpose, NoteTurn } from "../../core/api";
 import { core } from "./core";
 import { useNoteAsks } from "./ownAiInNote";
 import { useAppStore } from "./store";

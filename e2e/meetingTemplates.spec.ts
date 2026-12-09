@@ -187,9 +187,7 @@ test("choosing a Meeting template with no AI connected shows a plain problem lin
     await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-plain"));
     await expect(sheet).toBeHidden();
     await expect(window.getByTestId("meeting-template-problem")).toBeVisible({ timeout: 15_000 });
-    await expect(window.getByTestId("meeting-template-problem")).toContainText(
-      /connect your AI/i,
-    );
+    await expect(window.getByTestId("meeting-template-problem")).toContainText(/connect your AI/i);
   } finally {
     await app.close();
     await removeDataFolder(dir);

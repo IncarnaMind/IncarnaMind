@@ -2,8 +2,13 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { targetHash } from "../../shared/proposals";
 import { createElement, nodeOf } from "../answers/blocks";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type Meeting,
+  type MeetingFill,
+  type MeetingFillProblem,
+} from "../api";
 import { InvalidInputError } from "../errors";
-import { BLOCK_ID_ATTRIBUTE, type Meeting, type MeetingFill, type MeetingFillProblem } from "../api";
 
 export interface FillVersion extends MeetingFill {
   blocks: string[];
@@ -67,7 +72,9 @@ export async function startMeetingRefill(options: {
   storedFill(): (FillVersion & { refill?: Refill; unwritten?: true }) | null;
   isRunning(): boolean;
   notesAgentId(): string | null;
-  route(mindId: string): Promise<{ problem: MeetingFillProblem; agentId?: string } | { model: unknown }>;
+  route(
+    mindId: string,
+  ): Promise<{ problem: MeetingFillProblem; agentId?: string } | { model: unknown }>;
   noModelMessage(): string;
   setFill(fill: FillVersion & { refill?: Refill }, templateId: string | null): Meeting;
   startModelFill(): void;
@@ -93,9 +100,8 @@ export async function startMeetingRefill(options: {
       options.templateId,
     );
   }
-  const route: { problem: MeetingFillProblem; agentId?: string } | { model: unknown } = await options
-    .route(options.meeting.mindId)
-    .catch(() => ({
+  const route: { problem: MeetingFillProblem; agentId?: string } | { model: unknown } =
+    await options.route(options.meeting.mindId).catch(() => ({
       problem: { kind: "no-model" as const, message: options.noModelMessage() },
     }));
   checkBusy();
@@ -125,7 +131,10 @@ export async function startMeetingRefill(options: {
 export function followFillUndoUpdate(
   fill: (FillVersion & { refill?: Refill; unwritten?: true }) | null,
   undone: boolean,
-): { fill: FillVersion & { refill?: Refill; unwritten?: true }; templateId?: string | null } | null {
+): {
+  fill: FillVersion & { refill?: Refill; unwritten?: true };
+  templateId?: string | null;
+} | null {
   if (fill?.refill && (fill.state === "filled" || fill.state === "own-ai")) {
     const { undone: wasUndone, ...refill } = fill.refill;
     if (undone === (wasUndone === true)) return null;

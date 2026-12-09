@@ -16,10 +16,6 @@ import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../
 import { openAppHost } from "./appHost";
 import { renderCheckOneMarkdown, runCheckOne } from "./checkOne";
 import {
-  renderMeetingTemplatesMarkdown,
-  runMeetingTemplates,
-} from "./meetingTemplates";
-import {
   LIVE_CASES,
   type LiveProgramId,
   type LiveShapeCase,
@@ -34,6 +30,7 @@ import {
   type LiveCoreHost,
   toNoteMode,
 } from "./hostTypes";
+import { renderMeetingTemplatesMarkdown, runMeetingTemplates } from "./meetingTemplates";
 import {
   buildAcceptProposalsUpdate,
   buildSeedNoteUpdate,

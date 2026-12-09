@@ -199,7 +199,11 @@ function summarizeWire(entries: readonly RawWireEntry[]): {
       else assistantAnon += 1;
     } else if (entry.kind === "claude.result" && typeof entry.numTurns === "number") {
       resultTurns += Math.max(1, entry.numTurns);
-    } else if (entry.kind === "claude.user" && typeof entry.prompt === "string" && entry.prompt.trim()) {
+    } else if (
+      entry.kind === "claude.user" &&
+      typeof entry.prompt === "string" &&
+      entry.prompt.trim()
+    ) {
       promptSent = entry.prompt;
     } else if (entry.kind === "codex.turn") {
       codexTurns += 1;
@@ -342,7 +346,14 @@ export async function runMeetingTemplates(options: {
 
     const modelInfo = await host.noteModels(seeded.mindId, null);
     if (noteMode !== undefined && options.mode !== undefined) {
-      await applyVerifiedNoteMode(host, seeded.mindId, programId, options.mode, noteMode, modelInfo);
+      await applyVerifiedNoteMode(
+        host,
+        seeded.mindId,
+        programId,
+        options.mode,
+        noteMode,
+        modelInfo,
+      );
     }
     let requestModel: string | undefined;
     if (options.model && programId !== "goose") {

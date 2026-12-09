@@ -275,7 +275,6 @@ async function collectTranscriptHandles(callTool, documentId, targetCount) {
   return handles;
 }
 
-<<<<<<< HEAD
 /** Extracts template section headings from an own-AI Write notes prompt, if a template was chosen (#4270). */
 function extractTemplateSections(prompt) {
   const match = String(prompt ?? "").match(
@@ -305,7 +304,8 @@ function earlierAiParagraphs(markdown) {
     ai.push(`¶${num}`);
   }
   return ai;
-=======
+}
+
 function isSubstantiveQuote(quote) {
   const text = String(quote ?? "").trim();
   if (!text) return false;
@@ -317,7 +317,6 @@ function isSubstantiveQuote(quote) {
     if (run.length >= 2) bigrams += run.length - 1;
   }
   return bigrams >= 2;
->>>>>>> origin/main
 }
 
 /** Fills a meeting Note from its saved Transcript Document using real [:P.Sxx] handles. */

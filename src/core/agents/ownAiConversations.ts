@@ -109,7 +109,11 @@ import {
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
-import { formatFixRequest, parseFixRequest as parseFixPayload, syncFixRequestInDb } from "./noteAskFix";
+import {
+  formatFixRequest,
+  parseFixRequest as parseFixPayload,
+  syncFixRequestInDb,
+} from "./noteAskFix";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPurpose from "./noteAskPurpose";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
@@ -4839,8 +4843,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (signal.aborted) {
         return { kind: "failed" as const, reason: "other" as const };
       }
-      if (resolvedMeetingTemplate === undefined && noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) {
-        resolvedMeetingTemplate = (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
+      if (
+        resolvedMeetingTemplate === undefined &&
+        noteAskPurpose.isMeetingNotesPurpose(turn.purpose)
+      ) {
+        resolvedMeetingTemplate =
+          (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
       if (
