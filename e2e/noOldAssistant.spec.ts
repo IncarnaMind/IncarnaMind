@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
@@ -257,9 +257,9 @@ test("saved layout with the old panel open restores without column or divider at
     await noOldAssistant(window);
   }
 
-  // Saved right-docked panel takes zero room from the sidebar's maximum width (480 px at 900 px;
-  // without the assistantBeside guard, room drops by 284 px to 300 px).
-  await setWindowSize(second.app, window, 900, 760);
+  // Saved right-docked panel takes zero room from the sidebar's maximum width (480 px at 1000 px;
+  // without the assistantBeside guard, room drops from 480 to 400 px).
+  await setWindowSize(second.app, window, 1000, 760);
   await expect(window.getByTestId("sidebar-resize")).toHaveAttribute("aria-valuemax", "480");
 
   for (const language of ["en", "zh-CN"] as const) {
@@ -425,16 +425,22 @@ test("with a Claude model, an OpenAI key added for transcription leaves the Ques
   await expect(answers).toHaveValue(new RegExp(`^${claude}\\n`));
 });
 
-test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the web handle no AI, AI given the item, and AI not given the item (#4255)", async () => {
-  test.setTimeout(180_000);
+test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the web handle no AI, AI given the item, AI not given the item, and ticked-only AI (#4255, #4275)", async () => {
+  test.setTimeout(240_000);
   const sources = await mkdtemp(join(tmpdir(), "incarnamind-4255-asks-"));
+  const bin = await realpath(await createDataFolder());
   try {
+    await writeFile(
+      join(bin, "claude"),
+      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+    );
+    await chmod(join(bin, "claude"), 0o755);
     const firstDoc = join(sources, "Harbour.txt");
     const secondDoc = join(sources, "Estuary.txt");
     await writeFile(firstDoc, "The 07:40 ferry runs daily from the north pier.\n");
     await writeFile(secondDoc, "Tidal gates close at 19:00 during spring tides.\n");
 
-    const launched = await launchApp(dataDir, { fakeChat: true });
+    const launched = await launchApp(dataDir, { fakeChat: true, ownAi: join(bin, "claude") });
     app = launched.app;
     const window = launched.window;
     await setWindowSize(launched.app, window, 1280, 820);
@@ -605,7 +611,37 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
         entry === "folder" || entry === "web",
       ),
     );
+
+    // Profile 4 (ticked-only Claude Code, no outside connection): keeps main's behaviour (#4275) —
+    // never Connect your AI, never wasn't-given / can't-read; silence for Folder, 2 Docs and Search
+    // the web, and main's one-Document sentence for 1 Doc.
+    await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.disconnectAgent(id);
+      await bridge.setAgentsEnabled(false);
+      await bridge.setOwnAiProgram("claude-code", true);
+    }, pairingId);
+    await runFourAsks(async (entry) => {
+      if (entry === "document") {
+        const notice = window.getByTestId("error-notice").last();
+        await expect(notice).toBeVisible();
+        await expect(notice.getByTestId("error-notice-message")).toContainText(
+          "That agent can’t read this Document now.",
+        );
+        await expect(notice.getByTestId("error-notice-message")).not.toContainText(
+          "Asking needs your AI",
+        );
+        await expect(notice.getByTestId("error-notice-message")).not.toContainText("wasn’t given");
+        await expect(notice.getByTestId("error-notice-action")).toHaveCount(0);
+        await pointAndClick(window, notice.getByTestId("error-notice-dismiss"));
+        await expect(window.getByTestId("error-notice")).toHaveCount(0);
+        return;
+      }
+      await window.waitForTimeout(300);
+      await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    });
   } finally {
     await rm(sources, { recursive: true, force: true });
+    await removeDataFolder(bin);
   }
 });

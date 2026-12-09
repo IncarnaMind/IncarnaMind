@@ -14,12 +14,12 @@ import { TranslatableError } from "../../core/errors";
 import { type AskedFor, rememberAsked } from "./askedAgent";
 import {
   askableKeyOf,
+  decideNoneNotice,
   folderReachable,
   isLatestRead,
   mergeConnectedAgents,
   NO_AGENTS,
   nextReadSeq,
-  noAgentNoticeOf,
   putAgents,
   putAgentsAndRunsHere,
   putNoteAgents,
@@ -456,17 +456,36 @@ export async function askFirstAgent(
     const [agent] = eligible;
     if (!agent) {
       if (reportNone) {
-        const external = allExternal ?? (await core.listAgentsToAsk(null));
-        const hostedRaw = hasNoteAgentsApi() ? await core.listNoteAgents(null) : [];
-        const hosted = Array.isArray(hostedRaw) ? hostedRaw : [];
-        const { wording, actionKey } = noAgentNoticeOf(mergeConnectedAgents(external, hosted), {
-          documentId,
-          scope,
-        });
-        useNotices.getState().showError(new TranslatableError(wording), {
-          label: (t) => t(actionKey),
-          run: () => useAppStore.getState().openSettings("ai"),
-        });
+        const [askable, agents] = await Promise.all([
+          allExternal !== undefined ? Promise.resolve(allExternal) : core.listAgentsToAsk(null),
+          core.getAgents(),
+        ]);
+        const decision = decideNoneNotice(
+          {
+            pairings: Array.isArray(agents?.pairings) ? agents.pairings : [],
+            askable: Array.isArray(askable) ? askable : [],
+            enabled: agents?.enabled ?? true,
+            paused: agents?.paused ?? null,
+            tickedOnly: Array.isArray(agents?.tickedOnly) ? agents.tickedOnly : [],
+          },
+          { documentId, scope },
+        );
+        if (decision.kind === "connect") {
+          useNotices.getState().showError(new TranslatableError({ key: "noteAsk.noAi" }), {
+            label: (t) => t("agents.install.connectYourAi"),
+            run: () => useAppStore.getState().openSettings("ai"),
+          });
+        } else if (decision.kind === "cant-read") {
+          useNotices.getState().showError(new TranslatableError(decision.wording), {
+            label: (t) => t("meetings.notesAgent.settings"),
+            run: () => useAppStore.getState().openSettings("ai"),
+          });
+        } else if (decision.kind === "cant-ask-document") {
+          // #4275: keep main's one-Document sentence while no pairing can be asked from here now.
+          useAppStore
+            .getState()
+            .reportError(new TranslatableError({ key: "error.agent.cantAskDocument" }));
+        }
       }
       return "none";
     }

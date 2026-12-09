@@ -28,10 +28,14 @@ import {
   removeDataFolder,
   runCommand,
   setLanguage,
-  useLocalChatModel as setLocalChatModel,
   setWindowSize,
   showEveryCheckResult,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 const WORDS = {
   en: {
@@ -149,13 +153,20 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const data = await createDataFolder();
     const sources = await createDataFolder();
+    const ownBin = await createDataFolder();
+    const scenarioDir = await createDataFolder();
     const words = WORDS[language];
     const [stated, forecast, retire, lead] = words.lines;
     await writeFile(join(sources, "Service centre review.txt"), words.lines.join("\n"));
-    const { app, window } = await launchApp(data, { fakeChat: true });
+    const claude = await installOwnAiDriverShim(ownBin);
+    const { app, window } = await launchApp(data, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
       await dismissChatSetup(window);
-      await setLocalChatModel(window);
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, 1280, 860);
       await addDocuments(window, [join(sources, "Service centre review.txt")]);
@@ -314,6 +325,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await app.close();
       await removeDataFolder(data);
       await removeDataFolder(sources);
+      await removeDataFolder(ownBin);
+      await removeDataFolder(scenarioDir);
     }
   });
 }

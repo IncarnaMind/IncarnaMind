@@ -1,10 +1,12 @@
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { openFromAllByKey } from "./all";
 import {
+  acceptPlainTextKeys,
   checkCard,
   createDataFolder,
   dismissChatSetup,
@@ -18,10 +20,9 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
-  useLocalChatModel,
   writeNote,
 } from "./app";
-import { holdModel, modelHeld } from "./heldModel";
+import { connectOwnAiStandIn, installOwnAiDriverShim, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 /*
  * The Note's check card in its four states (#3840), as a person sees them through the Note: Not
@@ -114,13 +115,19 @@ const WORDS = {
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenarioDir);
 });
 
 /** The Folder with its two Documents, and the Notes to check in it: the memo and the crossings. */
@@ -162,14 +169,6 @@ async function openNote(window: Page, mindId: string) {
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
-/** Lets the held judgements go and holds the next ones, so the run moves on and stops again. */
-const releaseHeld = (app: ElectronApplication) =>
-  app.evaluate(() => {
-    (
-      globalThis as unknown as { incarnamindSlowCheck: { release(): void } }
-    ).incarnamindSlowCheck.release();
-  });
-
 /** The card's whole text, its buttons' words among it. */
 const cardText = async (card: Locator) => (await card.textContent()) ?? "";
 
@@ -202,9 +201,16 @@ for (const [language, width, height] of [
   // protects=#3840: the card says where the Note's check stands in each state, the time and the can-be-cited count once, with one filled control and quiet Check again; fails_when=a state's head is missing, a count or the time shows twice, the card has its own Check or Stop, or an edit after a whole check turns the Note's button back into Check
   test(`the check card in its four states, with an edit and nothing changed, each said once (${language}, ${width})`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const claude = await installOwnAiDriverShim(bin);
+    const stepFile = join(scenarioDir, "step");
+    const readyFile = join(scenarioDir, "ready");
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, width, height);
     const { memo, crossings } = await kestrelBay(window, words.folder);
@@ -245,10 +251,11 @@ for (const [language, width, height] of [
     // Checking: one press on the Note's button with the card open starts the run. The card's head
     // says it and how far it has got, over a bar that moves with that count; no row repeats it and
     // the Note's button has the only Stop.
-    await holdModel(app, "hold", true);
+    await writeFile(stepFile, "0");
+    await writeOwnAiCheckConfig(scenarioDir, { stepFile, readyFile });
     await pointAndClick(window, button);
     await expect(button).toHaveAttribute("data-state", "checking");
-    await expect.poll(() => modelHeld(app)).toBe(true);
+    await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
     const running = window.getByTestId("check-card");
     // A press outside the open card closes it as it starts the run; a second press opens it.
     if (!(await running.isVisible())) await pointAndClick(window, button);
@@ -267,11 +274,8 @@ for (const [language, width, height] of [
     // while it runs, the card fits them; watched from the start, it kept the height it opened with
     // (#2313).
     const progress = running.getByTestId("check-card-head-aside");
-    for (let step = 0; step < 6 && /^0\D/.test((await progress.textContent()) ?? ""); step += 1) {
-      await releaseHeld(app);
-      await expect.poll(() => modelHeld(app)).toBe(true);
-    }
-    await expect(progress).not.toHaveText(/^0\D/);
+    await writeFile(stepFile, "2");
+    await expect(progress).not.toHaveText(/^0\D/, { timeout: 30_000 });
     await pointAndClick(window, button);
     await expect(running).toHaveCount(0);
     await pointAndClick(window, button);
@@ -281,7 +285,8 @@ for (const [language, width, height] of [
     await expect(running.getByTestId("health-toCheck")).toHaveCount(0);
     await fitsTheWindow(window, running);
     await screenshot(window, `02-checking-${language}-${width}`);
-    await holdModel(app, "hold", false);
+    await writeFile(stepFile, "all");
+    await writeOwnAiCheckConfig(scenarioDir, null);
 
     // Check done with things to look at: the head says so and when, with no warning mark, the time
     // and the can-be-cited count each once, the Note's button and its tooltip saying neither; the
@@ -316,7 +321,7 @@ for (const [language, width, height] of [
     const again = done.getByTestId("check-card-again");
     await expect(again).toHaveText(words.checkAgain);
     await expect(again).toHaveAccessibleName(words.checkAgain);
-    await expect(done.getByTestId("badge-fix-sentences")).toBeVisible();
+    await expect(done.getByTestId("badge-ask-agent-all")).toBeVisible();
     await expect(done.getByRole("switch")).toHaveAccessibleName(t("checks.everyResult"));
     await fitsTheWindow(window, done);
     await screenshot(window, `03-done-findings-${language}-${width}`);

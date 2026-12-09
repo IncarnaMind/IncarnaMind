@@ -21,15 +21,19 @@ import {
   setLanguage,
   setWindowSize,
   showEveryCheckResult,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * After a check only what needs the reader is marked (#3358): what needs a look and what wasn't
  * checked keep their marks, a Supported sentence has none, and a Passage the check found becomes a
  * Citation in a paragraph the assistant's change adds whole as its check lands, and elsewhere only
  * by Add all, one Undo. "Show every check result", kept with the Note, brings every mark back. The
- * scripted model (src/main/fakeChat/checks.ts) backs a sentence with the line it shares three words
+ * own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) backs a sentence with the line it shares three words
  * with and finds one that shares none unsupported. Set INCARNAMIND_QUIET_STILLS to a folder to save
  * the stills.
  */
@@ -46,13 +50,19 @@ const ALMANAC = ["# Harbour Almanac 2026", "", SPRING, "", PILOT, "", PIER, "", 
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const editorOf = (window: Page) => window.getByTestId("mind-editor");
@@ -92,9 +102,15 @@ async function almanac(window: Page) {
 test("after a check only what needs a look is marked; the sentences written before it can be cited; every result comes back and is kept", async () => {
   test.setTimeout(300_000);
   await writeFile(join(sources, "Harbour Almanac 2026.md"), ALMANAC);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const launchOpts = {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  };
+  const { app, window } = await launchApp(dataDir, launchOpts);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Harbour Almanac 2026.md")]);
   const document = await almanac(window);
@@ -141,6 +157,9 @@ test("after a check only what needs a look is marked; the sentences written befo
 
   await checkNote(window);
   await expect(noteCheck(window)).not.toHaveAttribute("data-state", "check");
+  await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking", {
+    timeout: 60_000,
+  });
   await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
 
   // Four sentences checked; only the one that needs a look shows its mark and its wash.
@@ -203,7 +222,7 @@ test("after a check only what needs a look is marked; the sentences written befo
 
   // Kept with the Note: a restart shows every result again, and the check card's switch says so.
   await app.close();
-  const restarted = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const restarted = await launchApp(dataDir, launchOpts);
   await setWindowSize(restarted.app, restarted.window, 1440, 900);
   await openFirstNote(restarted.window);
   await expect(marks(restarted.window)).toHaveCount(4);
@@ -407,9 +426,14 @@ test("stills of one Note after a check, with the foot line's card open and with 
       [`# ${name}`, "", ...lines.flatMap((line) => [line, ""])].join("\n"),
     );
   }
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   await addDocuments(
     window,
     STILL_DOCUMENTS.map((name) => join(sources, `${name}.md`)),

@@ -21,8 +21,8 @@ import {
   setLanguage,
   setWindowSize,
   tokenColor,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A sentence's check card is a non-modal dialog (#1762): the "Show the check
@@ -188,9 +188,9 @@ for (const language of ["en", "zh-CN"] as const) {
     const partly = `${words.partlyStart}${words.partlyEnd}`;
     const cited = `${words.citedStart}${words.citedEnd}`;
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1100, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
