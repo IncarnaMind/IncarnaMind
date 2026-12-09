@@ -76,6 +76,9 @@ describe("useAllKeys focus timing (#1741)", () => {
       window: win,
       document: doc,
       HTMLElement: win.HTMLElement,
+      HTMLInputElement: win.HTMLInputElement,
+      HTMLTextAreaElement: win.HTMLTextAreaElement,
+      HTMLSelectElement: win.HTMLSelectElement,
       Element: win.Element,
       Event: win.Event,
       Node: win.Node,
@@ -100,7 +103,7 @@ describe("useAllKeys focus timing (#1741)", () => {
   });
 
   async function mountHarness(mountedKeys: ReadonlySet<string>) {
-    const [{ useAllKeys }, { useSelection }] = await Promise.all([
+    const [{ useAllKeys }, { useSelection, useSelectionOrder }] = await Promise.all([
       import("../../src/renderer/src/components/all/useAllKeys"),
       import("../../src/renderer/src/selection"),
     ]);
@@ -108,10 +111,10 @@ describe("useAllKeys focus timing (#1741)", () => {
       surface: "library",
       items: [],
       anchor: null,
-      order: ITEMS.map((each) => each.ref),
     });
     function Harness() {
       const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+      useSelectionOrder("library", () => ITEMS.map((each) => each.ref));
       const onKeyDown = useAllKeys(ITEMS, 1, scroller, () => undefined);
       return createElement(
         "div",
@@ -136,11 +139,19 @@ describe("useAllKeys focus timing (#1741)", () => {
   test("moves focus synchronously across rapid Shift+Arrow and Arrow presses without waiting for rAF", async () => {
     const { useSelection } = await mountHarness(new Set(ITEMS.map((each) => each.key)));
     const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("[data-all-open]")];
+    const keydown = (key: string, shiftKey = false) =>
+      Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
+        key,
+        shiftKey,
+        altKey: false,
+        metaKey: false,
+        ctrlKey: false,
+        repeat: false,
+      });
+
     const press = (key: string, shiftKey = false) => {
       const target = document.activeElement as HTMLElement;
-      target.dispatchEvent(
-        new window.KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }),
-      );
+      target.dispatchEvent(keydown(key, shiftKey));
     };
 
     buttons()[1]?.focus();
@@ -165,19 +176,28 @@ describe("useAllKeys focus timing (#1741)", () => {
     const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("[data-all-open]")];
     buttons()[3]?.focus();
 
-    await act(async () => {
+    const dispatchKey = (key: string) => {
       (document.activeElement as HTMLElement).dispatchEvent(
-        new window.KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+        Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
+          key,
+          shiftKey: false,
+          altKey: false,
+          metaKey: false,
+          ctrlKey: false,
+          repeat: false,
+        }),
       );
+    };
+
+    await act(async () => {
+      dispatchKey("End");
     });
     // Row 4 is not yet mounted, so a single rAF wait is queued.
     expect(queuedRafs.size).toBe(1);
 
     // Before that rAF fires, the user presses ArrowUp to a mounted row (row 2).
     await act(async () => {
-      (document.activeElement as HTMLElement).dispatchEvent(
-        new window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }),
-      );
+      dispatchKey("ArrowUp");
     });
     expect(document.activeElement?.textContent).toBe("Harbors");
     expect(queuedRafs.size).toBe(0);
