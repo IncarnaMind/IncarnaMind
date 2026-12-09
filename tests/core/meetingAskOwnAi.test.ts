@@ -378,7 +378,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       });
       expect(fill.agentId).toBeUndefined();
       expect(fill.problem?.message).toBe(
-        `${started.pairing.name} wasn’t given this note. Change what it reads in Settings › AI, or choose an AI model.`,
+        `${started.pairing.name} wasn’t given this note. Change what it reads in Settings › AI.`,
       );
     } finally {
       started.core.close();

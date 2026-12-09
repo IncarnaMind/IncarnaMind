@@ -160,7 +160,7 @@ function spanInUnits(
     });
   }
   const base = laid.indexOf(passageText);
-  if (base < 0) return null;
+  if (base < 0 || laid.indexOf(passageText, base + 1) >= 0) return null;
   const from = base + at.start;
   const to = base + at.end;
   const covered = parts.filter((part) => part.offset < to && part.end > from);

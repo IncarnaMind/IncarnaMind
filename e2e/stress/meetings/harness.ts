@@ -43,7 +43,8 @@ export async function removeStressFolder(folder: string): Promise<void> {
 /** Installs a POSIX shell shim invoking e2e/stress/noteOwnAiDriver.mjs as the User's own Claude Code CLI. */
 export async function installOwnAiClaudeShim(binDir: string): Promise<string> {
   const shim = join(binDir, "claude");
-  await writeFile(shim, `#!/bin/sh\nexec "${process.execPath}" "${OWN_AI_DRIVER_PATH}" "$@"\n`);
+  const sq = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+  await writeFile(shim, `#!/bin/sh\nexec ${sq(process.execPath)} ${sq(OWN_AI_DRIVER_PATH)} "$@"\n`);
   await chmod(shim, 0o755);
   return shim;
 }
