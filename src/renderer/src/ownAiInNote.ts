@@ -1265,19 +1265,21 @@ const resending = new Set<string>();
 export type StoredTurnAsk = Pick<NoteTurn, "request" | "quote" | "purpose">;
 
 /**
- * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `purpose`).
- * Turns asked about selected words keep only the quote, not where they sit in the Note, so they
- * cannot be re-asked as a whole-Note request (`null`) unless `allowQuoted` is set (unsent Send).
+ * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `quote`,
+ * `purpose`). Turns asked about selected words keep only the quote, not where they sit in the Note,
+ * so they return `null` unless `allowQuoted` is set: `"clear"` for not-sent Send (re-sends the
+ * words without the quote, as on `main`), or `"keep"` for `OtherNoteActivityLine` (keeps the quote
+ * with the request, as on `main`).
  */
 export function askedFromTurn(
   turn: StoredTurnAsk | null | undefined,
-  options?: { allowQuoted?: boolean },
+  options?: { allowQuoted?: "clear" | "keep" },
 ): NoteAsked | null {
   if (!turn || turn.request === "") return null;
   if (!options?.allowQuoted && turn.quote !== "") return null;
   return {
     words: turn.request,
-    quote: "",
+    quote: options?.allowQuoted === "keep" ? turn.quote : "",
     selection: null,
     ...(turn.purpose && { purpose: turn.purpose }),
   };
@@ -1301,7 +1303,7 @@ export async function sendUnsent(
         quote: turn.quote ?? "",
         ...(turn.purpose && { purpose: turn.purpose }),
       },
-      { allowQuoted: true },
+      { allowQuoted: "clear" },
     );
     if (asked && (await askAgainInNote(mindId, asked, conversationId))) {
       await discardInNote(conversationId, turn.id);
@@ -1399,7 +1401,7 @@ export function askFromUnseenTurn(notice: NoteUnseenTurn): NoteAsk {
     queued: [],
     held: [],
     ...(notice.endedAtAsk && { endedAtAsk: true }),
-    asked: askedFromTurn(notice) ?? {
+    asked: askedFromTurn(notice, { allowQuoted: "keep" }) ?? {
       words: "",
       quote: notice.quote,
       selection: null,

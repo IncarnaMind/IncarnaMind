@@ -524,7 +524,11 @@ describe("the input at a Note's foot (#3627)", () => {
       made: [],
       at: "2026-12-08T10:00:00.000Z",
     });
-    expect(unseenQuoted.asked.words).toBe("");
+    expect(unseenQuoted.asked).toEqual({
+      words: "Tighten this paragraph",
+      quote: "Selected sentence.",
+      selection: null,
+    });
 
     // Not-sent Send on a turn asked about selected words still sends its words, as on main (#4267).
     bridge.asked.length = 0;
