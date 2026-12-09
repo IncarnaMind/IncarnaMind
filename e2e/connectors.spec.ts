@@ -51,7 +51,7 @@ test.afterEach(async () => {
 });
 
 test("a local Connector added in Settings starts and reaches ready, and turning it off stops it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
 
@@ -142,7 +142,7 @@ test("a local Connector added in Settings starts and reaches ready, and turning 
 });
 
 test("with no model set up, a Connector that is on keeps its page and is turned off there; Skills stay out of the list (#3537)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   const settings = await openSettings(window, "ai");
   await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
@@ -180,7 +180,7 @@ test("with no model set up, a Connector that is on keeps its page and is turned 
 });
 
 test("in Local mode a Connector on another computer is paused and says why, in English and Chinese; its page offers no sign-in", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
@@ -221,7 +221,7 @@ test("in Local mode a Connector on this computer whose sign-in is on another wai
   // The service is on this computer, but its metadata names a sign-in server on another one.
   const fake = await startFakeRemote();
   fake.authorizationServer = "https://auth.example.test";
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
@@ -275,7 +275,7 @@ test("a remote Connector added by URL needs a sign-in, which goes through the br
   // A local stand-in for the service: an OAuth authorization server and an MCP server.
   const fake = await startFakeRemote();
   try {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
     // The system browser opens nothing: the test plays the User on the sign-in page.
@@ -353,7 +353,7 @@ async function markBrowserBubble(field: Locator): Promise<void> {
 }
 
 test("an empty or wrong field of a custom Connector says why under it in the interface's language, not the system's, and the focus goes to the first, in English and Chinese (#1456)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
@@ -412,7 +412,7 @@ test("an empty or wrong field of a custom Connector says why under it in the int
 });
 
 test("a long address in a Connector's URL problem is cut in the middle, and the line's mark shares a line with its words at the narrowest window, in English and Chinese (#1456)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 900, 760);
     await dismissChatSetup(window);
@@ -481,7 +481,10 @@ test("a reviewed Connector in the directory connects in one click, signing in in
     ]),
   );
   try {
-    const { app, window } = await launchApp(dataDir, { connectorDirectory: directory });
+    const { app, window } = await launchApp(dataDir, {
+      connectorDirectory: directory,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
     await interceptOpenExternal(app);
@@ -553,7 +556,10 @@ test("a reviewed Connector in the directory connects in one click, signing in in
 test("the search asks the MCP Registry only once the User types and agrees, and marks what it finds as not reviewed", async () => {
   const registry = await startFakeRegistry();
   try {
-    const { app, window } = await launchApp(dataDir, { connectorRegistry: registry.url });
+    const { app, window } = await launchApp(dataDir, {
+      connectorRegistry: registry.url,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
     await openSettings(window, "connectors");
@@ -606,7 +612,7 @@ test("the search asks the MCP Registry only once the User types and agrees, and 
 });
 
 test("a whole command line pasted as the command is split into its arguments, and a broken Connector is fixed by changing it", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await openSettings(window, "connectors");

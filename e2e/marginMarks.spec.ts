@@ -110,7 +110,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`three Chinese sentences on one line put their marks side by side, level with it, and all move into the text under 760px (${language})`, async () => {
     test.setTimeout(180_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -298,7 +298,7 @@ for (const language of ["en", "zh-CN"] as const) {
 test("a wider ✓+ starts its row by its own width, its neighbour 4px after it and on its line", async () => {
   test.setTimeout(180_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1400, 900);

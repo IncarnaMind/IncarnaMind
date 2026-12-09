@@ -1201,7 +1201,11 @@ for (const kind of OBJECT_KINDS) {
   const stage = STAGES[kind as Staged];
   test(`${kind}: one menu, rename in place, every command and Undo`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: homeDir });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: homeDir,
+      assistantPanel: true,
+    });
     await interceptOpenPath(app);
     await interceptShowItemInFolder(app);
     await interceptOpenExternal(app);

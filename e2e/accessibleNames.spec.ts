@@ -70,7 +70,11 @@ const expectNamed = async (window: Page, where: string) => {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`every control on the first screens, an Answer and each Settings page has a name (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+    const { app, window } = await launchApp(dataDir, {
+      examples: true,
+      fakeChat: true,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1440, 900);
     await expectHomeInFront(window);
     await setLanguage(window, language);

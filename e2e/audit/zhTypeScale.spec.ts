@@ -384,6 +384,7 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
   // Part 1: Note, ClaimCheck, Library, Settings, Conversation, Transcript, Dialogs, Menus/Popovers.
   const launched = await launchApp(dataDir, {
     fakeChat: true,
+    assistantPanel: true,
     home: sourcesDir,
     transcriber: {
       lines: MEETING_LINES_MINE,

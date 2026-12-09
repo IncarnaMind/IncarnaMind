@@ -150,7 +150,7 @@ const viewOf = async (window: Page) => {
 for (const language of ["en", "zh-CN"] as const) {
   test(`${language}: with the sidebar hidden, Undo is a pill at the window's bottom left at 1,600 and 900 px, and takes the change back`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await setLanguage(window, language);
@@ -268,7 +268,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(300_000);
     const sources = await createDataFolder();
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
@@ -421,7 +421,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("with groups merged, the band follows the page the focus moves to, not the first group's", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -474,7 +474,7 @@ test("with groups merged, the band follows the page the focus moves to, not the 
 for (const language of ["en", "zh-CN"] as const) {
   test(`${language}: in three narrow groups, a long rename's pill keeps every page it reaches clear of its text`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await setLanguage(window, language);
@@ -598,7 +598,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("the pill stays clear of the assistant's composer docked on the left", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -629,7 +629,11 @@ test("at 900 px with the first open's Ask pill, the pill sits beside it, at the 
   test.setTimeout(180_000);
   const sources = await createDataFolder();
   await writeFile(join(sources, "Tides note.txt"), "Tides and the moon.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   try {
     await dismissChatSetup(window);
     // The Ask pill asks IncarnaMind's own model, so it floats only where one is set up (#3791).
@@ -662,7 +666,7 @@ test("the pill at 900 px stays clear of the Note's Check button", async () => {
   test.setTimeout(180_000);
   const sources = await createDataFolder();
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await connectLocalChatModel(window);

@@ -93,7 +93,7 @@ const withShift = { modifiers: ["Shift"] } as const;
 for (const language of ["en", "zh-CN"] as const) {
   const t = (count: number) => translate(language, "all.selected", { count: String(count) });
   test(`in All, ⌘-click and Shift-click select, ⌘A selects all, Esc clears, Shift+↓ extends and a click opens (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await setWindowSize(app, window, 1400, 800);
       await dismissChatSetup(window);
@@ -198,7 +198,7 @@ const responderActions = (app: ElectronApplication) =>
 // The system keeps a key from the window behind its dialog (Playwright's keys go round it), but
 // macOS still runs the menu's items: there ⌘A is the Edit menu's Select All (#1515).
 test("while a system file dialog is open, the menu's Select All doesn't reach the window behind it", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -237,7 +237,7 @@ test("on macOS, Select All while a system file dialog is open goes to the first 
     process.platform !== "darwin",
     "Only macOS sends the menu's Select All to the first responder.",
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -272,7 +272,7 @@ test("on macOS, Select All while a system file dialog is open goes to the first 
 });
 
 test("the right-click menu on a selected row and the bar act on the whole selection, each with its count", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -310,7 +310,7 @@ test("the right-click menu on a selected row and the bar act on the whole select
 });
 
 test("a Note and a Document select together in All, and ⌘A takes every item of every kind", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -337,7 +337,7 @@ test("a Note and a Document select together in All, and ⌘A takes every item of
 });
 
 test("with the focus in the note or the composer, ⌘A selects text and not All's items", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -383,7 +383,7 @@ test("with the focus in the note or the composer, ⌘A selects text and not All'
 });
 
 test("in All, a ⌘-click or Shift-click, however quick the second, never renames or opens", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);

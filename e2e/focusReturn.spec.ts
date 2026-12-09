@@ -35,7 +35,7 @@ test("Esc out of the editor's ⌘K still types: the whole word lands in the Note
     ["en", "harvest"],
     ["zh-CN", "调查"],
   ] as const) {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
     await newMind(window);
@@ -59,7 +59,7 @@ test("Esc out of ⌘K leaves the composer able to type, with the caret it had", 
     ["en", "harvest"],
     ["zh-CN", "调查"],
   ] as const) {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
@@ -90,7 +90,11 @@ test("Esc out of the popover with no chip in the band leaves the composer able t
     ["en", "Show Tasks", "harvest"],
     ["zh-CN", "xianshi renwu", "调查"],
   ] as const) {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, scriptedTasks: true });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      scriptedTasks: true,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -121,7 +125,7 @@ test("Esc out of the popover with no chip in the band leaves the composer able t
 
 test("Esc out of a ⋯ menu gives the focus back to the row it was opened from, in both languages", async () => {
   for (const language of ["en", "zh-CN"] as const) {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
     await newMind(window);

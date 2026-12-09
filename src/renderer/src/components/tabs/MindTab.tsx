@@ -221,6 +221,7 @@ export function MindTab({ mindId }: { mindId: string }) {
                         outline,
                         ask,
                         suspended: viewingThis,
+                        front: read,
                       }}
                     >
                       <CompareSheetSlotContext.Provider value={sheetSlot}>

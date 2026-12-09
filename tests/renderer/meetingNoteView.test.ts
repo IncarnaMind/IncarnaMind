@@ -1565,8 +1565,22 @@ describe("the meeting's control and sheet after #3762's review", () => {
       const { MeetingBrief } = await import(
         "../../src/renderer/src/components/meetings/MeetingBrief"
       );
+      const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
       actions.language = language;
       actions.openSettings.mockClear();
+      actions.core.listAgentsToAsk = () =>
+        Promise.resolve([
+          {
+            id: "pairing-1",
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [],
+            propose: true,
+            lastUsedAt: null,
+            createdAt: "2026-12-08T00:00:00.000Z",
+          },
+        ]);
+      await preloadAgentsToAsk(null);
       actions.core.getMeetingBriefHistory = () =>
         Promise.resolve([
           {

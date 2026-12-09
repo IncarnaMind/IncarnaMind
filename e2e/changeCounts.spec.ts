@@ -45,7 +45,7 @@ const RETOLD = [
 ];
 
 test("a summary written anew as three paragraphs is 3 changed on the Mind's line and the Answer's card, and Undo takes it back, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -82,7 +82,7 @@ const NOTES = [
 ];
 
 test("changes that wait are the same number on the change card, the Answer's line and its card, after accepting one and after Undo, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

@@ -32,12 +32,12 @@ import {
   pointAndClick,
   removeDataFolder,
   savedLine,
-  useLocalChatModel as selectLocalChatModel,
   useOutputLocation as selectOutputLocation,
   setLanguage,
   setWindowSize,
   slideSelect,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn } from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -68,18 +68,22 @@ let home: string;
 let out: string;
 let bin: string;
 
+let claudeBin: string;
+
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   out = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  if (process.platform !== "win32") {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-    );
-    await chmod(join(bin, "claude"), 0o755);
+  const fixture = join(__dirname, "fixtures", "fakeClaudeCode.mjs");
+  if (process.platform === "win32") {
+    claudeBin = join(bin, "claude.cmd");
+    await writeFile(claudeBin, `@echo off\r\n"${process.execPath}" "${fixture}" %*\r\n`);
+  } else {
+    claudeBin = join(bin, "claude");
+    await writeFile(claudeBin, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`);
+    await chmod(claudeBin, 0o755);
   }
 });
 
@@ -98,11 +102,12 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
 
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: claudeBin,
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await catchCopies(window);
     await acceptPlainTextKeys(window);
@@ -594,15 +599,16 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
 });
 
 test("Check popover single-line heading, single header Check button, applied Undo/Redo line, Word export line, and Word import naming + focus", async () => {
+  test.skip(!SHOW_AGENT_CONNECTION, "Agent connection is hidden.");
   test.setTimeout(180_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    fakeChat: true,
-    ...(process.platform !== "win32" ? { ownAi: join(bin, "claude") } : {}),
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await dismissChatSetup(window);
-    await selectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await selectOutputLocation(window, out);
     await setWindowSize(app, window, 1300, 780);
 
@@ -678,18 +684,26 @@ test("Check popover single-line heading, single header Check button, applied Und
     await pointAndClick(window, result.getByTestId("export-dismiss"));
     await expect(result).toHaveCount(0);
 
-    // Undo of an applied change clears its inline "Changed 1 paragraph" line; Redo brings it back.
-    await pointAndClick(window, editor.locator("p").first());
-    await window.keyboard.press("ControlOrMeta+a");
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("replace winter with summer");
+    // Undo of an applied change clears its inline applied line and foot Undo pill; Redo brings the line back.
+    await writeFile(join(bin, "mode"), "change");
+    const askInput = window
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-input");
+    await pointAndClick(window, askInput);
+    await window.keyboard.type("Put the second paragraph in capitals");
     await window.keyboard.press("Enter");
     const appliedLine = editor.getByTestId("applied-line");
-    await expect(appliedLine).toBeVisible({ timeout: 20_000 });
+    const undoPill = window
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-undo");
+    await expect(appliedLine).toHaveCount(1, { timeout: 25_000 });
+    await expect(undoPill).toBeVisible();
+    await expect(editor).toContainText("SPRING TIDES PEAK ON FRIDAY EVENING.");
     await shot(window, "applied-before-undo-zh-light-1300");
     await editor.focus();
     await window.keyboard.press("ControlOrMeta+z");
     await expect(appliedLine).toHaveCount(0);
+    await expect(undoPill).toHaveCount(0);
     await shot(window, "applied-after-undo-zh-light-1300");
     await window.keyboard.press("ControlOrMeta+Shift+z");
     await expect(appliedLine).toBeVisible();

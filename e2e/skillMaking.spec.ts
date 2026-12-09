@@ -60,7 +60,7 @@ async function mindWithWork(window: Page) {
 }
 
 test("Make this a Skill: the model drafts it from the Mind, the User edits it in place and saves it, and the composer's / uses it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const editor = await mindWithWork(window);
@@ -134,7 +134,7 @@ async function makeSkillFromPalette(window: Page) {
 }
 
 test("Make this a Skill from ⌘K; an empty Mind says there is nothing to learn from", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
 
@@ -158,7 +158,7 @@ test("Make this a Skill from ⌘K; an empty Mind says there is nothing to learn 
 });
 
 test("a Skill name that is taken, an empty field and a too-long description are said under the field; Settings makes, edits and exports a Skill", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, outputs);
@@ -242,7 +242,7 @@ test("a Skill name that is taken, an empty field and a too-long description are 
 });
 
 test("a zip that isn't a Skill, or is broken, is refused with a reason, and nothing changes", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const settings = await openSettings(window, "skills");
@@ -262,7 +262,7 @@ test("a zip that isn't a Skill, or is broken, is refused with a reason, and noth
 });
 
 test("in Chinese and in a narrow window: the Skills page, the draft and the picker hold their layout", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, outputs);

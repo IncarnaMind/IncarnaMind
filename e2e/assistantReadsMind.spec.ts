@@ -47,7 +47,7 @@ test.afterEach(async () => {
  * chosen before choosing was the consent (ADR-0022) left it, in `language`.
  */
 async function start(language: "en" | "zh-CN") {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);

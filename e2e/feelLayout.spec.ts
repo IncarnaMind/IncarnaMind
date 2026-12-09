@@ -83,7 +83,7 @@ test("switching tabs back and forth", async () => {
 });
 
 test("the assistant folding and docking", async () => {
-  const run = await startFeel(dataDir, "assistant-place");
+  const run = await startFeel(dataDir, "assistant-place", { assistantPanel: true });
   const { app, window, feel } = run;
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

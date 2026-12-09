@@ -150,7 +150,11 @@ async function launchedWithMind(
 ) {
   await writeFile(join(sources, "Harbour times.txt"), `${OWN}\n`);
   await writeFile(join(sources, "Seabirds.txt"), `${ELSEWHERE}\n`);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await chooseScriptedModel(window);
   await setLanguage(window, language);

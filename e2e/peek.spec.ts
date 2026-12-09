@@ -172,7 +172,7 @@ const peekOf = (window: Page) => window.getByTestId("peek");
 
 /** Launches the app in a window of a size the peek has room in, past first run. */
 async function start(options?: LaunchOptions): Promise<RunningApp> {
-  const running = await launchApp(dataDir, options);
+  const running = await launchApp(dataDir, { ...options, assistantPanel: true });
   await setWindowSize(running.app, running.window, 1400, 800);
   await dismissChatSetup(running.window);
   return running;

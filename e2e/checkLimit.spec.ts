@@ -1,10 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -12,19 +13,16 @@ import {
   motionSettled,
   newMind,
   openCardMenu,
-  pointAndClick,
   pointAt,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /*
- * A Supported sentence's check card says what a check can miss (#1927): the
- * scripted model (src/main/fakeChat/checks.ts) supports a sentence that shares
- * three words with a line of a Document, so no real model is involved.
+ * A Supported sentence's check card says what a check can miss (#1927): runs on
+ * the User's own AI stand-in with no built-in model (#4256).
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -45,40 +43,42 @@ const SENTENCES = {
   contradicted: "Harbours publish the times of high water every 6 months.",
 } as const;
 
-const MARKS = {
-  first: "Spring tides",
-  last: "months.",
-} as const;
-
 const SIZES = { narrow: [900, 800], wide: [1440, 900] } as const;
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 const marks = (window: Page) => window.getByTestId("claim-mark");
-
-async function check(window: Page, line: Locator) {
-  await slideSelect(window, line, MARKS.first, { line, words: MARKS.last });
-  const menu = window.getByTestId("selection-menu");
-  await expect(menu.getByTestId("selection-action-check-against-documents")).toBeVisible();
-  await pointAndClick(window, menu.getByTestId("selection-action-check-against-documents"));
-}
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Supported card says the check can miss a change of obligation, and the line fits (${language})`, async () => {
     test.setTimeout(180_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const claudeBin = await installOwnAiDriverShim(bin);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+    });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, ...SIZES.narrow);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -89,8 +89,13 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.type(sentences.join(" "));
     const line = editor.locator(":scope > p").first();
     await expect(line).toHaveText(sentences.join(" "));
-    await check(window, line);
-    await expect(marks(window)).toHaveCount(3);
+    await checkNote(window);
+    await expect(marks(window)).toHaveCount(3, { timeout: 30_000 });
+    const checkPopover = window.getByTestId("check-card");
+    if (await checkPopover.isVisible()) {
+      await window.keyboard.press("Escape");
+      await expect(checkPopover).toBeHidden();
+    }
 
     const card = window.getByTestId("claim-card");
     const limit = card.getByTestId("claim-limit");

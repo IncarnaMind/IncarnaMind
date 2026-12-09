@@ -53,7 +53,7 @@ test.afterEach(async () => {
 });
 
 async function start(language: "en" | "zh-CN") {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1_280, 800);
   await dismissChatSetup(window);
   await window.evaluate(async (chosen) => {

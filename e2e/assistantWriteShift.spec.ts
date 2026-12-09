@@ -106,7 +106,7 @@ async function writeShift(
     finalWaiting = false,
   }: { width?: number; question?: boolean; finalWaiting?: boolean } = {},
 ) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
   // biome-ignore lint/correctness/useHookAtTopLevel: an e2e helper whose name begins with "use", not a React hook.
@@ -193,7 +193,7 @@ async function writeShift(
  * as tall once it lands as just before.
  */
 async function madeShift(language: "en" | "zh-CN", width: number) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
   // biome-ignore lint/correctness/useHookAtTopLevel: an e2e helper whose name begins with "use", not a React hook.

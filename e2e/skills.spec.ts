@@ -46,7 +46,7 @@ async function writeTideSkill(): Promise<string> {
 
 test("a Skill imported from a folder in Settings is forced from the slash menu in a Question, shown as a chip, and the Answer shows it as a Skill card", async () => {
   const folder = await writeTideSkill();
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
 
@@ -158,7 +158,7 @@ test("a Question can force a Skill and limit its Search scope at once: both chip
   const folder = await writeTideSkill();
   await writeFile(join(sources, "Harbour.txt"), "High water in Brest comes twice a day.\n");
   await writeFile(join(sources, "Recipes.txt"), "Cook mussels at low water, with garlic.\n");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Harbour.txt"), join(sources, "Recipes.txt")]);

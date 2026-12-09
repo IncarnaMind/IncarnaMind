@@ -127,7 +127,7 @@ test("copying Blocks with Citations puts footnotes in the HTML, and markers with
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Lease agreement.txt"), "Spring rent is due at the new moon.");
   const article = await readFile(join(__dirname, "../tests/fixtures/web/article.html"), "utf8");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1200, 800);

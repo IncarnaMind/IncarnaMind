@@ -142,7 +142,11 @@ async function screenshot(window: Page, name: string) {
 async function openNote(language: "en" | "zh-CN") {
   const words = WORDS[language];
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, citationNumbers: false });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    citationNumbers: false,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await setLanguage(window, language);
@@ -460,7 +464,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await runCommandNamed(window, "mind.citationNumbers", "citation.numbers.show");
     await expect(hiddenChips(editor)).toHaveCount(0);
     await app.close();
-    const again = await launchApp(dataDir, { citationNumbers: false });
+    const again = await launchApp(dataDir, { citationNumbers: false, assistantPanel: true });
     const shown = (
       await again.window.evaluate(() =>
         (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getSettings(),
@@ -582,7 +586,11 @@ test("a Note in an author–date style reads as before: no hidden chips, no unde
 test("an Answer in the assistant keeps its chips while the Note's are hidden", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, citationNumbers: false });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    citationNumbers: false,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

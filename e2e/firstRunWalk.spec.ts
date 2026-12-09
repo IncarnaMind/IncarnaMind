@@ -191,11 +191,12 @@ for (const language of LANGUAGES) {
     await expect(window.getByTestId("home-ask-connect")).toBeFocused();
     await expect(window.getByTestId("assistant")).toBeHidden();
 
-    // Box 2 exception: a profile that already has a model set up is unchanged.
+    // Even with a model set up (#4255), ⌘J on Home focuses Connect your AI and no assistant opens.
     await useLocalChatModel(window);
     await window.getByTestId("home-greeting").click();
     await window.keyboard.press("ControlOrMeta+j");
-    await expect(window.getByTestId("composer-input")).toBeFocused();
+    await expect(window.getByTestId("home-ask-connect")).toBeFocused();
+    await expect(window.getByTestId("assistant")).toBeHidden();
   });
 
   test(`AI apps found: consent names apps & write permission, Details puts technical info last folded, awaiting Install never shows Connected, and Set up later looks identical (${language})`, async () => {

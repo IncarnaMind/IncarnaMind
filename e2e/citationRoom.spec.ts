@@ -81,7 +81,7 @@ async function openOthers(window: Page, names: readonly string[]): Promise<void>
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Citation clicked at 1,100 × 760 shows its card over the note; its Open shows the cited page, the tabs keep their names, and the note comes back with the card open (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -138,7 +138,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("a Citation far down a long note is in view, with its card, when the note comes back from its page at 1,100 × 760", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 760);
@@ -165,7 +165,7 @@ test("a Citation far down a long note is in view, with its card, when the note c
 });
 
 test("a Citation opened at 1,440 px opens its page beside the note, which stays", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -186,7 +186,7 @@ test("a Citation opened at 1,440 px opens its page beside the note, which stays"
 for (const dock of ["right", "bottom", "float"] as const) {
   for (const language of ["en", "zh-CN"] as const) {
     test(`at 1,100 × 760 with the assistant ${dock === "float" ? "floating" : `docked ${dock}`}, a click on a Citation in the note shows its card and the note stays in view (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window);
       await setLanguage(window, language);
@@ -215,7 +215,7 @@ for (const dock of ["right", "bottom", "float"] as const) {
 }
 
 test("at 1,100 × 760 with the assistant docked right, a Citation in an Answer shows its card in the panel, and the note stays", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 760);

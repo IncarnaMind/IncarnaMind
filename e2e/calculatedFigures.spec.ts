@@ -62,7 +62,7 @@ for (const [language, width] of [
       join(sources, "Acme annual report 2025.pdf"),
       buildPdf([{ lines: ["Revenue was 1,482.6 in 2025, compared with 1,231.0 in 2024."] }]),
     );
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);

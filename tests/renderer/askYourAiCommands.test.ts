@@ -44,6 +44,7 @@ vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   noteAskShownNow: () => now.input,
   useNoteAsks: { getState: () => ({ byConversation: {} }) },
 }));
+vi.mock("../../src/renderer/src/ownAiPanel", () => ({ ownAiOnlyNow: () => true }));
 vi.mock("../../src/renderer/src/requests", () => ({ useRequests: { getState: () => ({}) } }));
 vi.mock("../../src/renderer/src/unsupportedFixes", () => ({
   askableAt: () => ({ check: { id: "check-fuel" } }),

@@ -112,7 +112,7 @@ async function seedNote(window: Page, title: string): Promise<void> {
 
 /** Starts the app on a Note with the two pictures of its own and the Answer's two. */
 async function startWithNote(language: "en" | "zh-CN", width: number) {
-  const running = await launchApp(dataDir);
+  const running = await launchApp(dataDir, { assistantPanel: true });
   const { app, window } = running;
   await dismissChatSetup(window);
   await setLanguage(window, language);
@@ -411,7 +411,7 @@ test("a Document's picture opens at full size with its figure, and a drag still 
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const running = await launchApp(dataDir, { web: port });
+  const running = await launchApp(dataDir, { web: port, assistantPanel: true });
   const { app, window } = running;
   try {
     await setWindowSize(app, window, 1600, 900);

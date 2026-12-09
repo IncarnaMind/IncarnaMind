@@ -69,7 +69,7 @@ test.afterEach(async () => {
 /** Launches with the scripted model and the Tides PDF to check against. */
 async function launchWithTides() {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const running = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(running.window);
   return running;
 }

@@ -105,7 +105,7 @@ async function start(): Promise<{
   app: Awaited<ReturnType<typeof launchApp>>["app"];
   window: Page;
 }> {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
@@ -430,7 +430,7 @@ test("the keyboard reaches it all: ⌘J, Tab through an Answer's actions, ⌘⇧
 });
 
 test("a number the Answer works out is calculated: its text shows the figure, and its steps say so; in Chinese too", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // A model measured to use calculate (ADR-0021): the scripted model answers in its place.

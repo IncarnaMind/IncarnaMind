@@ -48,7 +48,7 @@ import type { Words } from "./lineNames";
 import { modelInUseOf } from "./modelInUse";
 import { shownModelNow } from "./modelNames";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
-import { ownAiOnlyNow } from "./ownAiPanel";
+import { ownAiNotReady, ownAiOnlyNow } from "./ownAiPanel";
 import { useAppStore } from "./store";
 
 /** The languages Translate… offers: each in its own name, and as the model is told it. */
@@ -209,8 +209,8 @@ export const noteBusy = (mindId: string, menu?: MenuEdit) =>
  * up, and none of the User's own AIs can read the Note. It says what it needs, with Set up.
  */
 export function needsAnAi(mindId: string, selection: EditSelection, from?: "menu"): void {
-  const readiness = useAppStore.getState().chatReadiness;
-  if (!readiness || readiness.ready) return;
+  const readiness = ownAiNotReady(useAppStore.getState().chatReadiness);
+  if (!readiness) return;
   set("problems", mindId, {
     kind: "not-ready",
     readiness,

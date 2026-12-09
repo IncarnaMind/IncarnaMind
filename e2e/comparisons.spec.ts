@@ -199,7 +199,7 @@ const fillSettled = async (table: Locator, cells: number) => {
 };
 
 test("Compare Documents from “/”: 3 Documents × 2 Questions fill as a change to accept, a busy provider waited out, every cell cited and checked; Accept all, Reject all and ⌘Z", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await acceptPlainTextKeys(window);
@@ -281,7 +281,7 @@ async function makeSlowTable(window: Page): Promise<Locator> {
 }
 
 test("a cell reads, then shows its words as they arrive and its checked Citation when it ends; the status line speaks only when a cell finishes; Stop takes half-written words away", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await acceptPlainTextKeys(window);
@@ -337,7 +337,7 @@ test("a cell reads, then shows its words as they arrive and its checked Citation
 });
 
 test("in Chinese, at a narrow width and with reduced motion, a cell reads without a pulse and its words stay inside it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await bridge(window).language("zh-CN");
   await setWindowSize(app, window, 900, 860);
@@ -375,7 +375,7 @@ test("in Chinese, at a narrow width and with reduced motion, a cell reads withou
 });
 
 test("“+ Question” adds a column that fills; Expand fills the card with the Document column held; a deleted Document's row says so; it is there after a reload and in the export", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -524,7 +524,7 @@ test("“+ Question” adds a column that fills; Expand fills the card with the 
 });
 
 test("empty states from the + menu, and the monthly cap: every cell left says it wasn't checked, in Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await bridge(window).language("zh-CN");
   await setWindowSize(app, window, 900, 860);
@@ -651,7 +651,7 @@ for (const { language, width } of SCOPE_VARIANTS) {
   test(`Compare Documents opens with nothing ticked, ticks all or none by click and key, shows its estimate beside the button, and asks before a large run only (${language}, ${width} px)`, async () => {
     test.setTimeout(150_000);
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await bridge(window).language(language);
     await setWindowSize(app, window, width, 860);
@@ -782,7 +782,7 @@ for (const { language, width } of SCOPE_VARIANTS) {
 
 test("a tick doesn't move the sheet: the estimate stays on show while the next one loads", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 860);
   await acceptPlainTextKeys(window);
@@ -837,7 +837,7 @@ test("a tick doesn't move the sheet: the estimate stays on show while the next o
 
 test("a large run goes on once it is asked about: Enter on the question makes the table", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -860,7 +860,7 @@ test("a large run goes on once it is asked about: Enter on the question makes th
 });
 
 test("the Documents selected in the Library are offered as the scope, and start the sheet ticked", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -890,7 +890,7 @@ test("the Documents selected in the Library are offered as the scope, and start 
 });
 
 test("a cell whose amount changed scale says what the Document gives, offers Fill, and exports as it reads, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -1112,7 +1112,7 @@ async function forgetModels(window: Page): Promise<void> {
 
 test("a reworded column fills alone: its old Answers greyed until the new ones come, and ⌘Z brings them back", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -1184,7 +1184,7 @@ test("a reworded column fills alone: its old Answers greyed until the new ones c
 
 test("a label alone refills nothing; F2 edits in place and Esc cancels; its undo line takes it back", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -1231,7 +1231,7 @@ test("a label alone refills nothing; F2 edits in place and Esc cancels; its undo
 
 test("insert adds a column that fills alone, duplicate copies its Answers, and both undo", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -1288,7 +1288,7 @@ test("insert adds a column that fills alone, duplicate copies its Answers, and b
 
 test("a column removed while the table fills takes its waiting cells with it and leaves the rest as they were", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -1316,7 +1316,7 @@ test("a column removed while the table fills takes its waiting cells with it and
 
 test("remove takes a column whole, its undo line brings back its Citations, and the last column stays", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -1394,7 +1394,7 @@ test("remove takes a column whole, its undo line brings back its Citations, and 
 
 test("a column moves by menu, keys and drag, and hides and shows from the table's ⋯, each undone", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -1612,7 +1612,7 @@ test("a column moves by menu, keys and drag, and hides and shows from the table'
 for (const language of ["en", "zh-CN"] as const) {
   test(`a column change and a move, each taken back through the core (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1600, 860);
@@ -1752,7 +1752,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("⌘K shows hidden columns even when every column is hidden, in English and Chinese", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -1795,7 +1795,7 @@ test("⌘K shows hidden columns even when every column is hidden, in English and
 
 test("Show steps through the table's cells that need a look in the order the columns are drawn, after a move", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -1868,7 +1868,7 @@ for (const [language, words] of [
 ] as const) {
   test(`words typed in the note just before a column move are kept, through Undo and Redo (${language})`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1600, 860);
@@ -1895,7 +1895,7 @@ for (const [language, words] of [
 
 test("a hidden column is out of Fill's count until it is shown, in English and Chinese", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -1958,7 +1958,7 @@ test("a hidden column is out of Fill's count until it is shown, in English and C
 
 test("a column's edge resizes it and the width and a hidden column stay with the Note and in the export", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -2117,7 +2117,7 @@ test("a column's edge resizes it and the width and a hidden column stay with the
 
 test("fitting a column measures what the table shows, not a hidden column's cells", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -2152,7 +2152,7 @@ test("fitting a column measures what the table shows, not a hidden column's cell
 
 test("⌘K edits a column by keyboard, and the Excel export follows the label", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -2219,7 +2219,7 @@ test("⌘K edits a column by keyboard, and the Excel export follows the label", 
 });
 
 test("the sheet's foot keeps the model's whole name and every part inside the sheet (#763)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await bridge(window).language("zh-CN");
@@ -2258,7 +2258,7 @@ test("the sheet's foot keeps the model's whole name and every part inside the sh
 
 test("two windows on one Note: the second sees a move, its Undo takes nothing of the first's, and closing it leaves no window to wait for", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await useLocalChatModel(window);
@@ -2359,7 +2359,7 @@ const shownRows = (table: Locator) => table.locator('[data-testid="comparison-ro
 
 test("a table gains Documents later: the picker ticks its own, its line counts only the new cells, and ⌘Z takes the rows out", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await acceptPlainTextKeys(window);
@@ -2479,7 +2479,7 @@ test("a table gains Documents later: the picker ticks its own, its line counts o
 
 test("rows are removed and moved by menu, keys and drag, each undone, and a row's Document opens beside the table", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await acceptPlainTextKeys(window);
@@ -2548,7 +2548,7 @@ test("rows are removed and moved by menu, keys and drag, each undone, and a row'
 
 test("the table is renamed in place, and its name is the Excel file's and sheet's name", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await acceptPlainTextKeys(window);
@@ -2600,7 +2600,7 @@ test("the table is renamed in place, and its name is the Excel file's and sheet'
 
 test("the counts say what found nothing and what failed, each a filter, in English and Chinese", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 860);
   await acceptPlainTextKeys(window);
@@ -2654,7 +2654,7 @@ test("the counts say what found nothing and what failed, each a filter, in Engli
 
 test("a cell opens its Citation, checks hand edits, protects reviewed cells in bulk, refills explicitly, and copies a rectangle with Sources", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await useLocalChatModel(window);
@@ -2859,7 +2859,7 @@ test("a cell opens its Citation, checks hand edits, protects reviewed cells in b
 });
 
 test("Shift-click closes the cell card and selects its range", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await useLocalChatModel(window);
@@ -2899,7 +2899,7 @@ for (const { language, refill, count, one, checkedByMe } of [
   },
 ] as const) {
   test(`Copy, refill and Checked by me follow the visible selection after a deselection (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await bridge(window).language(language);
     await setWindowSize(app, window, 1600, 900);
@@ -2964,7 +2964,7 @@ for (const { language, refill, count, one, checkedByMe } of [
 
 test("the whole table: a copy goes below it, a plain table keeps its words, and delete takes it out, each from its menu and undone", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await acceptPlainTextKeys(window);
@@ -3045,7 +3045,7 @@ test("the whole table: a copy goes below it, a plain table keeps its words, and 
 
 test("⌘K reaches Duplicate, Turn into a plain table and Delete table, and each is undone", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 860);
   await acceptPlainTextKeys(window);
@@ -3072,7 +3072,7 @@ test("⌘K reaches Duplicate, Turn into a plain table and Delete table, and each
 
 test("Export to CSV is beside Export to Excel: the table as shown with a Sources column, read right with Chinese, in English and Chinese", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await acceptPlainTextKeys(window);
@@ -3131,7 +3131,7 @@ test("Export to CSV is beside Export to Excel: the table as shown with a Sources
 
 test("Use these columns for another table starts Compare Documents with the same labels and Questions, and nothing else", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await acceptPlainTextKeys(window);
@@ -3167,7 +3167,7 @@ test("Use these columns for another table starts Compare Documents with the same
 
 test("Fill all again leaves the cells the User wrote or checked, and writes them only when they pick “including mine”", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await acceptPlainTextKeys(window);
@@ -3210,7 +3210,11 @@ test("Fill all again leaves the cells the User wrote or checked, and writes them
 test("with no model, Compare Documents is offered nowhere; a model removed with the sheet open says so; and the Ask pill never covers it at 900 and 1,440 with the viewer open", async () => {
   test.setTimeout(180_000);
   // A first open. With no model the Ask pill, which asks IncarnaMind's own model, isn't there (#3791).
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 860);
   await expect(window.getByTestId("ask-pill")).toHaveCount(0);
   await acceptPlainTextKeys(window);

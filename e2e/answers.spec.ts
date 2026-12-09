@@ -25,7 +25,7 @@ test.afterEach(async () => {
 });
 
 test("a Question asked in the assistant gets an Answer that streams in there, and the conversation is still there after reopening the app", async () => {
-  const first = await launchApp(dataDir, { fakeChat: true });
+  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   const { window } = first;
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -71,7 +71,7 @@ test("a Question asked in the assistant gets an Answer that streams in there, an
   await first.app.close();
 
   // Reopened: the conversation it was in comes back (#258), and the Block menu opens it too.
-  const second = await launchApp(dataDir, { fakeChat: true });
+  const second = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await openFirstNote(second.window);
   await expect(second.window.getByTestId("assistant-question")).toContainText(
     "What is IncarnaMind?",
@@ -92,7 +92,7 @@ test("a Question asked in the assistant gets an Answer that streams in there, an
 });
 
 test("a Note switched out of Question context looks muted, and asking with no AI says what it needs (#3767)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
@@ -122,7 +122,7 @@ test("a Note switched out of Question context looks muted, and asking with no AI
 });
 
 test("in a Mind written before the assistant, a Question and its Answer are dragged and deleted together", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await mindWrittenBefore(window, "Written before", [
     { note: "Intro" },
@@ -160,7 +160,7 @@ test("in a Mind written before the assistant, a Question and its Answer are drag
 });
 
 test("in a Mind written before the assistant, an Answer the User edited is written again as changes over their version, which stays until they accept them", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await mindWrittenBefore(window, "Written before", [

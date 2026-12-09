@@ -70,7 +70,11 @@ for (const [language, asked, page] of [
   test(`the assistant opens the source at ${page === 1 ? "its start" : `page ${page}`} (${language}, “${asked}”)`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Lease.pdf"), LEASE);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await chooseScriptedModel(window, "fake-model");
     await setLanguage(window, language);

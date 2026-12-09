@@ -65,7 +65,7 @@ for (const [width, language, line, reload] of [
   [900, "zh-CN", "此面板出错了", "重新加载"],
 ] as const) {
   test(`a card that fails shows one line with Reload and the sidebar and assistant stay, in ${language} at ${width} px`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -105,7 +105,7 @@ for (const [width, language, line, reload] of [
 }
 
 test("the sidebar, the overlays and the assistant fail alone; the assistant's conversation and draft stay through Reload", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -159,7 +159,7 @@ test("the sidebar, the overlays and the assistant fail alone; the assistant's co
 });
 
 test("a window that can't draw shows the line and Reload, and the page loads again with the conversation and the draft back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

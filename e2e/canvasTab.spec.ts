@@ -75,7 +75,7 @@ async function withTides(window: Page): Promise<void> {
 
 test("a Citation's marker opens its Passage beside the Canvas at the User's press, never at the page's script", async () => {
   test.setTimeout(90_000);
-  const { app, window } = await launchApp(dataDir, { home, sandboxed: true });
+  const { app, window } = await launchApp(dataDir, { home, sandboxed: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await withTides(window);
@@ -132,7 +132,7 @@ setTimeout(() => {
 
 test("with the focus in a Canvas, the window's own shortcuts work, other keys are the page's, and Tab leaves it at its ends", async () => {
   test.setTimeout(90_000);
-  const { app, window } = await launchApp(dataDir, { home, sandboxed: true });
+  const { app, window } = await launchApp(dataDir, { home, sandboxed: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     // A model set up, so ⌘J has Ask's composer to focus: with only the User's own AI, the
@@ -233,7 +233,12 @@ const report = (cite: string, summary: string) => `<!doctype html><html><head><m
 
 test("a Canvas says it is not checked against the User's files, follows the window's dark, and waits in Recently deleted once deleted", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { home, sandboxed: true, systemColours: true });
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    sandboxed: true,
+    systemColours: true,
+    assistantPanel: true,
+  });
   try {
     await dismissChatSetup(window);
     await withTides(window);
@@ -358,7 +363,12 @@ async function setAppearance(page: Page, appearance: "light" | "dark"): Promise<
 
 test("Canvas pages stay readable (4.5:1) across themes for unstyled, styled, colour-scheme and late-scripted pages while the app header follows the theme", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { home, sandboxed: true, systemColours: true });
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    sandboxed: true,
+    systemColours: true,
+    assistantPanel: true,
+  });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1300, 780);

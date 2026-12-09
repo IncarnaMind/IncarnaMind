@@ -164,7 +164,7 @@ const CASES = [
 
 for (const { language, width, via } of CASES) {
   test(`${via === "menu" ? "from Export's More formats" : "from ⌘K"} it opens in a new tab beside the Mind, to edit, and Undo takes it back (${language}, ${width} px)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -244,7 +244,7 @@ for (const { language, width, via } of CASES) {
 }
 
 test("an empty Mind says there is nothing to report, not a table of zeros, in both languages", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 700);
   for (const language of ["en", "zh-CN"] as const) {
@@ -274,7 +274,7 @@ for (const language of ["en", "zh-CN"] as const) {
       "Penguins nest on the harbour cliffs.",
     ];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

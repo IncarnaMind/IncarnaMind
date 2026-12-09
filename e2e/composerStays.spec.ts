@@ -68,7 +68,7 @@ async function start(
   language: "en" | "zh-CN" = "en",
   additional: readonly string[] = [],
 ) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, width, height);
   await dismissChatSetup(window);
   await connectLocalChatModel(window);

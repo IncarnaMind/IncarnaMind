@@ -96,7 +96,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`one Export check record entry, in the Mind's menu and ⌘K, saves the PDF and its CSV side by side, listing each checked sentence (${language})`, async () => {
     const text = TEXTS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

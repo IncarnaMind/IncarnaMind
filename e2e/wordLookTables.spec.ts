@@ -89,7 +89,7 @@ const fitsItsFrame = (table: Locator) =>
   });
 
 test("the résumé's tables as the file draws them: layout tables without lines, the skills table with its own, columns in proportion, zoomed to fit its column", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // With no model and no AI there is no assistant (#3767).
@@ -177,7 +177,7 @@ test("the résumé's tables as the file draws them: layout tables without lines,
 });
 
 test("the contract's tables: the bordered definitions with a shaded heading row and a centred cell, the signatures' lines under each name; Plain Mind draws them as any Mind's", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -255,7 +255,7 @@ const setTableLook = (pane: Locator, key: string | null) =>
   }, key);
 
 test("a table look that arrives while the Mind is open, as the start-up backfill or a sync gives it, redraws the table", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
