@@ -50,6 +50,7 @@ export function nonModelRefillRecord(
   templateId: string | null,
   target: { agentId: string } | { problem: MeetingFillProblem },
 ): FillVersion & { refill?: Refill } {
+  const refill: Refill = { previous, previousTemplateId, templateId, removed: [] };
   if ("agentId" in target) {
     return {
       state: "own-ai",
@@ -58,17 +59,24 @@ export function nonModelRefillRecord(
       local: false,
       problem: null,
       blocks: [],
-      refill: { previous, previousTemplateId, templateId, removed: [] },
+      refill,
     };
   }
-  return { state: "off", mode: null, local: false, problem: target.problem, blocks: [] };
+  return {
+    state: "off",
+    mode: null,
+    local: false,
+    problem: target.problem,
+    blocks: [],
+    ...(previous.blocks.length > 0 && { refill }),
+  };
 }
 
 /** Resolves and stores a meeting template refill for either the User's own AI or a built-in model (#4270). */
 export async function startMeetingRefill(options: {
   meetingId: string;
   templateId: string | null;
-  meeting: Meeting;
+  currentMeeting(): Meeting;
   storedFill(): (FillVersion & { refill?: Refill; unwritten?: true }) | null;
   isRunning(): boolean;
   notesAgentId(): string | null;
@@ -80,16 +88,22 @@ export async function startMeetingRefill(options: {
   startModelFill(): void;
 }): Promise<Meeting> {
   const checkBusy = () => {
+    const current = options.currentMeeting();
     const stored = options.storedFill();
-    if (stored?.state === "waiting" || stored?.state === "filling" || options.isRunning()) {
+    if (
+      current.status !== "stopped" ||
+      stored?.state === "waiting" ||
+      stored?.state === "filling" ||
+      options.isRunning()
+    ) {
       throw new InvalidInputError({ key: "error.meeting.templateBusy" });
     }
-    return stored;
+    return { current, stored };
   };
-  const original = checkBusy();
+  const { current: initial, stored: original } = checkBusy();
   const { fill: previous, templateId: previousTemplateId } = shownFill(
     original ?? { state: "off", mode: null, local: false, problem: null, blocks: [] },
-    options.meeting.writeupTemplateId ?? null,
+    initial.writeupTemplateId ?? null,
   );
   const configuredAgentId = options.notesAgentId();
   if (configuredAgentId) {
@@ -101,7 +115,7 @@ export async function startMeetingRefill(options: {
     );
   }
   const route: { problem: MeetingFillProblem; agentId?: string } | { model: unknown } =
-    await options.route(options.meeting.mindId).catch(() => ({
+    await options.route(initial.mindId).catch(() => ({
       problem: { kind: "no-model" as const, message: options.noModelMessage() },
     }));
   checkBusy();

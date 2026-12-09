@@ -858,6 +858,11 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       if (!builtInTeam) throw new Error("Built-in meeting-team template missing");
 
       // Write a User paragraph in the meeting Note before stopping.
+      await started.core.addQuickNote({
+        meetingId: started.meeting.id,
+        text: "My own live meeting note.",
+        atMs: 1000,
+      });
       await started.core.setMeetingWriteupTemplate(started.meeting.id, custom.skill.id);
       started.push(4500);
       await until(started.core, started.meeting.id, (state) => state.lines >= 1);
@@ -868,7 +873,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         (state) => state.state === "saved" && !!state.documentId,
       );
 
-      // 1. Write notes carries the chosen custom template sections.
+      // 1. Write notes carries the chosen custom template sections, and read_mind marks the User's paragraph.
       const { ended: firstEnded } = turnsOf(started.core);
       await started.core.askInNote({
         mindId: started.meeting.mindId,
@@ -880,7 +885,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       await firstEnded();
       expect(runner.runs[0]?.prompt).toContain("A Meeting template was chosen.");
       expect(runner.runs[0]?.prompt).toContain('["Customer priorities","Open commitments"]');
-      expect(readMindOutput).toBeDefined();
+      expect(readMindOutput).toContain("My own live meeting note.");
+      expect(readMindOutput).toContain("(the User wrote this)");
 
       // 2. Switching to built-in meeting-team on a stopped own-AI meeting updates fill + Undo flips templateId.
       const refilled = await started.core.setMeetingWriteupTemplate(

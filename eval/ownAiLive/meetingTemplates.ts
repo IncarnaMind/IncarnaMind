@@ -232,6 +232,39 @@ function summarizeWire(entries: readonly RawWireEntry[]): {
   return { aiRequests, promptSent };
 }
 
+function extractTextBlocks(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value;
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const text = (item as Record<string, unknown>).text;
+          if (typeof text === "string") return text;
+        }
+        return "";
+      })
+      .filter((part) => part.trim().length > 0);
+    if (parts.length > 0) return parts.join("\n");
+  }
+  return null;
+}
+
+function extractTraceSendPrompt(data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const obj = data as Record<string, unknown>;
+  const direct = extractTextBlocks(obj.prompt);
+  if (direct) return direct;
+  const message = obj.message as Record<string, unknown> | undefined;
+  const fromMessage = message ? extractTextBlocks(message.content) : null;
+  if (fromMessage) return fromMessage;
+  const params = obj.params as Record<string, unknown> | undefined;
+  if (params) {
+    return extractTextBlocks(params.prompt) ?? extractTextBlocks(params.input);
+  }
+  return null;
+}
+
 async function readTracePrompt(
   runDataDir: string,
   conversationId: string | null,
@@ -242,6 +275,10 @@ async function readTracePrompt(
   for (let attempt = 0; attempt < 15; attempt += 1) {
     const events = await readJsonl<Record<string, unknown>>(tracePath);
     for (const ev of events) {
+      if (ev.event === "program.send") {
+        const fromSend = extractTraceSendPrompt(ev.data);
+        if (fromSend) return fromSend;
+      }
       if (typeof ev.prompt === "string" && ev.prompt.trim()) return ev.prompt;
       if (typeof ev.userPrompt === "string" && ev.userPrompt.trim()) return ev.userPrompt;
     }

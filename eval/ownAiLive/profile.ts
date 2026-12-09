@@ -1261,6 +1261,11 @@ async function main() {
     }
 
     if (isMeetingTemplates) {
+      if (args.appPath) {
+        throw new Error(
+          "--shapes meeting-templates requires source mode (omit --app) so it can seed a meeting Transcript.",
+        );
+      }
       const runDataDir = join(workspaceDir, "data-meeting-templates");
       const runAppHome = join(workspaceDir, "app-home-meeting-templates");
       const host = await openSourceHost({

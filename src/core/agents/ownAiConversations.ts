@@ -1984,10 +1984,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const reviseProposal = parseReviseProposal(input.reviseProposal);
     const purpose = noteAskPurpose.parseNoteRequestPurpose(input.purpose);
     const purposeJson = noteAskPurpose.serializeNoteRequestPurpose(purpose);
-    const meetingTemplate =
-      purpose && noteAskPurpose.isMeetingNotesPurpose(purpose)
-        ? ((await options.meetingTemplate?.(mindId, purpose)) ?? undefined)
-        : undefined;
+    let meetingTemplate: NonNullable<OwnAiLiveMeeting["template"]> | undefined;
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -2211,6 +2208,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     for (const key of checkKeys) registerCheckKey(key);
     while (discoveringByMind.has(mindId)) {
       await discoveringByMind.get(mindId);
+      if (stopped.signal.aborted) {
+        releaseCheckKeys();
+        return startStoppedTurn(undefined);
+      }
+    }
+    if (purpose && noteAskPurpose.isMeetingNotesPurpose(purpose)) {
+      meetingTemplate = (await options.meetingTemplate?.(mindId, purpose)) ?? undefined;
       if (stopped.signal.aborted) {
         releaseCheckKeys();
         return startStoppedTurn(undefined);

@@ -1720,11 +1720,10 @@ export function createMeetingFill(options: MeetingFillOptions) {
     },
 
     refill(meetingId: string, templateId: string | null): Promise<Meeting> {
-      const meeting = meetings.get(meetingId);
       return startMeetingRefill({
         meetingId,
         templateId,
-        meeting,
+        currentMeeting: () => meetings.get(meetingId),
         storedFill: () => meetings.storedFill(meetingId),
         isRunning: () => running.has(meetingId),
         notesAgentId: options.notesAgentId,
@@ -1732,7 +1731,8 @@ export function createMeetingFill(options: MeetingFillOptions) {
         noModelMessage: () => alone("meetings.fill.problem.noModel"),
         setFill: (fill, nextTemplateId) => meetings.setFill(meetingId, fill, nextTemplateId),
         startModelFill: () => {
-          if (!meeting.transcript?.separating || told.has(meetingId)) start(meetingId);
+          const current = meetings.get(meetingId);
+          if (!current.transcript?.separating || told.has(meetingId)) start(meetingId);
         },
       });
     },
