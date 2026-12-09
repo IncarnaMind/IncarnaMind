@@ -1,6 +1,10 @@
 import type {
   AgentClientId,
   AgentPairing,
+  CheckItemInput,
+  CheckItemStart,
+  CheckSentencesInput,
+  CheckSentencesResult,
   Document,
   MindContentSnapshot,
   NoteAnswer,
@@ -9,6 +13,9 @@ import type {
   NoteRequestInput,
   NoteRequestStart,
   NoteTurnEvent,
+  OwnAiCheckEnd,
+  PassageSearchResult,
+  SearchPassagesOptions,
 } from "../../src/core/api";
 
 export type LiveConversationMode = "asks" | "acts";
@@ -69,5 +76,9 @@ export interface LiveCoreHost {
   readMindSnapshot(mindId: string): Promise<MindContentSnapshot | null>;
   applyMindUpdate(mindId: string, update: Uint8Array): Promise<void>;
   onNoteTurn(listener: (event: NoteTurnEvent) => void): Promise<() => void>;
+  searchPassages(query: string, options?: SearchPassagesOptions): Promise<PassageSearchResult[]>;
+  checkItem(input: CheckItemInput): Promise<CheckItemStart>;
+  checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
+  onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;
   close(): Promise<void>;
 }

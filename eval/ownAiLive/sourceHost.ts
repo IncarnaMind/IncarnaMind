@@ -225,6 +225,12 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     async onNoteTurn(listener: (event: NoteTurnEvent) => void) {
       return core.on("agents.noteTurn", listener);
     },
+    searchPassages: (query, opts) => core.searchPassages(query, opts),
+    checkItem: (input) => core.checkItem(input),
+    checkSentences: (input) => core.checkSentences(input),
+    async onOwnCheck(listener) {
+      return core.on("agents.ownCheck", listener);
+    },
     async close() {
       try {
         await core.close();
