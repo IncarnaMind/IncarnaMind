@@ -3,13 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { SystemCalendarEvent } from "../src/core/adapters";
 import { translate } from "../src/shared/i18n";
-import {
-  coreOf,
-  createDataFolder,
-  dismissChatSetup,
-  removeDataFolder,
-  setLanguage,
-} from "./app";
+import { coreOf, createDataFolder, dismissChatSetup, removeDataFolder, setLanguage } from "./app";
 import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 for (const language of ["en", "zh-CN"] as const) {

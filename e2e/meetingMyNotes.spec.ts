@@ -172,9 +172,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.press("ControlOrMeta+Alt+ArrowLeft");
     await window.keyboard.press("ControlOrMeta+f");
     await window.getByTestId("find-field").fill(words.find);
-    await expect
-      .poll(() => editor.locator(".find-match").count())
-      .toBeGreaterThan(words.found);
+    await expect.poll(() => editor.locator(".find-match").count()).toBeGreaterThan(words.found);
     await window.keyboard.press("Escape");
     await window.keyboard.press("ControlOrMeta+Alt+ArrowRight");
     await expect(overview).toBeHidden();

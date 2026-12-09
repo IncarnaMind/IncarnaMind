@@ -126,11 +126,20 @@ const meetingsOf = (window: Page): Promise<Meeting[]> =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMeetings(),
   );
 
-/** The Note as its editor holds it, as JSON. */
+/** The Note as its editor holds it, as JSON (omitting automatic Check marks). */
 const noteJson = (editor: Locator) =>
-  editor.evaluate((element) =>
-    JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-  );
+  editor
+    .evaluate((element) => (element as unknown as { editor: Editor }).editor.getJSON())
+    .then((doc) =>
+      JSON.stringify(doc, (key, value) =>
+        key === "marks" && Array.isArray(value)
+          ? (() => {
+              const kept = value.filter((m) => (m as { type?: string }).type !== "claimCheck");
+              return kept.length > 0 ? kept : undefined;
+            })()
+          : value,
+      ),
+    );
 
 /** The Note's tab and its panel, which every view of the meeting is drawn in. */
 async function notePanel(window: Page): Promise<{ mindId: string; panel: Locator; tabs: number }> {
@@ -597,19 +606,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.type("## ");
       await window.keyboard.insertText(words.heading);
       await expect(editor.locator("h2")).toHaveText(words.heading);
-      const stripChecks = (doc: unknown): string =>
-        JSON.stringify(doc, (key, value) =>
-          key === "marks" && Array.isArray(value)
-            ? (() => {
-                const kept = value.filter((m) => (m as { type?: string }).type !== "claimCheck");
-                return kept.length > 0 ? kept : undefined;
-              })()
-            : value,
-        );
-      const noteJson = (target: Locator) =>
-        target
-          .evaluate((element) => (element as unknown as { editor: Editor }).editor.getJSON())
-          .then(stripChecks);
       const typed = await noteJson(editor);
       await expect
         .poll(

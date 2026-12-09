@@ -95,7 +95,11 @@ test("ask bar: from the first frame to a panel holding three answers the prompts
     const suggestion = panel.getByTestId("help-suggestion").nth(index);
     await expect(suggestion).toHaveAttribute("data-status", "done", { timeout: 20_000 });
     await stays();
-    if (pins) await pointAndClick(panel, panel.locator(".panel-suggestion").nth(index).getByTestId("help-pin"));
+    if (pins)
+      await pointAndClick(
+        panel,
+        panel.locator(".panel-suggestion").nth(index).getByTestId("help-pin"),
+      );
   }
   const suggestions = panel.getByTestId("help-suggestion");
   await expect(suggestions).toHaveCount(3);
