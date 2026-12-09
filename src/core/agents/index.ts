@@ -982,6 +982,17 @@ export function createAgents(options: AgentsOptions) {
       scope,
     );
 
+  const checkGrantFor = (pairingId: string, run: Omit<CheckRun, "reportedModel">) => {
+    let model: string | null = null;
+    const issued = grantFor(pairingId, { ...run, reportedModel: () => model });
+    return {
+      ...issued,
+      setModel(reported: string | null) {
+        model = reported;
+      },
+    };
+  };
+
   /** Whether `token` is still the current stored token for `pairingId` (false after rotateKey or disconnect). */
   const isCurrentToken = (pairingId: string, token: string): boolean => {
     const current = tokens.get(pairingId);
@@ -1740,19 +1751,12 @@ export function createAgents(options: AgentsOptions) {
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
-    ): {
-      launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
-      setModel(model: string | null): void;
-      end(): Promise<void>;
-    } {
+    ) {
       askedChecks.withdraw(mindId);
-      let model: string | null = null;
-      const issued = grantFor(pairingId, {
+      return checkGrantFor(pairingId, {
         kind: "check",
         mindId,
         tools: CHECK_RUN_TOOLS,
-        reportedModel: () => model,
         ...(stopped && { stopped }),
         ...(stoppedFor && { stoppedFor }),
         ...(share && { share }),
@@ -1763,12 +1767,6 @@ export function createAgents(options: AgentsOptions) {
         ...(runPrefix && { runPrefix }),
         ...(narrow && { narrow }),
       });
-      return {
-        ...issued,
-        setModel: (reported) => {
-          model = reported;
-        },
-      };
     },
 
     /**
@@ -1785,34 +1783,21 @@ export function createAgents(options: AgentsOptions) {
       runPrefix?: string,
       stoppedFor?: CheckRun["stoppedFor"],
       requestTrace?: CheckRun["requestTrace"],
-    ): {
-      launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
-      setModel(model: string | null): void;
-      end(): Promise<void>;
-    } {
+    ) {
       const targetId = replyTargetId(turnId);
       askedChecks.withdraw(targetId);
-      let model: string | null = null;
-      const issued = grantFor(pairingId, {
+      return checkGrantFor(pairingId, {
         kind: "check",
         mindId: targetId,
         reply: { turnId, scopeMindId },
         ...(requestTrace && { requestTrace }),
         tools: CHECK_RUN_TOOLS,
-        reportedModel: () => model,
         ...(stopped && { stopped }),
         ...(stoppedFor && { stoppedFor }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
       });
-      return {
-        ...issued,
-        setModel: (reported) => {
-          model = reported;
-        },
-      };
     },
 
     /**

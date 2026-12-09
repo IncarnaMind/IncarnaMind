@@ -1528,9 +1528,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   };
 
   const recordTurnModel = (turnId: string, model: string | null) => {
-    const clean = model?.trim() || null;
-    if (!clean) return;
-    db.run("UPDATE own_ai_turns SET model = ? WHERE id = ? AND model IS NULL", [clean, turnId]);
+    const clean = model?.trim();
+    if (clean)
+      db.run("UPDATE own_ai_turns SET model = ? WHERE id = ? AND model IS NULL", [clean, turnId]);
   };
 
   const finishTurn = (
@@ -5786,10 +5786,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const conversation = conversationById(conversationId);
       if (!conversation) return [];
       const rows = db.all<TurnRow>(
-        `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply,
-                reply_citations, check_doc, outcome, problem, problem_detail, result_meta,
-                seen_at, mode, purpose, model, changed_count, note_changes, ended_at_ask, steps,
-                worked_ms, reading, created_at, updated_at
+        `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply, reply_citations, check_doc, outcome, problem, problem_detail, result_meta, seen_at, mode, purpose, model, changed_count, note_changes, ended_at_ask, steps, worked_ms, reading, created_at, updated_at
          FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL
          ORDER BY created_at, rowid`,
         [conversation.id],
@@ -5800,11 +5797,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** All turns asked from `mindId` across live conversations, oldest first (#3731). */
     turnsForMind(mindId: string): NoteTurn[] {
       const rows = db.all<TurnRow & { pairing_id: string }>(
-        `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
-                t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
-                t.result_meta, t.seen_at, t.mode, t.purpose, t.model, t.changed_count,
-                t.note_changes, t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at,
-                t.updated_at, c.pairing_id
+        `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply, t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail, t.result_meta, t.seen_at, t.mode, t.purpose, t.model, t.changed_count, t.note_changes, t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at, t.updated_at, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.mind_id = ? AND t.deleted_at IS NULL
