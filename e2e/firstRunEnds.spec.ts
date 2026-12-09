@@ -4,22 +4,26 @@ import { expect, test } from "@playwright/test";
 import {
   acceptPlainTextKeys,
   addDocuments,
-  assistantAnswers,
   createDataFolder,
   launchApp,
   newMind,
   openExample,
   pointAndClick,
   removeDataFolder,
-  useCloudChatModel as setCloudChatModel,
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
- * The first run ends at the first checked Answer (#2867): once a model works and the first Answer
- * is there, the assistant asks nothing more to set up, and nothing offers what to try next. No
- * model is set up in the interface (#3767): the profile's is saved through the bridge.
+ * The first run ends at the first checked Answer (#2867): once the User's own AI works and the
+ * first Answer lands, nothing asks for more setup, and nothing offers what to try next.
  * Meeting transcription and sorting are set up where they are first used (the record sheet and
  * Organize). In English and Chinese, on a fresh profile.
  */
@@ -32,13 +36,19 @@ const GONE = {
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -49,34 +59,36 @@ for (const language of ["en", "zh-CN"] as const) {
       notes,
       "# Harbour notes\n\nThe harbour master publishes the tide tables every January.\n",
     );
+    const shim = await installOwnAiDriverShim(binDir);
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "reply",
+      entries: [{ text: "Your Documents cover the harbour tide tables." }],
+      reply: "Your Documents cover the harbour tide tables.",
+    });
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       examples: true,
       ollama: "http://127.0.0.1:9",
-      assistantPanel: true,
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     try {
       await setWindowSize(app, window, 1440, 900);
       await acceptPlainTextKeys(window);
       await setLanguage(window, language);
-      const assistant = window.getByTestId("assistant");
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
 
-      await setCloudChatModel(window, { cap: false });
       await newMind(window);
-      const input = window.getByTestId("composer-input");
-      if (!(await input.isVisible())) await window.keyboard.press("ControlOrMeta+Shift+O");
-      await input.click();
-      await window.keyboard.type("What is in my Documents?");
-      await window.keyboard.press("Enter");
-      await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "done", {
-        timeout: 20_000,
-      });
-      // The composer stays, and the assistant says nothing about setting up.
-      await expect(input).toBeVisible();
-      await expect(assistant).not.toContainText(GONE[language].setup);
+      await askNoteOwnAi(window, "What is in my Documents?", { openReply: true });
+      // The Note input stays, the old assistant panel stays hidden, and nothing asks to set up.
+      await expect(window.getByTestId("note-ask-input")).toBeVisible();
+      await expect(window.getByTestId("assistant")).toBeHidden();
+      await expect(window.getByTestId("mind-pane")).not.toContainText(GONE[language].setup);
+      await expect(window.getByTestId("sidebar")).not.toContainText(GONE[language].setup);
 
       // A file of their own and the example's first checked Citation: still nothing to set up
-      // or to try next, in the example or the assistant.
+      // or to try next, in the example or sidebar.
       await addDocuments(window, [notes]);
       await openExample(window);
       const pane = window.getByTestId("mind-pane");
@@ -86,7 +98,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       for (const line of [GONE[language].setup, GONE[language].next]) {
         await expect(pane).not.toContainText(line);
-        await expect(assistant).not.toContainText(line);
+        await expect(window.getByTestId("sidebar")).not.toContainText(line);
       }
     } finally {
       await app.close();

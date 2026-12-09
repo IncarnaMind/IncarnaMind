@@ -15,9 +15,13 @@ import {
   pointAndClick,
   pointAt,
   removeDataFolder,
-  saveProvider,
   setWindowSize,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * One way to select (docs/agents/interaction.md, rule 6), in All (#4169): a click opens the item,
@@ -28,13 +32,19 @@ import {
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
 });
 
 /** By name, as All sorts them by name. */
@@ -93,10 +103,11 @@ const withShift = { modifiers: ["Shift"] } as const;
 for (const language of ["en", "zh-CN"] as const) {
   const t = (count: number) => translate(language, "all.selected", { count: String(count) });
   test(`in All, ⌘-click and Shift-click select, ⌘A selects all, Esc clears, Shift+↓ extends and a click opens (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await setWindowSize(app, window, 1400, 800);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await addFiveDocuments(window);
       await setLanguage(window, language);
       const rows = await listByName(window);
@@ -198,7 +209,7 @@ const responderActions = (app: ElectronApplication) =>
 // The system keeps a key from the window behind its dialog (Playwright's keys go round it), but
 // macOS still runs the menu's items: there ⌘A is the Edit menu's Select All (#1515).
 test("while a system file dialog is open, the menu's Select All doesn't reach the window behind it", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -237,7 +248,7 @@ test("on macOS, Select All while a system file dialog is open goes to the first 
     process.platform !== "darwin",
     "Only macOS sends the menu's Select All to the first responder.",
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -272,7 +283,7 @@ test("on macOS, Select All while a system file dialog is open goes to the first 
 });
 
 test("the right-click menu on a selected row and the bar act on the whole selection, each with its count", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -310,7 +321,7 @@ test("the right-click menu on a selected row and the bar act on the whole select
 });
 
 test("a Note and a Document select together in All, and ⌘A takes every item of every kind", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
@@ -336,13 +347,13 @@ test("a Note and a Document select together in All, and ⌘A takes every item of
   }
 });
 
-test("with the focus in the note or the composer, ⌘A selects text and not All's items", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+test("with the focus in the note or the note's AI input, ⌘A selects text and not All's items", async () => {
+  const claudeBin = await installOwnAiDriverShim(bin);
+  const { app, window } = await launchApp(dataDir, { home, ownAi: claudeBin });
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await connectOwnAiStandIn(window);
     await addFiveDocuments(window);
     const rows = await listByName(window);
     await pointAndClick(window, opener(rows.nth(0)), withKey);
@@ -360,8 +371,9 @@ test("with the focus in the note or the composer, ⌘A selects text and not All'
       "Tides and currents",
     );
 
-    // In the composer.
-    const input = window.getByTestId("composer").getByTestId("composer-input");
+    // In the Note's own-AI input.
+    const input = window.getByTestId("note-ask-input");
+    await expect(input).toBeVisible();
     await input.click();
     await window.keyboard.type("What are tides?");
     await window.keyboard.press("ControlOrMeta+a");
@@ -372,7 +384,7 @@ test("with the focus in the note or the composer, ⌘A selects text and not All'
       }),
     ).toBe("What are tides?");
 
-    // And Esc in the composer leaves All's selection alone too.
+    // And Esc in the input leaves All's selection alone too.
     await window.keyboard.press("Escape");
     await openAll(window);
     await expect(said(window)).toHaveText("2 selected");
@@ -383,7 +395,7 @@ test("with the focus in the note or the composer, ⌘A selects text and not All'
 });
 
 test("in All, a ⌘-click or Shift-click, however quick the second, never renames or opens", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);

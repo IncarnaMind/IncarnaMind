@@ -5,23 +5,29 @@ import { formatDate } from "../src/shared/dates";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   motionSettled,
   nameMind,
   newMind,
+  noteCheck,
   openExportMore,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
   tabMenu,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Export AI use statement (#739): from a Mind's ⋯ menu and from ⌘K, the
@@ -92,31 +98,51 @@ const TEXTS = {
 
 let dataDir: string;
 let sources: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(scenarioDir);
 });
 
 const editorOf = (window: Page) => window.getByTestId("mind-editor").filter({ visible: true });
 const tabs = (window: Page) => window.getByRole("tab");
 
-/** A new Mind, "Thesis", with a heading and an Answer from the assistant added under it, Citation and all. */
+/** A new Mind, "Thesis", with a heading and an own-AI reply added under it, Citation and check included. */
 async function writeThesis(window: Page, heading: string): Promise<Locator> {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const docId = await documentIdOf(window, "Tides");
   await newMind(window);
   await nameMind(window, "Thesis");
   const editor = editorOf(window);
   await editor.click();
   await window.keyboard.type(`# ${heading}`);
   await window.keyboard.press("Enter");
-  await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen at new moon",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
   await expect(editor.getByTestId("citation")).toHaveCount(1);
   await expect(editor.getByTestId("citation")).toHaveAttribute("data-check", "found");
+  await checkNote(window);
+  await expect(noteCheck(window)).toHaveAttribute("data-state", "checked", {
+    timeout: 30_000,
+  });
   return editor;
 }
 
@@ -164,9 +190,11 @@ const CASES = [
 
 for (const { language, width, via } of CASES) {
   test(`${via === "menu" ? "from Export's More formats" : "from ⌘K"} it opens in a new tab beside the Mind, to edit, and Undo takes it back (${language}, ${width} px)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, width, 800);
     const text = TEXTS[language];
@@ -188,12 +216,12 @@ for (const { language, width, via } of CASES) {
     await expect(window.getByTestId("undo-message")).toHaveCount(0);
     await screenshot(window, shot);
 
-    // The counts are the Mind's: its Answer added once, with the sentence its judgement checked
-    // (#2313), its one Citation found, its heading's section.
+    // The counts are the Mind's: its Answer added once, with its sentence checked,
+    // its one Citation found, its heading's section.
     const [uses, byHeading, citations] = await tablesOf(statement);
     expect(uses?.slice(-2)).toEqual([
-      [text.added, "fake-model", "1"],
-      [text.checkedUse, "fake-model", "1"],
+      [text.added, "Claude Sonnet 5.5", "1"],
+      [text.checkedUse, "Claude Code", "1"],
     ]);
     expect(byHeading?.at(1)?.slice(0, 3)).toEqual([text.heading, "1", "0"]);
     expect(Number(byHeading?.at(1)?.[3])).toBeGreaterThan(0);
@@ -240,11 +268,13 @@ for (const { language, width, via } of CASES) {
     await pointAndClick(window, tabs(window).nth(0));
     await expect(editorOf(window).getByTestId("citation")).toHaveCount(1);
     expect(await editorOf(window).innerText()).toBe(written);
+    await app.close();
   });
 }
 
 test("an empty Mind says there is nothing to report, not a table of zeros, in both languages", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 700);
   for (const language of ["en", "zh-CN"] as const) {
@@ -264,6 +294,7 @@ test("an empty Mind says there is nothing to report, not a table of zeros, in bo
     await expect(statement.locator(":scope > p").last()).toHaveText(text.note);
     await screenshot(window, `ai-statement-empty-${language}`);
   }
+  await app.close();
 });
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -274,9 +305,9 @@ for (const language of ["en", "zh-CN"] as const) {
       "Penguins nest on the harbour cliffs.",
     ];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -289,27 +320,27 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(line).toHaveText(sentences.join(" "));
 
     const started = new Date();
-    await slideSelect(window, line, "Spring tides", { line, words: "harbour cliffs." });
-    await pointAndClick(
-      window,
-      window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-    );
+    await checkNote(window);
     const marks = window.getByTestId("claim-mark");
-    await expect(marks.and(window.locator("[data-check=supported]"))).toHaveCount(1);
-    await expect(marks.and(window.locator("[data-check=unsupported]"))).toHaveCount(1);
+    await expect(marks.and(window.locator("[data-check=supported]"))).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect(marks.and(window.locator("[data-check=unsupported]"))).toHaveCount(1, {
+      timeout: 30_000,
+    });
 
     await runCommand(window, "palette", text, `ai-statement-checks-${language}`);
 
     const statement = editorOf(window);
     await expect(statement.getByRole("heading")).toHaveText(text.sections);
     const [uses, , listed] = await tablesOf(statement);
-    expect(uses).toEqual([text.usesColumns, [text.checkedUse, "fake-model", "2"]]);
+    expect(uses).toEqual([text.usesColumns, [text.checkedUse, "Claude Code", "2"]]);
     const days = [formatDate(started, language), formatDate(new Date(), language)];
     const [head, ...rows] = listed ?? [];
     expect(head).toEqual(text.sentenceColumns);
     expect(rows.map((row) => row.slice(0, 3))).toEqual([
-      [sentences[0], text.supported, "fake-model"],
-      [sentences[1], text.notFound, "fake-model"],
+      [sentences[0], text.supported, "Claude Code"],
+      [sentences[1], text.notFound, "Claude Code"],
     ]);
     for (const row of rows) expect(days).toContain(row[3]);
     await expect(statement.getByText(text.noRecord)).toHaveCount(0);
@@ -322,5 +353,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await statement.getByText(text.checkedIntro, { exact: true }).scrollIntoViewIfNeeded();
       await screenshot(window, `ai-statement-checks-${language}-intro-${width}`);
     }
+    await app.close();
   });
 }

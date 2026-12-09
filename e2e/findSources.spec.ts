@@ -16,18 +16,15 @@ import { documentInAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   interceptOpenExternal,
   launchApp,
-  newMind,
-  openSteps,
   removeDataFolder,
   setWindowSize,
   urlsOpened,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -86,10 +83,10 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
   const { app, window } = await launchApp(dataDir, {
     sources: services.url,
     web: Number(new URL(services.url).port),
-    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await interceptOpenExternal(app);
     await newFolder(window, "Thesis");
     await listADocument(window);
@@ -213,7 +210,7 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
 });
 
 test("in Chinese at the narrowest window, Find sources from + fits and speaks Chinese; local mode blocks every provider", async () => {
-  const { app, window } = await launchApp(dataDir, { sources: services.url, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { sources: services.url });
   try {
     await dismissChatSetup(window);
     const core = await bridge(window);
@@ -271,55 +268,8 @@ test("in Chinese at the narrowest window, Find sources from + fits and speaks Ch
   }
 });
 
-test("an Answer asked to find papers searches the providers, and Show results opens them in All to add", async () => {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    sources: services.url,
-    assistantPanel: true,
-  });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  try {
-    await newMind(window);
-    const editor = window.getByTestId("mind-editor");
-    await editor.click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("Find papers since 2021 on CRISPR off-target detection");
-    await window.keyboard.press("Enter");
-
-    await allowProviders(
-      window,
-      ["OpenAlex", "arXiv", "PubMed"],
-      "What you or an Answer search for: the words and filters, such as years",
-    );
-    const answer = assistantAnswers(window).last();
-    await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-    await expect(answer).toContainText("I found these papers:");
-    const call = (await openSteps(window, answer)).getByTestId("answer-sources-call");
-    await expect(call).toContainText("Found sources for “CRISPR off-target detection”");
-    await expect(call).toContainText("9 found");
-    if (SCREENSHOTS)
-      await window.screenshot({ path: join(SCREENSHOTS, "find-sources-answer-en.png") });
-
-    // The same results, in All: nothing is sent again.
-    const sent = services.requests.length;
-    await call.getByTestId("answer-sources-show").click();
-    const panel = window.getByTestId("find-sources");
-    await expect(panel.getByTestId("find-sources-count")).toHaveText("9 results");
-    await expect(panel.getByTestId("find-sources-query")).toHaveValue(
-      "CRISPR off-target detection",
-    );
-    await expect(panel.getByTestId("find-sources-since")).toHaveValue("2021");
-    expect(services.requests).toHaveLength(sent);
-    // The Mind stays open in its tab beside All.
-    await expect(window.getByTestId("mind-tab")).toHaveCount(1);
-  } finally {
-    await app.close();
-  }
-});
-
 test("choosing openFDA finds a drug label and shows its disclaimer; an openFDA key is kept without being shown again", async () => {
-  const { app, window } = await launchApp(dataDir, { sources: services.url, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { sources: services.url });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 800);
@@ -375,7 +325,7 @@ test("choosing openFDA finds a drug label and shows its disclaimer; an openFDA k
 });
 
 test("choosing the eCFR finds a regulation marked as an unofficial compilation; GovInfo asks for its key, then finds the US Code", async () => {
-  const { app, window } = await launchApp(dataDir, { sources: services.url, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { sources: services.url });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 800);

@@ -13,10 +13,10 @@ import {
   motionSettled,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Folders inside Folders (#246): a Folder holds Folders, each searching those
@@ -107,15 +107,12 @@ for (const [language, width] of [
   test(`Folders nest by ⇧⌘M from their line in All, refuse themselves, show what is inside them, and come back whole from Recently deleted (${language}, ${width}px)`, async () => {
     test.setTimeout(180_000);
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       examples: false,
-      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, width, 800);
       await dismissChatSetup(window);
-      // With no model and no AI there is no assistant (#3767).
-      await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+      await assertNoBuiltInChatModel(window);
       if (language !== "en") await setLanguage(window, language);
       const sensor = join(sources, "Sensor readings.txt");
       await writeFile(sensor, "Sensor 14 in Hyde Park was moved 20 m east on 17 July.\n");
@@ -211,15 +208,18 @@ for (const [language, width] of [
 
       await openFolderInAll(window, chapter);
       await fromFolderMenu(window, "folder.newMind");
-      const scope = window.getByTestId("composer-scope");
-      await expect(scope).toBeVisible();
-      await expect(scope.getByTestId("scope-chip").first()).toHaveAttribute("data-id", chapterId);
-      if (language === "en") {
-        await expect(scope.getByTestId("scope-chip").first()).toHaveAttribute(
-          "title",
-          /Thesis: urban heat › Chapter 2.*1 Document/,
-        );
-      }
+      await expect(window.getByTestId("mind-editor")).toBeVisible();
+      const createdInChapter = await (await coreOf(window)).evaluate(async (core: CoreBridge) => {
+        const minds = await core.listMinds();
+        return minds.map((each) => ({ id: each.id, folderId: each.folderId }));
+      });
+      expect(createdInChapter.some((each) => each.folderId === chapterId)).toBe(true);
+      const chapterCount = await (await coreOf(window)).evaluate(
+        async (core: CoreBridge, id: string) =>
+          core.countScopeDocuments({ folderIds: [id], tagIds: [], documentIds: [] }),
+        chapterId,
+      );
+      expect(chapterCount).toBe(1);
 
       // Deleting the outer Folder takes the two sub-Folders as one Recently deleted item.
       await openFolderInAll(window, thesis);

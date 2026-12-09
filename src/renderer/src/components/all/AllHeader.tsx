@@ -24,6 +24,8 @@ function SearchField() {
   // Only a new ask focuses the field: one made before All was last shown doesn't.
   const seen = useRef(asked);
   const [focusing, setFocusing] = useState(0);
+  const pointerDown = useRef(false);
+  const closeOnRelease = useRef(false);
   useEffect(() => {
     if (asked === seen.current) return;
     seen.current = asked;
@@ -35,6 +37,34 @@ function SearchField() {
     field.current?.focus();
     field.current?.select();
   }, [focusing]);
+  // Defer collapsing on blur during a pointer click so a wrapped narrow toolbar does not jump out
+  // from under the cursor between mousedown and mouseup.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = () => {
+      pointerDown.current = true;
+    };
+    const onUp = () => {
+      pointerDown.current = false;
+      if (!closeOnRelease.current) return;
+      closeOnRelease.current = false;
+      window.setTimeout(() => {
+        if (useAllView.getState().search === "" && document.activeElement !== field.current) {
+          setOpen(false);
+        }
+      }, 0);
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
+    return () => {
+      pointerDown.current = false;
+      closeOnRelease.current = false;
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onUp, true);
+    };
+  }, [open]);
   if (!open && search === "") {
     return (
       <button
@@ -68,7 +98,9 @@ function SearchField() {
           else setOpen(false);
         }}
         onBlur={() => {
-          if (search === "") setOpen(false);
+          if (search !== "") return;
+          if (pointerDown.current) closeOnRelease.current = true;
+          else setOpen(false);
         }}
         className="min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-placeholder [&::-webkit-search-cancel-button]:hidden"
       />

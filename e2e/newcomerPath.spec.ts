@@ -1,40 +1,52 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   acceptPlainTextKeys,
   addDocuments,
-  askInAssistant,
-  assistantAnswers,
+  checkNote,
   createDataFolder,
   exportFromMenu,
+  frontMind,
   launchApp,
   newMind,
-  pointAndClick,
   removeDataFolder,
-  useCloudChatModel as setCloudChatModel,
   setLanguage,
   setWindowSize,
-  slideSelect,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
- * The newcomer path runs unaided (#763): a first run, a first Answer, files added, an Answer, a
- * draft checked against the Documents and an export, each with a way on and none of the
- * glossary's left-column words. The example's own Documents are in place, as on a first run. No
- * model is set up in the interface (#3767): the profile's is saved through the bridge.
+ * The newcomer path runs unaided (#763): a first run, a first Answer from the User's own AI,
+ * files added, a draft checked against the Documents, an Answer written into the Note, and an
+ * export, each with a way on and none of the glossary's left-column words. The example's own
+ * Documents are in place, as on a first run.
  */
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 const TIDES = buildPdf([
@@ -55,7 +67,7 @@ const JARGON = {
 
 /** What each screen of the path says, read from the window. */
 async function screens(window: Page): Promise<string> {
-  const ids = ["assistant", "sidebar", "mind-editor", "composer"];
+  const ids = ["sidebar", "mind-editor", "note-ask", "note-column"];
   const parts: string[] = [];
   for (const id of ids) {
     const locator = window.getByTestId(id);
@@ -69,56 +81,77 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a newcomer walks the hero path unaided, with no refusal and no jargon, in ${language}`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
+    const shim = await installOwnAiDriverShim(binDir);
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "reply",
+      entries: [{ text: "Your Documents include the example credit files." }],
+      reply: "Your Documents include the example credit files.",
+    });
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       examples: true,
       home: sources,
       ollama: "http://127.0.0.1:9",
-      assistantPanel: true,
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     try {
       await setWindowSize(app, window, 1440, 900);
       await acceptPlainTextKeys(window);
       await setLanguage(window, language);
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
 
       // 1. First run: the first own Question is answered; nothing more is asked of the newcomer.
-      await setCloudChatModel(window, { cap: false });
       await newMind(window);
-      const input = window.getByTestId("composer-input");
-      if (!(await input.isVisible())) await window.keyboard.press("ControlOrMeta+Shift+O");
-      await input.click();
-      await window.keyboard.type("What is in my Documents?");
-      await window.keyboard.press("Enter");
-      await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "done", {
-        timeout: 20_000,
-      });
-      await expect(input).toBeVisible();
+      await askNoteOwnAi(window, "What is in my Documents?", { openReply: true });
+      await expect(window.getByTestId("note-ask-input")).toBeVisible();
 
-      // 2. Add Documents, then ask about them.
+      // 2. Add Documents, then check a draft against them.
       await addDocuments(window, [join(sources, "Tides.pdf")]);
+      const tidesDocId = await window.evaluate(async () => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await core.listDocuments()).find((d) => d.name === "Tides")?.id ?? "";
+      });
+      expect(tidesDocId).not.toBe("");
+
+      await writeOwnAiCheckConfig(scenarioDir, {
+        mode: "normal",
+        truth: [
+          {
+            match: "Harbours publish the times of high water",
+            verdict: "supported",
+            sourceQuote: CLAIM,
+          },
+        ],
+      });
 
       // 3. Checking a draft: the sentence the Document states is found.
       await newMind(window);
-      const editor = window.getByTestId("mind-editor");
+      const editor = frontMind(window).getByTestId("mind-editor");
       await editor.click();
       await window.keyboard.type(CLAIM);
-      const line = editor.locator(":scope > p").first();
-      await slideSelect(window, line, "Harbours", { line, words: "months." });
-      await pointAndClick(
-        window,
-        window
-          .getByTestId("selection-menu")
-          .getByTestId("selection-action-check-against-documents"),
-      );
+      await checkNote(window);
       await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported", {
         timeout: 30_000,
       });
 
       // 4. An Answer about the file, written into the Note.
-      const answer = await askInAssistant(window, "What do the tide tables say?");
-      await expect(answer).toHaveAttribute("data-status", "done");
-      await answer.getByTestId("answer-write-note").click();
-      await expect(answer.getByTestId("answer-added-undo")).toBeVisible();
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "note",
+        entries: [
+          {
+            docId: tidesDocId,
+            quoteMatch: "high water every 12 months",
+            text: "High water times are published annually {{H}}.",
+          },
+        ],
+        reply: "Added the tide table summary to the Note.",
+      });
+      await askNoteOwnAi(window, "What do the tide tables say?");
+      await expect(editor).toContainText("High water times are published annually");
+      await expect(window.getByTestId("note-ask-undo")).toBeVisible();
 
       // 5. Export: the first save asks nothing, and its line says it is saved.
       await exportFromMenu(window, "docx");
@@ -131,12 +164,12 @@ for (const language of ["en", "zh-CN"] as const) {
       const text = await screens(window);
       expect(text, `${language}: ${text}`).not.toMatch(JARGON[language]);
       if (language === "en") expect(text, `en: ${text}`).not.toMatch(CAPITAL_JARGON);
-      const alerts = window.locator('[data-testid="assistant"], [data-testid="mind-editor"]');
+      const alerts = window.locator('[data-testid="mind-editor"], [data-testid="note-column"]');
       for (const alert of await alerts.all()) {
         const lines = alert.locator('[role="alert"]');
-        for (const line of await lines.all()) {
-          if (!(await line.isVisible())) continue;
-          await expect(line.locator("button")).not.toHaveCount(0);
+        for (const alertLine of await lines.all()) {
+          if (!(await alertLine.isVisible())) continue;
+          await expect(alertLine.locator("button")).not.toHaveCount(0);
         }
       }
     } finally {

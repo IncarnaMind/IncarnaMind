@@ -14,13 +14,14 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const STILLS = process.env.UI_FIX_STILLS_DIR;
 const NO_FOCUS =
   process.env.INCARNAMIND_TEST_NO_FOCUS === "1" ? { INCARNAMIND_TEST_NO_FOCUS: "1" } : undefined;
 
 const NOWHERE = "http://127.0.0.1:9";
-const STAND_INS = { fakeChat: true, ollama: NOWHERE, decisions: NOWHERE } as const;
+const STAND_INS = { ollama: NOWHERE, decisions: NOWHERE } as const;
 
 async function still(window: Page, name: string): Promise<void> {
   if (!STILLS) return;
@@ -70,6 +71,7 @@ for (const { language, appearance, width, height } of MATRIX) {
       extraEnv: NO_FOCUS,
     });
     try {
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, width, height);
       await acceptPlainTextKeys(window);
       await setLanguage(window, language);
@@ -107,6 +109,7 @@ for (const { language, appearance, width, height } of MATRIX) {
       extraEnv: NO_FOCUS,
     });
     try {
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, width, height);
       await setLanguage(window, language);
       await setAppearance(window, appearance);

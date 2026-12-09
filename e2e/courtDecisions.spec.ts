@@ -8,6 +8,7 @@ import { savedPageSource } from "../src/shared/webSource";
 import { buildPdf } from "../tests/helpers/pdf";
 import { expectDocumentStatus } from "./all";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   createDataFolder,
   dismissChatSetup,
@@ -20,18 +21,24 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
-  useLocalChatModel,
 } from "./app";
+import { checkSelectionOnOwnAi, connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const TIDES = buildPdf([
@@ -77,7 +84,12 @@ const WORDS = {
   },
 } as const;
 
-async function findSupportFor(window: Page, texts: readonly string[], firstWords: string) {
+async function findSupportFor(
+  window: Page,
+  texts: readonly string[],
+  firstWords: string,
+  language: "en" | "zh-CN" = "en",
+) {
   const editor = window.getByTestId("mind-editor");
   await editor.click();
   for (const [index, text] of texts.entries()) {
@@ -90,15 +102,29 @@ async function findSupportFor(window: Page, texts: readonly string[], firstWords
     line: lines.nth(last),
     words: (texts[last] ?? "").split(" ").at(-1) ?? "",
   });
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
+  await checkSelectionOnOwnAi(window, language);
   const marks = window.getByTestId("claim-mark");
-  await expect(marks).toHaveCount(texts.length);
+  await expect(marks).toHaveCount(texts.length, { timeout: 30_000 });
   for (let index = 0; index < texts.length; index++) {
-    await expect(marks.nth(index)).not.toHaveAttribute("data-check", "checking");
+    await expect(marks.nth(index)).not.toHaveAttribute("data-check", "checking", {
+      timeout: 30_000,
+    });
   }
+}
+
+async function launchWithOwnAi(web?: number) {
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    home: sources,
+    ownAi: claude,
+    ...(web !== undefined && { web }),
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(window);
+  await setWindowSize(app, window, 1440, 900);
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  return { app, window };
 }
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -106,18 +132,11 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
-      home: sources,
-      assistantPanel: true,
-    });
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    const { app, window } = await launchWithOwnAi();
     await setLanguage(window, language);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
     await newMind(window);
-    await findSupportFor(window, [INVENTED, BESIDE], "See Hallmark");
+    await findSupportFor(window, [INVENTED, BESIDE], "See Hallmark", language);
     const marks = window.getByTestId("claim-mark");
     const card = window.getByTestId("claim-card");
 
@@ -159,18 +178,11 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Harbours.pdf"), HARBOURS);
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
-      home: sources,
-      assistantPanel: true,
-    });
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    const { app, window } = await launchWithOwnAi();
     await setLanguage(window, language);
     await addDocuments(window, [join(sources, "Harbours.pdf")]);
     await newMind(window);
-    await findSupportFor(window, [BACKED], "Harbours publish");
+    await findSupportFor(window, [BACKED], "Harbours publish", language);
     const marks = window.getByTestId("claim-mark");
     await expect(marks.first()).toHaveAttribute("data-check", "supported");
 
@@ -189,21 +201,14 @@ for (const language of ["en", "zh-CN"] as const) {
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
     await writeFile(join(sources, "Hallmark Builders v Rio Grande Supply.pdf"), OPINION);
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
-      home: sources,
-      assistantPanel: true,
-    });
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    const { app, window } = await launchWithOwnAi();
     await setLanguage(window, language);
     await addDocuments(window, [
       join(sources, "Tides.pdf"),
       join(sources, "Hallmark Builders v Rio Grande Supply.pdf"),
     ]);
     await newMind(window);
-    await findSupportFor(window, [HELD], "A supplier");
+    await findSupportFor(window, [HELD], "A supplier", language);
     const marks = window.getByTestId("claim-mark");
     await expect(marks.first()).toHaveAttribute("data-check", "supported");
 
@@ -257,15 +262,7 @@ test.describe("a web page the User saved", () => {
     test(`counts as the opinion, and the card names it with its address cut in the middle and the day it was saved (${language})`, async () => {
       test.setTimeout(120_000);
       const address = `http://127.0.0.1:${port}${OPINION_PATH}`;
-      const { app, window } = await launchApp(dataDir, {
-        fakeChat: true,
-        home: sources,
-        web: port,
-        assistantPanel: true,
-      });
-      await setWindowSize(app, window, 1440, 900);
-      await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      const { app, window } = await launchWithOwnAi(port);
       await setLanguage(window, language);
       await window.getByTestId("plus-menu").click();
       await window.getByTestId("plus-more").click();
@@ -276,7 +273,7 @@ test.describe("a web page the User saved", () => {
       await expect(dialog).toBeHidden();
       await expectDocumentStatus(window, OPINION_TITLE);
       await newMind(window);
-      await findSupportFor(window, [HELD], "A supplier");
+      await findSupportFor(window, [HELD], "A supplier", language);
       const marks = window.getByTestId("claim-mark");
       await expect(marks.first()).toHaveAttribute("data-check", "supported");
 

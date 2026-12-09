@@ -107,6 +107,7 @@ import {
 } from "./citationScan";
 import { sentenceAround } from "./citationSentence";
 import { pressesWords, underlineFocused } from "./citedWords";
+import { badgeCorner, lineBoxAnchor } from "./claimCardPlace";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -821,6 +822,16 @@ export function CitationView({
     pointer.pointAt(target);
   };
 
+  const cardAnchor = useMemo(
+    () =>
+      cardShown && marker.current
+        ? unnumbered
+          ? lineBoxAnchor(marker.current)
+          : marker.current
+        : null,
+    [cardShown, unnumbered],
+  );
+
   return (
     <NodeViewWrapper
       as="span"
@@ -973,11 +984,13 @@ export function CitationView({
       />
       {cardShown &&
         marker.current &&
+        cardAnchor &&
         // In the body, not the editor: ProseMirror must not see the card's events.
         createPortal(
           <Popover
-            anchor={marker.current}
+            anchor={cardAnchor}
             placement="top"
+            follows={() => badgeCorner(cardAnchor)}
             onDismiss={(how) => {
               // Cards of pressed words came from the Note, whose caret Esc goes back to, even if
               // clicking the card or stepping through a run moved focus off the editor (#4155, #4166).

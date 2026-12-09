@@ -6,6 +6,7 @@ import { documentInAll, openAll } from "./all";
 import {
   addDocuments,
   capture,
+  checkNote,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -22,9 +23,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /*
  * #335: a Mind used as a source. Its snapshot is a Document marked "Your note",
@@ -66,14 +66,22 @@ const strings = (language: Language) =>
 
 let dataDirs: string[];
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 
 test.beforeEach(async () => {
   dataDirs = [];
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
   for (const dataDir of dataDirs) await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 async function snapshotOf(window: Page, name: string) {
@@ -117,24 +125,6 @@ async function showMind(window: Page, title: string): Promise<void> {
   await expect(frontMind(window)).toBeVisible();
 }
 
-/** Selects a sentence in the front Mind's last paragraph, as a person does. */
-async function selectSentence(window: Page, sentence: string): Promise<void> {
-  const editor = frontMind(window).getByTestId("mind-editor");
-  const line = editor.locator(":scope > p").last();
-  const words = sentence.split(" ");
-  await slideSelect(window, line, words.slice(0, 2).join(" "), {
-    line,
-    words: words.slice(-2).join(" "),
-  });
-}
-
-async function checkAgainstDocuments(window: Page): Promise<void> {
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
-}
-
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Mind is a source, cited and checked, removed and undone (${language})`, async () => {
     test.setTimeout(300_000);
@@ -143,12 +133,12 @@ for (const language of ["en", "zh-CN"] as const) {
     const dataDir = await createDataFolder();
     dataDirs.push(dataDir);
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       home: sources,
-      assistantPanel: true,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.txt")]);
@@ -212,8 +202,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // Mind B cites the snapshot: support is marked as the User's own note.
       await mindWith(window, "Draft", CLAIM);
-      await selectSentence(window, CLAIM);
-      await checkAgainstDocuments(window);
+      await checkNote(window);
       const mark = window.getByTestId("claim-mark");
       await expect(mark).toHaveAttribute("data-check", "supported", { timeout: 60_000 });
       // A ticked box, not the green tick: this support is the User's own note alone.
@@ -298,9 +287,8 @@ for (const language of ["en", "zh-CN"] as const) {
     const ownFoot = await openPageMenu(window);
     await expect(ownFoot.getByTestId("mind-source-foot")).toBeVisible();
     await window.keyboard.press("Escape");
-    await selectSentence(window, OTHER);
-    await checkAgainstDocuments(window);
-    const ownMark = window.getByTestId("claim-mark");
+    await checkNote(window, window.locator('[data-testid="tab-group"][data-focused]'));
+    const ownMark = frontMind(window).getByTestId("claim-mark");
     await expect
       .poll(async () => ownMark.getAttribute("data-check"), { timeout: 60_000 })
       .toMatch(/unsupported|not-checked/);

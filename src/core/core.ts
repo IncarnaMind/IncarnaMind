@@ -7625,6 +7625,8 @@ export function createCore(adapters: CoreAdapters): Core {
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
+      keptCitationTexts: () => documents.keptCitationTexts(),
+      citationsMade: (citations) => citedPages.citationsMade(citations),
       minds: () =>
         listedMinds()
           .filter((mind) => isKnownKind(mind.kind))
@@ -8234,7 +8236,7 @@ export function createCore(adapters: CoreAdapters): Core {
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
-      check: (targetId, pairingId) => ownAiChecks.check(targetId, pairingId),
+      check: (targetId, pairingId, again) => ownAiChecks.check(targetId, pairingId, again),
       checkReply: async (turnId, pairingId) => {
         const turn = ownAiConversations.turnForCheck(turnId);
         if (!turn || turn.citations.length === 0) {

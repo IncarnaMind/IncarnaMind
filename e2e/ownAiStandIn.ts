@@ -146,6 +146,31 @@ export async function writeOwnAiControl(
   await writeFile(target, JSON.stringify(control));
 }
 
+/** Runs Check against Documents on the current Note selection via the Command Palette (#4256). */
+export async function checkSelectionOnOwnAi(
+  window: Page,
+  language: "en" | "zh-CN" = "en",
+): Promise<void> {
+  const label = language === "zh-CN" ? "对照文档核对" : "Check against Documents";
+  const search = window.getByTestId("sidebar-search");
+  const box = await search.boundingBox();
+  const openedSidebar = !box || box.x < 0;
+  if (openedSidebar) {
+    await window.keyboard.press("ControlOrMeta+\\");
+    await expect.poll(async () => (await search.boundingBox())?.x ?? -1).toBeGreaterThanOrEqual(0);
+  }
+  await search.click();
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(label);
+  const item = window.getByTestId("palette").locator('[data-key="command:check.againstDocuments"]');
+  await expect(item).toContainText(label);
+  await item.click();
+  await expect(window.getByTestId("palette")).toHaveCount(0);
+  if (openedSidebar) {
+    await window.keyboard.press("ControlOrMeta+\\");
+  }
+}
+
 export interface CiteScriptEntry {
   docId?: string;
   quoteMatch?: string;
@@ -179,17 +204,34 @@ export async function writeOwnAiScenario(
   await writeFile(target, JSON.stringify(scenario));
 }
 
+/** Opens the Note's own-AI conversation drawer/column if a reply is currently folded. */
+export async function ensureReplyOpen(window: Page): Promise<void> {
+  const reply = window.getByTestId("note-column-reply");
+  if ((await reply.count()) > 0 && (await reply.last().isVisible())) return;
+  const opener = window
+    .getByTestId("note-ask-pill-open")
+    .or(window.getByTestId("note-ask-handle-toggle"))
+    .first();
+  if ((await opener.count()) > 0) await opener.click();
+  await expect(reply.last()).toBeVisible({ timeout: 15_000 });
+}
+
 /** Sends a request through the Note's own-AI input and waits for the turn to settle. */
 export async function askNoteOwnAi(
   window: Page,
   prompt: string,
   options?: { openReply?: boolean },
 ): Promise<void> {
-  const input = window.getByTestId("note-ask-input");
+  const input = window
+    .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]:visible')
+    .or(window.locator('[data-testid="note-ask-input"]:visible'))
+    .first();
   await expect(input).toBeVisible();
-  const mindId = await window.evaluate(
-    () =>
-      document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ?? null,
+  const mindId = await input.evaluate(
+    (el) =>
+      el.getAttribute("data-mind-id") ??
+      el.closest<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
+      null,
   );
   const countTurns = () =>
     window.evaluate(async (id) => {
@@ -215,15 +257,5 @@ export async function askNoteOwnAi(
     .toBe("landed");
   const stop = window.getByTestId("note-ask-stop");
   await expect(stop).toHaveCount(0, { timeout: 15_000 });
-  if (options?.openReply) {
-    const reply = window.getByTestId("note-column-reply");
-    if ((await reply.count()) === 0) {
-      const opener = window
-        .getByTestId("note-ask-pill-open")
-        .or(window.getByTestId("note-ask-handle-toggle"))
-        .first();
-      await opener.click();
-    }
-    await expect(reply.last()).toBeVisible({ timeout: 15_000 });
-  }
+  if (options?.openReply) await ensureReplyOpen(window);
 }

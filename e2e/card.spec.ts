@@ -13,13 +13,12 @@ import {
   interceptOpenDialog,
   launchApp,
   linkedFolderRow,
-  placeAssistant,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
   widthOf,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * The shell's card (DESIGN.md, Layout): everything right of the 248px sidebar
@@ -56,10 +55,9 @@ async function newMind(window: Page, title: string): Promise<void> {
 }
 
 test("the Mind sits in a card 8px from the sidebar and the window's edges, with its band inside", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  // With no model and no AI there is no assistant (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+  await assertNoBuiltInChatModel(window);
   await newMind(window, "Reading notes");
   await newMind(window, "Interview plan");
 
@@ -72,16 +70,12 @@ test("the Mind sits in a card 8px from the sidebar and the window's edges, with 
     await expect.poll(() => window.evaluate(() => globalThis.innerHeight)).toBeGreaterThan(600);
     const height = await window.evaluate(() => globalThis.innerHeight);
 
-    // The sidebar is exactly 248px; the card follows after an 8px gap, 8px from the top and
-    // the bottom, and ends 4px before the assistant docked on the right (#253, #1099), which ends
-    // 8px short of the window.
+    // The sidebar is exactly 248px; the card follows after an 8px gap, 8px from the top, right
+    // and bottom edges of the window (no retired assistant panel beside it, #4256).
     const sidebar = await boxOf(window.getByTestId("sidebar"));
     expect(sidebar.width).toBe(248);
     const card = await boxOf(window.getByTestId("card"));
-    const assistant = await boxOf(window.getByTestId("assistant"));
-    expect(assistant).toMatchObject({ y: 8, height: height - 16 });
-    expect(assistant.x + assistant.width).toBe(width - 8);
-    expect(card).toEqual({ x: 256, y: 8, width: assistant.x - 4 - 256, height: height - 16 });
+    expect(card).toEqual({ x: 256, y: 8, width: width - 8 - 256, height: height - 16 });
     const style = await window
       .getByTestId("card")
       .evaluate((element) => getComputedStyle(element).borderTopLeftRadius);
@@ -100,9 +94,6 @@ test("the Mind sits in a card 8px from the sidebar and the window's edges, with 
     if (SCREENSHOTS) await window.screenshot({ path: join(SCREENSHOTS, `shell-${width}.png`) });
 
     // Split into two groups, both inside the card, the second's strip continuing the band.
-    // At 1,000px the card beside the assistant is too narrow for two: with the assistant at the
-    // bottom, it has the room.
-    if (width < 1400) await placeAssistant(window, { dock: "bottom" });
     await window.keyboard.press("ControlOrMeta+Alt+Backslash");
     const groups = window.getByTestId("tab-group");
     await expect(groups).toHaveCount(2);
@@ -115,15 +106,14 @@ test("the Mind sits in a card 8px from the sidebar and the window's edges, with 
     }
     await window.keyboard.press("ControlOrMeta+w");
     await expect(groups).toHaveCount(1);
-    await placeAssistant(window, { dock: "right" });
   }
   await app.close();
 });
 
 test("every pane header's contents sit on the band's centre line and their rules level, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+  await assertNoBuiltInChatModel(window);
   await newMind(window, "Reading notes");
   await newMind(window, "Interview plan");
   await setWindowSize(app, window, 1440, 860);
@@ -137,44 +127,36 @@ test("every pane header's contents sit on the band's centre line and their rules
 
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
-    // The assistant's header is at the window's top docked on either side.
-    for (const dock of ["right", "left"] as const) {
-      await placeAssistant(window, { dock });
-      const strip = await boxOf(window.getByTestId("tab-strip"));
-      const line = strip.y + strip.height / 2;
+    const strip = await boxOf(window.getByTestId("tab-strip"));
+    const line = strip.y + strip.height / 2;
 
-      const contents = [
-        window.getByTestId("plus-menu"),
-        window.getByTestId("sidebar-toggle"),
-        activeTab.getByTestId("tab-title"),
-        activeTab.getByTestId("tab-close"),
-        otherTab.getByTestId("tab-title"),
-        window.getByTestId("new-tab"),
-        window.getByTestId("export-mind"),
-        window.getByTestId("assistant-title"),
-        ...(await window.getByTestId("assistant-header").getByRole("button").all()),
-      ];
-      for (const item of contents) {
-        expect(Math.abs((await centreOf(item)) - line), `${language} ${dock}`).toBeLessThanOrEqual(
-          1,
-        );
-      }
-
-      // The three rules end on one row: the band's bottom, y 44.
-      const bottom = async (testId: string) => {
-        const box = await boxOf(window.getByTestId(testId));
-        return box.y + box.height;
-      };
-      expect(await bottom("sidebar-header")).toBe(strip.y + strip.height);
-      expect(await bottom("assistant-header")).toBe(strip.y + strip.height);
+    const contents = [
+      window.getByTestId("plus-menu"),
+      window.getByTestId("sidebar-toggle"),
+      activeTab.getByTestId("tab-title"),
+      activeTab.getByTestId("tab-close"),
+      otherTab.getByTestId("tab-title"),
+      window.getByTestId("new-tab"),
+      window.getByTestId("export-mind"),
+    ];
+    for (const item of contents) {
+      expect(Math.abs((await centreOf(item)) - line), language).toBeLessThanOrEqual(1);
     }
+
+    // The rules end on one row: the band's bottom, y 44.
+    const bottom = async (testId: string) => {
+      const box = await boxOf(window.getByTestId(testId));
+      return box.y + box.height;
+    };
+    expect(await bottom("sidebar-header")).toBe(strip.y + strip.height);
   }
   await app.close();
 });
 
 test("the divider in the gap before the card is grabbed with the mouse and moved with the arrow keys", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const rod = window.getByTestId("sidebar-resize");
   const sidebar = window.getByTestId("sidebar");
   const card = window.getByTestId("card");
@@ -201,8 +183,9 @@ test("the divider in the gap before the card is grabbed with the mouse and moved
 });
 
 test("the + menu in the sidebar header offers New note, Add Documents…, New Folder, Record a meeting, Voice memo and More, with the rest under More, by mouse and by keyboard", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const plus = window.getByTestId("plus-menu");
   const menu = window.getByRole("menu", { name: "New or add" });
   const more = window.getByRole("menu", { name: "More" });
@@ -307,8 +290,9 @@ test("the + menu in the sidebar header offers New note, Add Documents…, New Fo
 });
 
 test("the + menu and the shell speak Chinese too", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await bridge.updateSettings({ user: { language: "zh-CN" } });

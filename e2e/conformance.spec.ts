@@ -10,8 +10,6 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { openAll, openFolderInAll, openFromAllByKey } from "./all";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   coreOf,
   coreState,
   createDataFolder,
@@ -37,10 +35,15 @@ import {
   showSourceLocations,
   stubClipboard,
   tokenColor,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
 import { connectCanvasAgent, publishCanvas } from "./canvases";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * What docs/agents/interaction.md asks of every object, checked on the built app for each kind of
@@ -73,6 +76,8 @@ interface Run {
   window: Page;
   /** A folder of files to make Documents and Linked folders from. */
   sources: string;
+  /** Scenario directory read by noteOwnAiDriver.mjs. */
+  scenario: string;
 }
 
 /**
@@ -103,21 +108,13 @@ interface Stage {
  * Commands that change things and are not taken back by ⌘Z yet, each with the issue that ends
  * that. A fix takes its line out: the check fails for a command that is taken back now.
  */
-const NO_UNDO_YET: Record<string, string> = {
-  "answer.regenerate": "an AI change is taken back from History (#113), not by the note's ⌘Z",
-};
+const NO_UNDO_YET: Record<string, string> = {};
 
 /** Commands that add what the system's open sheet gives: the stub answers each with a new file. */
 const ADDS_A_PICKED_FILE = new Set(["folder.addDocuments"]);
 
 /** Commands that only make a Mind: it gets no undo line and no ⌘Z step, because Delete takes it back (#1191). */
-const MAKES_A_MIND = new Set([
-  "document.ask",
-  "document.startMind",
-  "folder.ask",
-  "folder.newMind",
-  "mind.aiUseStatement",
-]);
+const MAKES_A_MIND = new Set(["document.startMind", "folder.newMind", "mind.aiUseStatement"]);
 
 /** Commands that make a Mind and put words in it: the note's Undo takes the words back, then the Mind goes. */
 const MAKES_A_MIND_WITH_A_NOTE = new Set(["annotation.addToNote", "annotation.collect"]);
@@ -125,15 +122,21 @@ const MAKES_A_MIND_WITH_A_NOTE = new Set(["annotation.addToNote", "annotation.co
 let dataDir: string;
 let homeDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   homeDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(homeDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 /** Reads the core through the bridge (or changes it, as from another window). */
@@ -894,7 +897,7 @@ const STAGES: Record<Staged, Stage> = {
   // Published by the User's own agent, as Claude Code would (#3406), into no Folder.
   canvas: {
     async make({ window }) {
-      const agent = await connectCanvasAgent(window);
+      const agent = await connectCanvasAgent(window, "Canvas helper");
       const id = await publishCanvas(agent, "Tide chart", "<p>Spring tides follow the Moon.</p>");
       await agent.close();
       return id;
@@ -1056,14 +1059,30 @@ const STAGES: Record<Staged, Stage> = {
   },
   citation: {
     inNote: true,
-    async make({ window, sources: dir }) {
+    async make({ window, sources: dir, scenario }) {
       await writeFile(join(dir, "Tides.pdf"), TIDES);
       await addDocuments(window, [join(dir, "Tides.pdf")]);
+      const tidesDocId = await read(
+        window,
+        async (core) => (await core.listDocuments()).find((each) => each.name === "Tides")?.id,
+      );
+      expect(tidesDocId).toBeTruthy();
+      await writeOwnAiScenario(scenario, {
+        mode: "cite-script",
+        target: "note",
+        entries: [
+          {
+            docId: tidesDocId,
+            quoteMatch: "Spring tides happen at new moon and at full moon.",
+            citeQuote: "Spring tides happen at new moon and at full moon.",
+            text: "Spring tides happen at new moon and at full moon {{H}}.",
+          },
+        ],
+      });
       await newMind(window);
       await nameMind(window, "Cited notes");
       const editor = window.getByTestId("mind-editor");
-      await editor.click();
-      await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+      await askNoteOwnAi(window, "When do spring tides happen?");
       await expect(editor.getByTestId("citation")).toHaveCount(1);
       return read(window, async (core) => (await core.listMinds())[0]?.id ?? "");
     },
@@ -1201,10 +1220,11 @@ for (const kind of OBJECT_KINDS) {
   const stage = STAGES[kind as Staged];
   test(`${kind}: one menu, rename in place, every command and Undo`, async () => {
     test.setTimeout(240_000);
+    const claudeBin = await installOwnAiDriverShim(binDir);
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       home: homeDir,
-      assistantPanel: true,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     await interceptOpenPath(app);
     await interceptShowItemInFolder(app);
@@ -1216,19 +1236,9 @@ for (const kind of OBJECT_KINDS) {
       navigator.clipboard.writeText = async () => undefined;
     });
     await dismissChatSetup(window);
-    // The scripted model answers the Questions a kind asks.
-    await useLocalChatModel(window);
-    // Organize runs when asked, not by itself, and not into Settings for want of a model.
-    await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const provider = await core.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
-      await core.saveLibrarySettings({
-        classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "fake-model" } },
-        automatic: false,
-      });
-    });
+    await connectOwnAiStandIn(window);
     // Exports save where the User chose, without asking again.
     await useOutputLocation(window, sources);
-    await conform({ app, window, sources }, kind, stage);
+    await conform({ app, window, sources, scenario: scenarioDir }, kind, stage);
   });
 }

@@ -5,7 +5,6 @@ import { paragraph, run, wordFile } from "../tests/helpers/word";
 import { contractFile, resumeFile } from "../tests/helpers/wordLookFiles";
 import { documentInAll, openAll } from "./all";
 import {
-  askToChange,
   chooseLook,
   clickEndOf,
   createDataFolder,
@@ -24,30 +23,40 @@ import {
   setWindowSize,
   slideSelect,
   splitFromPageMenu,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
 let home: string;
 let files: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
   files = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
   await removeDataFolder(files);
+  await removeDataFolder(scenarioDir);
 });
 
 const fontOf = (target: Locator) =>
   target.evaluate((element) => getComputedStyle(element).fontFamily);
 
 test("a contract imported from Word shows the file's look, and Look › Plain Mind draws it as any Mind, and back", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(
@@ -133,7 +142,8 @@ const missingFontFile = () =>
   });
 
 test("a font this computer lacks is drawn with the nearest of its kind, and the Note's ⋯ and the original's Get info say so, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Board memo.docx", missingFontFile());
@@ -198,10 +208,13 @@ test("a font this computer lacks is drawn with the nearest of its kind, and the 
 const INK_ANSWER = "rgb(59, 64, 72)";
 
 test("a clause the User types takes the clause's look, and an AI change in a justified Book Antiqua clause is in its font and alignment, its new words in the AI grey", async () => {
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await importWordFile(
     app,
     window,
@@ -221,8 +234,12 @@ test("a clause the User types takes the clause's look, and an AI change in a jus
   await expect(typed).toHaveCSS("text-align", "justify");
   expect(await fontOf(typed)).toMatch(/^"Book Antiqua"/);
 
-  await slideSelect(window, clause, "Prices are fixed for the first twelve months");
-  await askToChange(window, "replace fixed with held");
+  const clauseText = (await clause.innerText()).replace("Prices are fixed", "Prices are held");
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "propose-existing",
+    changes: [{ paragraph: "¶12", text: clauseText }],
+  });
+  await askNoteOwnAi(window, "replace fixed with held");
   await expect(clause).toContainText("Prices are held for the first twelve months");
   const grey = clause.locator(".generated-text");
   await expect(grey).toHaveText("held");
@@ -232,7 +249,9 @@ test("a clause the User types takes the clause's look, and an AI change in a jus
     await clause.evaluate((element) => getComputedStyle(element).fontSize),
   );
   await expect(typed.locator(".generated-text")).toHaveCount(0);
-  await expect(editor.getByTestId("applied-line").getByTestId("applied-undo")).toBeVisible();
+  await expect(
+    window.getByRole("group", { name: "Applied change" }).getByRole("button", { name: "Undo" }),
+  ).toBeVisible();
   await expect(clause).toHaveCSS("text-align", "justify");
   if (SCREENSHOTS) {
     await motionSettled(window);
@@ -251,7 +270,8 @@ test("a clause the User types takes the clause's look, and an AI change in a jus
 });
 
 test("the 304-page contract opens in its look, with one rule a style", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Framework Services Agreement.docx", longContract());
 
@@ -270,7 +290,8 @@ test("the 304-page contract opens in its look, with one rule a style", async () 
 });
 
 test("two Word Minds side by side each keep their own look", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "林晓_简历.docx", resumeFile());
@@ -347,7 +368,8 @@ const styleOf = (target: Locator) =>
   });
 
 test("in a red Arial run, ⌘B and ⌘I toggle its words and keep its colour, ⌘B takes off a style's bold, and code and links in it look as in any Mind", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Payment terms.docx", memoFile());
@@ -414,7 +436,8 @@ test("in a red Arial run, ⌘B and ⌘I toggle its words and keep its colour, �
 });
 
 test("a Citation pasted into a clause with a hanging indent sits on the clause's line with its number inside its chip", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
@@ -461,7 +484,8 @@ test("a Citation pasted into a clause with a hanging indent sits on the clause's
 });
 
 test("a Mind written in the app, beside a Word Mind, keeps the app's look and has no Look items", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
@@ -521,7 +545,8 @@ test("a Mind written in the app, beside a Word Mind, keeps the app's look and ha
 });
 
 test("⌘K switches the look both ways and opens the original at the caret, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
