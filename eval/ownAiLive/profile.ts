@@ -1780,8 +1780,9 @@ async function main() {
         await host.close().catch(() => {});
       }
 
+      const supportsStandaloneAcp = spec.id === "custom-acp" || spec.acpArgs.length > 0;
       const standaloneShapes = args.shapes.filter((each) => each !== "scoped");
-      if (!customRequests && standaloneShapes.length > 0) {
+      if (!customRequests && supportsStandaloneAcp && standaloneShapes.length > 0) {
         const standaloneRun = await runStandaloneRepeat({
           repeat,
           programId: spec.id,
