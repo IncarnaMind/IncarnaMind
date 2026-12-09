@@ -1,6 +1,6 @@
 /**
  * Editor decorations for Change Cards (#3655):
- * 1. Opening or hovering a Change Card marks every Proposal in that card's group in the Note
+ * 1. Opening a Change Card marks every Proposal in that card's group in the Note
  *    (`.proposal-current`), even when the editor selection is elsewhere.
  * 2. Persisted applied AI changes (`MIND_SETTINGS_FIELD.appliedChange`) stay quietly marked on
  *    their Blocks (`.applied-change-block`) across typing elsewhere and across reloads.
@@ -24,7 +24,6 @@ import {
 
 interface CardMarksState {
   selectedIds: ReadonlySet<string>;
-  hoveredIds: ReadonlySet<string>;
   steppedIds: ReadonlySet<string>;
   shortcutTargetIds: ReadonlySet<string>;
   currentIds: ReadonlySet<string>;
@@ -33,7 +32,6 @@ interface CardMarksState {
 
 type CardMarksMeta =
   | { selectedIds: ReadonlySet<string> }
-  | { hoveredIds: ReadonlySet<string> }
   | { steppedIds: ReadonlySet<string> }
   | { shortcutTargetIds: ReadonlySet<string> }
   | { refresh: true };
@@ -83,15 +81,11 @@ function resolveCurrentHighlightIds(
   state: EditorState,
   proposals: readonly PendingProposal[],
   selectedIds: ReadonlySet<string>,
-  hoveredIds: ReadonlySet<string>,
   steppedIds: ReadonlySet<string>,
   shortcutTargetIds: ReadonlySet<string>,
 ): ReadonlySet<string> {
   if (proposals.length === 0) return EMPTY_IDS;
-  const explicit =
-    liveIdsOf(proposals, hoveredIds) ??
-    liveIdsOf(proposals, selectedIds) ??
-    liveIdsOf(proposals, steppedIds);
+  const explicit = liveIdsOf(proposals, selectedIds) ?? liveIdsOf(proposals, steppedIds);
   if (explicit) return explicit;
   const atSel = proposalsAt(proposals, state.selection);
   if (atSel.length === 0) return EMPTY_IDS;
@@ -155,11 +149,9 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
           EMPTY_IDS,
           EMPTY_IDS,
           EMPTY_IDS,
-          EMPTY_IDS,
         );
         return {
           selectedIds: EMPTY_IDS,
-          hoveredIds: EMPTY_IDS,
           steppedIds: EMPTY_IDS,
           shortcutTargetIds: EMPTY_IDS,
           currentIds,
@@ -168,20 +160,13 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
       },
       apply(tr, value, _oldState, state): CardMarksState {
         const meta = tr.getMeta(changeCardMarksKey) as CardMarksMeta | undefined;
-        let { selectedIds, hoveredIds, steppedIds, shortcutTargetIds } = value;
-        if (meta && "selectedIds" in meta) {
-          selectedIds = meta.selectedIds;
-          if (selectedIds.size > 0) hoveredIds = EMPTY_IDS;
-        }
-        if (meta && "hoveredIds" in meta) hoveredIds = meta.hoveredIds;
-        if (meta && "steppedIds" in meta) {
-          steppedIds = meta.steppedIds;
-          if (steppedIds.size > 0) hoveredIds = EMPTY_IDS;
-        }
+        let { selectedIds, steppedIds, shortcutTargetIds } = value;
+        if (meta && "selectedIds" in meta) selectedIds = meta.selectedIds;
+        if (meta && "steppedIds" in meta) steppedIds = meta.steppedIds;
         if (meta && "shortcutTargetIds" in meta) shortcutTargetIds = meta.shortcutTargetIds;
-        if (tr.selectionSet && !meta) {
+        const syncMeta = tr.getMeta(ySyncPluginKey) as { isChangeOrigin?: boolean } | undefined;
+        if (tr.selectionSet && !meta && !syncMeta?.isChangeOrigin) {
           selectedIds = EMPTY_IDS;
-          hoveredIds = EMPTY_IDS;
           shortcutTargetIds = EMPTY_IDS;
         }
         const review = proposalReviewKey.getState(state);
@@ -190,7 +175,6 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
           state,
           proposals,
           selectedIds,
-          hoveredIds,
           steppedIds,
           shortcutTargetIds,
         );
@@ -200,7 +184,6 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
           !tr.docChanged &&
           currentUnchanged &&
           selectedIds === value.selectedIds &&
-          hoveredIds === value.hoveredIds &&
           steppedIds === value.steppedIds &&
           shortcutTargetIds === value.shortcutTargetIds
         ) {
@@ -208,7 +191,6 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
         }
         return {
           selectedIds,
-          hoveredIds,
           steppedIds,
           shortcutTargetIds,
           currentIds,
@@ -273,8 +255,8 @@ const toIdSet = (ids: readonly string[]): ReadonlySet<string> =>
 export const setSelectedCardIds = (editor: Editor, ids: readonly string[]): void =>
   dispatchMarkMeta(editor, { selectedIds: toIdSet(ids) });
 
-export const setHoveredCardIds = (editor: Editor, ids: readonly string[]): void =>
-  dispatchMarkMeta(editor, { hoveredIds: toIdSet(ids) });
+/** Resting pointer hover on a card never changes `.proposal-current` (#4243). */
+export const setHoveredCardIds = (_editor: Editor, _ids: readonly string[]): void => {};
 
 export function setSteppedCardIds(editor: Editor, ids: readonly string[]): void {
   if (editor.isDestroyed) return;

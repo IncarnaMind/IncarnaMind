@@ -937,6 +937,22 @@ test("adjacent boundary shortcuts resolve only the shown current change and draw
       await window.keyboard.press("ControlOrMeta+z");
       await expect(editor.locator(`[data-proposal-id="adj-a-${mode}"]`)).toHaveCount(1);
 
+      if (mode === "wide") {
+        // Resting pointer on card C never changes what is drawn as current or resolved at A|B.
+        await placeCaretAtRun(window, 0, "BBB", 0);
+        await expect.poll(() => currentProposalTexts(window)).toEqual(["AAA"]);
+        await window.getByTestId("change-card").nth(2).hover();
+        await window.waitForTimeout(100);
+        await expect.poll(() => currentProposalTexts(window)).toEqual(["AAA"]);
+        await window.keyboard.press("ControlOrMeta+Enter");
+        await expect(editor.locator(`[data-proposal-id="adj-a-${mode}"]`)).toHaveCount(0);
+        await expect(editor.locator(`[data-proposal-id="adj-b-${mode}"]`)).toHaveCount(1);
+        await expect(editor.locator(`[data-proposal-id="adj-c-${mode}"]`)).toHaveCount(1);
+        await window.mouse.move(8, 8);
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect(editor.locator(`[data-proposal-id="adj-a-${mode}"]`)).toHaveCount(1);
+      }
+
       // 2. Hand-placed caret at B|C boundary: ONLY BBB is drawn current & open, Cmd+Backspace rejects ONLY BBB.
       await placeCaretAtRun(window, 0, "CCC", 0);
       await expect.poll(() => currentProposalTexts(window)).toEqual(["BBB"]);
