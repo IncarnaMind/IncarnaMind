@@ -8113,8 +8113,30 @@
     opacity: 0;
     outline: none;
   }
-  /* The space an outside agent writes before a marker would stand alone before the full stop. */
-  .citation-lead-space:has(+ .node-citation .citation-marker--hidden) {
+  /*
+   * The space an outside agent writes before a marker would stand alone before punctuation once
+   * the marker hides (#4155, #4295). Marks on the preceding words (AI text, bold, checks) wrap
+   * `.citation-lead-space` inside their spans while `.node-citation` sits outside, so match both
+   * a direct sibling and a lead space at the trailing edge of nested mark wrappers.
+   */
+  .citation-lead-space:has(+ .node-citation .citation-marker--hidden),
+  :has(+ .node-citation .citation-marker--hidden) > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden) > :last-child > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child {
     font-size: 0;
   }
   /* The words a press opens a card for, under the pointer; a hidden Citation's, with its focus. */
