@@ -14,10 +14,12 @@ import { TranslatableError } from "../../core/errors";
 import { type AskedFor, rememberAsked } from "./askedAgent";
 import {
   askableKeyOf,
+  folderReachable,
   isLatestRead,
   mergeConnectedAgents,
   NO_AGENTS,
   nextReadSeq,
+  noAgentNoticeOf,
   putAgents,
   putAgentsAndRunsHere,
   putNoteAgents,
@@ -398,11 +400,41 @@ export async function askAgent(
   }
 }
 
+async function eligibleAgentsFor(
+  mindId: string | null,
+  documentId: string | undefined,
+  scope: SearchScope | undefined,
+): Promise<{ eligible: readonly AgentPairing[]; allExternal?: readonly AgentPairing[] }> {
+  if (mindId !== null || documentId !== undefined) {
+    return { eligible: await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : [])) };
+  }
+  const allExternal = await core.listAgentsToAsk(null);
+  if (!scope || (scope.folderIds.length === 0 && scope.documentIds.length === 0)) {
+    return { eligible: allExternal, allExternal };
+  }
+  if (allExternal.length === 0) return { eligible: [], allExternal };
+  const docReaderIds =
+    scope.documentIds.length > 0
+      ? new Set(
+          (await Promise.all(scope.documentIds.map((id) => core.listAgentsToAsk(null, id))))
+            .flat()
+            .map((each) => each.id),
+        )
+      : null;
+  const groups = useAppStore.getState().library?.groups ?? [];
+  const eligible = allExternal.filter(
+    (agent) =>
+      docReaderIds?.has(agent.id) ||
+      scope.folderIds.some((id) => folderReachable(groups, agent.folderIds, id)),
+  );
+  return { eligible, allExternal };
+}
+
 /**
  * Hands `ask` to the User's own AI the Ask pill asks, connected or used last, among those that can
- * read the Note, or the Document (`documentId`). "none": no AI of theirs reads it (when
- * `reportNone` is set, shows "Asking needs your AI · Connect your AI"); "failed": the notice says
- * why.
+ * read the Note, Document (`documentId`), or `scope`. "none": no AI of theirs reads it (when
+ * `reportNone` is set, shows the connect-AI notice if none is connected, or the not-given notice
+ * naming the connected AI with Settings › AI); "failed": the notice says why.
  */
 export async function askFirstAgent(
   mindId: string | null,
@@ -420,11 +452,19 @@ export async function askFirstAgent(
   } = {},
 ): Promise<"asked" | "failed" | "none"> {
   try {
-    const [agent] = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
+    const { eligible, allExternal } = await eligibleAgentsFor(mindId, documentId, scope);
+    const [agent] = eligible;
     if (!agent) {
       if (reportNone) {
-        useNotices.getState().showError(new TranslatableError({ key: "noteAsk.noAi" }), {
-          label: (t) => t("agents.install.connectYourAi"),
+        const external = allExternal ?? (await core.listAgentsToAsk(null));
+        const hostedRaw = hasNoteAgentsApi() ? await core.listNoteAgents(null) : [];
+        const hosted = Array.isArray(hostedRaw) ? hostedRaw : [];
+        const { wording, actionKey } = noAgentNoticeOf(mergeConnectedAgents(external, hosted), {
+          documentId,
+          scope,
+        });
+        useNotices.getState().showError(new TranslatableError(wording), {
+          label: (t) => t(actionKey),
           run: () => useAppStore.getState().openSettings("ai"),
         });
       }

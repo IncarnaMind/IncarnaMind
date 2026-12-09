@@ -89,7 +89,14 @@ const bridge = {
   /** Whether the User's command line is on this computer, as the core finds it (#3627). */
   runsHere: [] as string[],
   ownAiRunsHere: async () => bridge.runsHere,
-  listAgentsToAsk: async () => bridge.agents,
+  /** Optional per-item filter for listAgentsToAsk in tests with a connected AI that can't read everything. */
+  canRead: null as
+    | ((agent: AgentPairing, mindId: string | null, documentId?: string) => boolean)
+    | null,
+  listAgentsToAsk: async (mindId: string | null, documentId?: string) =>
+    bridge.canRead
+      ? bridge.agents.filter((agent) => bridge.canRead?.(agent, mindId, documentId))
+      : bridge.agents,
   // Connecting an agent turns connecting on.
   getAgents: async () => ({ enabled: bridge.agents.length > 0, pairings: bridge.agents }),
   listConversations: async () => [],
@@ -314,6 +321,7 @@ async function lineAbove(): Promise<HTMLElement> {
 
 beforeEach(() => {
   bridge.asked = [];
+  bridge.canRead = null;
   bridge.background = { kind: "link" };
   bridge.inBackground = [];
   bridge.stopped = [];
@@ -1292,6 +1300,111 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
       }
     },
   );
+
+  test("an AI connected and given the item asks it for Folder, two Documents, one Document and Search the web", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(MODEL, [claude]);
+    bridge.canRead = () => true;
+    const cases: readonly [string, () => Promise<unknown>][] = [
+      [
+        "Folder",
+        () => askOwnAiAbout({ folderIds: ["folder-ferries"], documentIds: [], tagIds: [] }),
+      ],
+      [
+        "two Documents",
+        () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+      ],
+      ["one Document", () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] })],
+      [
+        "Search the web",
+        () =>
+          askFirstAgent(
+            MIND,
+            { kind: "question", text: "Search the web for this claim." },
+            { reportNone: true },
+          ),
+      ],
+    ];
+    for (const [name, run] of cases) {
+      useNotices.setState({ errors: [], confirmation: null });
+      bridge.asked.length = 0;
+      await run();
+      expect(bridge.asked, name).toHaveLength(1);
+      expect(useNotices.getState().errors, name).toEqual([]);
+      expect(useNotices.getState().confirmation, name).not.toBeNull();
+    }
+  });
+
+  test("an AI connected and NOT given the item shows the not-given notice naming it (never Connect your AI) for all four entries", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(MODEL, [claude]);
+    const openSettings = vi.fn();
+    useAppStore.setState({ openSettings } as never);
+    // Connected to folder-ferries only; cannot read folder-other, doc-unshared-*, or MIND.
+    bridge.canRead = (_agent, mindId, documentId) => mindId === null && documentId === undefined;
+    const cases: readonly [string, () => Promise<unknown>, string, string, string][] = [
+      [
+        "Folder",
+        () => askOwnAiAbout({ folderIds: ["folder-other"], documentIds: [], tagIds: [] }),
+        "noteAsk.cantReadFolder.one",
+        "Claude Code wasn’t given this Folder",
+        "Claude Code 无权读取这个文件夹",
+      ],
+      [
+        "two Documents",
+        () =>
+          askOwnAiAbout({
+            folderIds: [],
+            documentIds: ["doc-unshared-1", "doc-unshared-2"],
+            tagIds: [],
+          }),
+        "noteAsk.cantReadDocuments.one",
+        "Claude Code wasn’t given these Documents",
+        "Claude Code 无权读取这些文档",
+      ],
+      [
+        "one Document",
+        () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-unshared-1"], tagIds: [] }),
+        "noteAsk.cantReadDocument.one",
+        "Claude Code wasn’t given this Document",
+        "Claude Code 无权读取这个文档",
+      ],
+      [
+        "Search the web",
+        () =>
+          askFirstAgent(
+            MIND,
+            { kind: "question", text: "Search the web for this claim." },
+            { reportNone: true },
+          ),
+        "noteAsk.cantRead.one",
+        "Claude Code can’t read this note",
+        "Claude Code 无法读取这篇笔记",
+      ],
+    ];
+    for (const [name, run, key, enLine, zhLine] of cases) {
+      useNotices.setState({ errors: [], confirmation: null });
+      bridge.asked.length = 0;
+      openSettings.mockClear();
+      await run();
+      expect(bridge.asked, name).toEqual([]);
+      const errors = useNotices.getState().errors;
+      expect(errors, name).toHaveLength(1);
+      expect(errors[0]?.wording, name).toEqual({ key, values: { agent: "Claude Code" } });
+      expect(translate("en", key as never, { agent: "Claude Code" }), name).toBe(enLine);
+      expect(translate("zh-CN", key as never, { agent: "Claude Code" }), name).toBe(zhLine);
+      expect(
+        errors[0]?.action?.label((k, p) => translate("en", k, p)),
+        name,
+      ).toBe("Settings › AI");
+      expect(
+        errors[0]?.action?.label((k, p) => translate("zh-CN", k, p)),
+        name,
+      ).toBe("设置 › AI");
+      await errors[0]?.action?.run();
+      expect(openSettings, name).toHaveBeenCalledWith("ai");
+    }
+  });
 
   test("Compare Documents is not offered in the palette for a profile with a model unless the test panel switch is on", () => {
     const compare = comparisonCommands.find((each) => each.id === "comparison.start");

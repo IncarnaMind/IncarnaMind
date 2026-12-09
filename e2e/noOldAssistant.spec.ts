@@ -425,8 +425,8 @@ test("with a Claude model, an OpenAI key added for transcription leaves the Ques
   await expect(answers).toHaveValue(new RegExp(`^${claude}\\n`));
 });
 
-test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the web show Asking needs your AI · Connect your AI for profiles with a model and with neither (#4255)", async () => {
-  test.setTimeout(120_000);
+test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the web handle no AI, AI given the item, and AI not given the item (#4255)", async () => {
+  test.setTimeout(180_000);
   const sources = await mkdtemp(join(tmpdir(), "incarnamind-4255-asks-"));
   try {
     const firstDoc = join(sources, "Harbour.txt");
@@ -441,36 +441,41 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
     await connectLocalChatModel(window);
     await addDocuments(window, [firstDoc, secondDoc]);
 
-    // Put both Documents in a Folder and create an unsupported claim mark on a Note.
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const folder = await bridge.createLibraryGroup({ name: "Harbour pack", description: "" });
-      const docs = await bridge.listDocuments();
-      await bridge.moveToFolder({
-        documentIds: docs.map((each) => each.id),
-        folderId: folder.id,
-      });
-    });
+    // Put both Documents and the Note into "Harbour pack", plus a second Folder "Other pack".
     const noteId = await writeNote(window, "Claim check note", [
       { text: "Penguins nest on the Moon every autumn." },
     ]);
+    const { harbourId, otherId } = await window.evaluate(async (mindId) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const harbour = await bridge.createLibraryGroup({ name: "Harbour pack", description: "" });
+      const other = await bridge.createLibraryGroup({ name: "Other pack", description: "" });
+      const docs = await bridge.listDocuments();
+      await bridge.moveToFolder({
+        documentIds: docs.map((each) => each.id),
+        mindIds: [mindId],
+        folderId: harbour.id,
+      });
+      return { harbourId: harbour.id, otherId: other.id };
+    }, noteId);
+
     await openFromAllByKey(window, `mind:${noteId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteId);
     await checkNote(window);
     await expect(window.getByTestId("claim-mark").first()).toBeVisible({ timeout: 30_000 });
     await window.keyboard.press("Escape");
 
-    const expectConnectAiNotice = async (openAndCloseSettings = false) => {
+    const expectNotice = async (
+      expectedText: string,
+      expectedAction: string,
+      forbiddenText: string,
+      openAndCloseSettings = false,
+    ) => {
       const notice = window.getByTestId("error-notice").last();
       await expect(notice).toBeVisible();
-      await expect(notice.getByTestId("error-notice-message")).toContainText(
-        "Asking needs your AI",
-      );
-      await expect(notice.getByTestId("error-notice-message")).not.toContainText(
-        "That agent can’t read this Document now.",
-      );
+      await expect(notice.getByTestId("error-notice-message")).toContainText(expectedText);
+      await expect(notice.getByTestId("error-notice-message")).not.toContainText(forbiddenText);
       const action = notice.getByTestId("error-notice-action");
-      await expect(action).toHaveText("Connect your AI");
+      await expect(action).toHaveText(expectedAction);
       if (openAndCloseSettings) {
         await pointAndClick(window, action);
         await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
@@ -482,13 +487,15 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       await expect(window.getByTestId("error-notice")).toHaveCount(0);
     };
 
-    const verifyAllFourAsks = async () => {
+    const runFourAsks = async (
+      check: (entry: "folder" | "documents" | "document" | "web") => Promise<void>,
+    ) => {
       // 1. Folder: Ask about this Folder.
       await openAll(window);
       await showAllAs(window, "list");
       await openFolderInAll(window, "Harbour pack");
       await fromFolderMenu(window, "folder.ask");
-      await expectConnectAiNotice(true);
+      await check("folder");
 
       // 2. Two Documents: Ask about these 2 Documents.
       await openAll(window);
@@ -508,7 +515,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
         .getByTestId("document.ask");
       await expect(manyAsk).toHaveText("Ask about these 2 Documents");
       await manyAsk.click();
-      await expectConnectAiNotice();
+      await check("documents");
 
       // 3. One Document: Ask about this Document.
       await pointAndClick(window, window.getByRole("button", { name: "Clear selection" }));
@@ -521,7 +528,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
         .getByTestId("document.ask");
       await expect(oneAsk).toHaveText("Ask about this Document");
       await oneAsk.click();
-      await expectConnectAiNotice();
+      await check("document");
 
       // 4. Claim card: Search the web.
       await openFromAllByKey(window, `mind:${noteId}`);
@@ -531,20 +538,72 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       await expect(card).toBeVisible();
       const more = await openCardMenu(window, card);
       await pointAndClick(window, more.getByTestId("claim-search-web"));
-      await expectConnectAiNotice(true);
+      await check("web");
     };
 
-    // Profile with a model and no own AI.
-    await verifyAllFourAsks();
+    // Profile 1a (with a model and no AI): connect line in every scope.
+    await runFourAsks((entry) =>
+      expectNotice(
+        "Asking needs your AI",
+        "Connect your AI",
+        "That agent can’t read this Document now.",
+        entry === "folder" || entry === "web",
+      ),
+    );
 
-    // Remove the in-app model so the same checks run for a profile with neither model nor AI.
+    // Profile 1b (with neither model nor AI): connect line in every scope.
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       for (const provider of await bridge.listChatProviders()) {
         await bridge.deleteChatProvider(provider.id);
       }
     });
-    await verifyAllFourAsks();
+    await runFourAsks(() =>
+      expectNotice(
+        "Asking needs your AI",
+        "Connect your AI",
+        "That agent can’t read this Document now.",
+      ),
+    );
+
+    // Profile 2 (AI connected and given Harbour pack): every one of the four entries asks Claude.
+    const pairingId = await window.evaluate(async (folderId) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.setAgentsEnabled(true);
+      const connected = await bridge.connectAgent({
+        name: "Claude",
+        folderIds: [folderId],
+        propose: true,
+      });
+      return connected.pairing.id;
+    }, harbourId);
+    await runFourAsks(async () => {
+      await expect(window.getByTestId("error-notice")).toHaveCount(0);
+      await expect(window.getByTestId("copied-line")).toContainText("Claude");
+    });
+
+    // Profile 3 (AI connected and NOT given Harbour pack): not-given notice naming Claude, never Connect your AI.
+    await window.evaluate(
+      async ({ id, folderId }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.updateAgent(id, { folderIds: [folderId] });
+      },
+      { id: pairingId, folderId: otherId },
+    );
+    const notGivenText = {
+      folder: "Claude wasn’t given this Folder",
+      documents: "Claude wasn’t given these Documents",
+      document: "Claude wasn’t given this Document",
+      web: "Claude can’t read this note",
+    } as const;
+    await runFourAsks((entry) =>
+      expectNotice(
+        notGivenText[entry],
+        "Settings › AI",
+        "Asking needs your AI",
+        entry === "folder" || entry === "web",
+      ),
+    );
   } finally {
     await rm(sources, { recursive: true, force: true });
   }

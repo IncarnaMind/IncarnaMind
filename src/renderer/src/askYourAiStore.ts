@@ -1,5 +1,13 @@
 import { create } from "zustand";
-import type { AgentPairing } from "../../core/api";
+import {
+  type AgentPairing,
+  ALL_SHARED_ID,
+  type LibraryGroup,
+  type SearchScope,
+} from "../../core/api";
+import type { ErrorWording } from "../../core/errors";
+import type { MessageKey } from "../../shared/i18n";
+import { foldersReached } from "./agentFolders";
 
 export const NO_AGENTS: readonly AgentPairing[] = [];
 const NO_CLIENTS: readonly string[] = [];
@@ -180,3 +188,50 @@ export const nextReadSeq = (key: string): number => {
 };
 
 export const isLatestRead = (key: string, seq: number): boolean => readSeqByKey.get(key) === seq;
+
+/** Whether an agent given `chosen` can read `folderId` (using `foldersReached` when groups are loaded). */
+export const folderReachable = (
+  groups: readonly Pick<LibraryGroup, "id" | "parentId" | "keepInside">[],
+  chosen: readonly string[],
+  folderId: string,
+): boolean =>
+  groups.some((each) => each.id === folderId)
+    ? foldersReached(groups, chosen).includes(folderId)
+    : chosen.includes(ALL_SHARED_ID) || chosen.includes(folderId);
+
+type CantReadTarget = "note" | "document" | "documents" | "folder";
+
+const CANT_READ_KEY: Record<CantReadTarget, { one: MessageKey; many: MessageKey }> = {
+  note: { one: "noteAsk.cantRead.one", many: "noteAsk.cantRead" },
+  document: { one: "noteAsk.cantReadDocument.one", many: "noteAsk.cantReadDocument" },
+  documents: { one: "noteAsk.cantReadDocuments.one", many: "noteAsk.cantReadDocuments" },
+  folder: { one: "noteAsk.cantReadFolder.one", many: "noteAsk.cantReadFolder" },
+};
+
+/** Notice wording and Settings › AI button label when no connected AI can read what was asked about. */
+export function noAgentNoticeOf(
+  connected: readonly AgentPairing[],
+  target: { documentId?: string; scope?: SearchScope },
+): { wording: ErrorWording; actionKey: MessageKey } {
+  if (connected.length === 0) {
+    return { wording: { key: "noteAsk.noAi" }, actionKey: "agents.install.connectYourAi" };
+  }
+  const kind: CantReadTarget =
+    target.documentId !== undefined
+      ? "document"
+      : target.scope?.folderIds.length
+        ? "folder"
+        : target.scope?.documentIds.length
+          ? target.scope.documentIds.length === 1
+            ? "document"
+            : "documents"
+          : "note";
+  const [only] = connected;
+  return {
+    wording:
+      connected.length === 1 && only
+        ? { key: CANT_READ_KEY[kind].one, values: { agent: only.name } }
+        : { key: CANT_READ_KEY[kind].many },
+    actionKey: "meetings.notesAgent.settings",
+  };
+}
