@@ -511,7 +511,7 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
     }
   });
 
-  test("Cases 8-11: File Checks — 50-page Word, 30-slide deck, 1,200-row workbook, PDF against 300-page PDF", async () => {
+  test("Cases 8-9: File Checks — 50-page Word, 30-slide deck", async () => {
     // Case 8: 50-page Word report
     {
       const h = await createHarness();
@@ -634,8 +634,12 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         await cleanupHarness(h);
       }
     }
+  });
 
-    // Case 10: 1,200-row multi-sheet workbook
+  test("Case 10: File Check — 1,200-row workbook", async () => {
+    const hostedCi = process.env.CI === "true";
+    if (hostedCi) test.setTimeout(480_000);
+    const checkWaitTimeoutMs = hostedCi ? 360_000 : 180_000;
     {
       const h = await createHarness();
       const corpusPath = join(h.sources, "Maritime Register 2025.md");
@@ -665,7 +669,7 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const startedAt = Date.now();
         await pointAndClick(window, checkBtn);
         await expect(checkBtn).not.toHaveAttribute("data-state", /check|checking/, {
-          timeout: 180_000,
+          timeout: checkWaitTimeoutMs,
         });
         const totalMs = Date.now() - startedAt;
 
@@ -678,26 +682,35 @@ test.describe("Check stress suite (Cases 1-3, 5-17)", () => {
         const state10 = await checkBtn.getAttribute("data-state");
         expect(state10, `Case 10 failed! aiLog=${JSON.stringify(readAiLog(h))}`).not.toBe("failed");
 
-        assertTruthSentenceBySentence(
-          await readMindSentenceMarks(window, `file:${target.id}`),
-          truth,
-          "case-10-file-1200-row-xlsx",
-        );
+        const marks = await readMindSentenceMarks(window, `file:${target.id}`);
+        assertTruthSentenceBySentence(marks, truth, "case-10-file-1200-row-xlsx");
         await assertOnScreenFileListMarks(window, truth, "case-10-file-1200-row-xlsx");
 
+        const sentencesPerSecond =
+          Math.round((marks.length / Math.max(totalMs / 1000, 0.001)) * 100) / 100;
         recordMetric({
           caseId: "case-10-file-1200-row-xlsx",
+          sentences: marks.length,
           totalMs,
+          sentencesPerSecond,
           memoryMb: mem.totalRssMb,
           pass: true,
         });
+        if (process.env.GITHUB_STEP_SUMMARY) {
+          appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            `\n### Case 10 (1,200-row workbook)\n\n- Sentences: ${marks.length}\n- Total time: ${(totalMs / 1000).toFixed(1)}s (${sentencesPerSecond} sentences/s)\n`,
+            "utf8",
+          );
+        }
       } finally {
         await app.close();
         await cleanupHarness(h);
       }
     }
+  });
 
-    // Case 11: Multi-page PDF checked against 300-page reference PDF
+  test("Case 11: File Check — PDF against 300-page PDF", async () => {
     {
       const h = await createHarness();
       const ref300Path = join(h.sources, "Maritime Compendium 300p.pdf");

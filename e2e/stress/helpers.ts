@@ -405,6 +405,8 @@ export interface MotionAuditSample {
   moment: string;
   scale: "small" | "stress" | "reduced-motion";
   frames: FrameStats & { droppedOver32ms: number };
+  longTasks: number;
+  longTaskTotalMs: number;
   animations: {
     target: string;
     properties: string[];
@@ -452,6 +454,9 @@ export async function measureMotionMoment(
       running: true,
       last: 0,
       deltas: [] as number[],
+      longTasks: 0,
+      longTaskTotalMs: 0,
+      observer: null as PerformanceObserver | null,
       seen: new Map<
         string,
         {
@@ -463,6 +468,18 @@ export async function measureMotionMoment(
         }
       >(),
     };
+    try {
+      const obs = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          state.longTasks += 1;
+          state.longTaskTotalMs += entry.duration;
+        }
+      });
+      obs.observe({ entryTypes: ["longtask"] });
+      state.observer = obs;
+    } catch {
+      // longtask observer unavailable
+    }
     (globalThis as unknown as { __motionAudit?: typeof state }).__motionAudit = state;
     const sampleAnimations = () => {
       for (const anim of document.getAnimations()) {
@@ -516,6 +533,9 @@ export async function measureMotionMoment(
         __motionAudit?: {
           running: boolean;
           deltas: number[];
+          longTasks: number;
+          longTaskTotalMs: number;
+          observer: PerformanceObserver | null;
           seen: Map<
             string,
             {
@@ -529,9 +549,15 @@ export async function measureMotionMoment(
         };
       }
     ).__motionAudit;
-    if (!state) return { deltas: [] as number[], animations: [] };
+    if (!state) return { deltas: [] as number[], animations: [], longTasks: 0, longTaskTotalMs: 0 };
     state.running = false;
-    return { deltas: state.deltas, animations: [...state.seen.values()] };
+    state.observer?.disconnect();
+    return {
+      deltas: state.deltas,
+      animations: [...state.seen.values()],
+      longTasks: state.longTasks,
+      longTaskTotalMs: Math.round(state.longTaskTotalMs * 10) / 10,
+    };
   });
 
   const sorted = [...raw.deltas].sort((a, b) => a - b);
@@ -555,6 +581,8 @@ export async function measureMotionMoment(
       p50Ms: pick(0.5),
       droppedOver32ms,
     },
+    longTasks: raw.longTasks,
+    longTaskTotalMs: raw.longTaskTotalMs,
     animations: raw.animations,
     layoutPropsAnimated,
   };
@@ -602,12 +630,18 @@ export async function measureMotionMomentMedian(
       p50Ms: medianOf(samples.map((s) => s.frames.p50Ms)),
       droppedOver32ms: medianOf(samples.map((s) => s.frames.droppedOver32ms)),
     },
+    longTasks: medianOf(samples.map((s) => s.longTasks)),
+    longTaskTotalMs: medianOf(samples.map((s) => s.longTaskTotalMs)),
     animations: [...seenAnims.values()],
     layoutPropsAnimated: [...new Set(samples.flatMap((s) => s.layoutPropsAnimated))],
   };
   recordMetric(`motion_${moment}_${scale}`, {
     ...combined,
-    runs: samples.map((s) => s.frames),
+    runs: samples.map((s) => ({
+      ...s.frames,
+      longTasks: s.longTasks,
+      longTaskTotalMs: s.longTaskTotalMs,
+    })),
   });
   return combined;
 }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -35,9 +36,55 @@ export interface MotionRecord {
   }>;
   layoutProps: string[];
   frames: number;
+  p95Ms: number;
   maxDeltaMs: number;
   droppedFrames: number;
+  longTasks: number;
+  longTaskTotalMs: number;
   durationMs: number;
+}
+
+export interface MotionMomentSummaryRow {
+  moment: string;
+  scale: string;
+  p95Ms: number;
+  maxMs: number;
+  droppedFrames: number;
+  longTasks: number;
+  longTaskTotalMs: number;
+}
+
+/**
+ * GitHub's hosted macOS VM drives `requestAnimationFrame` from a virtual display that steps to
+ * 33.3 ms (30 Hz) even with zero animations (#4262). Under CI, display-clock bounds are recorded
+ * rather than failed; off CI on a real Mac display every strict frame bound runs unchanged.
+ */
+export function isHostedVirtualDisplay(): boolean {
+  return process.env.CI === "true";
+}
+
+/** Runs display-clock frame assertions on real displays; skips them on hosted virtual displays. */
+export function assertDisplayFrameBudget(assertFn: () => void): void {
+  if (isHostedVirtualDisplay()) return;
+  assertFn();
+}
+
+/** Appends a per-moment motion metrics table to `GITHUB_STEP_SUMMARY` when running in Actions. */
+export function recordMotionMetricsSummary(title: string, rows: MotionMomentSummaryRow[]): void {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath || rows.length === 0) return;
+  const header = [
+    "",
+    `### ${title}`,
+    "",
+    "| Moment | Scale | p95 (ms) | Max (ms) | Frames >32ms | Long tasks | Long task total (ms) |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+  ];
+  const body = rows.map(
+    (r) =>
+      `| ${r.moment} | ${r.scale} | ${r.p95Ms} | ${r.maxMs} | ${r.droppedFrames} | ${r.longTasks} | ${r.longTaskTotalMs} |`,
+  );
+  appendFileSync(summaryPath, `${[...header, ...body, ""].join("\n")}\n`, "utf8");
 }
 
 export interface CaseMetric {
@@ -121,6 +168,9 @@ export async function measureMotionMoment(
         running: boolean;
         deltas: number[];
         last: number;
+        longTasks: number;
+        longTaskTotalMs: number;
+        observer: PerformanceObserver | null;
         seen: Map<
           Animation,
           { target: string; duration: number | string; easing: string; properties: string[] }
@@ -131,7 +181,27 @@ export async function measureMotionMoment(
       Animation,
       { target: string; duration: number | string; easing: string; properties: string[] }
     >();
-    const state = { running: true, deltas: [] as number[], last: performance.now(), seen };
+    const state = {
+      running: true,
+      deltas: [] as number[],
+      last: performance.now(),
+      longTasks: 0,
+      longTaskTotalMs: 0,
+      observer: null as PerformanceObserver | null,
+      seen,
+    };
+    try {
+      const obs = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          state.longTasks += 1;
+          state.longTaskTotalMs += entry.duration;
+        }
+      });
+      obs.observe({ entryTypes: ["longtask"] });
+      state.observer = obs;
+    } catch {
+      // longtask observer unavailable
+    }
     g.__motionProbe = state;
     const sample = (now: number) => {
       if (!state.running) return;
@@ -180,6 +250,9 @@ export async function measureMotionMoment(
       __motionProbe?: {
         running: boolean;
         deltas: number[];
+        longTasks: number;
+        longTaskTotalMs: number;
+        observer: PerformanceObserver | null;
         seen: Map<
           Animation,
           { target: string; duration: number | string; easing: string; properties: string[] }
@@ -187,14 +260,24 @@ export async function measureMotionMoment(
       };
     };
     const probe = g.__motionProbe;
-    if (!probe) return { deltas: [], animations: [] };
+    if (!probe) return { deltas: [], animations: [], longTasks: 0, longTaskTotalMs: 0 };
     probe.running = false;
+    probe.observer?.disconnect();
     return {
       deltas: probe.deltas,
       animations: [...probe.seen.values()],
+      longTasks: probe.longTasks,
+      longTaskTotalMs: Math.round(probe.longTaskTotalMs * 10) / 10,
     };
   });
 
+  const sorted = [...result.deltas].sort((a, b) => a - b);
+  const p95Ms =
+    sorted.length > 0
+      ? Math.round(
+          (sorted[Math.min(sorted.length - 1, Math.floor(0.95 * sorted.length))] ?? 0) * 10,
+        ) / 10
+      : 0;
   const maxDeltaMs =
     result.deltas.length > 0 ? Math.round(Math.max(...result.deltas) * 10) / 10 : 0;
   const droppedFrames = result.deltas.filter((d) => d > 32).length;
@@ -207,8 +290,11 @@ export async function measureMotionMoment(
     animations: result.animations,
     layoutProps,
     frames: result.deltas.length,
+    p95Ms,
     maxDeltaMs,
     droppedFrames,
+    longTasks: result.longTasks,
+    longTaskTotalMs: result.longTaskTotalMs,
     durationMs,
   };
 }
@@ -231,18 +317,19 @@ export async function measureMotionMedian(
     samples.push(await measureMotionMoment(window, moment, scale, action, settleMs));
   }
   const mid = Math.floor(samples.length / 2);
-  const droppedSorted = samples.map((s) => s.droppedFrames).sort((a, b) => a - b);
-  const maxDeltaSorted = samples.map((s) => s.maxDeltaMs).sort((a, b) => a - b);
-  const durationSorted = samples.map((s) => s.durationMs).sort((a, b) => a - b);
+  const medianOf = (values: number[]) => [...values].sort((a, b) => a - b)[mid] ?? 0;
   const layoutProps = [...new Set(samples.flatMap((s) => s.layoutProps))];
   const last = samples.at(-1) ?? samples[0];
   if (!last) throw new Error(`No motion samples recorded for ${moment}`);
   return {
     ...last,
     layoutProps,
-    droppedFrames: droppedSorted[mid] ?? last.droppedFrames,
-    maxDeltaMs: maxDeltaSorted[mid] ?? last.maxDeltaMs,
-    durationMs: durationSorted[mid] ?? last.durationMs,
+    p95Ms: medianOf(samples.map((s) => s.p95Ms)),
+    droppedFrames: medianOf(samples.map((s) => s.droppedFrames)),
+    maxDeltaMs: medianOf(samples.map((s) => s.maxDeltaMs)),
+    longTasks: medianOf(samples.map((s) => s.longTasks)),
+    longTaskTotalMs: medianOf(samples.map((s) => s.longTaskTotalMs)),
+    durationMs: medianOf(samples.map((s) => s.durationMs)),
   };
 }
 

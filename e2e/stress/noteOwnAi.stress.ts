@@ -42,6 +42,7 @@ import {
   startFrameProbe,
   stopFrameProbe,
 } from "./helpers";
+import { assertDisplayFrameBudget, recordMotionMetricsSummary } from "./windowHarness";
 
 test.skip(process.platform === "win32", "The stress driver starts from a POSIX shell shim.");
 
@@ -2216,25 +2217,59 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
     // 8. Idle CPU & active animation loops check at rest
     const idle = await measureIdleCpuAndLoops(app, window);
 
+    const moments = [
+      upwardSmall,
+      toColumnSmall,
+      sidebarSmall,
+      acceptSmall,
+      sidebarStress,
+      sidebarReduced,
+      tabDrag,
+    ];
     recordMetric("M1_motion_summary", {
       upwardSmallLayoutProps: upwardSmall.layoutPropsAnimated,
+      upwardSmallP95Ms: upwardSmall.frames.p95Ms,
       upwardSmallDropped: upwardSmall.frames.droppedOver32ms,
+      upwardSmallLongTasks: upwardSmall.longTasks,
       toColumnSmallLayoutProps: toColumnSmall.layoutPropsAnimated,
+      toColumnSmallP95Ms: toColumnSmall.frames.p95Ms,
       toColumnSmallDropped: toColumnSmall.frames.droppedOver32ms,
+      toColumnSmallLongTasks: toColumnSmall.longTasks,
       sidebarSmallLayoutProps: sidebarSmall.layoutPropsAnimated,
+      sidebarSmallP95Ms: sidebarSmall.frames.p95Ms,
       sidebarSmallDropped: sidebarSmall.frames.droppedOver32ms,
+      sidebarSmallLongTasks: sidebarSmall.longTasks,
       acceptSmallLayoutProps: acceptSmall.layoutPropsAnimated,
+      acceptSmallP95Ms: acceptSmall.frames.p95Ms,
       acceptSmallDropped: acceptSmall.frames.droppedOver32ms,
+      acceptSmallLongTasks: acceptSmall.longTasks,
       sidebarStressLayoutProps: sidebarStress.layoutPropsAnimated,
+      sidebarStressP95Ms: sidebarStress.frames.p95Ms,
       sidebarStressDropped: sidebarStress.frames.droppedOver32ms,
+      sidebarStressLongTasks: sidebarStress.longTasks,
       sidebarReducedAnimations: sidebarReduced.animations,
+      sidebarReducedP95Ms: sidebarReduced.frames.p95Ms,
       sidebarReducedDropped: sidebarReduced.frames.droppedOver32ms,
+      sidebarReducedLongTasks: sidebarReduced.longTasks,
       tabDragLayoutProps: tabDrag.layoutPropsAnimated,
       tabDragDropped: tabDrag.frames.droppedOver32ms,
       tabDragMaxMs: tabDrag.frames.maxMs,
       tabDragP95Ms: tabDrag.frames.p95Ms,
+      tabDragLongTasks: tabDrag.longTasks,
       idle,
     });
+    recordMotionMetricsSummary(
+      "Motion (stress:note M1)",
+      moments.map((m) => ({
+        moment: m.moment,
+        scale: m.scale,
+        p95Ms: m.frames.p95Ms,
+        maxMs: m.frames.maxMs,
+        droppedFrames: m.frames.droppedOver32ms,
+        longTasks: m.longTasks,
+        longTaskTotalMs: m.longTaskTotalMs,
+      })),
+    );
 
     expect(upwardSmall.layoutPropsAnimated).toEqual([]);
     expect(toColumnSmall.layoutPropsAnimated).toEqual([]);
@@ -2242,15 +2277,17 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
     expect(acceptSmall.layoutPropsAnimated).toEqual([]);
     expect(sidebarStress.layoutPropsAnimated).toEqual([]);
     expect(tabDrag.layoutPropsAnimated).toEqual([]);
-    expect(upwardSmall.frames.p95Ms).toBeLessThan(32);
-    expect(upwardSmall.frames.droppedOver32ms).toBeLessThanOrEqual(1);
-    expect(toColumnSmall.frames.p95Ms).toBeLessThan(32);
-    expect(sidebarSmall.frames.droppedOver32ms).toBe(0);
-    expect(acceptSmall.frames.droppedOver32ms).toBe(0);
-    expect(sidebarStress.frames.droppedOver32ms).toBe(0);
     expect(sidebarReduced.animations).toEqual([]);
-    expect(sidebarReduced.frames.droppedOver32ms).toBe(0);
-    expect(tabDrag.frames.p95Ms).toBeLessThan(32);
+    assertDisplayFrameBudget(() => {
+      expect(upwardSmall.frames.p95Ms).toBeLessThan(32);
+      expect(upwardSmall.frames.droppedOver32ms).toBeLessThanOrEqual(1);
+      expect(toColumnSmall.frames.p95Ms).toBeLessThan(32);
+      expect(sidebarSmall.frames.droppedOver32ms).toBe(0);
+      expect(acceptSmall.frames.droppedOver32ms).toBe(0);
+      expect(sidebarStress.frames.droppedOver32ms).toBe(0);
+      expect(sidebarReduced.frames.droppedOver32ms).toBe(0);
+      expect(tabDrag.frames.p95Ms).toBeLessThan(32);
+    });
     expect(idle.activeAnimations).toBe(0);
     expect(idle.totalCpuPercent).toBeLessThan(2);
   } finally {
