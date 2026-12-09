@@ -549,12 +549,31 @@ for (const language of ["en", "zh-CN"] as const) {
       await untilRead(window, file);
       const before = await editor.locator("p").allTextContents();
       const turnsBefore = await noteTurnCount(window);
-      const card = await showCitationCard(window, chip);
+      let card = await showCitationCard(window, chip);
+      // Wait for useQuoteLook to settle on the moved quote before checking NoteHealth (not while pending).
+      await expect(card.getByTestId("citation-changed-quote")).toBeVisible();
       await expect(card.getByTestId("citation-changed-words")).toHaveCount(0);
+      // Force and await a full NoteHealth recount after useQuoteLook settled, then restore the text.
+      await window.keyboard.press("Escape");
+      const badge = window.getByTestId("note-head-badge").getByTestId("note-check");
+      const baseCount = Number(((await badge.getAttribute("title")) ?? "").match(/^\d+/)?.[0] ?? 0);
+      expect(baseCount).toBeGreaterThan(0);
+      await editor.evaluate((dom) => {
+        (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(
+          1,
+          "The delivery schedule starts on Monday morning. ",
+        );
+      });
+      await expect(badge).toHaveAttribute("title", new RegExp(`^${baseCount + 1}\\b`));
       // A quote that only moved is not counted as needing a look (#4285 B2).
-      await expect(
-        window.getByTestId("note-head-badge").getByTestId("note-check"),
-      ).not.toHaveAttribute("title", new RegExp(words.needsLook));
+      await expect(badge).not.toHaveAttribute("title", new RegExp(words.needsLook));
+      await editor.evaluate((dom) => {
+        (dom as unknown as { editor: Editor }).editor.commands.undo();
+      });
+      await expect(badge).toHaveAttribute("title", new RegExp(`^${baseCount}\\b`));
+      await expect(badge).not.toHaveAttribute("title", new RegExp(words.needsLook));
+      expect(await editor.locator("p").allTextContents()).toEqual(before);
+      card = await showCitationCard(window, chip);
       await pointAndClick(window, card.getByTestId("citation-update"));
       await expect(chip).not.toHaveAttribute("data-recheck", "true");
       // No rewrite was asked: the text is as it was, no turn started, and the line that stays is the switch's own.
@@ -958,6 +977,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await untilRead(window, feesFile);
       const feesDocId = await documentIdOf(window, feesFile);
       if (!feesDocId) throw new Error("Fees.md isn't indexed.");
+      const countBeforeFees = Number(
+        ((await badge.getAttribute("title")) ?? "").match(/^\d+/)?.[0] ?? 0,
+      );
+      expect(countBeforeFees).toBeGreaterThan(0);
       await editor.evaluate(
         async (dom, payload) => {
           const ed = (dom as unknown as { editor: Editor }).editor;
@@ -985,24 +1008,166 @@ for (const language of ["en", "zh-CN"] as const) {
         { docId: feesDocId, quote: feesQuote },
       );
       await expect(editor.getByTestId("citation-chip")).toHaveCount(2);
+      const baseCount = countBeforeFees + 1;
+      await expect(badge).toHaveAttribute("title", new RegExp(`^${baseCount}\\b`));
       await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
 
-      await focusSettled(window, editor);
+      // Wait on NoteHealth's recounted sentence count (not time) so a slow recount cannot mask a bug.
       await editor.evaluate((dom) => {
-        (dom as unknown as { editor: Editor }).editor.commands.setTextSelection(1);
+        (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(
+          1,
+          "The delivery schedule starts on Monday morning. ",
+        );
       });
-      await window.keyboard.type("Lead ");
-      await expect(editor).toContainText("Lead ");
-      // Wait past COUNT_IDLE_MS (300ms) so NoteHealth recounts at the shifted Citation position.
-      await window.waitForTimeout(800);
+      await expect(badge).toHaveAttribute("title", new RegExp(`^${baseCount + 1}\\b`));
       await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+      await editor.evaluate((dom) => {
+        (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, {
+          type: "paragraph",
+          content: [{ type: "text", text: "The billing cycle runs every thirty calendar days." }],
+        });
+      });
+      await expect(badge).toHaveAttribute("title", new RegExp(`^${baseCount + 2}\\b`));
+      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+      await editor.evaluate((dom) => {
+        const ed = (dom as unknown as { editor: Editor }).editor;
+        ed.commands.undo();
+        ed.commands.undo();
+      });
+      await expect(badge).toHaveAttribute("title", new RegExp(`^${baseCount}\\b`));
+      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`Update the sentence refuses writes to another Note, recovers after discarding a queued Update, and keeps a rewrite committed before Stop (${language})`, async () => {
+    test.setTimeout(240_000);
+    const library = join(sources, "Library");
+    const file = join(library, "Amendment.md");
+    const { app, window, editor, chip, cited } = await noteWithChangedSource(
+      language,
+      [1440, 900],
+      { library, file },
+    );
+    try {
+      const notice = window.getByTestId("undo-message");
+
+      // 1. M5: AI tries propose_changes on another shared Note during update-citation: refused.
+      const { otherMindId, otherBytesBefore } = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const minds = await bridge.listMinds();
+        const folderId = minds[0]?.folderId ?? null;
+        const created = await bridge.createMind({ title: "Other Note", folderId });
+        const [snap] = await bridge.readMindContents([created.id]);
+        return { otherMindId: created.id, otherBytesBefore: snap?.state.length ?? 0 };
+      });
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "update-citation",
+        updateMode: "other-note",
+        otherMindId,
+      });
+      let turnsBefore = await noteTurnCount(window);
+      let card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+      const otherReply = await window.evaluate(async () => {
+        const mindId =
+          document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
+          null;
+        if (!mindId) return "";
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const convId = await bridge.latestNoteConversation(mindId);
+        if (!convId) return "";
+        return (await bridge.noteConversation(convId)).at(-1)?.reply ?? "";
+      });
+      expect(otherReply).toMatch(/can’t delete the sentence|不能删去原句/);
+      const otherStateAfter = await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const [snap] = await bridge.readMindContents([id]);
+        const bytes = new Uint8Array(snap?.state ?? []);
+        return { length: bytes.length, ascii: new TextDecoder("latin1").decode(bytes) };
+      }, otherMindId);
+      expect(otherStateAfter.length).toBe(otherBytesBefore);
+      expect(otherStateAfter.ascii).not.toContain("Hijacked other Note");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      await expect(notice).toContainText(words.notUpdated);
+
+      // 2. M3: Press Update while another turn is running, discard the queued held Update,
+      // then press Update again after the running turn finishes: key is released and Update runs.
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "gate-before-first-word",
+        key: "m3-hold",
+      });
+      turnsBefore = await noteTurnCount(window);
+      const input = window.getByTestId("note-ask-input");
+      await input.click();
+      await input.fill("Hold conversation busy.");
       await window.keyboard.press("Enter");
-      await window.waitForTimeout(800);
-      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
-      await window.keyboard.press("Backspace");
-      for (let i = 0; i < 5; i++) await window.keyboard.press("Backspace");
-      await window.waitForTimeout(800);
-      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+      await expect
+        .poll(
+          async () => {
+            try {
+              return (await readFile(join(scenarioDir, "stage.m3-hold"), "utf8")).trim();
+            } catch {
+              return "";
+            }
+          },
+          { timeout: 15_000 },
+        )
+        .toBe("before-first-word");
+
+      card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      const heldDiscard = window.getByTestId("note-column-discard").last();
+      await expect(heldDiscard).toBeVisible({ timeout: 15_000 });
+      await pointAndClick(window, heldDiscard);
+      await expect(window.getByTestId("note-column-held")).toHaveCount(0);
+      await writeFile(join(scenarioDir, "step.m3-hold"), "1");
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+
+      // 3. M4: Press Update again (proving M3 released the key), stop AFTER propose_changes
+      // committed a valid rewrite: per ADR-0034 the rewrite stays applied, Citation settles on v2,
+      // no false "The sentence wasn't updated." notice shows, and Undo reverts it cleanly.
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "update-citation",
+        updateMode: "gate-after-propose",
+        key: "m4-stop",
+      });
+      turnsBefore = await noteTurnCount(window);
+      card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      await expect
+        .poll(
+          async () => {
+            try {
+              return (await readFile(join(scenarioDir, "stage.m4-stop"), "utf8")).trim();
+            } catch {
+              return "";
+            }
+          },
+          { timeout: 15_000 },
+        )
+        .toBe("after-propose");
+      const stopButton = window.getByTestId("note-ask-stop");
+      await expect(stopButton).toBeVisible();
+      await pointAndClick(window, stopButton);
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("stopped");
+      await expect(editor).toContainText("forty-five (45)");
+      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      await expect(notice).toHaveCount(0);
+
+      // Undo reverts the rewrite in one step back to sixty (60) and stale Citation.
+      await editor.click();
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor).not.toContainText("forty-five (45)");
+      await expect(editor).toContainText("sixty (60)");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      expect(await storedCitation(editor)).toEqual({
+        contentHash: cited,
+        quote: OLD,
+        keptOver: null,
+      });
     } finally {
       await app.close();
     }

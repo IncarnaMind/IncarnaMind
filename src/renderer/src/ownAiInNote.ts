@@ -71,6 +71,7 @@ import {
   applyTurnChanges,
   finishTurnApplyTracking,
   isRequestAppliedEarly,
+  patchDiscardedTurn,
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
@@ -1141,9 +1142,8 @@ const readAgain = () => useNoteColumns.setState((state) => ({ changed: state.cha
 export async function discardInNote(conversationId: string, turnId: string): Promise<void> {
   editingHere.delete(turnId);
   await core.discardInNote(conversationId, turnId);
-  sentHere.delete(turnId);
-  askedTab.delete(turnId);
-  askedHere.delete(turnId);
+  for (const map of [writingNow, sentHere, askedTab, askedHere]) map.delete(turnId);
+  useNoteAsks.setState((state) => patchDiscardedTurn(state, conversationId, turnId));
   readAgain();
 }
 
@@ -1173,6 +1173,7 @@ export async function discardUnsentInNote(
           throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
         }
         if (result === "gone") throw new UndoRefused((t) => t("noteColumn.discarded.gone"), null);
+        useNoteAsks.setState((state) => patchDiscardedTurn(state, conversationId, turn.id, true));
         if (activePairing && useNoteColumns.getState().activeByPairing[activePairing] === null) {
           selectConversation(activePairing, conversationId);
         }

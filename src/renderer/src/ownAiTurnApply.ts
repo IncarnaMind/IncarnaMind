@@ -142,3 +142,30 @@ export function finishTurnApplyTracking(turnId: string): void {
   if (inflight) void inflight.finally(() => unmarkTurnFoldable(turnId));
   else unmarkTurnFoldable(turnId);
 }
+
+/** Patches `useNoteAsks` when a held/unsent turn is discarded (or restored via Undo). */
+export function patchDiscardedTurn<
+  T extends { held: readonly string[] },
+  E extends { state: string; changed: number },
+>(
+  state: { byConversation: Record<string, T>; endedByTurn: Record<string, E> },
+  conversationId: string,
+  turnId: string,
+  restored = false,
+): { byConversation?: Record<string, T>; endedByTurn: Record<string, E> } {
+  if (restored) {
+    if (!(turnId in state.endedByTurn)) return state;
+    const { [turnId]: _gone, ...endedByTurn } = state.endedByTurn;
+    return { endedByTurn };
+  }
+  const running = state.byConversation[conversationId];
+  return {
+    endedByTurn: { ...state.endedByTurn, [turnId]: { state: "stopped", changed: 0 } as E },
+    ...(running?.held.includes(turnId) && {
+      byConversation: {
+        ...state.byConversation,
+        [conversationId]: { ...running, held: running.held.filter((id) => id !== turnId) },
+      },
+    }),
+  };
+}

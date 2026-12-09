@@ -103,3 +103,67 @@ export function citationQuoteGone(
     whereQuoteStands(attributes, recheck)?.standing === "gone"
   );
 }
+
+export interface WaitableNoteAsks {
+  endedByTurn?: Record<string, { state: string; changed: number; waiting?: true }>;
+  byConversation: Record<
+    string,
+    {
+      turnId: string | null;
+      mindId: string;
+      state: string;
+      changed: number;
+      waiting: readonly { mindId: string; count: number }[];
+      held: readonly string[];
+      queued: readonly string[];
+    }
+  >;
+}
+
+/** Resolves once `turnId` ends or, when queued as a held message, is discarded before starting. */
+export function waitForNoteTurn<E extends { state: string; changed: number; waiting?: true }>(
+  store: {
+    getState: () => WaitableNoteAsks;
+    subscribe: (listener: (state: WaitableNoteAsks) => void) => () => void;
+  },
+  conversationId: string,
+  turnId: string,
+  queued = false,
+): Promise<E> {
+  return new Promise((resolve) => {
+    let seenHeld = false;
+    const settled = (state: WaitableNoteAsks): boolean => {
+      const ended = state.endedByTurn?.[turnId];
+      if (ended) {
+        resolve(ended as E);
+        return true;
+      }
+      const ask = state.byConversation[conversationId];
+      if (!ask) return false;
+      if (queued && ask.turnId !== turnId && ask.state === "working") {
+        if (ask.held.includes(turnId) || ask.queued.includes(turnId)) {
+          seenHeld = true;
+          return false;
+        }
+        if (seenHeld) {
+          resolve({ state: "stopped", changed: 0 } as E);
+          return true;
+        }
+        return false;
+      }
+      if (ask.turnId !== turnId || ask.state === "working") return false;
+      resolve({
+        state: ask.state,
+        changed: ask.changed,
+        ...(ask.waiting.some((each) => each.mindId === ask.mindId && each.count > 0) && {
+          waiting: true as const,
+        }),
+      } as E);
+      return true;
+    };
+    if (settled(store.getState())) return;
+    const stop = store.subscribe((state) => {
+      if (settled(state)) stop();
+    });
+  });
+}

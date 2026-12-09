@@ -386,6 +386,7 @@ import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
+import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
 import {
@@ -3774,6 +3775,7 @@ export function createAgentAccess(
           ),
         );
       }
+      assertUpdateCitationScope(grant, effects, t);
       pairing = deps.admit(pairingId);
     } catch (error) {
       // A pairing that no longer exists has no activity list to keep this in.
@@ -13213,6 +13215,7 @@ export function createAgentAccess(
         }
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
+        assertUpdateCitationScope(grant, mind.id, t);
         const madeFor =
           grant?.kind === "conversation" && grant.front.mindId === mind.id
             ? { ...grant.front }

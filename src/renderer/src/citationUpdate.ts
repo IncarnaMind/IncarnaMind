@@ -19,6 +19,7 @@ import {
   ownAiUpdateOf,
   startCitationUpdate,
   useCitationUpdating,
+  waitForNoteTurn,
 } from "./citationUpdateState";
 import { sentenceAround } from "./editor/citationSentence";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
@@ -78,32 +79,6 @@ export function openUpdatedCitationTarget(input: {
     { ...attributes, documentId, contentHash: lookedAt },
     { origin, check: "found", withQuote: false, number, from, keep: true, stay: true },
   );
-}
-
-function waitForNoteTurn(conversationId: string, turnId: string): Promise<EndedNoteTurn> {
-  return new Promise((resolve) => {
-    const settled = (state: ReturnType<typeof useNoteAsks.getState>): boolean => {
-      const ended = state.endedByTurn?.[turnId];
-      if (ended) {
-        resolve(ended);
-        return true;
-      }
-      const ask = state.byConversation[conversationId];
-      if (!ask || ask.turnId !== turnId || ask.state === "working") return false;
-      resolve({
-        state: ask.state,
-        changed: ask.changed,
-        ...(ask.waiting.some((each) => each.mindId === ask.mindId && each.count > 0) && {
-          waiting: true as const,
-        }),
-      });
-      return true;
-    };
-    if (settled(useNoteAsks.getState())) return;
-    const stop = useNoteAsks.subscribe((state) => {
-      if (settled(state)) stop();
-    });
-  });
 }
 
 function visibleNewQuote(
@@ -173,11 +148,15 @@ async function askOwnAiToUpdate({
         ? { kind: "update-citation", target: ownAi.target }
         : { kind: "update-citation" },
     };
-    let turn: { conversationId: string; turnId: string } | null = null;
+    let turn: { conversationId: string; turnId: string; queued: boolean } | null = null;
     const went = await askInNote(mindId, asked, {
       ...(target?.id !== undefined && { pairingId: target.id }),
       onTurn: (info) => {
-        turn = { conversationId: info.conversationId, turnId: info.turnId };
+        turn = {
+          conversationId: info.conversationId,
+          turnId: info.turnId,
+          queued: info.status === "queued",
+        };
       },
     });
     if (went === "link") {
@@ -197,10 +176,20 @@ async function askOwnAiToUpdate({
     if (went !== "started" && went !== "sent") return false;
     openNewVersion?.();
     if (!groupsMerged() && !editor.isDestroyed) editor.view.focus();
-    const tracked = turn ?? useNoteAsks.getState().lastByMind[mindId] ?? null;
+    const last = useNoteAsks.getState().lastByMind[mindId] ?? null;
+    const tracked =
+      turn ??
+      (last ? { conversationId: last.conversationId, turnId: last.turnId, queued: false } : null);
     if (tracked) {
-      const ended = await waitForNoteTurn(tracked.conversationId, tracked.turnId);
-      if (ended.state !== "landed" || (ended.changed === 0 && !ended.waiting)) {
+      const ended = await waitForNoteTurn<EndedNoteTurn>(
+        useNoteAsks,
+        tracked.conversationId,
+        tracked.turnId,
+        tracked.queued,
+      );
+      // ADR-0034: a valid rewrite committed before Stop stays applied with its Undo, so only report
+      // "not updated" when nothing changed and nothing is waiting for review.
+      if (ended.changed === 0 && !ended.waiting) {
         useUndo.getState().tell({ says: (t) => t("citation.notUpdated") });
       }
     }

@@ -22,7 +22,15 @@ const {
   const noteAsksState: {
     byConversation: Record<
       string,
-      { turnId: string; state: string; changed: number; waiting: unknown }
+      {
+        turnId: string;
+        mindId?: string;
+        state: string;
+        changed: number;
+        waiting: unknown;
+        held?: string[];
+        queued?: string[];
+      }
     >;
     lastByMind: Record<string, { conversationId: string; turnId: string }>;
     endedByTurn: Record<string, EndedNoteTurn>;
@@ -355,6 +363,54 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
     expect(startCitationUpdate(key)).toBe(true);
     finishCitationUpdate(key);
+  });
+
+  test("discarding a queued Update settles the wait and re-enables Update for that Citation", async () => {
+    const key = citationUpdateKey("mind", { id: "cit-queued", documentId: "doc-1" });
+    noteAsksState.byConversation["conv-1"] = {
+      turnId: "turn-running",
+      mindId: "mind",
+      state: "working",
+      changed: 0,
+      waiting: [],
+      held: ["turn-queued"],
+      queued: [],
+    };
+    askInNote.mockImplementation(async (_mindId, _asked, opts) => {
+      opts?.onTurn?.({ conversationId: "conv-1", turnId: "turn-queued", status: "queued" });
+      return "sent";
+    });
+    update({ ownAi: { ...OWN_AI, updatingKey: key } });
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
+    // While queued, a duplicate press is ignored.
+    expect(startCitationUpdate(key)).toBe(false);
+
+    // Simulating cross-window discard (removed from held while the earlier turn is still working):
+    noteAsksState.byConversation["conv-1"] = {
+      ...noteAsksState.byConversation["conv-1"],
+      held: [],
+    };
+    for (const listener of listeners) listener(noteAsksState);
+    await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
+    // Key is released so pressing Update again succeeds.
+    expect(startCitationUpdate(key)).toBe(true);
+    finishCitationUpdate(key);
+  });
+
+  test("does not report notUpdated when a stopped turn already committed a valid rewrite (ADR-0034)", async () => {
+    askInNote.mockImplementation(async (_mindId, _asked, opts) => {
+      opts?.onTurn?.({
+        conversationId: "conv-1",
+        turnId: "turn-stop-after-write",
+        status: "working",
+      });
+      return "started";
+    });
+    update({ ownAi: OWN_AI });
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
+    emitTurnEnd("turn-stop-after-write", { state: "stopped", changed: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(tellUndo).not.toHaveBeenCalled();
   });
 
   test("a quote that only moved still switches directly with no AI", () => {

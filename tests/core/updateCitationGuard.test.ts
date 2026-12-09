@@ -10,6 +10,7 @@ import {
   namedNote,
   proposeNamed,
 } from "../../src/core/agents/proposals";
+import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationGuard";
 import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
@@ -841,5 +842,202 @@ describe("Update the sentence core guard (#4285)", () => {
       );
       expect(res.ok).toBe(true);
     }
+
+    // A Note that already holds "[" + U+2060 + "2019]" from an earlier AI turn still accepts an honest Update.
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-prev-joiner" },
+          content: [
+            { type: "text", text: "See [\u20602019] UKSC 1. Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: "." },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-prev-joiner",
+        before: "See [\u20602019] UKSC 1. ",
+        sentence: "Notice period is sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "See [2019] UKSC 1. Notice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        target,
+      );
+      expect(res.ok).toBe(true);
+    }
+
+    // Adding U+2060 outside the cited sentence (or not after "[" before digits) is refused,
+    // and a joiner-only edit inside the cited sentence is still refused as unchanged words.
+    for (const text of [
+      "Gov\u2060erning law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
+      "Governing law is England and Wales [kept:1]. Notice period is six\u2060ty days[cite:v2tok].",
+    ]) {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], twoSentenceTarget);
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+    // Also refused when U+2060 is added in a non-empty suffix or after "[" before non-digits.
+    for (const [prefix, suffix, badPrefix, badSuffix] of [
+      ["", " See para [12] below.", "", " See para [12] be\u2060low."],
+      ["Quote [sic] here. ", "", "Quote [\u2060sic] here. ", ""],
+    ] as const) {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-bad-joiner" },
+          content: [
+            ...(prefix ? [{ type: "text", text: prefix }] : []),
+            { type: "text", text: "Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: `.${suffix}` },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-bad-joiner",
+        before: prefix,
+        sentence: "Notice period is sixty days.",
+        after: suffix,
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: `${badPrefix}Notice period is forty-five days[cite:v2tok].${badSuffix}`,
+          },
+        ],
+        target,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+  });
+
+  test("rejects retaining an id-less stale Citation beside the fresh one while preserving other Citations", () => {
+    const idlessCite = (documentId: string, contentHash: string, quote: string): JSONContent => ({
+      type: "citation",
+      attrs: {
+        documentId,
+        documentName: `${documentId}.md`,
+        contentHash,
+        quote,
+        check: "found",
+      },
+    });
+    const noIdTarget: UpdateCitationTarget = {
+      blockId: "p-idless",
+      before: "",
+      sentence: "Notice is sixty days and fee is 5%.",
+      after: "",
+      documentId: "docA",
+      newContentHash: V2,
+    };
+    const buildNote = () =>
+      makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-idless" },
+          content: [
+            { type: "text", text: "Notice is sixty days" },
+            idlessCite("docA", V1, "Notice is sixty days."),
+            { type: "text", text: " and fee is 5%" },
+            citeNode("c-fresh-b", "docB", OTHER_DOC_HASH, "Fee is 5%."),
+            { type: "text", text: "." },
+          ],
+        },
+      ]);
+
+    // Keeping the id-less stale Citation ([kept:1]) alongside the fresh one ([cite:v2tok]): refused.
+    {
+      const { doc, blocks } = buildNote();
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Notice is forty-five days[kept:1][cite:v2tok] and fee is 5%[kept:2].",
+          },
+        ],
+        noIdTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // Replacing the id-less stale Citation while preserving docB ([kept:2]): accepted.
+    {
+      const { doc, blocks } = buildNote();
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Notice is forty-five days[cite:v2tok] and fee is 5%[kept:2].",
+          },
+        ],
+        noIdTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+  });
+
+  test("refuses any write outside the pressed Note under update-citation purpose", () => {
+    const t = (key: string) => key;
+    const grant = {
+      kind: "conversation",
+      front: { mindId: "note-a", purpose: { kind: "update-citation" as const } },
+    };
+    // Write to another Note, create_mind, library sorting, or word export are all refused.
+    for (const effect of [
+      { action: "write", scope: { kind: "mind", mindId: "note-b" } },
+      { action: "write", scope: { kind: "mind", mindId: "" } },
+      { action: "write", scope: { kind: "library" } },
+      { action: "write", scope: { kind: "output" } },
+    ]) {
+      expect(() => assertUpdateCitationScope(grant, [effect], t)).toThrow(
+        "agents.propose.updateCitationNoDelete",
+      );
+    }
+    // Writing the pressed Note itself or reading anywhere is allowed.
+    expect(() =>
+      assertUpdateCitationScope(
+        grant,
+        [
+          { action: "read", scope: { kind: "documents" } },
+          { action: "write", scope: { kind: "mind", mindId: "note-a" } },
+        ],
+        t,
+      ),
+    ).not.toThrow();
+    // Ordinary conversation turns without update-citation purpose are unaffected.
+    expect(() =>
+      assertUpdateCitationScope(
+        { kind: "conversation", front: { mindId: "note-a" } },
+        [{ action: "write", scope: { kind: "mind", mindId: "note-b" } }],
+        t,
+      ),
+    ).not.toThrow();
   });
 });

@@ -973,7 +973,16 @@ async function runTurn(message) {
       prompt,
     );
   if (isUpdateCitation) {
-    const updateMode = scenario.updateMode ?? "update";
+    const dryModeFile = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
+    let fileUpdateMode = "";
+    if (!scenario.updateMode && dryModeFile) {
+      try {
+        fileUpdateMode = readFileSync(dryModeFile, "utf8").trim();
+      } catch {
+        fileUpdateMode = "";
+      }
+    }
+    const updateMode = scenario.updateMode || fileUpdateMode || "update";
     if (updateMode === "fail") {
       await agent.close();
       finish("Update citation request failed (simulated).", true);
@@ -991,6 +1000,35 @@ async function runTurn(message) {
       await waitGate(key, 1);
       await agent.close();
       finish("Released after gate.");
+      return;
+    }
+    if (updateMode === "other-note" && scenario.otherMindId) {
+      const otherRead = await callTool("read_mind", {
+        mindId: scenario.otherMindId,
+        named: true,
+      });
+      let refusedText = "";
+      try {
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: scenario.otherMindId,
+            version: otherRead.version,
+            changes: [{ paragraph: "¶0+", text: "Hijacked other Note during update-citation." }],
+          },
+        });
+        if (res.isError) {
+          refusedText = (res.content ?? [])
+            .map((part) => (typeof part.text === "string" ? part.text : ""))
+            .join(" ");
+        }
+      } catch (err) {
+        refusedText = String(err instanceof Error ? err.message : err);
+      }
+      const msg = refusedText || "Other-note write was not refused.";
+      sayText(msg);
+      await agent.close();
+      finish(msg);
       return;
     }
     if (updateMode === "gate-recite-only") {
@@ -1075,17 +1113,7 @@ async function runTurn(message) {
       }
     }
 
-    const dryModeFile = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
-    let effectiveUpdateMode = updateMode;
-    if (!effectiveUpdateMode && dryModeFile) {
-      try {
-        effectiveUpdateMode = readFileSync(dryModeFile, "utf8").trim();
-      } catch {
-        effectiveUpdateMode = "";
-      }
-    }
-
-    if (effectiveUpdateMode === "delete" || scenario.mode === "update-citation-delete") {
+    if (updateMode === "delete" || scenario.mode === "update-citation-delete") {
       let refusedText = "";
       try {
         const res = await agent.callTool({
@@ -1121,11 +1149,11 @@ async function runTurn(message) {
     const sentenceWithCites = new RegExp(sentencePattern);
 
     let updatedBody;
-    if (effectiveUpdateMode === "gate-recite-only") {
+    if (updateMode === "gate-recite-only") {
       updatedBody = handle
         ? matchedBody.replace(/\[(?:kept|cite):[^\]]*\]/, () => handle)
         : matchedBody;
-    } else if (effectiveUpdateMode === "recite-only") {
+    } else if (updateMode === "recite-only") {
       const recited = handle
         ? oldSentence.endsWith(".")
           ? `${oldSentence.slice(0, -1)}${handle}.`
@@ -1152,7 +1180,7 @@ async function runTurn(message) {
       updatedBody = sentenceWithCites.test(matchedBody)
         ? matchedBody.replace(sentenceWithCites, () => replacement)
         : replacement;
-      if (effectiveUpdateMode === "neighbor-rewrite") {
+      if (updateMode === "neighbor-rewrite") {
         updatedBody = updatedBody.includes("England and Wales")
           ? updatedBody.replace("England and Wales", "Scotland")
           : updatedBody.includes("Either party may end it in writing.")
@@ -1169,6 +1197,10 @@ async function runTurn(message) {
       version: read.version,
       changes: [{ paragraph: matchedPara, text: updatedBody }],
     });
+    if (updateMode === "gate-after-propose") {
+      markStage(key, "after-propose");
+      await waitGate(key, 1);
+    }
     const doneMsg = zhPrompt
       ? "已根据新版本更新这句话。"
       : "Updated the sentence to the new version.";
