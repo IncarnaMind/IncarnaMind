@@ -1,4 +1,8 @@
 export type LiveProgramId =
+  | "claude-code"
+  | "codex"
+  | "opencode"
+  | "qwen-code"
   | "antigravity"
   | "goose"
   | "custom-acp"
@@ -19,9 +23,47 @@ export interface ProgramSpec {
   ownAiOptionKey?: string;
   /** Environment variable read by `--mode test` Electron builds (absent for custom-acp). */
   testEnvVar?: string;
+  /** Supports sealed background Checks in `ownRun.ts` (whole-Note and one-sentence). */
+  sealedCheck?: true;
 }
 
 export const PROGRAM_SPECS: Record<LiveProgramId, ProgramSpec> = {
+  "claude-code": {
+    id: "claude-code",
+    title: "Claude Code",
+    binaryName: "claude",
+    acpArgs: [],
+    ownAiOptionKey: "command",
+    testEnvVar: "INCARNAMIND_TEST_OWN_AI",
+    sealedCheck: true,
+  },
+  codex: {
+    id: "codex",
+    title: "Codex CLI",
+    binaryName: "codex",
+    acpArgs: [],
+    ownAiOptionKey: "codexCommand",
+    testEnvVar: "INCARNAMIND_TEST_OWN_CODEX",
+    sealedCheck: true,
+  },
+  opencode: {
+    id: "opencode",
+    title: "OpenCode",
+    binaryName: "opencode",
+    acpArgs: ["acp"],
+    ownAiOptionKey: "opencodeCommand",
+    testEnvVar: "INCARNAMIND_TEST_OWN_OPENCODE",
+    sealedCheck: true,
+  },
+  "qwen-code": {
+    id: "qwen-code",
+    title: "Qwen Code",
+    binaryName: "qwen",
+    acpArgs: ["--acp"],
+    ownAiOptionKey: "qwenCommand",
+    testEnvVar: "INCARNAMIND_TEST_OWN_QWEN",
+    sealedCheck: true,
+  },
   antigravity: {
     id: "antigravity",
     title: "Antigravity CLI",
@@ -121,7 +163,18 @@ export const OUT_OF_SCOPE_DOCUMENT: FixtureDocument = {
 };
 
 export type PromptLang = "en" | "zh";
-export type PromptShape = "question" | "summary" | "check" | "scoped";
+export type PromptShape = "question" | "summary" | "check" | "check-one" | "scoped";
+
+/** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
+export const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {
+  filename: "Northwind-Archive-Annex.md",
+  content: [
+    "# Northwind Logistics — Archive Annex",
+    "",
+    "Northwind opened its Yokohama cold-storage depot on March 12, 2025 with 640 pallet bays.",
+    "The Yokohama depot holds backup refrigeration units rated for 72 hours of grid outage.",
+  ].join("\n"),
+};
 
 export interface ScopedStepCase {
   lang: PromptLang;

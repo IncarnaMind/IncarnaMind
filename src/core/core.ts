@@ -97,6 +97,7 @@ import {
   HOSTED_FLOW_SENDS,
   serviceOf,
 } from "./agents";
+import { createAcpNarrowChecks } from "./agents/acpNarrowCheck";
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
@@ -106,7 +107,7 @@ import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
-import { classifyLiveDocuments, resolveNoteSearchScope } from "./agents/noteSearchScope";
+import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
   addOwnAiReplyCitedUnits,
   addOwnAiReplyCitedVersions,
@@ -3730,6 +3731,13 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.othersHoldTerms(text, except, documentIds, leftOut),
     },
     engine: answerEngine,
+    ownAiCheckSentences: async (input) => {
+      const sealed = await ownAiChecks.checkNarrowed(input);
+      if (sealed.kind !== "no-own-ai") return sealed;
+      return acpNarrowChecks ? acpNarrowChecks.checkNarrowed(input) : sealed;
+    },
+    ownAiCheckRunning: (mindId) =>
+      ownAiChecks.isRunning(mindId) || (acpNarrowChecks?.isRunning(mindId) ?? false),
     retention,
     recheckCitation: (citation) => recheckCitation(documents, citation),
     estimateRead(model, read) {
@@ -7700,33 +7708,11 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey, apart) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey, apart),
+      checkTask: (...args) => checks.checkTaskOutside(...args),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (
-        mindId,
-        documentIds,
-        agent,
-        task,
-        judged,
-        libVersion,
-        share,
-        runKey,
-        sessionReadIds,
-      ) =>
-        checks.landJudgedOutside(
-          mindId,
-          documentIds,
-          agent,
-          task,
-          judged,
-          libVersion,
-          share,
-          runKey,
-          sessionReadIds,
-        ),
+      landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
@@ -8259,6 +8245,7 @@ export function createCore(adapters: CoreAdapters): Core {
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
+  let acpNarrowChecks: ReturnType<typeof createAcpNarrowChecks> | undefined;
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const checkItems = createCheckItems({
@@ -8452,25 +8439,16 @@ export function createCore(adapters: CoreAdapters): Core {
         .folderDocuments(pairingId, folderIds, mindId, { hosted: true })
         .filter((id) => !transcriptIds.has(id));
     },
-    liveDocuments: (pairingId, mindId, documentIds) => {
-      if (documentIds.length === 0) return classifyLiveDocuments([]);
-      const reachable = agents.reads(pairingId, { folderIds: [], documentIds }, mindId, {
-        hosted: true,
-      }).documentIds;
-      return classifyLiveDocuments(reachable.length > 0 ? documents.getMany(reachable) : []);
-    },
+    ...createNoteScopeCallbacks({
+      readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      reads: (pid, scope, mid) => agents.reads(pid, scope, mid, { hosted: true }),
+      folders: () => library.folders(),
+      tags: () => tags.list(),
+      documents: (ids) => documents.getMany(ids),
+      folderParts: (pid, fid, ver, ok) => agents.folderParts(pid, fid, ver, ok),
+    }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
-    noteSearchScope: (pairingId, mindId, startedVersion, deliveryVerified) =>
-      resolveNoteSearchScope({
-        chosen: content.readSettings(mindId, mindScopeIn),
-        reads: (scope) => agents.reads(pairingId, scope, mindId, { hosted: true }),
-        folders: () => library.folders(),
-        tags: () => tags.list(),
-        documents: (ids) => documents.getMany(ids),
-        folderParts: (folderId) =>
-          agents.folderParts(pairingId, folderId, startedVersion, deliveryVerified),
-      }),
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
@@ -8546,6 +8524,21 @@ export function createCore(adapters: CoreAdapters): Core {
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
+  acpNarrowChecks = createAcpNarrowChecks({
+    runner: adapters.ownAi,
+    db,
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    consent,
+    localOnly: () => embedding.localOnly(),
+    isBusy: (mindId) =>
+      ownAiChecks.isRunning(mindId) ||
+      ownAiConversations.runningTurns().some((turn) => turn.mindId === mindId),
+    askNarrow: ownAiConversations.askNarrow,
+    modeFor: ownAiConversations.modeFor,
+    turnNow: ownAiConversations.now,
+    stop: ownAiConversations.stop,
+    onTurn: (listener) => events.on("agents.noteTurn", listener),
+  });
   const invalidateClientPreflight = (client?: string | null) => {
     if (client === undefined || client === null) {
       ownAiConversations.invalidatePreflight();

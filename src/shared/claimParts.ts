@@ -32,6 +32,7 @@ import type {
 import { claimCheckActions } from "../core/api";
 import { citedInputs } from "./calculatedFigures";
 import { citationAttributesOf, parseQuotedWordsCheck } from "./citations";
+import { CLAIM_CHECK_FAILURES } from "./claimFailures";
 import { aggregateFigureResults, readFigureFinding } from "./figureChecks";
 import { graphemeBoundary } from "./graphemes";
 import { type InlineTextProjection, inlineRange, inlineSpan } from "./inlineText";
@@ -39,69 +40,8 @@ import { isLibraryDocumentId, parseLibrarySource } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { hasSearchScope, storedSearchScope } from "./searchScope";
 
-// Keyed by every reason, so a new one that isn't listed fails to compile instead of reading back
-// from a saved Note as another (#1443).
-const FAILURES: Record<ClaimCheckFailure, true> = {
-  refused: true,
-  malformed: true,
-  empty: true,
-  "no-evidence": true,
-  "no-quote": true,
-  "number-unquoted": true,
-  "number-not-worked-out": true,
-  unread: true,
-  "rate-limit": true,
-  "cost-cap": true,
-  "plan-limit": true,
-  "out-of-credit": true,
-  failed: true,
-  "timed-out": true,
-  stopped: true,
-  "answer-failed": true,
-  "too-many": true,
-  "consent-revoked": true,
-  "local-mode": true,
-  "consent-widened": true,
-  "kept-inside": true,
-  "outside-scope": true,
-  "rows-run-failed": true,
-  "rows-run-timed-out": true,
-  "rows-unavailable": true,
-  "rows-cut": true,
-  analysis: true,
-  "analysis-gone": true,
-  "absence-read-limit": true,
-  "absence-unconfirmed": true,
-  "absence-other-document": true,
-  "found-elsewhere": true,
-  "cut-short": true,
-  "read-budget": true,
-  "workbook-changed": true,
-  "workbook-differs": true,
-  "workbook-external": true,
-  "workbook-volatile": true,
-  "workbook-circular": true,
-  "workbook-not-read": true,
-  "workbook-no-saved-value": true,
-  "other-cell": true,
-  "workbook-unsupported": true,
-  "workbook-text": true,
-  "figures-not-read": true,
-  "sentence-figures-not-read": true,
-  "two-readings": true,
-  "sign-word": true,
-  "sign-unclear": true,
-  "readings-unsettled": true,
-  "library-unsettled": true,
-  "analysis-unnamed": true,
-  "working-not-sent": true,
-  "assistant-conclusion": true,
-  "evidence-unkept": true,
-  "too-long": true,
-};
-export const CLAIM_CHECK_FAILURES: readonly ClaimCheckFailure[] = Object.keys(FAILURES).filter(
-  (key): key is ClaimCheckFailure => Object.hasOwn(FAILURES, key),
-);
+export { CLAIM_CHECK_FAILURES };
+
 // A part the model answered that the check couldn't take: a limit or a stop on another part of the
 // sentence is its reason instead, so the run waits it out or stops (#3022). Among these, a number
 // no quote gives, a quote the sentence's Citations don't hold (#3019) or a figure read more than

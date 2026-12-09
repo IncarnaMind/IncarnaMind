@@ -96,6 +96,7 @@ import type {
 } from "../answers/checks/judgedOutside";
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
+import * as narrowCheck from "../answers/checks/narrowCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -158,6 +159,7 @@ import {
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
+  type SingleSentenceCheckScope,
 } from "./askedChecks";
 import {
   type AgentCanvasListed,
@@ -1897,6 +1899,7 @@ export interface AgentAccessDeps {
     share?: CheckShare,
     runKey?: string,
     sessionReadIds?: readonly string[] | null,
+    narrow?: SingleSentenceCheckScope,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -3618,7 +3621,7 @@ export function createAgentAccess(
             rows: need.rows || last.rows,
           }
         : need;
-    const how = rulesText(sent);
+    const how = narrowCheck.withNarrowRules(rulesText(sent), grant);
     return {
       how: covers && way === "handed" ? `${t("agents.check.rulesRepeated")}\n${how}` : how,
       sent,
@@ -3948,12 +3951,10 @@ export function createAgentAccess(
   };
 
   const grantMindId = grant?.kind === "conversation" ? grant.front.mindId : null;
-  const defaultSearchScope = (pairing: AdmittedPairing, folderIds: unknown) =>
-    defaultNoteSearchScope(grantMindId, folderIds, deps.noteSearchScope, () =>
-      scopeOf(pairing, undefined),
-    );
-  const searchScopeOf = (pairing: AdmittedPairing, folderIds: unknown) =>
-    defaultSearchScope(pairing, folderIds) ?? scopeOf(pairing, folderIds);
+  const defaultSearchScope = (p: AdmittedPairing, f: unknown) =>
+    defaultNoteSearchScope(grantMindId, f, deps.noteSearchScope, () => scopeOf(p, undefined));
+  const searchScopeOf = (p: AdmittedPairing, f: unknown) =>
+    defaultSearchScope(p, f) ?? scopeOf(p, f);
 
   /**
    * The pairing as it is admitted now, once a call has waited: what the User grants may have
@@ -6434,7 +6435,9 @@ export function createAgentAccess(
     mind: Mind,
   ): { text: string | null; ids: string[] } => {
     const scopedIds =
-      mind.folderId !== null ? scopeOf(pairing, [mind.folderId]) : scopeOf(pairing, undefined);
+      mind.folderId !== null && !narrowCheck.narrowOf(grant)?.allDocuments
+        ? scopeOf(pairing, [mind.folderId])
+        : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
     return {
       text: notReadSummary(partials),
@@ -7006,6 +7009,12 @@ export function createAgentAccess(
           ? (grant.checkRunPrefix ?? "conversation")
           : undefined;
 
+    const narrow = narrowCheck.narrowOf(grant);
+    const sharedTask = {
+      share,
+      ...(party !== undefined && { party }),
+      ...(narrow && { narrow }),
+    };
     if (conversation) {
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
@@ -7018,10 +7027,9 @@ export function createAgentAccess(
           every,
           libraryVersionOf(pairing, scopeMindId),
           {
-            share,
+            ...sharedTask,
             most: Number.MAX_SAFE_INTEGER,
             ...(prioritize && { prioritize }),
-            ...(party !== undefined && { party }),
             ...(numbering && { numbering }),
             ...(conversation?.offer && { taskSuffix: conversation.offer.taskSuffix }),
           },
@@ -7117,10 +7125,9 @@ export function createAgentAccess(
             every,
             libraryVersionOf(pairing, scopeMindId),
             {
-              share,
+              ...sharedTask,
               most: longIds.size,
               onlyIds: longIds,
-              ...(party !== undefined && { party }),
               ...(numbering && { numbering }),
             },
           );
@@ -7228,11 +7235,10 @@ export function createAgentAccess(
           every,
           libraryVersionOf(pairing, scopeMindId),
           {
-            share,
+            ...sharedTask,
             most: keptIds.length,
             ...(prioritize && { prioritize }),
             onlyIds: keptSet,
-            ...(party !== undefined && { party }),
             ...(numbering && { numbering }),
             ...(conversation?.offer && { taskSuffix: conversation.offer.taskSuffix }),
           },
@@ -7338,9 +7344,8 @@ export function createAgentAccess(
 
     const take = (count: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
-        share,
+        ...sharedTask,
         most: count,
-        ...(party !== undefined && { party }),
       });
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
@@ -10813,8 +10818,7 @@ export function createAgentAccess(
           () => {
             if (reachStillUnchanged()) return documentIds;
             allOpenCount = null;
-            const nextIds =
-              defaultSearchScope(granted, input?.folderIds) ?? scopeOf(granted, input?.folderIds);
+            const nextIds = searchScopeOf(granted, input?.folderIds);
             reach = new Set(nextIds);
             return documentIds.length > 0 ? documentIds.filter((id) => reach?.has(id)) : nextIds;
           },
@@ -11461,30 +11465,28 @@ export function createAgentAccess(
     folderParts(folderId) {
       const pairing = deps.reachOf(pairingId);
       if (!reachedFolders(deps, pairing).has(folderId)) return null;
-      const documentIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
-      if (documentIds.length === 0) return null;
-      const unread = unreadOf(documentIds);
-      const line = unreadLine(unread, documentIds.length);
-      const folderName =
-        folderId === NOT_IN_A_FOLDER_ID
-          ? ""
-          : (deps.folders().find((f) => f.id === folderId)?.name ?? "");
+      const docIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
+      if (docIds.length === 0) return null;
+      const unread = unreadOf(docIds);
+      const line = unreadLine(unread, docIds.length);
+      const raw =
+        folderId === NOT_IN_A_FOLDER_ID ? "" : deps.folders().find((f) => f.id === folderId)?.name;
       const asked = { asked: { folderId }, cited: true, listed: false } as const;
+      const count = (ids: string[]) => partsOf(pairing, ids, line, asked, MAX_LISTED_PART_CHARS);
       return summarizeFolderParts(
         folderId,
-        clipLabel(folderName),
-        documentIds,
+        clipLabel(raw ?? ""),
+        docIds,
         unread,
         line,
-        (readIds) => partsOf(pairing, readIds, line, asked, MAX_LISTED_PART_CHARS),
+        count,
         handOver,
       );
     },
 
     noteFolderParts(mindId) {
       const mind = deps.minds().find((each) => each.id === mindId);
-      if (!mind) return null;
-      return this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID);
+      return mind ? this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID) : null;
     },
 
     draftTarget(mindId, front, version) {
@@ -14611,7 +14613,7 @@ export function createAgentAccess(
                   mind.id,
                   {
                     given: !isConversation,
-                    folderId: mind.folderId,
+                    folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
                     ...holds,
                     notRead: checkNotRead !== null,
                   },
@@ -15252,6 +15254,7 @@ export function createAgentAccess(
                   share,
                   reportRunKey,
                   reportedReadIds,
+                  narrowCheck.narrowOf(grant),
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
@@ -15281,6 +15284,7 @@ export function createAgentAccess(
             rowsNotAnswered = [],
             rowExample,
           } = landed.value;
+          narrowCheck.appendCheckAnywayWorkings(workings, landed.value.checkAnywayRefused);
           const told = (rows: readonly string[]) =>
             rows.slice(0, ROWS_NOT_GIVEN).map((row) => clip(row, ROW_NAME_CHARS));
           const rowsNotMap =
@@ -15688,7 +15692,7 @@ export function createAgentAccess(
                     mind.id,
                     {
                       given: !isConversation,
-                      folderId: mind.folderId,
+                      folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
                       ...holds,
                       notRead: checkNotRead !== null,
                     },

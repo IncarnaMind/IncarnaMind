@@ -1,0 +1,230 @@
+import { type RefObject, useEffect, useRef, useState } from "react";
+import type { CheckSentencesResult, ClaimCheckFailure } from "../../../core/api";
+import { runnerName, useAskedAgent } from "../askedAgent";
+import { askAgent } from "../askYourAi";
+import { openClaudeCodeSignIn } from "../claudeCodeInstall";
+import { ownCheckProblemKey } from "../components/agents/agentWords";
+import { buttonStyle } from "../components/ui";
+import { useT } from "../i18n";
+import { useAppStore } from "../store";
+import { setOwnAiClaimProblem, useOwnAiClaimProblems } from "./followClaimCheck";
+
+export type OwnAiNarrowProblem = Extract<CheckSentencesResult, { kind: "own-ai-problem" }>;
+
+/**
+ * Keeps a multi-part card's height steady while its rows settle (#2313), lets a whole-sentence
+ * check grow to its full result (#4265), and tracks whether the quote scroll area overflows.
+ */
+export function useClaimCardBox(
+  rootRef: RefObject<HTMLDivElement | null>,
+  state: string,
+  partsShown: boolean,
+  mindId: string | null | undefined,
+) {
+  const [heldHeight, setHeldHeight] = useState<number | null>(null);
+  const holdHeight = state === "checking" && partsShown && Boolean(mindId);
+  useEffect(() => {
+    if (!partsShown) {
+      setHeldHeight(null);
+      return;
+    }
+    if (!holdHeight || heldHeight !== null) return;
+    const height = rootRef.current?.offsetHeight ?? 0;
+    if (height > 0) setHeldHeight(height);
+  }, [holdHeight, heldHeight, partsShown, rootRef]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const area = scrollRef.current;
+    if (!area || typeof ResizeObserver !== "function") return;
+    const measure = () => setScrolls(area.scrollHeight > area.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    const observed = new Set<Element>();
+    const syncChildren = () => {
+      const current = new Set(area.children);
+      for (const prev of observed) {
+        if (!current.has(prev)) {
+          observer.unobserve(prev);
+          observed.delete(prev);
+        }
+      }
+      for (const child of current) {
+        if (!observed.has(child)) {
+          observer.observe(child);
+          observed.add(child);
+        }
+      }
+    };
+    syncChildren();
+    const children = new MutationObserver(() => {
+      syncChildren();
+      measure();
+    });
+    children.observe(area, { childList: true });
+    return () => {
+      observer.disconnect();
+      children.disconnect();
+    };
+  }, []);
+
+  return { heldHeight, scrollRef, scrolls };
+}
+
+const BY_LINK_PROBLEMS = new Set([
+  "outside",
+  "unreadable",
+  "check-unsupported",
+  "managed-settings",
+  "isolation",
+]);
+
+const SETTINGS_PROBLEMS = new Set(["missing", "unavailable", "beyond-reach"]);
+
+export function useOwnCheckRunningLine(
+  mindId: string | null | undefined,
+  noModel: boolean,
+): string | null {
+  const asked = useAskedAgent(mindId ? { kind: "check", mindId } : null);
+  return noModel && asked?.asked.background === true && asked.asked.state === "working"
+    ? asked.words
+    : null;
+}
+
+export function ClaimOwnAiStatus({
+  mindId,
+  runningLine,
+  markReason,
+  markAgent,
+  onRetry,
+  onClose,
+}: {
+  mindId: string | null | undefined;
+  runningLine: string | null;
+  markReason: ClaimCheckFailure | null;
+  markAgent: string | null;
+  onRetry(): void;
+  onClose(): void;
+}) {
+  const t = useT();
+  const problem = useOwnAiClaimProblems((state) => (mindId ? state.byMind[mindId] : undefined));
+  const openSettings = useAppStore((state) => state.openSettings);
+
+  useEffect(() => {
+    if (!mindId) return;
+    return () => setOwnAiClaimProblem(mindId, null);
+  }, [mindId]);
+
+  if (runningLine) {
+    return (
+      <p role="status" data-testid="claim-note-running" className="citation-card-note">
+        {runningLine}
+      </p>
+    );
+  }
+  if (mindId && problem) {
+    const agent = runnerName({ agent: problem.pairing, background: true });
+    const key = ownCheckProblemKey(problem.problem, problem.pairing.client, { background: true });
+    const text = t(key, {
+      agent,
+      found: problem.versions?.found ?? "",
+      lowest: problem.versions?.lowest ?? "",
+    });
+    const signedOutClaude =
+      problem.problem === "signed-out" && problem.pairing.client === "claude-code";
+    const openSettingsAction = SETTINGS_PROBLEMS.has(problem.problem);
+    const byLink = BY_LINK_PROBLEMS.has(problem.problem);
+    const showRetry = !openSettingsAction && !byLink;
+    return (
+      <div data-testid="claim-own-ai-problem" role="status" className="claim-card-problem">
+        <p>{text}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {signedOutClaude && (
+            <button
+              type="button"
+              data-testid="claim-sign-in"
+              className={buttonStyle("primary", "sm")}
+              onClick={() => void openClaudeCodeSignIn()}
+            >
+              {t("noteAsk.signIn")}
+            </button>
+          )}
+          {openSettingsAction && (
+            <button
+              type="button"
+              data-testid="claim-open-settings"
+              className={buttonStyle("primary", "sm")}
+              onClick={() => {
+                setOwnAiClaimProblem(mindId, null);
+                onClose();
+                openSettings("ai");
+              }}
+            >
+              {t("agents.ownCheck.openSettings")}
+            </button>
+          )}
+          {byLink && (
+            <button
+              type="button"
+              data-testid="claim-ask-agent"
+              className={buttonStyle("primary", "sm")}
+              onClick={() => {
+                setOwnAiClaimProblem(mindId, null);
+                onClose();
+                void askAgent(problem.pairing, mindId, { kind: "check" });
+              }}
+            >
+              {t("agents.ask.action", { agent })}
+            </button>
+          )}
+          {showRetry && (
+            <button
+              type="button"
+              data-testid="claim-own-ai-retry"
+              className={buttonStyle(signedOutClaude ? "secondary" : "primary", "sm")}
+              onClick={() => {
+                setOwnAiClaimProblem(mindId, null);
+                onRetry();
+              }}
+            >
+              {t("claim.checkAgain")}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  if (markReason === "beyond-reach") {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="claim-open-settings"
+          className={buttonStyle("primary", "sm")}
+          onClick={() => {
+            onClose();
+            openSettings("ai");
+          }}
+        >
+          {t("agents.ownCheck.openSettings")}
+        </button>
+      </div>
+    );
+  }
+  if (markReason === "signed-out" && (!markAgent || markAgent === "Claude Code")) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="claim-sign-in"
+          className={buttonStyle("primary", "sm")}
+          onClick={() => void openClaudeCodeSignIn()}
+        >
+          {t("noteAsk.signIn")}
+        </button>
+      </div>
+    );
+  }
+  return null;
+}

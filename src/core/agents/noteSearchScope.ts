@@ -75,6 +75,87 @@ export function resolveNoteSearchScope(
   };
 }
 
+export type NoteSearchScopeReader = (
+  pairingId: string,
+  mindId: string,
+  startedVersion?: string | null,
+  deliveryVerified?: boolean,
+) => AgentNoteSearchScope | null;
+
+export function resolvePromptScope(
+  readers: {
+    noteSearchScope?: NoteSearchScopeReader;
+    noteFolderParts?(
+      pairingId: string,
+      mindId: string,
+      startedVersion?: string | null,
+      deliveryVerified?: boolean,
+    ): AgentNoteFolderParts | null;
+  },
+  pairingId: string,
+  mindId: string,
+  grant: { programVersion?(): string | null },
+  deliveryVerified: boolean,
+  withFolderFallback: boolean,
+): {
+  searchScope: AgentNoteSearchScope | null;
+  folderParts: AgentNoteFolderParts | null;
+  disclosureParts: AgentNoteFolderParts | null;
+} {
+  const startedVersion = grant.programVersion?.();
+  const searchScope =
+    readers.noteSearchScope?.(pairingId, mindId, startedVersion, deliveryVerified) ?? null;
+  const folderParts =
+    !withFolderFallback || searchScope
+      ? null
+      : (readers.noteFolderParts?.(pairingId, mindId, startedVersion, deliveryVerified) ?? null);
+  return { searchScope, folderParts, disclosureParts: searchScope?.folderParts ?? folderParts };
+}
+
+/** Builds `liveDocuments` and `noteSearchScope` callbacks for `createOwnAiConversations` (#4275). */
+export function createNoteScopeCallbacks(deps: {
+  readMindScope(mindId: string): SearchScope | null;
+  reads(
+    pairingId: string,
+    scope: { folderIds: readonly string[]; documentIds: readonly string[] },
+    mindId: string,
+  ): { folderIds: string[]; documentIds: string[] };
+  folders(): readonly { id: string; name: string }[];
+  tags(): readonly { id: string; name: string }[];
+  documents(ids: readonly string[]): readonly Document[];
+  folderParts(
+    pairingId: string,
+    folderId: string,
+    startedVersion?: string | null,
+    deliveryVerified?: boolean,
+  ): AgentNoteFolderParts | null;
+}) {
+  return {
+    liveDocuments: (pairingId: string, mindId: string, documentIds: readonly string[]) => {
+      const ids =
+        documentIds.length === 0
+          ? []
+          : deps.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
+      return classifyLiveDocuments(ids.length > 0 ? deps.documents(ids) : []);
+    },
+    noteSearchScope: (
+      pairingId: string,
+      mindId: string,
+      startedVersion?: string | null,
+      deliveryVerified?: boolean,
+    ) =>
+      resolveNoteSearchScope({
+        chosen: deps.readMindScope(mindId),
+        reads: (scope) => deps.reads(pairingId, scope, mindId),
+        folders: deps.folders,
+        tags: deps.tags,
+        documents: deps.documents,
+        folderParts: (folderId) =>
+          deps.folderParts(pairingId, folderId, startedVersion, deliveryVerified),
+      }),
+  };
+}
+
 /** Splits reachable Documents into readable vs unreadable for a Note conversation's scope (#4275). */
 export function classifyLiveDocuments(docs: readonly Document[]): {
   readable: Map<string, { id: string; name: string; contentHash: string }>;

@@ -97,7 +97,13 @@ import { parseSearchScope } from "../scope";
 import type { Database } from "../storage";
 import { type AiProgram, aiProgramOf, durationBand, type UsageEventFields } from "../usageEvents";
 import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "./access";
-import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import type {
+  ConversationHears,
+  ConversationRun,
+  RunCall,
+  SelectedInBlock,
+  SingleSentenceCheckScope,
+} from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import { handedTitleOf } from "./handedFiles";
 import {
@@ -108,13 +114,13 @@ import {
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import {
-  type AgentNoteSearchScope,
   instructionsOf,
   looksLikeWholeNoteCheck,
   type OwnAiLiveMeeting,
   promptOf,
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
+import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
@@ -331,12 +337,7 @@ export interface OwnAiConversationsOptions {
     deliveryVerified?: boolean,
   ): AgentNoteFolderParts | null;
   /** The Note's chosen Search scope (`mindScopeIn`) filtered to `pairingId`'s reach; null when unscoped (#4275). */
-  noteSearchScope?(
-    pairingId: string,
-    mindId: string,
-    startedVersion?: string | null,
-    deliveryVerified?: boolean,
-  ): AgentNoteSearchScope | null;
+  noteSearchScope?: NoteSearchScopeReader;
   /** Resolves a streamed `propose_changes` call's target mode and paragraph anchors (#4046). */
   draftTarget?(
     pairingId: string,
@@ -1958,6 +1959,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     input: NoteRequestInput,
     mindId: string,
     askedIn: () => string | null,
+    narrow?: SingleSentenceCheckScope,
   ): Promise<NoteRequestStart> {
     if (options.lifetime.aborted) return { kind: "link" };
     const fixInput = parseFixRequest(input.fix);
@@ -2733,6 +2735,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(fixAsk && { fixAsk: true as const }),
         ...(fixInput !== null && { fix: fixInput }),
         ...(reviseProposal && { reviseProposal }),
+        ...(narrow && { narrow }),
       });
       if (stopped.signal.aborted) run.stop.abort();
       options.changed?.(conversation.id);
@@ -2769,6 +2772,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     fixAsk?: true;
     fix?: NoteFixRequest;
     reviseProposal?: NoteReviseProposal;
+    narrow?: SingleSentenceCheckScope;
     aborted?: true;
     checkAtSend?: OwnAiNoteCheck;
   }): Running {
@@ -2958,6 +2962,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     fixAsk?: true;
     fix?: NoteFixRequest;
     reviseProposal?: NoteReviseProposal;
+    narrow?: SingleSentenceCheckScope;
     checkAtSend: OwnAiNoteCheck | undefined;
     stop: AbortController;
     live: Live;
@@ -3014,9 +3019,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       // About the whole Note, as the record keeps it: the selection was the first request's.
       const meeting = options.liveMeeting?.(mindId) ?? null;
-      const searchScope =
-        options.noteSearchScope?.(pairing.id, mindId, grant.programVersion?.(), false) ?? null;
-      notePromptDisclosures(conversation.id, meeting, searchScope?.folderParts ?? null);
+      const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
+      notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
       return promptOf(
         options.titleOf(mindId),
         mindId,
@@ -3030,7 +3034,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.noteEmpty?.(mindId) ?? false,
         isSealedCheckClient(client),
         undefined,
-        searchScope,
+        s.searchScope,
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
@@ -4747,6 +4751,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           callSignal,
           () => lost === "access",
         ),
+      ...(turn.narrow && { narrow: turn.narrow }),
     };
     const sealedCheck = isSealedCheckClient(client);
     const warmEntry = acquireWarmLease(pairing.id, client, conversation.id, mindId);
@@ -4826,19 +4831,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       const meeting = options.liveMeeting?.(mindId) ?? null;
-      const deliveryVerified = !resume && !fallbackPartBound.has(conversation.id);
-      const searchScope =
-        options.noteSearchScope?.(pairing.id, mindId, grant.programVersion?.(), deliveryVerified) ??
-        null;
-      const folderParts = searchScope
-        ? null
-        : (options.noteFolderParts?.(
-            pairing.id,
-            mindId,
-            grant.programVersion?.(),
-            deliveryVerified,
-          ) ?? null);
-      notePromptDisclosures(conversation.id, meeting, searchScope?.folderParts ?? folderParts);
+      const ok = !resume && !fallbackPartBound.has(conversation.id);
+      const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
+      notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
       return promptOf(
         options.titleOf(mindId),
         mindId,
@@ -4848,12 +4843,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         meeting,
         options.language?.() ?? null,
         options.checksWritten?.() ?? false,
-        folderParts,
+        s.folderParts,
         options.noteEmpty?.(mindId) ?? false,
         sealedCheck,
         preloadedCheckTask &&
           (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
-        searchScope,
+        s.searchScope,
       );
     };
     const runOnce = async (resume: boolean, sid: string) => {
@@ -4866,7 +4861,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         turn.quote === "" &&
         !turn.reviseProposal &&
         !(options.noteEmpty?.(mindId) ?? false) &&
-        looksLikeWholeNoteCheck(turn.request)
+        (Boolean(turn.narrow) || looksLikeWholeNoteCheck(turn.request))
       ) {
         checkPreloadAttempted = true;
         const prepared = await grant.prepareCheckTask?.();
@@ -5409,6 +5404,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
   return {
     ask,
+    askNarrow: (input: NoteRequestInput, narrow: SingleSentenceCheckScope) =>
+      askNow(input, input.mindId, () => null, narrow),
+    modeFor: (conversationId: string, pairingId: string) =>
+      chosenModes.get(conversationId) ?? pendingModes.get(pairingId),
 
     /**
      * The installed hosted Note candidates for `mindId` (or any Note when null), ordered

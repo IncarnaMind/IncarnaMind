@@ -3,7 +3,7 @@
 // deterministic judgment matching the repo's scripted check rules, plus optional scenario
 // overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth).
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
@@ -102,7 +102,7 @@ function bestMatchFor(sentenceText, entries) {
   return best;
 }
 
-function judgeWithEntries(sentence, entries, rule, frameText = "") {
+function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText = "") {
   const text = String(sentence.text ?? "");
   const matchText = frameText ? `${frameText} ${text}` : text;
   const zh = isChinese(matchText);
@@ -132,6 +132,7 @@ function judgeWithEntries(sentence, entries, rule, frameText = "") {
   }
 
   if (
+    !forceJudge &&
     !sentence.cell &&
     (/[?？]$|thank|谢/i.test(text) || ABOUT_THE_NOTE.test(text) || statesNothing(text))
   ) {
@@ -154,7 +155,7 @@ function judgeWithEntries(sentence, entries, rule, frameText = "") {
       (zh && best.sharedHan >= 2) ||
       best.score >= 3);
   if (!enough) {
-    if (SAYS_A_VIEW.test(text)) {
+    if (!forceJudge && SAYS_A_VIEW.test(text)) {
       return {
         n: sentence.n,
         verdict: "own view",
@@ -234,6 +235,15 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
   }
 
   let batch = await callTool("check_mind_yourself", { mindId });
+  if (readCfg().mode === "stray-tool") {
+    say({
+      type: "assistant",
+      message: {
+        content: [{ type: "tool_use", id: "stray-1", name: "Bash", input: { command: "ls" } }],
+      },
+    });
+    return;
+  }
   let nextSheet = batch?.sheetsNext;
   while (typeof nextSheet === "number") {
     const page = await callTool("check_mind_yourself", { mindId, sheetsFrom: nextSheet });
@@ -269,6 +279,12 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     if (sentences.length === 0 || !task) break;
 
     const cfg = readCfg();
+    if (cfg.logFile) {
+      appendFileSync(
+        cfg.logFile,
+        `${JSON.stringify({ round, count: sentences.length, texts: sentences.map((s) => s.text) })}\n`,
+      );
+    }
     if (cfg.readyFile) {
       writeFileSync(cfg.readyFile, `${round + 1}\n`);
     }
@@ -282,6 +298,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       await sleep(cfg.batchDelayMs);
     }
 
+    const forceJudge = typeof batch?.how === "string" && batch.how.includes("pressed Check anyway");
     const truth = Array.isArray(cfg.truth) ? cfg.truth : [];
     const framesById = new Map(
       (Array.isArray(batch?.frames) ? batch.frames : []).map((f) => [f.id, f.text ?? ""]),
@@ -293,7 +310,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
       const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
       let entries = linesWithHandles(batch.passages, sentence.passages);
-      let result = judgeWithEntries(sentence, entries, rule, frameText);
+      let result = judgeWithEntries(sentence, entries, rule, forceJudge, frameText);
 
       // If batch passages didn't match, try one real MCP search (cited: true) for the sentence.
       if (
@@ -307,7 +324,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         const foundEntries = linesWithHandles(searched?.passages ?? [], []);
         if (foundEntries.length > 0) {
           entries = [...entries, ...foundEntries];
-          result = judgeWithEntries(sentence, entries, rule, frameText);
+          result = judgeWithEntries(sentence, entries, rule, forceJudge, frameText);
         }
       }
       results.push(result);
@@ -346,6 +363,33 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     } else {
       reported = await callTool("report_check", { mindId, task, results });
       totalMarked += Number(reported?.marked ?? results.length);
+      if (
+        typeof reported?.next === "string" &&
+        reported.next.includes("pressed Check anyway") &&
+        Array.isArray(reported?.unconfirmed) &&
+        reported.unconfirmed.length > 0
+      ) {
+        const retries = [];
+        for (const n of reported.unconfirmed) {
+          const sent = sentences.find((s) => s.n === n);
+          const text = String(sent?.text ?? "");
+          const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+          const verdict = rule?.retryVerdict ?? "not found";
+          retries.push({
+            n,
+            verdict,
+            ...(rule?.retryExplanation ? { explanation: rule.retryExplanation } : {}),
+          });
+        }
+        if (retries.length > 0) {
+          reported = await callTool("report_check", {
+            mindId,
+            task: typeof reported.task === "string" ? reported.task : task,
+            results: retries,
+          });
+          totalMarked += Number(reported?.marked ?? retries.length);
+        }
+      }
     }
     if (!reported?.task) break;
     batch = await drawIfWaiting(reported);

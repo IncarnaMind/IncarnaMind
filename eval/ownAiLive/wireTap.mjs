@@ -132,6 +132,17 @@ logWire({
   args: forwardArgs,
 });
 
+for (let i = 0; i < forwardArgs.length - 1; i += 1) {
+  if (forwardArgs[i] === "--system-prompt-file" || forwardArgs[i] === "--append-system-prompt-file") {
+    try {
+      const text = readFileSync(forwardArgs[i + 1], "utf8");
+      logWire({ kind: "proc.systemPrompt", flag: forwardArgs[i], text });
+    } catch {
+      // Ignore unreadable prompt file.
+    }
+  }
+}
+
 const pendingAskIds = new Set();
 const pendingClientRequests = new Map();
 
@@ -232,6 +243,34 @@ const sniffFromAgent = createLineSniffer((frame) => {
     }
     return;
   }
+  if (frame.type === "assistant") {
+    logWire({
+      direction: "agent->client",
+      kind: "claude.assistant",
+      messageId: frame.message?.id ?? null,
+      usage: frame.message?.usage ?? null,
+    });
+    return;
+  }
+  if (frame.type === "result") {
+    logWire({
+      direction: "agent->client",
+      kind: "claude.result",
+      subtype: frame.subtype ?? null,
+      numTurns: typeof frame.num_turns === "number" ? frame.num_turns : null,
+      usage: frame.usage ?? null,
+      modelUsage: frame.modelUsage ?? null,
+    });
+    return;
+  }
+  if (frame.type === "turn.completed" && frame.usage) {
+    logWire({
+      direction: "agent->client",
+      kind: "codex.turn",
+      usage: frame.usage,
+    });
+    return;
+  }
   if (method === "" && frame.id !== undefined && frame.id !== null) {
     const reqMethod = pendingClientRequests.get(String(frame.id)) ?? "unknown";
     pendingClientRequests.delete(String(frame.id));
@@ -247,11 +286,34 @@ const sniffFromAgent = createLineSniffer((frame) => {
 });
 
 const sniffFromClient = createLineSniffer((frame) => {
+  if (frame.type === "user" && frame.message) {
+    const content = frame.message.content;
+    const prompt =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content
+              .map((part) => (part && typeof part.text === "string" ? part.text : ""))
+              .filter(Boolean)
+              .join("\n")
+          : "";
+    logWire({
+      direction: "client->agent",
+      kind: "claude.user",
+      prompt,
+    });
+    return;
+  }
   const method = typeof frame.method === "string" ? frame.method : "";
   if (method && frame.id !== undefined && frame.id !== null) {
     pendingClientRequests.set(String(frame.id), method);
   }
   if (method === "session/prompt") {
+    const blocks = Array.isArray(frame.params?.prompt) ? frame.params.prompt : [];
+    const promptText = blocks
+      .map((part) => (part && typeof part.text === "string" ? part.text : ""))
+      .filter(Boolean)
+      .join("\n");
     const promptBytes = Buffer.byteLength(JSON.stringify(frame.params?.prompt ?? ""), "utf8");
     logWire({
       direction: "client->agent",
@@ -259,6 +321,7 @@ const sniffFromClient = createLineSniffer((frame) => {
       id: frame.id ?? null,
       sessionId: frame.params?.sessionId ?? null,
       promptBytes,
+      promptText,
     });
     appendJsonl(config.metricsOut, {
       at: new Date().toISOString(),
