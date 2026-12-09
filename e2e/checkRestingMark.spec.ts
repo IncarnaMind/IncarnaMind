@@ -7,7 +7,6 @@ import { type MessageKey, translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  useLocalChatModel as chooseScriptedModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -20,6 +19,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A decision model's Mark rests on the Passage it confirmed (#3118). Its card shows the Passage's
@@ -161,9 +161,9 @@ for (const [language, width] of [
     test.setTimeout(180_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Northwind Retail Q3 2026 results.pdf"), REPORT);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await chooseScriptedModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, width, 900);
     await addDocuments(window, [join(sources, "Northwind Retail Q3 2026 results.pdf")]);
