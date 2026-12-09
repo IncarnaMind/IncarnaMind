@@ -94,7 +94,9 @@ export function placeText(place: ModelPlace, t: Translator): string {
 }
 
 export const modelLabel = ({ name, place }: ModelDescription, t: Translator): string =>
-  t("checkRecord.modelAt", { name, place: placeText(place, t) });
+  place.kind === "service" && place.name === name
+    ? name
+    : t("checkRecord.modelAt", { name, place: placeText(place, t) });
 
 /** Who made a check, and where: IncarnaMind for a Citation, a model for a sentence, nothing where no check ran. */
 export function checkedBy(

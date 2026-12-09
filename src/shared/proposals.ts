@@ -1280,19 +1280,19 @@ export function proposalRequestOf(doc: Y.Doc, request: string): ProposalRequest 
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   const { source, providerId, modelId, createdAt } = record;
-  if (source === "word-change") {
+  if (source === "word-change")
     return {
       source,
       author: isText(record.author) ? record.author : null,
       date: isText(record.date) ? record.date : null,
     };
-  }
   if (source === "outside-agent") {
     return isText(record.agent) && isText(record.pairingId) && isText(createdAt)
       ? {
           source,
           agent: record.agent,
           pairingId: record.pairingId,
+          ...(isText(modelId) && { modelId }),
           createdAt,
           ...(record.requested === "edit" && { requested: "edit" as const }),
           ...(record.requested === "edit" &&
@@ -1372,7 +1372,7 @@ export function aiUseOfAccepted(
             mindId,
             kind: "outside-agent-change-accepted",
             providerId: null,
-            modelId: null,
+            modelId: made.modelId ?? null,
             agent: made.agent,
             characters: proposal.characters,
             blockIds: proposal.blockIds,

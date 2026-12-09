@@ -56,6 +56,7 @@ const TEXTS = {
     title: "AI use statement: Thesis",
     sections: ["AI models and what they were used for", "AI text, by section", "Checks"],
     undo: "Undo",
+    answer: "Answers written",
     added: "Answers added to the note",
     found: "Quote found",
     note: "Schools have their own forms for declaring AI use. Use these counts to fill in yours.",
@@ -81,6 +82,7 @@ const TEXTS = {
       "三、引用与说法的核对",
     ],
     undo: "撤销",
+    answer: "生成回答",
     added: "将助手的回答加入笔记",
     found: "找到引文",
     note: "各学校对 AI 使用声明另有格式要求，请以学校提供的表格为准，可据此处的统计数字填写。",
@@ -216,13 +218,13 @@ for (const { language, width, via } of CASES) {
     await expect(window.getByTestId("undo-message")).toHaveCount(0);
     await screenshot(window, shot);
 
-    // The counts are the Mind's: its Answer added once, with its sentence checked,
-    // its one Citation found, its heading's section.
+    // The counts are the Mind's: its own-AI answer, answer added once, Document search,
+    // sentence checked (all naming program + model), Citation found, and heading's section.
     const [uses, byHeading, citations] = await tablesOf(statement);
-    expect(uses?.slice(-2)).toEqual([
-      [text.added, "Claude Sonnet 5.5", "1"],
-      [text.checkedUse, "Claude Code", "1"],
-    ]);
+    const modelLabel = "Claude Sonnet 5.5 (Claude Code)";
+    expect(uses).toContainEqual([text.answer, modelLabel, "1"]);
+    expect(uses).toContainEqual([text.added, modelLabel, "1"]);
+    expect(uses).toContainEqual([text.checkedUse, modelLabel, "1"]);
     expect(byHeading?.at(1)?.slice(0, 3)).toEqual([text.heading, "1", "0"]);
     expect(Number(byHeading?.at(1)?.[3])).toBeGreaterThan(0);
     expect(citations?.at(1)).toEqual([text.found, String(found)]);
@@ -334,13 +336,14 @@ for (const language of ["en", "zh-CN"] as const) {
     const statement = editorOf(window);
     await expect(statement.getByRole("heading")).toHaveText(text.sections);
     const [uses, , listed] = await tablesOf(statement);
-    expect(uses).toEqual([text.usesColumns, [text.checkedUse, "Claude Code", "2"]]);
+    const modelLabel = "Claude Sonnet 5.5 (Claude Code)";
+    expect(uses).toEqual([text.usesColumns, [text.checkedUse, modelLabel, "2"]]);
     const days = [formatDate(started, language), formatDate(new Date(), language)];
     const [head, ...rows] = listed ?? [];
     expect(head).toEqual(text.sentenceColumns);
     expect(rows.map((row) => row.slice(0, 3))).toEqual([
-      [sentences[0], text.supported, "Claude Code"],
-      [sentences[1], text.notFound, "Claude Code"],
+      [sentences[0], text.supported, modelLabel],
+      [sentences[1], text.notFound, modelLabel],
     ]);
     for (const row of rows) expect(days).toContain(row[3]);
     await expect(statement.getByText(text.noRecord)).toHaveCount(0);

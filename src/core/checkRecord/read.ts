@@ -98,7 +98,7 @@ import {
   type RecordCiteResult,
   type SignOffNow,
 } from "../api";
-import type { ModelDescription } from "../chatModelNames";
+import type { ModelDescription, ModelLookup } from "../chatModelNames";
 import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
@@ -256,7 +256,7 @@ export interface RecordSources {
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
   t: Translate;
-  model(providerId: string | null, modelId: string | null): ModelDescription | null;
+  model: ModelLookup;
   readQuote(attributes: Partial<CitationAttributes>): string | null;
   /** The User, whose own check marks are theirs (#1933); null before they make one. */
   personId: string | null;
@@ -439,10 +439,9 @@ function partCheckOf(
   if (part.verdict === null || part.verdict === "not-checked" || part.verdict === "checking") {
     return null;
   }
-  const providerId = part.providerId !== undefined ? part.providerId : check.providerId;
-  const modelId = part.modelId !== undefined ? part.modelId : check.modelId;
+  const { providerId = check.providerId, modelId = check.modelId, agent = check.agent } = part;
   const at = part.checkedAt ?? (check.checkedAt === "" ? null : check.checkedAt);
-  return { model: model(providerId, modelId), at };
+  return { model: model(providerId, modelId, agent), at };
 }
 
 /**
@@ -699,14 +698,14 @@ export function readRecord(sources: RecordSources): {
       blockOrigin(fragment, topOf(fragment, element)) ??
       (holdsAiText(element, from, to) ? "ai" : "user");
     const checked = {
-      model: model(check.providerId, check.modelId),
+      model: model(check.providerId, check.modelId, check.agent),
       at: check.checkedAt === "" ? null : check.checkedAt,
       scope: check.scope,
     };
     const judges = [
       ...new Map(
         checkJudges(check).map((judge) => [
-          `${judge.providerId}\u0000${judge.modelId}\u0000${judge.checkedAt}`,
+          `${judge.providerId}\u0000${judge.agent ?? ""}\u0000${judge.modelId ?? ""}\u0000${judge.checkedAt}`,
           judge,
         ]),
       ).values(),
@@ -927,7 +926,7 @@ export function readRecord(sources: RecordSources): {
             ? {
                 ...checked,
                 parts: judges.map((judge) => ({
-                  model: model(judge.providerId, judge.modelId),
+                  model: model(judge.providerId, judge.modelId, judge.agent),
                   at: judge.checkedAt,
                 })),
               }

@@ -1,0 +1,76 @@
+import type {
+  ClaimCheckAttributes,
+  ClaimCheckScope,
+  JudgedWith,
+  RecordAiUseInput,
+} from "../../api";
+import type { CheckVerdictEntry } from "../../ownAiUsage";
+
+export interface OutsidePendingMarkInput {
+  id: string;
+  request: string;
+  agent: string;
+  modelId?: string | null;
+  text: string;
+  scope: ClaimCheckScope;
+  checkedAt: string;
+  judgedWith?: JudgedWith;
+}
+
+/** Builds a pending outside-agent `ClaimCheckAttributes` mark carrying program name and optional model (#4303). */
+export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAttributes {
+  const cleanModel = input.modelId?.trim() || null;
+  return {
+    id: input.id,
+    request: input.request,
+    action: "check-against-documents",
+    state: "checking",
+    reason: null,
+    detail: null,
+    providerId: null,
+    modelId: cleanModel,
+    agent: input.agent,
+    text: input.text,
+    evidence: null,
+    says: null,
+    unsupported: null,
+    calculation: null,
+    citedCaseUnchecked: false,
+    citedCaseFound: false,
+    scope: input.scope,
+    versions: [],
+    excluded: [],
+    checkedAt: input.checkedAt,
+    outside: true,
+    ...(input.judgedWith && { judgedWith: input.judgedWith }),
+  };
+}
+
+/** Records `ai_use` rows for sentence checks landed by the User's own AI (#4303). */
+export function recordOutsideCheckUse<
+  T extends { ok: boolean; value?: { verdicts?: readonly CheckVerdictEntry[] } },
+>(
+  result: T,
+  mindId: string,
+  agent: string,
+  reportedModel: string | null | undefined,
+  isReply: boolean,
+  record: (inputs: RecordAiUseInput[]) => void,
+): T {
+  const verdicts = result.ok && !isReply ? result.value?.verdicts : undefined;
+  if (!verdicts?.length) return result;
+  const modelId = reportedModel?.trim() || null;
+  const inputs: RecordAiUseInput[] = verdicts
+    .filter(({ verdict }) => verdict !== "nothing_to_check")
+    .map(({ verdict }) => ({
+      mindId,
+      kind: verdict === "not_checked" ? "sentence-asked" : "sentence-checked",
+      providerId: null,
+      modelId,
+      agent,
+      characters: 0,
+      blockIds: [],
+    }));
+  if (inputs.length > 0) record(inputs);
+  return result;
+}

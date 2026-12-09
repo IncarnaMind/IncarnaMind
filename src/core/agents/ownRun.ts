@@ -87,6 +87,7 @@ export interface OwnAiChecksOptions {
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+    setModel?(model: string | null): void;
     end(): Promise<void>;
   };
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
@@ -104,6 +105,7 @@ export interface OwnAiChecksOptions {
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+    setModel?(model: string | null): void;
     end(): Promise<void>;
   };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
@@ -724,6 +726,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           instructions: wholeNote && share ? WHOLE_NOTE_INSTRUCTIONS : SINGLE_RUN_INSTRUCTIONS,
           prompt,
           signal: runSignal,
+          progress(step) {
+            if (step.kind === "model") runGrant.setModel?.(step.model);
+          },
           started() {
             if (!first) return;
             begun = true;

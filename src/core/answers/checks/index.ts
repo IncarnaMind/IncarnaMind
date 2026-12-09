@@ -130,6 +130,7 @@ import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judg
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
+import { recordOutsideCheckUse } from "./outsideMark";
 import {
   judgeResolvedRecordCites,
   notJudgedError,
@@ -1976,7 +1977,14 @@ export function createChecks(given: ChecksOptions) {
     ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
     sheetDeliveryOutside: judgedOutside.sheetDelivery,
     landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) =>
-      withScopeMind(args[0], () => judgedOutside.land(...args)),
+      recordOutsideCheckUse(
+        withScopeMind(args[0], () => judgedOutside.land(...args)),
+        args[0],
+        args[2],
+        args[10],
+        replyTurnIdOf(args[0]) !== null,
+        options.recordAiUse,
+      ),
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),

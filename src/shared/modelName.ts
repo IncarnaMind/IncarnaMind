@@ -90,3 +90,13 @@ export const shortModel = (id: string): string => {
   const [, family = "", major = "", minor] = found;
   return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 };
+
+/** Full model name for a model id reported by the User's own AI (strips context suffixes like "[1m]"). */
+export function ownAiModelName(modelId: string): string {
+  const base = modelId.replace(/\[[^\]]+\]$/, "").trim();
+  if (!base) return modelId.trim();
+  const named = modelName(base, {});
+  if (named !== base) return named;
+  const short = shortModel(base);
+  return short !== base ? `Claude ${short}` : base;
+}

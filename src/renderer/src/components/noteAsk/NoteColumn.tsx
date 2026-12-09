@@ -759,7 +759,8 @@ function Turn({
                         text: displayReply,
                         citations: displayCitations,
                         checkDoc: turn.checkDoc,
-                        modelId: trail?.model ?? null,
+                        agent: turn.agent ?? agent ?? null,
+                        modelId: turn.model ?? trail?.model ?? null,
                       })
                         .then((placed) => {
                           if (placed && inPanel) setColumnOpen(false);

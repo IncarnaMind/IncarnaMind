@@ -194,11 +194,13 @@ export function createConversationLease(
         throw new AgentRefusedError("off", "This session already has an active request.");
       }
       let version: string | null = null;
+      let model: string | null = null;
       let partDelivery = false;
       const turnAccess = deps.createAccess(pairingId, {
         kind: "conversation",
         tools: deps.tools(pairingId),
         programVersion: () => version,
+        reportedModel: () => model,
         partDeliveryVerified: () => partDelivery,
         front,
         ...hears,
@@ -213,6 +215,9 @@ export function createConversationLease(
           version = reported;
         },
         programVersion: () => version,
+        setModel: (reported: string | null) => {
+          model = reported;
+        },
         setPartDelivery: (verified: boolean) => {
           partDelivery = verified;
         },

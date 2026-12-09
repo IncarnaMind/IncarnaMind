@@ -1909,6 +1909,7 @@ export interface AgentAccessDeps {
     runKey?: string,
     sessionReadIds?: readonly string[] | null,
     narrow?: SingleSentenceCheckScope,
+    reportedModel?: string | null,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -13650,6 +13651,7 @@ export function createAgentAccess(
                 : undefined,
               mode,
               fromFixAsk,
+              grant?.reportedModel?.() ?? null,
             ),
             cited: (token) => tokens.get(token)?.cited ?? null,
             notFound: t("agents.answer.notFound"),
@@ -15228,6 +15230,7 @@ export function createAgentAccess(
                   reportRunKey,
                   reportedReadIds,
                   narrowCheck.narrowOf(grant),
+                  grant?.reportedModel?.() ?? null,
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.

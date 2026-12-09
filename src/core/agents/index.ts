@@ -1719,13 +1719,16 @@ export function createAgents(options: AgentsOptions) {
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
+      setModel(model: string | null): void;
       end(): Promise<void>;
     } {
       askedChecks.withdraw(mindId);
-      return grantFor(pairingId, {
+      let model: string | null = null;
+      const issued = grantFor(pairingId, {
         kind: "check",
         mindId,
         tools: CHECK_RUN_TOOLS,
+        reportedModel: () => model,
         ...(stopped && { stopped }),
         ...(stoppedFor && { stoppedFor }),
         ...(share && { share }),
@@ -1736,6 +1739,12 @@ export function createAgents(options: AgentsOptions) {
         ...(runPrefix && { runPrefix }),
         ...(narrow && { narrow }),
       });
+      return {
+        ...issued,
+        setModel: (reported) => {
+          model = reported;
+        },
+      };
     },
 
     /**
@@ -1755,22 +1764,31 @@ export function createAgents(options: AgentsOptions) {
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
+      setModel(model: string | null): void;
       end(): Promise<void>;
     } {
       const targetId = replyTargetId(turnId);
       askedChecks.withdraw(targetId);
-      return grantFor(pairingId, {
+      let model: string | null = null;
+      const issued = grantFor(pairingId, {
         kind: "check",
         mindId: targetId,
         reply: { turnId, scopeMindId },
         ...(requestTrace && { requestTrace }),
         tools: CHECK_RUN_TOOLS,
+        reportedModel: () => model,
         ...(stopped && { stopped }),
         ...(stoppedFor && { stoppedFor }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
       });
+      return {
+        ...issued,
+        setModel: (reported) => {
+          model = reported;
+        },
+      };
     },
 
     /**
@@ -1789,17 +1807,20 @@ export function createAgents(options: AgentsOptions) {
       discoverOnlyUnlisted(): boolean;
       setProgramVersion(version: string | null): void;
       programVersion(): string | null;
+      setModel(model: string | null): void;
       setPartDelivery(verified: boolean): void;
       prepareCheckTask(): Promise<string | null>;
       deliverPreloadedCheckTask(record?: boolean): string | null;
       end(): Promise<void>;
     } {
       let version: string | null = null;
+      let model: string | null = null;
       let partDelivery = false;
       const runGrant: ConversationRun = {
         kind: "conversation",
         tools: conversationToolsFor(findPairing(pairingId)?.client),
         programVersion: () => version,
+        reportedModel: () => model,
         partDeliveryVerified: () => partDelivery,
         front,
         ...hears,
@@ -1812,6 +1833,9 @@ export function createAgents(options: AgentsOptions) {
           version = reported;
         },
         programVersion: () => version,
+        setModel: (reported) => {
+          model = reported;
+        },
         setPartDelivery: (verified) => {
           partDelivery = verified;
         },

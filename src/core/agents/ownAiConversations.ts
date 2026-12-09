@@ -273,6 +273,7 @@ interface ConversationTurnGrant {
   toolsAlive?(): boolean;
   setProgramVersion?(version: string | null): void;
   programVersion?(): string | null;
+  setModel?(model: string | null): void;
   setPartDelivery?(verified: boolean): void;
   prepareCheckTask?(): Promise<string | null>;
   deliverPreloadedCheckTask?(record?: boolean): string | null;
@@ -481,6 +482,7 @@ interface TurnRow {
   seen_at: string | null;
   mode: string | null;
   purpose: string | null;
+  model: string | null;
   changed_count: number;
   note_changes: string;
   ended_at_ask: number;
@@ -1524,6 +1526,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return earlierReadingFrom(versionsByTurn);
   };
 
+  const recordTurnModel = (turnId: string, model: string | null) => {
+    const clean = model?.trim() || null;
+    if (!clean) return;
+    db.run("UPDATE own_ai_turns SET model = ? WHERE id = ? AND model IS NULL", [clean, turnId]);
+  };
+
   const finishTurn = (
     turnId: string,
     outcome: NoteTurn["outcome"],
@@ -1538,6 +1546,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     problemDetail: StoredProblemDetail | null = null,
     resultMeta: StoredResultMeta | null = null,
     seenAt: string | null = null,
+    turnModel: string | null = null,
   ) => {
     const kept = runRecord ? persistedStepsOf(runRecord.steps, outcome === "stopped") : [];
     const stepsJson = JSON.stringify(kept);
@@ -1546,12 +1555,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null;
     const versionsJson = runRecord ? JSON.stringify(runRecord.readVersions) : "[]";
     const compacted = runRecord?.compacted ? 1 : 0;
+    const cleanModel = turnModel?.trim() || null;
     db.run(
       `UPDATE own_ai_turns
        SET outcome = ?, problem = ?, problem_detail = ?, result_meta = ?,
            seen_at = COALESCE(seen_at, ?), reply = ?, reply_citations = ?, mode = ?,
-           changed_count = ?, note_changes = ?, ended_at_ask = ?, steps = ?, worked_ms = ?,
-           reading = ?, read_versions = ?, compacted = ?, updated_at = ?
+           model = COALESCE(model, ?), changed_count = ?, note_changes = ?, ended_at_ask = ?,
+           steps = ?, worked_ms = ?, reading = ?, read_versions = ?, compacted = ?, updated_at = ?
        WHERE id = ?`,
       [
         outcome,
@@ -1562,6 +1572,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         reply,
         JSON.stringify(replyCitations),
         mode,
+        cleanModel,
         changedCount,
         JSON.stringify(noteChanges),
         endedAtAsk ? 1 : 0,
@@ -1654,6 +1665,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? options.now()
         : null;
     try {
+      const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
       finishTurn(
         turn.turnId,
         outcome.state === "failed" ? "failed" : outcome.state === "stopped" ? "stopped" : "landed",
@@ -1668,9 +1680,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         problemDetail,
         resultMeta,
         autoSeen,
+        turnModel,
       );
       if (options.outputs) {
-        const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
         options.outputs.setTurnModel(turn.turnId, turnModel);
         const agent = options.agentName(turn.pairingId);
         for (const entry of noteChanges) {
@@ -3743,6 +3755,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words, each);
     };
+    let activeGrant: ConversationTurnGrant | null = null;
     const progress = (step: OwnAiProgress) => {
       if (step.kind === "said" && step.text.trim()) trace?.current()?.firstText();
       if (step.kind === "tool" && !step.done) trace?.current()?.firstTool();
@@ -3866,6 +3879,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "model") {
         answeredOn = step.model;
         ranOn.set(conversation.id, step.model);
+        recordTurnModel(current?.turnId ?? turn.turnId, step.model);
+        activeGrant?.setModel?.(step.model);
         tellWorking();
         return;
       }
@@ -4745,6 +4760,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...warmEntry.lease.beginTurn(front, hears),
         }
       : options.conversationGrant(pairing.id, front, hears);
+    activeGrant = grant;
+    grant.setModel?.(answeredOn ?? ranOn.get(conversation.id) ?? null);
     // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
     const onStopUnbind = () => {
       void grant.end().catch(() => undefined);
@@ -5389,6 +5406,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(pairingId && { pairingId }),
         ...(client && { client }),
         ...(agent && { agent }),
+        ...(row.model !== null && { model: row.model }),
         ...(detail.limit && { limit: detail.limit }),
         ...(detail.versions && { versions: detail.versions }),
         ...(storedPurpose && { purpose: storedPurpose }),
@@ -5767,8 +5785,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const rows = db.all<TurnRow>(
         `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply,
                 reply_citations, check_doc, outcome, problem, problem_detail, result_meta,
-                seen_at, mode, purpose, changed_count, note_changes, ended_at_ask, steps, worked_ms,
-                reading, created_at, updated_at
+                seen_at, mode, purpose, model, changed_count, note_changes, ended_at_ask, steps,
+                worked_ms, reading, created_at, updated_at
          FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL
          ORDER BY created_at, rowid`,
         [conversation.id],
@@ -5781,9 +5799,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const rows = db.all<TurnRow & { pairing_id: string }>(
         `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
                 t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
-                t.result_meta, t.seen_at, t.mode, t.purpose, t.changed_count, t.note_changes,
-                t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at, t.updated_at,
-                c.pairing_id
+                t.result_meta, t.seen_at, t.mode, t.purpose, t.model, t.changed_count,
+                t.note_changes, t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at,
+                t.updated_at, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.mind_id = ? AND t.deleted_at IS NULL

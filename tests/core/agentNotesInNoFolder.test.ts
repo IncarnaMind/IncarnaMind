@@ -154,7 +154,7 @@ async function marks(core: Core, mindId: string) {
       folderId: null,
       scope: null,
     }).state,
-    by: checkedWith(span.check)?.models.map((model) => model.modelId) ?? [],
+    by: checkedWith(span.check)?.models.map((model) => model.modelId ?? model.agent ?? null) ?? [],
   }));
 }
 

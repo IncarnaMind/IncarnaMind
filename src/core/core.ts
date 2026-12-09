@@ -128,6 +128,7 @@ import type { AgentReach } from "./agents/workings";
 import { createAiOutputs } from "./aiOutputs";
 import { createAiUse } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
+import { readOwnAiTurns } from "./aiUseStatement/ownAiTurns";
 import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
@@ -258,7 +259,7 @@ import { createApprovals } from "./approvals";
 import { createBackgroundQueue } from "./backgroundQueue";
 import { createCalendars } from "./calendars";
 import { createCanvases } from "./canvases";
-import { describeModel } from "./chatModelNames";
+import { formatScheduleModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
 import {
@@ -3830,6 +3831,7 @@ export function createCore(adapters: CoreAdapters): Core {
     mind: (mindId) => minds.get(mindId),
     read: (mindId, look) => content.peek(mindId, look),
     entries: (mindId) => aiUse.list(mindId),
+    ownAiTurns: (mindId) => readOwnAiTurns(db, mindId),
     providers: () => chat.list(),
     documents: () => documents.list(),
     libraryVersion: userLibraryVersion,
@@ -10677,8 +10679,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: documents.names(),
-        modelName: (model) =>
-          describeModel(providers, model.providerId, model.modelId)?.name ?? model.modelId,
+        modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate: createWallGate({
           documents: liveDocs,
           keptInside: (documentId) =>

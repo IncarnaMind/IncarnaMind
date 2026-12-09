@@ -3960,4 +3960,11 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE own_ai_turns ADD COLUMN purpose TEXT;
     `,
   },
+  {
+    version: 190,
+    description: "Persist the program-reported model on own_ai_turns (#4303)",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN model TEXT;
+    `,
+  },
 ];
