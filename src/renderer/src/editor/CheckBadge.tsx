@@ -371,7 +371,8 @@ export function CheckActions({
         <ContradictionAsk doc={doc} mindId={mindId} />
       </CardFoot>
     );
-  const busy = running || backgroundRun;
+  if (backgroundRun) return null;
+  const busy = running;
   const unchangedShown = !busy && unchanged === true && planned?.plan.kind === "unchanged";
   const offer = busy || unchangedShown ? null : again;
   // A foot with nothing in it would be an empty band under the card's line (#3756).
@@ -648,7 +649,7 @@ function BadgeFrame({
         >
           <div
             ref={body}
-            className="check-card-body scroll-fade thin-scrollbar"
+            className="check-card-body scroll-fade thin-scrollbar relative"
             style={heldHeight !== null ? { height: heldHeight, overflowY: "auto" } : undefined}
           >
             <div>

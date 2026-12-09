@@ -24,6 +24,7 @@ import {
   urlsOpened,
   writeNote,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -139,6 +140,7 @@ test("with only their own AI, the panel never shows, the bar over a selection on
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await catchCopies(window);
     const { folderId, launch } = await connected(window);
     const mindId = await openNote(window, folderId);
