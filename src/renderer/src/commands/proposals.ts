@@ -5,6 +5,7 @@ import { actOnAppliedEdit } from "../appliedEdits";
 import { useComposer } from "../composer";
 import { holdsAiText } from "../editor/aiText";
 import { type AppliedAction, type AppliedLine, appliedLineIn } from "../editor/appliedEditLine";
+import { resolveCardsAndAdvance, shortcutProposalIdsAtSelection } from "../editor/changeStepper";
 import { selectionForEdit } from "../editor/editSelection";
 import { explainSelection } from "../editor/explainSelection";
 import { noteHolding } from "../editor/noteKeymap";
@@ -50,8 +51,8 @@ function resolveAt(ctx: CommandContext, outcome: "accept" | "reject"): void {
   const editor = noteOnProposal(ctx);
   const note = noteHandle.current;
   if (!editor || note?.editor !== editor) return;
-  const ids = pendingAtSelection(editor.state).map((each) => each.id);
-  resolveProposalsIn(editor, note.mindId, ids, outcome);
+  const ids = shortcutProposalIdsAtSelection(editor);
+  resolveCardsAndAdvance(editor, note.mindId, ids, outcome);
 }
 
 /** The change out of date the cursor is on, in the Mind last written in, while no request runs there. */

@@ -2545,6 +2545,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.lifetime.removeEventListener("abort", abortPrewarm);
       }
     };
+    const missingPreflight = (): NoteRequestStart => {
+      const hadQueued = failPreflight("missing");
+      return {
+        kind: "problem",
+        pairing,
+        problem: "missing",
+        conversationId: conversation.id,
+        turnId,
+        ...(hadQueued && { hadQueued: true }),
+      };
+    };
+    const wasPreviouslyKnown = () =>
+      everInstalled.has(client) ||
+      everWarm.has(client) ||
+      wasWarm ||
+      options.isTickedOnly?.(pairing) === true;
     try {
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!preflightReady.has(client)) {
@@ -2553,21 +2569,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           (verifiedInstalled === null && !(await runner.installed(client)))
         ) {
           if (stopped.signal.aborted) return stopPreflight();
-          if (
-            everInstalled.has(client) ||
-            everWarm.has(client) ||
-            options.isTickedOnly?.(pairing)
-          ) {
-            const hadQueued = failPreflight("missing");
-            return {
-              kind: "problem",
-              pairing,
-              problem: "missing",
-              conversationId: conversation.id,
-              turnId,
-              ...(hadQueued && { hadQueued: true }),
-            };
-          }
+          if (wasPreviouslyKnown()) return missingPreflight();
           failPreflight(null);
           return { kind: "link" };
         }
@@ -2595,17 +2597,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             const stillInstalled = await runner.installed(client);
             dropClientState(client, { replaced: stillInstalled });
             if (stopped.signal.aborted) return stopPreflight();
-            if (!stillInstalled) {
-              const hadQueued = failPreflight("missing");
-              return {
-                kind: "problem",
-                pairing,
-                problem: "missing",
-                conversationId: conversation.id,
-                turnId,
-                ...(hadQueued && { hadQueued: true }),
-              };
-            }
+            if (!stillInstalled) return missingPreflight();
             explicitModel = resolveExplicitModel(client, model);
             if (!(await options.consented(pairing))) {
               if (stopped.signal.aborted) return stopPreflight();
@@ -2645,17 +2637,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (stopped.signal.aborted) return stopPreflight();
       }
       if (status.kind === "missing") {
-        if (everWarm.has(client) || wasWarm || options.isTickedOnly?.(pairing)) {
-          const hadQueued = failPreflight("missing");
-          return {
-            kind: "problem",
-            pairing,
-            problem: "missing",
-            conversationId: conversation.id,
-            turnId,
-            ...(hadQueued && { hadQueued: true }),
-          };
-        }
+        if (wasPreviouslyKnown()) return missingPreflight();
         failPreflight(null);
         return { kind: "link" };
       }
