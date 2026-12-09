@@ -9,7 +9,6 @@ import {
   ChangeCardMarks,
   changeCardMarksKey,
   selectedCardIdsIn,
-  setHoveredCardIds,
   setSelectedCardIds,
   setShortcutTargetIds,
   setSteppedCardIds,
@@ -229,14 +228,7 @@ describe("ChangeCardMarks with Yjs updates", () => {
     expect([...shortcutTargetIdsIn(editor.state)]).toEqual([]);
     expect(currentTexts()).toEqual(["AAA"]);
 
-    // 6. Resting pointer hover on card C never moves `.proposal-current` or the shortcut off caret's change.
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 4)));
-    expect(currentTexts()).toEqual(["AAA"]);
-    setHoveredCardIds(editor, ["c"]);
-    expect(currentTexts()).toEqual(["AAA"]);
-    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a"]);
-
-    // 7. Non-empty range selection across A and B still targets both (range review).
+    // 6. Non-empty range selection across A and B still targets both (range review).
     editor.view.dispatch(
       editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2, 6)),
     );

@@ -255,9 +255,6 @@ const toIdSet = (ids: readonly string[]): ReadonlySet<string> =>
 export const setSelectedCardIds = (editor: Editor, ids: readonly string[]): void =>
   dispatchMarkMeta(editor, { selectedIds: toIdSet(ids) });
 
-/** Resting pointer hover on a card never changes `.proposal-current` (#4243). */
-export const setHoveredCardIds = (_editor: Editor, _ids: readonly string[]): void => {};
-
 export function setSteppedCardIds(editor: Editor, ids: readonly string[]): void {
   if (editor.isDestroyed) return;
   const current = changeCardMarksKey.getState(editor.state)?.steppedIds ?? EMPTY_IDS;

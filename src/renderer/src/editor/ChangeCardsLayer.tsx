@@ -18,7 +18,6 @@ import { appliedLineIn } from "./appliedEditLine";
 import { ChangeCardView } from "./ChangeCardView";
 import {
   selectedCardIdsIn,
-  setHoveredCardIds,
   setSelectedCardIds,
   shortcutTargetIdsIn,
   steppedCardIdsIn,
@@ -273,7 +272,6 @@ export function ChangeCardsLayer({
   const closeCard = (card: ChangeCardGroup) => {
     focusedCard.current = false;
     setSelectedCardIds(editor, []);
-    setHoveredCardIds(editor, []);
     focusProposal(editor, card, { focusEditor: true });
   };
 
@@ -320,7 +318,6 @@ export function ChangeCardsLayer({
         onClose={() => closeCard(card)}
         onHoverChange={(hovered) => {
           overCard.current = hovered;
-          setHoveredCardIds(editor, hovered ? card.ids : []);
           if (hovered) keepShownChange(editor.view);
           else if (!focusedCard.current) clearHovered(editor);
         }}

@@ -268,4 +268,39 @@ describe("changeStepper and ProposalBars card-mark transitions (#4243)", () => {
     expect([...shortcutTargetIdsIn(editor.state)]).toEqual(["c"]);
     expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
   });
+
+  // protects=hovering another card in ChangeCardsLayer never moves `.proposal-current` or the shortcut target off the caret's change (#4243); fails_when=card hover highlights the hovered card's words as current
+  test("hovering another card in wide mode keeps current highlight and shortcut target on the caret's change", () => {
+    const mindId = "mind-hover-wide";
+    const doc = new Y.Doc();
+    onTestFinished(() => {
+      setChangeCardsLayoutInfo(mindId, null);
+      doc.destroy();
+    });
+    setChangeCardsLayoutInfo(mindId, { beside: true, waitingCardCount: 3, hasApplied: false });
+    const editor = openEditor(doc, { wide: true });
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+
+    const tr = editor.state.tr
+      .insert(1, editor.schema.text("AAA", [insertMark.create({ id: "a", request: "req-a" })]))
+      .insert(4, editor.schema.text("BBB", [insertMark.create({ id: "b", request: "req-b" })]))
+      .insert(7, editor.schema.text("CCC", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 4)));
+
+    mountProposalControls(editor, mindId, doc);
+
+    const cards = mountedHost?.querySelectorAll('[data-testid="change-card"]') ?? [];
+    expect(cards.length).toBe(3);
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+    expect(currentTexts()).toEqual(["AAA"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a"]);
+
+    act(() => {
+      cards[2]?.dispatchEvent(new view.Event("mouseover", { bubbles: true }));
+    });
+    expect(currentTexts()).toEqual(["AAA"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a"]);
+  });
 });
