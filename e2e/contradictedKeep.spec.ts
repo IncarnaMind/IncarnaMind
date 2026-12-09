@@ -1,9 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import {
   addDocuments,
-  useLocalChatModel as chooseScriptedModel,
+  checkNote,
   clickEndOf,
   createDataFolder,
   dismissChatSetup,
@@ -20,14 +21,13 @@ import {
   setWindowSize,
   slideSelect,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /*
  * A sentence a Document contradicts can be kept as the User's own view (#1768):
  * its card and ⌘K keep it with one Undo, a later Check leaves it, and
- * a Verify Mind offers it too. The scripted model contradicts a sentence that
- * shares three words with a line whose numbers it doesn't have
- * (src/main/fakeChat/checks.ts). Set INCARNAMIND_SCREENSHOTS to a folder to
- * also save screenshots.
+ * a Verify Mind offers it too. Runs on the User's own AI stand-in with no built-in
+ * model (#4256). Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -60,53 +60,68 @@ const LANGUAGES = {
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
-/** Two sentences checked against Office alone: the first contradicted, the second supported. */
+/** Two sentences checked against Office alone (in a Folder): the first contradicted, the second supported. */
 async function launchedWithContradictedSentence(language: "en" | "zh-CN") {
   await writeFile(join(sources, "Tides.txt"), `${CLAIM}\n`);
   await writeFile(join(sources, "Office.txt"), `${SAYS}\n${OTHER}\n`);
+  const claudeBin = await installOwnAiDriverShim(bin);
   const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    home: sources,
-    assistantPanel: true,
+    home,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
   });
   await dismissChatSetup(window);
-  await chooseScriptedModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Tides.txt"), join(sources, "Office.txt")]);
   await newMind(window);
+  const mindId = (await window.getByTestId("mind-pane").first().getAttribute("data-mind-id")) ?? "";
+  await window.evaluate(async (id) => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
+    const docs = await core.listDocuments();
+    const office = docs.find((each) => each.name === "Office");
+    await core.moveToFolder({
+      documentIds: office ? [office.id] : [],
+      mindIds: [id],
+      folderId: folder.id,
+    });
+  }, mindId);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
   await window.keyboard.type(CLAIM);
   await window.keyboard.press("Enter");
   await window.keyboard.type(OTHER);
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("@Office");
-  await expect(window.getByTestId("scope-picker")).toBeVisible();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("composer").getByTestId("scope-chip")).toHaveText("Office");
   const lines = editor.locator(":scope > p");
-  await slideSelect(window, lines.nth(0), "Harbours publish", {
-    line: lines.nth(1),
-    words: "morning.",
-  });
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
+  await checkNote(window);
   const marks = window.getByTestId("claim-mark");
-  await expect(marks).toHaveCount(2);
+  await expect(marks).toHaveCount(2, { timeout: 30_000 });
   await expect(marks.nth(0)).toHaveAttribute("data-check", "contradicted");
   await expect(marks.nth(1)).toHaveAttribute("data-check", "supported");
+  const checkPopover = window.getByTestId("check-card");
+  if (await checkPopover.isVisible()) {
+    await window.keyboard.press("Escape");
+    await expect(checkPopover).toBeHidden();
+  }
   return { app, window, editor, lines, marks, card: window.getByTestId("claim-card") };
 }
 
