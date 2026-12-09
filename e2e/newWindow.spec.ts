@@ -1,4 +1,5 @@
-import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, type TestInfo, test } from "@playwright/test";
 import { appLink } from "../src/shared/appLinks";
@@ -33,9 +34,13 @@ import {
   setWindowSize,
   stopMeeting,
   toggleConversationFromPageMenu,
-  useLocalChatModel,
 } from "./app";
-import { holdModel, modelHeld } from "./heldModel";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+} from "./ownAiStandIn";
 import { startAnotherCopy } from "./secondCopy";
 
 /*
@@ -184,6 +189,7 @@ test("New Window opens on Home beside the first window, keeps independent tabs/s
   test.setTimeout(180_000);
   const { app, window: win1 } = await launchApp(dataDir);
   await dismissChatSetup(win1);
+  await assertNoBuiltInChatModel(win1);
   await setWindowSize(app, win1, 1180, 780);
 
   await newMind(win1);
@@ -457,97 +463,115 @@ test("Quit and restart restores both windows with their tabs and sidebars; secon
 test("One Note in two windows syncs typing, waiting changes, running Checks with Stop in both, Note conversation, and a Meeting recording survives closing its initiating window (#3937)", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window: win1 } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(win1);
-  await useLocalChatModel(win1);
-  await addDocuments(win1, [join(sources, "Tides.pdf")]);
-  await expectReadyDocuments(win1, 1);
-
-  // Create a Note with a waiting tracked change (Proposal) via Word import.
-  const docxPath = join(sources, "Shared.docx");
-  await writeFile(
-    docxPath,
-    wordFile({
-      body: paragraph(
-        `${run("Spring tides happen twice ")}${tracked("del", 1, "Dana Kim", "the")}${tracked("ins", 2, "Dana Kim", "a")}${run(" month, at new moon and full moon.")}`,
-      ),
-    }),
-  );
-  await interceptOpenDialog(app, docxPath);
-  const dialog = await importWordFromMenu(win1);
-  await dialog.getByTestId("word-import-add-original").uncheck();
-  await dialog.getByTestId("word-import-confirm").click();
-  await expect(dialog).toBeHidden();
-  await expect(win1.getByTestId("mind-editor").locator("ins.proposal-insert")).toHaveText(["a"]);
-
-  const sharedTitle = (await frontMindName(win1).textContent())?.trim() ?? "Shared";
-  const win2 = await waitForAppWindow(app, () => runCommand(win1, "window.new", "New Window"));
-  await openSidebarMind(win2, sharedTitle);
-
-  // Waiting change shows in both windows; accepting in Window 2 resolves it in Window 1 too.
-  await expect(win2.getByTestId("mind-editor").locator("ins.proposal-insert")).toHaveText(["a"]);
-  await expect(win2.getByTestId("proposals-bar")).toBeVisible();
-  await pointAndClick(win2, win2.getByTestId("mind-editor").locator("ins.proposal-insert").first());
-  await pointAndClick(win2, win2.getByTestId("change-accept"));
-  await expect(win2.getByTestId("proposals-bar")).toHaveCount(0);
-  await expect(win1.getByTestId("proposals-bar")).toHaveCount(0);
-  await expect(win1.getByTestId("mind-editor").locator("ins.proposal-insert")).toHaveCount(0);
-
-  // Live typing syncs in both directions.
-  const ed1 = win1.getByTestId("mind-editor");
-  const ed2 = win2.getByTestId("mind-editor");
-  await pointAndClick(win1, ed1);
-  await win1.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
-  await win1.keyboard.type(" Typed in W1.");
-  await expect(ed2).toContainText("Typed in W1.");
-
-  await pointAndClick(win2, ed2);
-  await win2.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
-  await win2.keyboard.type(" Typed in W2.");
-  await expect(ed1).toContainText("Typed in W2.");
-
-  // Running Check started in Window 1 shows Stop in BOTH windows; Stop from Window 2 stops it once.
-  await holdModel(app, "hold", true);
+  const driverBin = await realpath(await createDataFolder());
+  const scenarioDir = await realpath(await createDataFolder());
+  const shim = await installOwnAiDriverShim(driverBin);
+  const { app, window: win1 } = await launchApp(dataDir, {
+    home,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   try {
-    await expect(noteCheck(win1)).toHaveAttribute("data-state", "check", { timeout: 15_000 });
-    await pointAndClick(win1, noteCheck(win1));
-    await expect.poll(() => modelHeld(app), { timeout: 20_000 }).toBe(true);
-    await expect(win1.getByTestId("note-check-stop")).toBeVisible({ timeout: 20_000 });
-    await expect(win2.getByTestId("note-check-stop")).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(win2, win2.getByTestId("note-check-stop"));
-    await expect(win1.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 20_000 });
-    await expect(win2.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 20_000 });
+    await dismissChatSetup(win1);
+    await connectOwnAiStandIn(win1);
+    await addDocuments(win1, [join(sources, "Tides.pdf")]);
+    await expectReadyDocuments(win1, 1);
+
+    // Create a Note with a waiting tracked change (Proposal) via Word import.
+    const docxPath = join(sources, "Shared.docx");
+    await writeFile(
+      docxPath,
+      wordFile({
+        body: paragraph(
+          `${run("Spring tides happen twice ")}${tracked("del", 1, "Dana Kim", "the")}${tracked("ins", 2, "Dana Kim", "a")}${run(" month, at new moon and full moon.")}`,
+        ),
+      }),
+    );
+    await interceptOpenDialog(app, docxPath);
+    const dialog = await importWordFromMenu(win1);
+    await dialog.getByTestId("word-import-add-original").uncheck();
+    await dialog.getByTestId("word-import-confirm").click();
+    await expect(dialog).toBeHidden();
+    await expect(win1.getByTestId("mind-editor").locator("ins.proposal-insert")).toHaveText(["a"]);
+
+    const sharedTitle = (await frontMindName(win1).textContent())?.trim() ?? "Shared";
+    const win2 = await waitForAppWindow(app, () => runCommand(win1, "window.new", "New Window"));
+    await openSidebarMind(win2, sharedTitle);
+
+    // Waiting change shows in both windows; accepting in Window 2 resolves it in Window 1 too.
+    await expect(win2.getByTestId("mind-editor").locator("ins.proposal-insert")).toHaveText(["a"]);
+    await expect(win2.getByTestId("proposals-bar")).toBeVisible();
+    await pointAndClick(
+      win2,
+      win2.getByTestId("mind-editor").locator("ins.proposal-insert").first(),
+    );
+    await pointAndClick(win2, win2.getByTestId("change-accept"));
+    await expect(win2.getByTestId("proposals-bar")).toHaveCount(0);
+    await expect(win1.getByTestId("proposals-bar")).toHaveCount(0);
+    await expect(win1.getByTestId("mind-editor").locator("ins.proposal-insert")).toHaveCount(0);
+
+    // Live typing syncs in both directions.
+    const ed1 = win1.getByTestId("mind-editor");
+    const ed2 = win2.getByTestId("mind-editor");
+    await pointAndClick(win1, ed1);
+    await win1.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await win1.keyboard.type(" Typed in W1.");
+    await expect(ed2).toContainText("Typed in W1.");
+
+    await pointAndClick(win2, ed2);
+    await win2.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await win2.keyboard.type(" Typed in W2.");
+    await expect(ed1).toContainText("Typed in W2.");
+
+    // Running own-AI Check started in Window 1 shows Stop in BOTH windows; Stop from Window 2 stops it once.
+    const holdFile = join(scenarioDir, "hold-check");
+    const readyFile = join(scenarioDir, "check-ready");
+    await writeFile(holdFile, "hold");
+    await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
+    try {
+      await expect(noteCheck(win1)).toHaveAttribute("data-state", "check", { timeout: 15_000 });
+      await pointAndClick(win1, noteCheck(win1));
+      await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
+      await expect(win1.getByTestId("note-check-stop")).toBeVisible({ timeout: 20_000 });
+      await expect(win2.getByTestId("note-check-stop")).toBeVisible({ timeout: 20_000 });
+      await pointAndClick(win2, win2.getByTestId("note-check-stop"));
+      await expect(win1.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 20_000 });
+      await expect(win2.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 20_000 });
+    } finally {
+      await rm(holdFile, { force: true });
+    }
+
+    // A Meeting recording belongs to the app: Window 2 shows it is recording, call-help panel stays single,
+    // and closing Window 1 (which started it) does NOT stop the recording.
+    await recordMeeting(win1);
+    const meetingTitle = (await frontMindName(win1).textContent())?.trim() ?? "";
+    await openAll(win2);
+    await expect(allPage(win2).getByTestId("all-recording")).toHaveCount(1, { timeout: 15_000 });
+    const panelCount = await app.evaluate(
+      ({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().filter((win) => win.webContents.getURL().includes("panel"))
+          .length,
+    );
+    expect(panelCount).toBeLessThanOrEqual(1);
+
+    await openSidebarMind(win2, meetingTitle);
+    await expect(win2.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
+
+    // Close Window 1 (which started the recording): Window 2 continues recording uninterrupted.
+    await closeNativeWindow(app, windowIdOf(win1));
+    await expect.poll(() => appPages(app).length).toBe(1);
+    await expect(win2.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
+    const meetingsStillLive = await (await coreOf(win2)).evaluate(async (api) =>
+      (await api.listMeetings()).some((meeting) => meeting.status === "recording"),
+    );
+    expect(meetingsStillLive).toBe(true);
+
+    await stopMeeting(win2);
+    await app.close();
   } finally {
-    await holdModel(app, "hold", false);
+    await removeDataFolder(driverBin);
+    await removeDataFolder(scenarioDir);
   }
-
-  // A Meeting recording belongs to the app: Window 2 shows it is recording, call-help panel stays single,
-  // and closing Window 1 (which started it) does NOT stop the recording.
-  await recordMeeting(win1);
-  const meetingTitle = (await frontMindName(win1).textContent())?.trim() ?? "";
-  await openAll(win2);
-  await expect(allPage(win2).getByTestId("all-recording")).toHaveCount(1, { timeout: 15_000 });
-  const panelCount = await app.evaluate(
-    ({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows().filter((win) => win.webContents.getURL().includes("panel"))
-        .length,
-  );
-  expect(panelCount).toBeLessThanOrEqual(1);
-
-  await openSidebarMind(win2, meetingTitle);
-  await expect(win2.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
-
-  // Close Window 1 (which started the recording): Window 2 continues recording uninterrupted.
-  await closeNativeWindow(app, windowIdOf(win1));
-  await expect.poll(() => appPages(app).length).toBe(1);
-  await expect(win2.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
-  const meetingsStillLive = await (await coreOf(win2)).evaluate(async (api) =>
-    (await api.listMeetings()).some((meeting) => meeting.status === "recording"),
-  );
-  expect(meetingsStillLive).toBe(true);
-
-  await stopMeeting(win2);
-  await app.close();
 });
 
 test("A Note's own-AI conversation shows the same turns in two windows (#3937)", async () => {

@@ -1,23 +1,14 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import {
-  acceptPlainTextKeys,
-  coreOf,
-  createDataFolder,
-  launchApp,
-  openSettings,
-  removeDataFolder,
-  setLanguage,
-  setWindowSize,
-} from "./app";
+import { acceptPlainTextKeys, coreOf, createDataFolder, launchApp, removeDataFolder } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Electron 45 deprecates safeStorage's synchronous encryptString and decryptString and
  * Electron 46 removes them (#2010). A secret the previous version wrote with the
- * synchronous API must still open with the asynchronous one, the app must save and read
- * a key through its own keychain, and a saved key the system store can't open must say
- * so where the key is entered.
+ * synchronous API must still open with the asynchronous one, and the app must save and
+ * read a key through its own keychain with no built-in chat model set up.
  */
 
 let dataDir: string;
@@ -32,19 +23,18 @@ test.afterEach(async () => {
 
 test("a secret the synchronous safeStorage API wrote opens with the asynchronous one", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   const secret = "sk-test-0123456789-secrets";
   // The app's own plain-text acceptance on Linux without a keyring comes first: it must work before a key is written.
   await acceptPlainTextKeys(window);
 
-  const provider = await (await coreOf(window)).evaluate(async (bridge, value) => {
-    await bridge.saveChatProvider({ kind: "openai", apiKey: value, modelId: "gpt-5.4-mini" });
-    return (await bridge.listChatProviders())[0];
+  const rerank = await (await coreOf(window)).evaluate(async (bridge, value) => {
+    return bridge.saveRerankSettings({ kind: "cohere", apiKey: value });
   }, secret);
-  if (!provider) throw new Error("The provider wasn't saved.");
-  expect(provider.hasApiKey).toBe(true);
+  expect(rerank.hasApiKey).toBe(true);
 
   const secretsFile = join(dataDir, "secrets.json");
-  const entry = `chat-provider:${provider.id}:api-key`;
+  const entry = "rerank:api-key";
   const entries = JSON.parse(await readFile(secretsFile, "utf8")) as Record<string, string>;
   const stored = entries[entry] ?? "";
 
@@ -61,61 +51,7 @@ test("a secret the synchronous safeStorage API wrote opens with the asynchronous
     secret,
   );
   await writeFile(secretsFile, JSON.stringify({ [entry]: previous }), { mode: 0o600 });
-  const reread = await (await coreOf(window)).evaluate((bridge) => bridge.listChatProviders());
-  expect(reread).toEqual([expect.objectContaining({ id: provider.id, hasApiKey: true })]);
-});
-
-test("a saved key that can't be opened says so where it is entered", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await setWindowSize(app, window, 1280, 800);
-  // No chat model's key is added in IncarnaMind (#3767): a profile's provider is saved by the bridge.
-  await acceptPlainTextKeys(window);
-  const provider = await (await coreOf(window)).evaluate((bridge) =>
-    bridge.saveChatProvider({
-      kind: "openai",
-      apiKey: "sk-test-0123456789-unreadable",
-      modelId: "gpt-5.4-mini",
-    }),
-  );
-  const settings = await openSettings(window, "ai");
-  await settings.locator(`[data-provider-id="${provider.id}"]`).click();
-  const page = settings.getByTestId("provider-page");
-  await expect(page.getByTestId("provider-page-key")).toHaveAttribute("placeholder", "Key saved");
-
-  // A value the system store can't open, as after the keyring that saved it changed.
-  await writeFile(
-    join(dataDir, "secrets.json"),
-    JSON.stringify({ [`chat-provider:${provider.id}:api-key`]: "bm90LWEtcmVhbC1jaXBoZXJ0ZXh0" }),
-    { mode: 0o600 },
-  );
-
-  await window.reload();
-  await window.getByTestId("plus-menu").waitFor();
-  const reopened = await openSettings(window, "ai");
-  await expect(
-    reopened.getByText(
-      "The saved API key for OpenAI on this device can’t be read. Enter it again.",
-    ),
-  ).toBeVisible();
-  // The row says so where its state is, and reads as a problem to fix.
-  const state = reopened.getByTestId("provider-row").first().getByTestId("account-state");
-  await expect(state).toHaveText("Can’t be read");
-  await expect(state).toHaveAttribute("data-tone", "problem");
-  await reopened.locator(`[data-provider-id="${provider.id}"]`).click();
-  const unreadable = reopened.getByTestId("provider-page");
-  await expect(unreadable.getByTestId("provider-key-unreadable")).toHaveText(
-    "The saved key can’t be read. Enter it again.",
-  );
-
-  await setLanguage(window, "zh-CN");
-  await expect(unreadable.getByTestId("provider-key-unreadable")).toHaveText(
-    "无法读取已保存的密钥。请重新输入。",
-  );
-  await unreadable.getByTestId("models-back").click();
-  await expect(
-    reopened.getByText("无法读取这台设备上保存的 OpenAI API 密钥。请重新输入。"),
-  ).toBeVisible();
-  await expect(
-    reopened.getByTestId("provider-row").first().getByTestId("account-state"),
-  ).toHaveText("无法读取");
+  const reread = await (await coreOf(window)).evaluate((bridge) => bridge.getRerankSettings());
+  expect(reread.hasApiKey).toBe(true);
+  await app.close();
 });

@@ -7,7 +7,6 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { openDocumentFromAll, openFromAll } from "./all";
 import {
   addDocuments,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
@@ -18,21 +17,13 @@ import {
   openDocumentAt,
   openExample,
   paletteOffers,
-  placeAssistant,
   pointAndClick,
   removeDataFolder,
   runCommandNamed,
-  saveProvider,
   setLanguage,
   setWindowSize,
 } from "./app";
-
-/** Opens the quiet assistant by its Ask pill, which floats once a model is set up (#3791). */
-async function openAssistant(window: Page): Promise<void> {
-  await connectLocalChatModel(window);
-  await window.getByTestId("ask-pill").click();
-  await expect(window.getByTestId("assistant")).toBeVisible();
-}
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A group's tab strip rests on whole tabs (DESIGN.md, Components: Mind tabs, Width): no tab is
@@ -435,8 +426,9 @@ const compress = (walk: readonly string[]) =>
 for (const language of LANGUAGES) {
   test(`the strip makes room in three steps, each only while the one before isn't enough, and gives them back as the room returns (${language}) (#2244)`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
     const report = await addReport(window, language);
@@ -444,9 +436,6 @@ for (const language of LANGUAGES) {
     await addMind(window, groupAt(window, 0), nameOf(language, 1));
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
-    // The assistant folded at the foot, so the card holds three groups at their least width when
-    // the shown tab is split below.
-    await placeAssistant(window, { dock: "bottom", folded: true });
 
     // The divider's keys make the Minds' group as wide and as narrow as it goes, in 10px steps,
     // the room the tabs have changing with it. The group stands right of the Document's (#4097):
@@ -548,7 +537,7 @@ for (const language of LANGUAGES) {
 
   test(`Show all tabs lists every tab of the strip, by keyboard too, and choosing one brings it whole into view (${language}) (#2244)`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -667,7 +656,7 @@ for (const language of LANGUAGES) {
 
   test(`typing in the list searches from the row in focus, repeats cycle, and a Space joins a name only when the name goes on with it (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -794,7 +783,7 @@ for (const language of LANGUAGES) {
 
   test(`the fit is the tabs' own extent, so a shown tab's feet past the strip's edge hide nothing (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -845,7 +834,7 @@ for (const language of LANGUAGES) {
 
   test(`the strip rests on whole tabs with 3 to 8 tabs and a PDF beside the Minds, at every window size (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1600, 900);
     await setLanguage(window, language);
@@ -873,10 +862,9 @@ for (const language of LANGUAGES) {
     test.setTimeout(240_000);
     const { app, window } = await launchApp(dataDir, {
       examples: true,
-      fakeChat: true,
-      assistantPanel: true,
     });
     await openExample(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
     await expect(window.getByTestId("mind-pane")).toBeVisible();
@@ -884,7 +872,6 @@ for (const language of LANGUAGES) {
     await newMind(window);
     await nameMind(window, NOTE[language]);
     await expect(window.getByTestId("mind-tab")).toHaveCount(2);
-    await openAssistant(window);
 
     for (const width of [1600, 1440, 900]) {
       const at = `${width} px`;
@@ -937,21 +924,19 @@ for (const language of LANGUAGES) {
     await app.close();
   });
 
-  test(`with 3 and 5 tabs and the Note between them, a Citation's page beside it leaves a readable name on each side that hides tabs, at 1,440 and 900 px (${language}) (#2244)`, async () => {
+  test(`with 3 and 5 tabs and the Note between them, a Citation's page beside it leaves a readable name on each side that hides tabs, at 1,100 and 900 px (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
     const { app, window } = await launchApp(dataDir, {
       examples: true,
-      fakeChat: true,
-      assistantPanel: true,
     });
     await openExample(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
     await expect(window.getByTestId("mind-pane")).toBeVisible();
     const report = await addReport(window, language);
     await newMind(window);
     await nameMind(window, NOTE[language]);
-    await openAssistant(window);
 
     let added = 0;
     for (const count of [3, 5]) {
@@ -961,7 +946,9 @@ for (const language of LANGUAGES) {
         added++;
       }
       await expect(window.getByTestId("mind-tab")).toHaveCount(count);
-      for (const width of [1440, 900]) {
+      // Without the retired ~340px assistant panel, 1,100 px gives the split group the same
+      // ~418 px width that 1,440 px had beside the panel so 3 and 5 tabs hide on both sides (#4256).
+      for (const width of [1100, 900]) {
         const at = `${count} tabs at ${width} px`;
         await setWindowSize(app, window, width, 900);
         const note = window.getByRole("tab", { name: NOTE[language], exact: true });
@@ -975,7 +962,7 @@ for (const language of LANGUAGES) {
           "aria-label",
           NOTE[language],
         );
-        if (width === 1440) {
+        if (width === 1100) {
           await expect(list).toHaveAttribute("data-hidden-before", "true");
           await expect(list).toHaveAttribute("data-hidden-after", "true");
         }
@@ -995,10 +982,9 @@ for (const language of LANGUAGES) {
     test.setTimeout(240_000);
     const { app, window } = await launchApp(dataDir, {
       examples: true,
-      fakeChat: true,
-      assistantPanel: true,
     });
     await openExample(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
     await expect(window.getByTestId("mind-pane")).toBeVisible();
@@ -1009,7 +995,6 @@ for (const language of LANGUAGES) {
       await newMind(window);
       await nameMind(window, name);
     }
-    await openAssistant(window);
     const note = window.getByRole("tab", { name: NOTE[language], exact: true });
     await pointAndClick(window, note);
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
@@ -1020,13 +1005,16 @@ for (const language of LANGUAGES) {
     const divider = window.getByTestId("group-divider");
     await divider.focus();
     await expect
-      .poll(async () => {
-        await window.keyboard.press("Shift+ArrowRight");
-        return (
-          (await divider.getAttribute("aria-valuenow")) ===
-          (await divider.getAttribute("aria-valuemax"))
-        );
-      })
+      .poll(
+        async () => {
+          await window.keyboard.press("Shift+ArrowRight");
+          return (
+            (await divider.getAttribute("aria-valuenow")) ===
+            (await divider.getAttribute("aria-valuemax"))
+          );
+        },
+        { timeout: 15_000, intervals: [50] },
+      )
       .toBe(true);
 
     const list = mindsList(window);
@@ -1117,7 +1105,7 @@ for (const language of LANGUAGES) {
 
   test(`a tab scrolled into view by a script, beside an open Document, comes to rest whole at every width from 1,180 to 1,440 px (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 760);
     await setLanguage(window, language);
@@ -1205,11 +1193,10 @@ for (const language of LANGUAGES) {
 
   test(`two groups side by side each rest on whole tabs with 3 to 8 tabs (${language})`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await setLanguage(window, language);
-    await placeAssistant(window, { folded: true });
     const report = await addReport(window, language);
     await addMind(window, groupAt(window, 0), nameOf(language, 0));
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
@@ -1233,34 +1220,35 @@ for (const language of LANGUAGES) {
 
   test(`a tab that becomes active comes whole into view, and stays whole as it changes size or the strip is scrolled (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    // With no model and no AI no assistant narrows the card, and these tabs all fit (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await setWindowSize(app, window, 1100, 760);
+    await assertNoBuiltInChatModel(window);
+    // Without the retired ~340px assistant panel, 900 px with 6 tabs overflows the strip so
+    // hidden tabs exist to scroll into view (#4256).
+    await setWindowSize(app, window, 900, 760);
     await setLanguage(window, language);
     const report = await addReport(window, language);
-    for (let index = 0; index < 4; index++) {
+    for (let index = 0; index < 6; index++) {
       await addMind(window, groupAt(window, 0), nameOf(language, index));
     }
-    await expectResting(window, "four Minds");
+    await expectResting(window, "six Minds");
     const list = listAt(window, 0);
     const titles = titlesOf(list);
     const mindTitles = await titles.allTextContents();
-    expect(mindTitles).toHaveLength(4);
+    expect(mindTitles).toHaveLength(6);
 
     // The newest tab is shown. ⌃Tab and ⌃⇧Tab walk to tabs that are hidden, each coming whole into view.
-    for (let step = 1; step <= 4; step++) {
+    for (let step = 1; step <= 6; step++) {
       await window.keyboard.press("Control+Tab");
       await expect(shownTab(window).getByTestId("tab-title")).toHaveText(
-        mindTitles[(3 + step) % 4] ?? "",
+        mindTitles[(5 + step) % 6] ?? "",
       );
       await expectResting(window, `⌃Tab, step ${step}`);
     }
-    for (let step = 1; step <= 4; step++) {
+    for (let step = 1; step <= 6; step++) {
       await window.keyboard.press("Control+Shift+Tab");
       await expect(shownTab(window).getByTestId("tab-title")).toHaveText(
-        mindTitles[(7 - step) % 4] ?? "",
+        mindTitles[(11 - step) % 6] ?? "",
       );
       await expectResting(window, `⌃⇧Tab, step ${step}`);
     }
@@ -1323,7 +1311,7 @@ for (const language of LANGUAGES) {
 
   test(`the strip rests on whole tabs at every window width from 960 to 1,300 px, whichever tab is shown (${language})`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await setLanguage(window, language);
@@ -1344,10 +1332,12 @@ for (const language of LANGUAGES) {
 
   test(`a tab partly shown under the fade at the strip's edge is shown by a click, and closed by its ✕, a middle click, its menu and ⌘W (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await setWindowSize(app, window, 1440, 900);
+    await assertNoBuiltInChatModel(window);
+    // Without the retired ~340px assistant panel, 1,100 px gives the card ~836 px (matching
+    // 1,440 px beside the panel) so 8 tabs overflow with a faded edge tab (#4256).
+    await setWindowSize(app, window, 1100, 900);
     await setLanguage(window, language);
     for (let index = 0; index < 8; index++) {
       await addMind(window, groupAt(window, 0), nameOf(language, index));

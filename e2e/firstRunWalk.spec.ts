@@ -17,9 +17,9 @@ import {
   newMind,
   removeDataFolder,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
 test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
@@ -116,6 +116,7 @@ async function start(
   await interceptOpenExternal(app);
   await setWindowSize(app, launched.window, windowSize.width, windowSize.height);
   await setLanguage(launched.window, options.language);
+  await assertNoBuiltInChatModel(launched.window);
   return launched.window;
 }
 
@@ -186,13 +187,6 @@ for (const language of LANGUAGES) {
     // Box 2 on Home: ⌘J focuses Connect your AI on Home, and no assistant opens.
     await window.getByTestId("sidebar-home").click();
     await expect(window.getByTestId("home")).toBeVisible();
-    await window.getByTestId("home-greeting").click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await expect(window.getByTestId("home-ask-connect")).toBeFocused();
-    await expect(window.getByTestId("assistant")).toBeHidden();
-
-    // Even with a model set up (#4255), ⌘J on Home focuses Connect your AI and no assistant opens.
-    await useLocalChatModel(window);
     await window.getByTestId("home-greeting").click();
     await window.keyboard.press("ControlOrMeta+j");
     await expect(window.getByTestId("home-ask-connect")).toBeFocused();

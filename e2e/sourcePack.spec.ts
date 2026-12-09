@@ -13,10 +13,9 @@ import { openDatabase } from "../src/core/storage";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   exportFromMenu,
   launchApp,
   motionSettled,
@@ -29,10 +28,16 @@ import {
   savedPath,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
   useOutputLocation,
   WINDOW_SIZE,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 import { pdfPictures, pdfText } from "./pdfText";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -80,17 +85,20 @@ let dataDir: string;
 let sources: string;
 let home: string;
 let out: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
   home = await createDataFolder();
   out = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
   await removeDataFolder(home);
   await removeDataFolder(out);
+  await removeDataFolder(scenarioDir);
 });
 
 /** It sits inside the window, from side to side. */
@@ -127,13 +135,13 @@ function savedPageNames(): string[] {
 }
 
 /**
- * A Mind named `BRIEF` citing the Documents' sections: a Citation for each Question, one for each
- * Document for a Question with "each", added to it; it waits until their pages are saved.
+ * A Mind named `BRIEF` citing the Documents' sections through the User's own AI: each entry batch
+ * writes one paragraph with Citations, and waits until their pages are saved.
  */
 async function briefCiting(
   window: Page,
   documents: readonly { name: string; text: string }[],
-  questions: readonly string[],
+  turns: readonly { prompt: string; matches: readonly { docName: string; quoteMatch: string }[] }[],
 ): Promise<Locator> {
   const library = await realpath(sources);
   const files = documents.map(({ name, text }) => ({ path: join(library, `${name}.md`), text }));
@@ -142,9 +150,23 @@ async function briefCiting(
     window,
     files.map(({ path }) => path),
   );
+  const docIds = new Map<string, string>();
+  for (const { name } of documents) docIds.set(name, await documentIdOf(window, name));
   await newMind(window);
   await nameMind(window, BRIEF);
-  for (const question of questions) await addToNote(window, await askInAssistant(window, question));
+  for (const turn of turns) {
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "note",
+      join: "inline",
+      entries: turn.matches.map((m, idx) => ({
+        docId: docIds.get(m.docName) ?? "",
+        quoteMatch: m.quoteMatch,
+        text: `${idx === 0 ? "星河项目记录：" : "，"}条目 ${m.quoteMatch} {{H}}${idx === turn.matches.length - 1 ? "。" : ""}`,
+      })),
+    });
+    await askNoteOwnAi(window, turn.prompt);
+  }
   await expect
     .poll(savedPageNames, { timeout: 60_000 })
     .toEqual(documents.map(({ name }) => name).sort());
@@ -190,14 +212,43 @@ async function failNextPrint(app: ElectronApplication): Promise<void> {
 test("a small pack, two Chinese Markdown Documents cited seven times in two sections, exports from Export › More formats in Chinese and in English (#1455)", async () => {
   // Four Answers and two pages drawn, then two packs printed.
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, "zh-CN");
   const citations = await briefCiting(
     window,
     [PROJECT, RISKS],
-    ["each 2026", "each alpha", "each beta", "预算 1200"],
+    [
+      {
+        prompt: "总结 2026 年进度与风险",
+        matches: [
+          { docName: PROJECT.name, quoteMatch: "2026" },
+          { docName: RISKS.name, quoteMatch: "2026" },
+        ],
+      },
+      {
+        prompt: "总结 ALPHA 团队情况",
+        matches: [
+          { docName: PROJECT.name, quoteMatch: "ALPHA" },
+          { docName: RISKS.name, quoteMatch: "ALPHA" },
+        ],
+      },
+      {
+        prompt: "总结 BETA 评审节点",
+        matches: [
+          { docName: PROJECT.name, quoteMatch: "BETA" },
+          { docName: RISKS.name, quoteMatch: "BETA" },
+        ],
+      },
+      {
+        prompt: "说明 1200 万元总预算",
+        matches: [{ docName: PROJECT.name, quoteMatch: "1200" }],
+      },
+    ],
   );
   await expect(citations).toHaveCount(7);
   for (const citation of await citations.all()) {
@@ -234,11 +285,25 @@ test("a small pack, two Chinese Markdown Documents cited seven times in two sect
 
 test("a PDF that couldn't be laid out says so in the Mind, in Chinese and in English, and Try again exports it, with no Change output location…", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, "zh-CN");
-  await expect(await briefCiting(window, [PROJECT], ["预算 1200"])).toHaveCount(1);
+  await expect(
+    await briefCiting(
+      window,
+      [PROJECT],
+      [
+        {
+          prompt: "说明 1200 万元总预算",
+          matches: [{ docName: PROJECT.name, quoteMatch: "1200" }],
+        },
+      ],
+    ),
+  ).toHaveCount(1);
   await useOutputLocation(window, out);
 
   await failNextPrint(app);
@@ -282,22 +347,31 @@ test("Export options › Source pack writes a cover list and a page for each cit
       { lines: ["Felixstowe", "The Felixstowe gauges recorded the highest readings of the year."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(
     window,
     [...FILES, PDF].map((file) => join(library, file)),
   );
+  const docIds = await Promise.all(NAMES.map((name) => documentIdOf(window, name)));
   await newMind(window);
   await nameMind(window, "Tides 潮汐");
 
-  // The Mind keeps both Answers, with their Citations.
-  await addToNote(window, await askInAssistant(window, QUESTION));
-  await addToNote(
-    window,
-    await askInAssistant(window, "Which gauges recorded the highest readings?"),
-  );
+  // The Mind cites all five Documents (Word, slide deck, spreadsheet, CSV and PDF).
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: NAMES.map((name, idx) => ({
+      docId: docIds[idx],
+      ...(name === "Tide Gauges" ? { quoteMatch: "Felixstowe" } : {}),
+      text: `${name} note {{H}}.`,
+    })),
+  });
+  await askNoteOwnAi(window, QUESTION);
   const citations = window.getByTestId("mind-editor").getByTestId("citation");
   await expect(citations).toHaveCount(5);
   await expect.poll(savedPageNames, { timeout: 60_000 }).toEqual(NAMES);
@@ -372,7 +446,8 @@ test("Export options › Source pack writes a cover list and a page for each cit
 });
 
 test("a Mind with no Citations says so in the sheet and on Export, and in Chinese at the narrowest window", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");

@@ -19,6 +19,7 @@ import {
   useOutputLocation,
   WINDOW_SIZE,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 import { pdfText } from "./pdfText";
 
 /** Set INCARNAMIND_SCREENSHOTS to a folder to save pictures of the sheet at each width. */
@@ -55,8 +56,9 @@ test.afterEach(async () => {
 });
 
 test("Export options gives a Note page numbers and a watermark, the PDF prints them, and another Note starts at the defaults, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
   await newNote(window, "Tides", "Spring tides come twice a month.");
   await useOutputLocation(window, out);
@@ -136,8 +138,9 @@ test("Export options gives a Note page numbers and a watermark, the PDF prints t
 });
 
 test("a Note made from a Word file starts without page numbers in Word, with them in PDF, and says its file's own stay, in English and Chinese; a watermark set alone keeps both; a Note written here starts with them", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
   await importWordFile(
     app,

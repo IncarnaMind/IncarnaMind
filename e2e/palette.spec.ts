@@ -12,7 +12,6 @@ import {
 } from "./all";
 import {
   addDocuments,
-  askInAssistant,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -25,8 +24,8 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /**
  * ⌘K: names, the registry's commands, and the words inside Minds and
@@ -66,7 +65,7 @@ const focusInNote = (window: Page) =>
   window.evaluate(() => document.activeElement?.closest(".ProseMirror") !== null);
 
 test("a word only inside a Mind is found, and so is a Chinese word, and Enter opens the Mind at it", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, [
@@ -102,7 +101,7 @@ test("a word only inside a Mind is found, and so is a Chinese word, and Enter op
 });
 
 test("the words inside a Mind are found as soon as they are typed", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, ["Harbour log", "Tides in Bergen"]);
@@ -123,7 +122,7 @@ test("the words inside a Mind are found as soon as they are typed", async () => 
 });
 
 test("a press outside closes ⌘K without acting on what is under it, and one inside it doesn't", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
@@ -166,7 +165,7 @@ test("a press outside closes ⌘K without acting on what is under it, and one in
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`⌘K appears at once with the popover depth and no scrim, in ${language === "en" ? "English" : "Chinese"}`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await setWindowSize(app, window, 1280, 760);
       await dismissChatSetup(window);
@@ -218,7 +217,7 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("names, commands and the words in Documents, all by keyboard; Esc closes and gives the focus back", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   const sources = join(dataDir, "sources");
@@ -284,7 +283,7 @@ test("names, commands and the words in Documents, all by keyboard; Esc closes an
 });
 
 test("an empty Library offers its actions, and with nothing found it says so, in English and in Chinese, at a narrow and a wide window", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await openPalette(window);
   await expect(group(window, "recent")).toHaveCount(0);
@@ -316,7 +315,7 @@ test("an empty Library offers its actions, and with nothing found it says so, in
 });
 
 test("an action run from ⌘K is taken back with Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, ["Tides in Bergen"]);
@@ -355,7 +354,7 @@ const caret = (window: Page) =>
   });
 
 test("⌘K in the note: with the caret it opens, and Esc puts the caret back; with text selected it edits the link", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
   await writeMind(window, ["Harbour log", "Tides in Bergen at dawn"]);
@@ -383,11 +382,11 @@ test("⌘K in the note: with the caret it opens, and Esc puts the caret back; wi
   await expect(palette(window)).toBeHidden();
 });
 
-test("finds every kind by name, a Chinese name by its pinyin, a name with a typo, and the words in a conversation", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+test("finds every kind by name, a Chinese name by its pinyin, and a name with a typo", async () => {
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   const sources = join(dataDir, "sources");
   await mkdir(sources);
   const files = [join(sources, "合同.txt"), join(sources, "Rate card.txt")];
@@ -400,7 +399,6 @@ test("finds every kind by name, a Chinese name by its pinyin, a name with a typo
     await core.createTag({ name: "Logistics" });
   });
   await writeMind(window, ["Contract checklist"]);
-  await askInAssistant(window, "Which carriers end in 2027?");
 
   const finds = async (query: string, id: string, name: string) => {
     await openPalette(window);
@@ -415,26 +413,14 @@ test("finds every kind by name, a Chinese name by its pinyin, a name with a typo
   await finds("contarct", "minds", "Contract checklist");
   await finds("logist", "foldersAndTags", "Logistics");
   await finds("rate card", "documents", "Rate card");
-  // Words only in the scripted Answer.
-  await finds("streams", "conversationText", "Which carriers end in 2027");
-
-  // A conversation found by its name opens in the assistant.
-  await pointAndClick(window, window.getByTestId("assistant-new-chat"));
-  await openPalette(window);
-  await window.keyboard.type("carriers 2027");
-  const found = group(window, "conversations").getByTestId("palette-item").first();
-  // Named by its first Question, cut as a title.
-  await expect(found).toContainText("Which carriers end in 2027");
-  await window.keyboard.press("Enter");
-  await expect(
-    window.getByTestId("assistant").getByTestId("assistant-question").last(),
-  ).toContainText("Which carriers end in 2027?");
+  await app.close();
 });
 
 test("runs a command on the Documents selected in All, taken back with Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const sources = join(dataDir, "sources");
   await mkdir(sources);
   const files = ["Alpha.txt", "Beta.txt", "Gamma.txt"].map((name) => join(sources, name));
@@ -461,130 +447,28 @@ test("runs a command on the Documents selected in All, taken back with Undo", as
   await expect(rows).toHaveCount(3);
 });
 
-test("with a sentence selected, ⌘K finds the one check by check, find support, 核对 and 出处, and the checks say what each is for", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+test("in ⌘K, mind.check says what it checks in English and Chinese", async () => {
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   await writeMind(window, ["Harbours publish the times of high water every year."]);
-  const line = window.locator(".ProseMirror p").filter({ hasText: "Harbours publish" });
   const row = (key: string) => palette(window).locator(`[data-key="command:${key}"]`);
 
-  // The selection stays in the Mind while the palette opens from the sidebar.
-  const search = async (query: string) => {
-    await slideSelect(window, line, "Harbours publish");
-    await pointAndClick(window, window.getByTestId("sidebar-search"));
-    await expect(window.getByTestId("palette-search")).toBeFocused();
-    await window.keyboard.type(query);
-  };
-
-  for (const query of ["check", "find support"]) {
-    await search(query);
-    await expect(row("check.againstDocuments")).toHaveText("Check against Documents");
-    await expect(palette(window).locator('[data-key^="command:check."]')).toHaveCount(1);
-    if (query === "check") {
-      await expect(row("mind.check").getByTestId("palette-purpose")).toHaveText(
-        "Checks this note’s Citations, sentences and figures against your Documents, and contradictions in its Folder",
-      );
-      await expect(row("mind.checkContradictions").getByTestId("palette-purpose")).toHaveText(
-        "Where your Documents disagree with this note’s Citations",
-      );
-    }
-    await window.keyboard.press("Escape");
-    await expect(palette(window)).toBeHidden();
-  }
-
-  // Words that belong to other commands don't list it.
-  for (const query of ["verify", "cite", "find sources"]) {
-    await search(query);
-    await expect(row("check.againstDocuments")).toHaveCount(0);
-    await window.keyboard.press("Escape");
-    await expect(palette(window)).toBeHidden();
-  }
+  await openPalette(window);
+  await window.keyboard.type("check");
+  await expect(row("mind.check").getByTestId("palette-purpose")).toHaveText(
+    "Checks this note’s Citations, sentences and figures against your Documents, and contradictions in its Folder",
+  );
+  await window.keyboard.press("Escape");
+  await expect(palette(window)).toBeHidden();
 
   await setLanguage(window, "zh-CN");
-  for (const query of ["核对", "出处"]) {
-    await search(query);
-    await expect(row("check.againstDocuments")).toHaveText("对照文档核对");
-    await expect(palette(window).locator('[data-key^="command:check."]')).toHaveCount(1);
-    if (query === "核对") {
-      await expect(row("mind.check").getByTestId("palette-purpose")).toHaveText(
-        "对照文档核对这篇笔记的引用、句子和数字，以及文件夹中的矛盾",
-      );
-    }
-    await window.keyboard.press("Escape");
-    await expect(palette(window)).toBeHidden();
-  }
-
-  await search("矛盾");
-  await expect(row("mind.checkContradictions").getByTestId("palette-purpose")).toHaveText(
-    "你的文档与这篇笔记的引用不一致的地方",
+  await openPalette(window);
+  await window.keyboard.type("核对");
+  await expect(row("mind.check").getByTestId("palette-purpose")).toHaveText(
+    "对照文档核对这篇笔记的引用、句子和数字，以及文件夹中的矛盾",
   );
-});
-
-test("with nothing named so, “Ask …” asks in the assistant; the assistant's commands are in the list", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await setWindowSize(app, window, 1280, 760);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await writeMind(window, ["Supplier review"]);
-
-  await openPalette(window);
-  await window.keyboard.type("dock left");
-  await expect(group(window, "actions")).toContainText("Assistant:");
-  await window.keyboard.press("Escape");
-
-  await openPalette(window);
-  const question = "how long is the warranty on the chillers";
-  await window.keyboard.type(question);
-  await expect(window.getByTestId("palette-empty")).toHaveText("No matches in names or text");
-  const ask = group(window, "ask").getByTestId("palette-item");
-  await expect(ask).toContainText(`Ask “${question}”`);
-  await expect(ask).toHaveAttribute("aria-selected", "true");
-  await window.keyboard.press("Enter");
-  await expect(palette(window)).toBeHidden();
-  const assistant = window.getByTestId("assistant");
-  await expect(assistant.getByTestId("assistant-question").last()).toContainText(question);
-  await expect(assistant.getByTestId("assistant-answer").last()).toHaveAttribute(
-    "data-status",
-    "done",
-    { timeout: 15_000 },
-  );
-});
-
-test("while the words inside are still being searched for, the Ask row is not lit; the match, once found, is the row lit", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await setWindowSize(app, window, 1280, 760);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await writeMind(window, ["Supplier review", "The pilot boarded near Rotterdam at dawn."]);
-  await newMind(window);
-
-  await openPalette(window);
-  // Every kind of row that is lit from now on, in order: a lit row that Enter can't act on is seen even if it is gone a moment later.
-  await window.evaluate(() => {
-    const lit: string[] = [];
-    (globalThis as unknown as { lit: string[] }).lit = lit;
-    new MutationObserver(() => {
-      for (const row of document.querySelectorAll(
-        '[data-testid="palette-item"][aria-selected="true"]',
-      )) {
-        const kind = row.getAttribute("data-kind") ?? "";
-        if (lit.at(-1) !== kind) lit.push(kind);
-      }
-    }).observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["aria-selected"],
-    });
-  });
-  await window.keyboard.type("Rotterdam");
-  await expect(group(window, "ask")).toBeVisible();
-  const note = group(window, "notes").getByTestId("palette-item");
-  await expect(note).toHaveAttribute("aria-selected", "true");
-  const lit = await window.evaluate(() => (globalThis as unknown as { lit: string[] }).lit);
-  expect(lit).not.toContain("ask");
   await app.close();
 });
 
@@ -611,7 +495,7 @@ test.describe("every command is found by its name, for the object in focus, and 
   for (const language of ["en", "zh-CN"] as const) {
     test(`in ${language === "en" ? "English" : "Chinese"}`, async () => {
       test.setTimeout(300_000);
-      const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+      const { app, window } = await launchApp(dataDir);
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
       const sources = join(dataDir, "sources");
@@ -677,47 +561,11 @@ test.describe("every command is found by its name, for the object in focus, and 
   }
 });
 
-test('with words typed, the last row is Ask “words”: Enter opens the first match, and Enter on the last row asks the assistant; ">" is for actions only', async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await setWindowSize(app, window, 1280, 760);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await writeMind(window, ["Supplier review"]);
-  await newMind(window);
-
-  await openPalette(window);
-  await window.keyboard.type("supplier");
-  await expect(group(window, "minds")).toContainText("Supplier review");
-  const rows = palette(window).getByTestId("palette-item");
-  await expect(rows.last()).toHaveAttribute("data-kind", "ask");
-  await expect(rows.last()).toContainText("Ask “supplier”");
-  await expect(group(window, "ask")).toBeVisible();
-  // Enter takes the first match, not the question.
-  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
-  await window.keyboard.press("ArrowUp");
-  await expect(rows.last()).toHaveAttribute("aria-selected", "true");
-  await window.keyboard.press("Enter");
-  await expect(palette(window)).toBeHidden();
-  const assistant = window.getByTestId("assistant");
-  await expect(assistant.getByTestId("assistant-question").last()).toContainText("supplier");
-
-  // The command typed has the question after it too.
-  await openPalette(window);
-  await window.keyboard.type("new note");
-  await expect(group(window, "actions")).toContainText("New note");
-  await expect(rows.last()).toContainText("Ask “new note”");
-
-  // ">" asks for actions only: no question to ask there.
-  await window.keyboard.press("ControlOrMeta+a");
-  await window.keyboard.type(">rename");
-  await expect(group(window, "ask")).toHaveCount(0);
-  await app.close();
-});
-
 test("a word is never matched across words, and a name read two ways is found by either (#1372, #1416)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await (await coreOf(window)).evaluate(async (core) => {
     await core.createMind({ title: "重命名" });
   });
@@ -743,7 +591,7 @@ test("a word is never matched across words, and a name read two ways is found by
 });
 
 test("Interface language: 中文 switches the interface at once, and the Chinese one switches back", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
 
@@ -768,7 +616,7 @@ test("Interface language: 中文 switches the interface at once, and the Chinese
 });
 
 test("Add Documents… and Link a folder… are found by name, and an empty ⌘K shows Export… and the keys of Move to… and Rename", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await writeMind(window, ["Supplier review"]);
@@ -795,7 +643,7 @@ test("Add Documents… and Link a folder… are found by name, and an empty ⌘K
 });
 
 test("Rename, Move to… and Tags… run from ⌘K on the Mind or Document in front, and on a row in focus", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   const sources = join(dataDir, "sources");

@@ -7,10 +7,10 @@ import { parseCsv } from "../tests/helpers/csv";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   interceptOpenPath,
-  launchApp,
   nameMind,
   newMind,
   openExportMore,
@@ -19,16 +19,15 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Export check record (#738): from a Mind's ⋯ menu and from ⌘K, a record of what was checked in
  * it, as a CSV for the User's records and a PDF to file with the work, saved in the Output
- * location. The scripted model (src/main/fakeChat/checks.ts) finds a sentence supported when it
- * shares three words with a line of a Document, and otherwise unsupported. Set
+ * location. The own-AI stand-in (e2e/stress/checkDriverHelper.mjs) finds a sentence supported when
+ * it shares three words with a line of a Document, and otherwise not found. Set
  * INCARNAMIND_SCREENSHOTS to a folder to also keep the files.
  */
 
@@ -96,9 +95,9 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`one Export check record entry, in the Mind's menu and ⌘K, saves the PDF and its CSV side by side, listing each checked sentence (${language})`, async () => {
     const text = TEXTS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -107,15 +106,14 @@ for (const language of ["en", "zh-CN"] as const) {
     const editor = window.getByTestId("mind-editor").filter({ visible: true });
     await editor.click();
     await window.keyboard.type(SENTENCES.join(" "));
-    const line = editor.locator(":scope > p").first();
-    await slideSelect(window, line, "Spring tides", { line, words: "harbour cliffs." });
-    await pointAndClick(
-      window,
-      window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-    );
+    await checkNote(window);
     const marks = window.getByTestId("claim-mark");
-    await expect(marks.and(window.locator("[data-check=supported]"))).toHaveCount(1);
-    await expect(marks.and(window.locator("[data-check=unsupported]"))).toHaveCount(1);
+    await expect(marks.and(window.locator("[data-check=supported]"))).toHaveCount(1, {
+      timeout: 30_000,
+    });
+    await expect(marks.and(window.locator("[data-check=unsupported]"))).toHaveCount(1, {
+      timeout: 30_000,
+    });
     await useOutputLocation(window, out);
 
     // From Export's More formats ›: one entry, which saves the PDF and its CSV side by side, said in one line.
@@ -153,8 +151,8 @@ for (const language of ["en", "zh-CN"] as const) {
     // The supported sentence names the Document version it rests on: the file's own fingerprint.
     const sha = createHash("sha256").update(TIDES).digest("hex");
     expect(items[0]?.[column("SHA-256")]).toBe(sha);
-    expect(items[0]?.[column(text.model)]).toBe("fake-model");
-    expect(items[0]?.[column(text.service)]).toBe(text.thisComputer);
+    expect(items[0]?.[column(text.model)]).toBe("Claude Code");
+    expect(items[0]?.[column(text.service)]).toBe(translate(language, "checkRecord.notRecorded"));
     expect(items[0]?.[column(text.checked)]).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
     expect(items[1]?.[column("SHA-256")]).toBe("");
     const receipt = items[2];

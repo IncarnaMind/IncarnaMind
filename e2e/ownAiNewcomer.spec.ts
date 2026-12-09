@@ -27,6 +27,7 @@ import {
   setWindowSize,
   urlsOpened,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -228,6 +229,7 @@ for (const language of ["en", "zh-CN"] as const) {
     });
     app = launched.app;
     const { window } = launched;
+    await assertNoBuiltInChatModel(window);
     await interceptOpenPath(app);
     await interceptOpenExternal(app);
     await setWindowSize(app, window, 1440, 900);

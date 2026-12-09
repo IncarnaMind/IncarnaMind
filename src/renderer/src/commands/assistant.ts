@@ -112,14 +112,22 @@ function askOrEdit(): void {
   focusComposer();
 }
 
+const focusVisible = (selector: string, ring = false): (() => void) | null => {
+  const el = typeof document !== "undefined" ? document.querySelector<HTMLElement>(selector) : null;
+  if (!el || el.offsetParent === null) return null;
+  return () => {
+    el.scrollIntoView({ block: "nearest" });
+    el.focus(ring ? RING : undefined);
+  };
+};
+
 /**
  * ⌘J with no model set up and no AI app connected (#3819): leads to the same "Connect your AI"
  * line shown at the example Note's foot or on Home instead of opening the model-setup panel. A
  * profile that already has a model set up is unchanged.
  */
 function noAiConnect(): (() => void) | null {
-  if (!ownAiOnlyNow() || agentsToAsk(null).length > 0) return null;
-  if (!quietAssistantNow()) return null;
+  if (!ownAiOnlyNow() || agentsToAsk(null).length > 0 || !quietAssistantNow()) return null;
   const note = noteHandle.current;
   const noteTarget = note && !note.editor.isDestroyed ? noteConnectOf(note.mindId) : null;
   if (noteTarget) {
@@ -128,15 +136,10 @@ function noAiConnect(): (() => void) | null {
       noteTarget.focus(RING);
     };
   }
-  if (typeof document === "undefined") return () => store().openSettings("ai");
-  const homeTarget = document.querySelector<HTMLElement>('[data-testid="home-ask-connect"]');
-  if (homeTarget && homeTarget.offsetParent !== null) {
-    return () => {
-      homeTarget.scrollIntoView({ block: "nearest" });
-      homeTarget.focus(RING);
-    };
-  }
-  return () => store().openSettings("ai");
+  return (
+    focusVisible('[data-testid="home-ask-connect"], [data-testid="home-foot-connect"]', true) ??
+    (() => store().openSettings("ai"))
+  );
 }
 
 /**
@@ -155,6 +158,8 @@ function ownAiAsk(): (() => void) | null {
   if (note && !note.editor.isDestroyed && noteAskShownNow(note.mindId)) {
     return () => focusNoteAsk(note.mindId);
   }
+  const homeInput = focusVisible('[data-testid="home-ask-input"]');
+  if (homeInput) return homeInput;
   const connect = note && !note.editor.isDestroyed ? noteConnectOf(note.mindId) : null;
   // ⌘J comes through the app's menu, which the page doesn't count as a key press: without the
   // option, the button takes the focus with no ring.

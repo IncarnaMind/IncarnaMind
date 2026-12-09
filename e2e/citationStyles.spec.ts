@@ -18,8 +18,6 @@ import {
 } from "./all";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   useOutputLocation as chooseOutputLocation,
   coreOf,
   createDataFolder,
@@ -35,8 +33,15 @@ import {
   runCommandNamed,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  type CiteScriptEntry,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /** Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots. */
 async function screenshot(target: Page | Locator, name: string): Promise<void> {
@@ -107,25 +112,55 @@ const ARTICLE = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
+});
+
+const ownAiOptions = () => ({
+  ownAi: claudeBin,
+  extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
 });
 
 /**
- * Asks a Question from a new Mind, in the assistant (#201), and adds its
- * Answer to the Mind, as a person keeps one; resolves with the Mind's text,
- * where its Citations now are.
+ * Writes a cited sentence into a new Mind via the User's own AI stand-in (#201, #4256), with
+ * multiple Citations placed side by side when more than one entry is given.
  */
-async function ask(window: Page, text: string): Promise<Locator> {
+async function ask(
+  window: Page,
+  text: string,
+  entries: readonly { docId: string; quoteMatch?: string }[],
+): Promise<Locator> {
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await pointAndClick(window, editor);
-  await addToNote(window, await askInAssistant(window, text));
+  const scriptEntries: CiteScriptEntry[] = entries.map((entry, index) => ({
+    docId: entry.docId,
+    ...(entry.quoteMatch ? { quoteMatch: entry.quoteMatch } : {}),
+    text:
+      index === 0
+        ? `Your Documents answer this {{H}}${entries.length === 1 ? "." : ""}`
+        : `{{H}}${index === entries.length - 1 ? "." : ""}`,
+  }));
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    join: "inline",
+    entries: scriptEntries,
+  });
+  await askNoteOwnAi(window, text);
   await expect(editor.getByTestId("citation").first()).toBeVisible();
   return editor;
 }
@@ -158,15 +193,20 @@ const holdStyleCatalogue = (window: Page, hold: boolean) =>
 test("a Mind citing a paper offers a citation style; chosen, its Citations and References read in it, the References' picker switches it, with Undo, and the export follows", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Lease agreement.txt"), "Spring rent is due at the new moon.");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf"), join(sources, "Lease agreement.txt")]);
-  await setRecord(window, await documentIdOf(window, "Tides"), TIDES_RECORD);
+  const tidesId = await documentIdOf(window, "Tides");
+  const leaseId = await documentIdOf(window, "Lease agreement");
+  await setRecord(window, tidesId, TIDES_RECORD);
 
   // "each": one Citation of each Document, side by side. A Mind is Numbered until it chooses:
   // numbered markers, and no References.
-  const answer = await ask(window, "When do spring tides happen in each?");
+  const answer = await ask(window, "When do spring tides happen in each?", [
+    { docId: tidesId, quoteMatch: "Spring tides happen" },
+    { docId: leaseId, quoteMatch: "Spring rent" },
+  ]);
   const chips = answer.getByTestId("citation-chip");
   await expect(chips).toHaveText(["1", "2"]);
   const references = window.getByTestId("references");
@@ -317,17 +357,19 @@ test("a Mind citing a paper offers a citation style; chosen, its Citations and R
 test("in Chinese: the offer puts GB/T 7714 first; chosen, raised numbers and 参考文献, and the picker finds 国标 styles; a narrow window keeps the header on its lines", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "复杂系统.txt"), "开放的复杂巨系统是一个科学新领域。");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
   await window.evaluate(() =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
       user: { language: "zh-CN" },
     }),
   );
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf"), join(sources, "复杂系统.txt")]);
-  await setRecord(window, await documentIdOf(window, "Tides"), TIDES_RECORD);
-  await setRecord(window, await documentIdOf(window, "复杂系统"), {
+  const tidesId = await documentIdOf(window, "Tides");
+  const complexId = await documentIdOf(window, "复杂系统");
+  await setRecord(window, tidesId, TIDES_RECORD);
+  await setRecord(window, complexId, {
     type: "article-journal",
     title: "一个科学新领域——开放的复杂巨系统及其方法论",
     authors: [{ literal: "钱学森" }, { literal: "于景元" }, { literal: "戴汝为" }],
@@ -336,7 +378,10 @@ test("in Chinese: the offer puts GB/T 7714 first; chosen, raised numbers and 参
     language: "zh",
   });
 
-  const answer = await ask(window, "开放的复杂巨系统 each");
+  const answer = await ask(window, "开放的复杂巨系统 each", [
+    { docId: tidesId, quoteMatch: "Spring tides happen" },
+    { docId: complexId, quoteMatch: "开放的复杂巨系统" },
+  ]);
   await (await coreOf(window)).evaluate((core) => core.createMind({ title: "第二篇笔记" }));
   const prompt = window.getByTestId("citation-style-prompt");
   await expect(prompt).toHaveText("选择引用格式？GB/T 7714 · APA · 更多…");
@@ -379,7 +424,10 @@ test("in Chinese: the offer puts GB/T 7714 first; chosen, raised numbers and 参
 
   // At the narrowest window the header wraps by word and nothing spills out of the column.
   await setWindowSize(app, window, 900, 660);
-  await expect(window.getByTestId("assistant")).toHaveAttribute("data-dock", "bottom");
+  await motionSettled(window);
+  await expect
+    .poll(async () => (await window.getByTestId("mind-pane").boundingBox())?.width ?? 9999)
+    .toBeLessThanOrEqual(900);
   const column = await window.getByTestId("mind-pane").boundingBox();
   const head = await references.locator(".references-head").boundingBox();
   if (!column || !head) throw new Error("The References or the Mind aren't on screen.");
@@ -392,20 +440,23 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
   await writeFile(join(sources, "林小雨学位论文.pdf"), THESIS);
   await writeFile(join(sources, "绿地与热岛.pdf"), ARTICLE);
   await writeFile(join(sources, "城市绿地调查笔记.txt"), "城市绿地调查：公园比周围街道凉快。");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await dismissChatSetup(window);
   await window.evaluate(() =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
       user: { language: "zh-CN" },
     }),
   );
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(
     window,
     ["林小雨学位论文.pdf", "绿地与热岛.pdf", "城市绿地调查笔记.txt"].map((name) =>
       join(sources, name),
     ),
   );
+  const thesisId = await documentIdOf(window, "林小雨学位论文");
+  const articleId = await documentIdOf(window, "绿地与热岛");
+  const notesId = await documentIdOf(window, "城市绿地调查笔记");
 
   // The thesis's 引用信息 came from its cover, and waits in All, from its ⋯, to be checked.
   await openAll(window);
@@ -426,7 +477,11 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
   await expect(window.getByTestId("all-cite-as")).toHaveCount(0);
 
   // A Mind in Chinese citing the three: GB/T 7714 by default, and it says so.
-  const answer = await ask(window, "城市绿地 each");
+  const answer = await ask(window, "城市绿地 each", [
+    { docId: thesisId, quoteMatch: "城市绿地使夏季夜间平均降温" },
+    { docId: articleId, quoteMatch: "城市绿地在夏季夜间" },
+    { docId: notesId, quoteMatch: "城市绿地调查" },
+  ]);
   await pointAndClick(window, answer.locator("p").last());
   await window.keyboard.press("ControlOrMeta+End");
   await window.keyboard.press("Enter");
@@ -498,7 +553,7 @@ test("in Chinese, a thesis Mind: 引用信息 read from the PDFs waits to be che
 
 test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the undo line: Change opens the picker, Undo puts Numbered back, and it never shows again in that Mind", async () => {
   await writeFile(join(sources, "绿地与热岛.pdf"), ARTICLE);
-  let session = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  let session = await launchApp(dataDir, ownAiOptions());
   let { window } = session;
   await dismissChatSetup(window);
   await window.evaluate(() =>
@@ -506,12 +561,15 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
       user: { language: "zh-CN" },
     }),
   );
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "绿地与热岛.pdf")]);
+  const articleId = await documentIdOf(window, "绿地与热岛");
   try {
     /** A new Mind citing the article, in Chinese, titled `title`. */
     const chineseMind = async (title: string) => {
-      const editor = await ask(window, "城市绿地 each");
+      const editor = await ask(window, "城市绿地 each", [
+        { docId: articleId, quoteMatch: "城市绿地在夏季夜间" },
+      ]);
       await nameMind(window, title);
       await pointAndClick(window, editor.locator("p").last());
       await window.keyboard.press("ControlOrMeta+End");
@@ -551,7 +609,7 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
 
     // After a restart, the first Mind is still in GB/T 7714 by default, and says nothing.
     await session.app.close();
-    session = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    session = await launchApp(dataDir, ownAiOptions());
     window = session.window;
     await openFromAll(window, "第一章", false);
     await expect(window.getByTestId("references")).toHaveAttribute(
@@ -570,13 +628,16 @@ test("in Chinese, a Mind that takes GB/T 7714 by default says so once on the und
 for (const release of ["a second own note", "an own export"] as const) {
   test(`a citation style prompt waits for a paper and ${release}; closing has Undo and More opens the picker`, async () => {
     await writeFile(join(sources, "Lease agreement.txt"), "Spring rent is due at the new moon.");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, ownAiOptions());
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await addDocuments(window, [join(sources, "Lease agreement.txt")]);
+    const lease = await documentIdOf(window, "Lease agreement");
 
     // A contract: a numbered marker, as before styles, and nothing offered.
-    const answer = await ask(window, "When is spring rent due?");
+    const answer = await ask(window, "When is spring rent due?", [
+      { docId: lease, quoteMatch: "Spring rent" },
+    ]);
     await expect(answer.getByTestId("citation-chip")).toHaveText(["1"]);
     const prompt = window.getByTestId("citation-style-prompt");
     await expect(answer.getByTestId("citation-chip")).toHaveAttribute("data-check", "found");
@@ -584,7 +645,6 @@ for (const release of ["a second own note", "an own export"] as const) {
     await expect(window.getByTestId("references")).toHaveCount(0);
 
     // A report with an author and a date is still neither a paper nor a book: nothing offered (#1910).
-    const lease = await documentIdOf(window, "Lease agreement");
     await setRecord(window, lease, {
       type: "report",
       title: "Rent review 2026",
@@ -637,8 +697,9 @@ for (const release of ["a second own note", "an own export"] as const) {
 }
 
 test("the style chosen for a Mind in a Folder, from its menu, is the one a new Mind there starts in", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await window.evaluate(async () => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const folder = await core.createLibraryGroup({ name: "Thesis", description: "" });
@@ -667,8 +728,9 @@ for (const [language, name, id] of [
   ["zh-CN", "温哥华", "vancouver"],
 ] as const) {
   test(`in ${language}: a style's exact name typed and Enter at once take it before every style has arrived; when they arrive, what was shown keeps its place and the highlight, under a resting pointer too`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     const minds = await window.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -746,13 +808,16 @@ test("every CSL style: ⌘K and the References' style open the one picker, which
     join(__dirname, "../resources/citation-styles/styles.pack"),
   ).styles.length.toLocaleString("en");
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   await setWindowSize(app, window, 1100, 720);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
-  await setRecord(window, await documentIdOf(window, "Tides"), TIDES_RECORD);
-  await ask(window, "When do spring tides happen?");
+  const tidesId = await documentIdOf(window, "Tides");
+  await setRecord(window, tidesId, TIDES_RECORD);
+  await ask(window, "When do spring tides happen?", [
+    { docId: tidesId, quoteMatch: "Spring tides happen" },
+  ]);
 
   // ⌘K's "Citation style…": a journal found by its name, with its form and the style it follows.
   await window.keyboard.press("ControlOrMeta+k");

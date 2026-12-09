@@ -5,21 +5,24 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
-  addToNote,
-  askInAssistant,
   clickEndOf,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   expectReadyDocuments,
   launchApp,
   linkFolderFromSidebar,
   newMind,
-  openSteps,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /**
  * A Citation shows its Document's current name (#532): after a rename on disk and one in
@@ -34,13 +37,26 @@ const FERRY = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
+});
+
+const ownAiOptions = () => ({
+  ownAi: claudeBin,
+  extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
 });
 
 const bridge = (window: Page) => ({
@@ -88,23 +104,37 @@ const storedNames = (editor: Locator) =>
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+async function writeSpringTidesCitation(window: Page, docId: string): Promise<void> {
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen?");
+}
+
 test("a Citation shows its Document's current name after a rename on disk and in IncarnaMind, and the stored one once it is deleted", async () => {
   const library = join(sources, "Library");
   await mkdir(library);
   await writeFile(join(library, "Ferry.pdf"), FERRY);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   try {
     await setWindowSize(app, window, 1400, 900);
     await dismissChatSetup(window);
-    await connectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await linkFolderFromSidebar(app, window, library);
     await expectReadyDocuments(window, 1);
+    const ferryId = await documentIdOf(window, "Ferry");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor);
-    const answer = await askInAssistant(window, "When do spring tides happen?");
-    await addToNote(window, answer);
-    const source = (await openSteps(window, answer)).getByTestId("answer-step-source");
+    await writeSpringTidesCitation(window, ferryId);
     const chip = editor.getByTestId("citation-chip");
     await expect(chip).toHaveCount(1);
     await clickEndOf(window, editor.locator(":scope > p").last());
@@ -136,8 +166,6 @@ test("a Citation shows its Document's current name after a rename on disk and in
       expect(await copiedText(editor)).toMatch(
         new RegExp(`\\nSources\\n\\[1\\] ${escaped(name)}, p\\. 2$`),
       );
-      // The Answer's steps in the assistant name it too.
-      await expect(source.locator(".answer-step-source-name")).toHaveText(name);
     };
 
     await shows("Ferry");
@@ -182,7 +210,6 @@ test("a Citation shows its Document's current name after a rename on disk and in
     await expect(window.getByTestId("viewer")).toContainText(
       "This Document has been deleted from IncarnaMind",
     );
-    await expect(source.locator(".answer-step-source-name")).toHaveText("Ferry");
     await expect(references.getByTestId("reference-entry")).toHaveText("Ferry. Cited: p. 2");
     expect(await copiedText(editor)).toMatch(/\nSources\n\[1\] Ferry, p\. 2$/);
     expect(await storedNames(editor)).toEqual(["Ferry"]);
@@ -195,17 +222,18 @@ test("in a citation style, the References and the Citations ask again and read t
   const library = join(sources, "Library");
   await mkdir(library);
   await writeFile(join(library, "Ferry.pdf"), FERRY);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   try {
     await setWindowSize(app, window, 1400, 900);
     await dismissChatSetup(window);
-    await connectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await linkFolderFromSidebar(app, window, library);
     await expectReadyDocuments(window, 1);
+    const ferryId = await documentIdOf(window, "Ferry");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor);
-    await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+    await writeSpringTidesCitation(window, ferryId);
     await clickEndOf(window, editor.locator(":scope > p").last());
     await window.keyboard.press("Enter");
     await window.keyboard.type("/biblio");
@@ -240,17 +268,25 @@ test("a Citation card names the place of a Document that shares its name, and Op
     join(library, "2026", "Annual-Report.txt"),
     "Spring tides happen at new moon and at full moon.\n",
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, ownAiOptions());
   try {
     await setWindowSize(app, window, 1400, 900);
     await dismissChatSetup(window);
-    await connectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await linkFolderFromSidebar(app, window, library);
     await expectReadyDocuments(window, 2);
+    const cited = await window.evaluate(async () => {
+      const api = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const documents = await api.listDocuments();
+      return documents.find((document) =>
+        document.path.replace(/\\/g, "/").endsWith("2026/Annual-Report.txt"),
+      )?.id;
+    });
+    if (!cited) throw new Error("2026/Annual-Report.txt not indexed.");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor);
-    await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+    await writeSpringTidesCitation(window, cited);
     const chip = editor.getByTestId("citation-chip");
     await expect(chip).toHaveCount(1);
     await window.mouse.move(0, 0);
@@ -259,13 +295,6 @@ test("a Citation card names the place of a Document that shares its name, and Op
     await expect(card).toBeVisible();
     await expect(card).toContainText("Annual-Report · 2026");
 
-    const cited = await window.evaluate(async () => {
-      const api = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const documents = await api.listDocuments();
-      return documents.find((document) =>
-        document.path.replace(/\\/g, "/").endsWith("2026/Annual-Report.txt"),
-      )?.id;
-    });
     await card.getByTestId("citation-open").click();
     await expect(card).toHaveCount(0);
     await expect(
