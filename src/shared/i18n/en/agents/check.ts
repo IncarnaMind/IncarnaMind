@@ -38,6 +38,21 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "that Document",
   "agents.check.changedCites.one":
     "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.chosenDeleted.all.one": "The Document in this note’s Search scope was deleted.",
+  "agents.check.chosenDeleted.all.other":
+    "The {count} Documents in this note’s Search scope were deleted.",
+  "agents.check.chosenDeleted.one":
+    "1 Document in this note’s Search scope was deleted and wasn’t searched.",
+  "agents.check.chosenDeleted.other":
+    "{count} Documents in this note’s Search scope were deleted and weren’t searched.",
+  "agents.check.chosenWalled.all.one":
+    "The Document in this note’s Search scope is kept inside another Folder and can’t be searched here.",
+  "agents.check.chosenWalled.all.other":
+    "The {count} Documents in this note’s Search scope are kept inside another Folder and can’t be searched here.",
+  "agents.check.chosenWalled.one":
+    "1 Document in this note’s Search scope is kept inside another Folder and wasn’t searched.",
+  "agents.check.chosenWalled.other":
+    "{count} Documents in this note’s Search scope are kept inside another Folder and weren’t searched.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":

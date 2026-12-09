@@ -26,12 +26,14 @@ export const messages = {
   "noteAsk.cantReadFolder.walled": "Your AI can’t read this Folder: it keeps its work inside it.",
   "noteAsk.cantReadFolder.walled.one":
     "{agent} can’t read this Folder: it keeps its work inside it.",
-  "noteAsk.paused.consent": "Your AI is paused: its permission was turned off in Privacy.",
-  "noteAsk.paused.consent.one": "{agent} is paused: its permission was turned off in Privacy.",
+  "noteAsk.paused.consent": "Your AI is paused: allow it in Privacy to keep asking.",
+  "noteAsk.paused.consent.one": "{agent} is paused: allow it in Privacy to keep asking.",
   "noteAsk.paused.localMode": "Your AI is paused: “Keep everything on this computer” is on.",
   "noteAsk.paused.off": "Your AI is paused: “Connect AI agents” is off.",
-  "noteAsk.paused.unavailable": "Your AI isn’t available on this computer right now.",
-  "noteAsk.paused.unavailable.one": "{agent} isn’t available on this computer right now.",
+  "noteAsk.paused.unavailable":
+    "Your AI isn’t installed on this computer right now. Install it, or choose another AI in Settings.",
+  "noteAsk.paused.unavailable.one":
+    "{agent} isn’t installed on this computer right now. Install it, or choose another AI in Settings.",
   "noteAsk.settingsPrivacy": "Settings › Privacy",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.connect": "Connect",

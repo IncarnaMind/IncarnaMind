@@ -38,6 +38,18 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "该文档",
   "agents.check.changedCites.one":
     "第 {sentences} 句未标记，因为读取之后{documents}的该段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.chosenDeleted.all.one": "这篇笔记搜索范围中的文档已删除。",
+  "agents.check.chosenDeleted.all.other": "这篇笔记搜索范围中的 {count} 份文档均已删除。",
+  "agents.check.chosenDeleted.one": "这篇笔记搜索范围中的 1 份文档已删除，未参与搜索。",
+  "agents.check.chosenDeleted.other": "这篇笔记搜索范围中的 {count} 份文档已删除，未参与搜索。",
+  "agents.check.chosenWalled.all.one":
+    "这篇笔记搜索范围中的文档仅保存在另一个文件夹内，无法在这里搜索。",
+  "agents.check.chosenWalled.all.other":
+    "这篇笔记搜索范围中的 {count} 份文档仅保存在另一个文件夹内，无法在这里搜索。",
+  "agents.check.chosenWalled.one":
+    "这篇笔记搜索范围中的 1 份文档仅保存在另一个文件夹内，未参与搜索。",
+  "agents.check.chosenWalled.other":
+    "这篇笔记搜索范围中的 {count} 份文档仅保存在另一个文件夹内，未参与搜索。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",

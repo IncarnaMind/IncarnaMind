@@ -9,12 +9,15 @@ import {
 import type { SearchScope } from "../../../../core/api";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { hasSearchScope } from "../../../../shared/searchScope";
+import { cantReadWordingFor } from "../../askNoneNotice";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
 import { useLanguage, useT } from "../../i18n";
+import { noteScopeOutsideOf } from "../../noteScopeNotice";
 import { useBackgroundAgent } from "../../ownAiInNote";
+import { useAppStore } from "../../store";
 import { NoteScopeChip } from "../AskScopeChips";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
-import { ProblemMark } from "../ProblemLine";
+import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { NoteModeChoice } from "./NoteModeChoice";
 import { NoteModelChoice } from "./NoteModelChoice";
@@ -94,6 +97,9 @@ export function NoteAskInput({
   const t = useT();
   const language = useLanguage();
   const activePairing = useBackgroundAgent(mindId);
+  const library = useAppStore((state) => state.library);
+  const documents = useAppStore((state) => state.documents);
+  const openSettings = useAppStore((state) => state.openSettings);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
   const composing = useRef<{ words: string; at: number } | null>(null);
@@ -284,6 +290,38 @@ export function NoteAskInput({
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />
         <NoteModeChoice mindId={mindId} conversationId={conversationId} />
       </div>
+      {(() => {
+        const outside =
+          !workingElsewhere && scope && hasSearchScope(scope) && activePairing
+            ? noteScopeOutsideOf(
+                scope,
+                activePairing,
+                library?.groups ?? [],
+                documents,
+                library?.assignments,
+              )
+            : null;
+        if (!outside || !activePairing) return null;
+        const wording = cantReadWordingFor(
+          activePairing.name,
+          outside.target,
+          outside.walled === true,
+        );
+        return (
+          <ProblemLine
+            role="status"
+            testId="note-ask-scope-outside"
+            className="px-3.5 pb-2"
+            action={{
+              label: t("meetings.notesAgent.settings"),
+              testId: "note-ask-scope-settings",
+              onClick: () => openSettings("ai"),
+            }}
+          >
+            {t(wording.key, wording.values)}
+          </ProblemLine>
+        );
+      })()}
       {activePairing?.client === "custom-acp" && (
         <p
           data-testid="note-ask-custom-acp-mode-note"

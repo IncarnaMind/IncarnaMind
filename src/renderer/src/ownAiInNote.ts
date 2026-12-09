@@ -32,7 +32,6 @@ import type {
   NoteUnseenTurn,
 } from "../../core/api";
 import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
-import { reportScopeOutside } from "./askScopeReach";
 import {
   askFirstAgent,
   noteAgentsNow,
@@ -975,9 +974,6 @@ export async function askInNote(
         .confirm("noteAsk.busy", { agent: nameIn(start.pairing) }, { look: true });
     }
     return start.kind;
-  }
-  if (start.kind === "started" || start.kind === "sent") {
-    reportScopeOutside(nameIn(start.pairing), start.scopeOutside);
   }
   if (start.kind === "sent") {
     if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
