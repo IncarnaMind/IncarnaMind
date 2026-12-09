@@ -1327,7 +1327,7 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     transcript,
     "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nSpeaker 1: Harbour operations review.\n",
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   if (await window.getByTestId("assistant-fold").isVisible()) {
