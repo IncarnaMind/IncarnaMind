@@ -57,6 +57,7 @@ import {
   createWorktreeTempDir,
   type MotionRecord,
   measureMotionMedian,
+  recordQueryLatencySummary,
   removeWorktreeTempDir,
   STRESS_ROOT,
   type StillRecord,
@@ -814,12 +815,14 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     await window.keyboard.press("ControlOrMeta+k");
     const input = window.getByTestId("palette-search");
     await expect(input).toBeFocused();
-    const typeStart = Date.now();
+    const queryLatenciesMs: Record<string, number> = {};
     await input.type("ALPHA-1500", { delay: 10 });
+    const enLastKeyAt = Date.now();
     await expect(
       window.getByTestId("palette").getByRole("option", { name: /Document_1500/ }),
     ).toBeVisible({ timeout: 5_000 });
-    const enFirstResultMs = Date.now() - typeStart;
+    const enFirstResultMs = Date.now() - enLastKeyAt;
+    queryLatenciesMs["ALPHA-1500 (en)"] = enFirstResultMs;
 
     await captureStill(app, window, stills, {
       id: "w4-palette-en-light-1600",
@@ -830,7 +833,7 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       height: 820,
       language: "en",
       theme: "light",
-      notes: `EN query ALPHA-1500 on 2,000 items (${enFirstResultMs}ms)`,
+      notes: `EN query ALPHA-1500 on 2,000 items (${enFirstResultMs}ms from last key)`,
     });
 
     // Chinese query: sample every frame after the input event fires — stale ALPHA-1500 row must leave in < 80ms!
@@ -871,15 +874,16 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       return true;
     });
     expect(staleProbeAttached, "palette must exist before stale-hit probe").toBe(true);
-    const zhStart = Date.now();
     await input.fill("长三角绿色能源");
+    const zhLastKeyAt = Date.now();
     // Immediate zero-retry check right after fill: stale hit must already be gone.
     const immediateAfterFill = await window.getByTestId("palette").innerText();
     expect(immediateAfterFill).not.toContain("Document_1500_Coastal_Hydrology_Dataset.pptx");
     await expect(window.getByTestId("palette").getByRole("option").first()).toBeVisible({
       timeout: 5_000,
     });
-    const zhFirstResultMs = Date.now() - zhStart;
+    const zhFirstResultMs = Date.now() - zhLastKeyAt;
+    queryLatenciesMs["长三角绿色能源 (zh-CN)"] = zhFirstResultMs;
     const staleDurationMs = await window.evaluate(() => {
       const g = globalThis as unknown as {
         __staleProbe?: {
@@ -898,8 +902,10 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
 
     // Front-trimming a multi-word query ("coastal hydrology" -> "hydrology") must NOT drop the Passage group.
     await input.fill("coastal hydrology");
+    const coastalLastKeyAt = Date.now();
     const docTextGroup = window.locator('[data-testid="palette-group"][data-group="documentText"]');
     await expect(docTextGroup).toBeVisible({ timeout: 5_000 });
+    queryLatenciesMs["coastal hydrology (en)"] = Date.now() - coastalLastKeyAt;
     const frontTrimAttached = await window.evaluate(() => {
       const results = document.querySelector('[data-testid="palette-results"]');
       if (!results) return false;
@@ -933,12 +939,15 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
 
     // Refining ALPHA-15 -> 0 -> immediate Enter must NOT open a stale Document from ALPHA-15 while ALPHA-150 loads!
     await input.fill("ALPHA-15");
+    const alpha15LastKeyAt = Date.now();
     await expect(docTextGroup.getByRole("option").first()).toBeVisible({ timeout: 5_000 });
+    queryLatenciesMs["ALPHA-15 (en)"] = Date.now() - alpha15LastKeyAt;
     const tabsBeforeRefine = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       return (await bridge.getLayout("main")).groups.flatMap((g) => g.tabs.map((t) => t.item));
     });
     await input.type("0", { delay: 0 });
+    const alpha150LastKeyAt = Date.now();
     await window.keyboard.press("Enter");
     // Palette stays open and no stale Document outside ALPHA-150 opened.
     await expect(window.getByTestId("palette")).toBeVisible();
@@ -951,6 +960,7 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     const alpha150Option = docTextGroup.locator('[role="option"][aria-selected="true"]');
     await expect(alpha150Option).toBeVisible({ timeout: 5_000 });
     await expect(alpha150Option).toContainText(/ALPHA-150/);
+    queryLatenciesMs["ALPHA-150 refine (en)"] = Date.now() - alpha150LastKeyAt;
     const alpha150OptionTexts = await docTextGroup.getByRole("option").allInnerTexts();
     expect(alpha150OptionTexts.length).toBeGreaterThan(0);
     await window.keyboard.press("Enter");
@@ -980,9 +990,11 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     await window.keyboard.press("ControlOrMeta+k");
     await expect(input).toBeFocused();
     await input.fill("长三角绿色能源");
+    const zhReopenLastKeyAt = Date.now();
     await expect(window.getByTestId("palette").getByRole("option").first()).toBeVisible({
       timeout: 5_000,
     });
+    queryLatenciesMs["长三角绿色能源 reopen (zh-CN)"] = Date.now() - zhReopenLastKeyAt;
 
     await setLanguage(window, "zh-CN");
     await captureStill(app, window, stills, {
@@ -994,13 +1006,15 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       height: 820,
       language: "zh-CN",
       theme: "light",
-      notes: `zh-CN query 长三角绿色能源 on 2,000 items (${zhFirstResultMs}ms)`,
+      notes: `zh-CN query 长三角绿色能源 on 2,000 items (${zhFirstResultMs}ms from last key)`,
     });
     await setLanguage(window, "en");
 
     // No-result query
     await input.fill("zzzz-absolutely-no-matching-item-9999");
+    const noResultLastKeyAt = Date.now();
     await expect(window.getByTestId("palette")).toContainText("No matches");
+    queryLatenciesMs["no-result (en)"] = Date.now() - noResultLastKeyAt;
     await captureStill(app, window, stills, {
       id: "w4-palette-no-result-1100",
       caseId: "W4a",
@@ -1048,38 +1062,44 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     // Jump to a Folder via ⌘K
     await window.keyboard.press("ControlOrMeta+k");
     await window.getByTestId("palette-search").fill("Folder 01");
+    const folderLastKeyAt = Date.now();
     const folderOpt = window
       .getByTestId("palette")
       .getByRole("option")
       .filter({ hasText: /Folder 01/ })
       .first();
     await expect(folderOpt).toBeVisible();
+    queryLatenciesMs["Folder 01 jump (en)"] = Date.now() - folderLastKeyAt;
     await folderOpt.click();
     await expect(window.getByTestId("all-page")).toBeVisible();
 
     // Jump to a Note via ⌘K
     await window.keyboard.press("ControlOrMeta+k");
     await window.getByTestId("palette-search").fill("Note 001");
+    const noteLastKeyAt = Date.now();
     const noteOpt = window
       .getByTestId("palette")
       .getByRole("option")
       .filter({ hasText: /Note 001/ })
       .first();
     await expect(noteOpt).toBeVisible();
+    queryLatenciesMs["Note 001 jump (en)"] = Date.now() - noteLastKeyAt;
     await noteOpt.click();
     await expect(window.getByTestId("mind-editor")).toBeVisible();
 
     expect(paletteMotion.layoutProps).toEqual([]);
     expect(defects, defects.join("\n")).toEqual([]);
     memoryMb = await totalAppMemoryMb(app);
+    recordQueryLatencySummary("Palette query latency (stress:window W4a)", queryLatenciesMs);
     metrics.push({
       id: "W4a",
       name: "Search & ⌘K palette (2,000-item Library)",
       status: defects.length > 0 ? "defect" : "pass",
       elapsedMs: Date.now() - t0,
       memoryMb,
-      summary: `EN first result ${enFirstResultMs}ms, zh-CN ${zhFirstResultMs}ms; 200-char, no-result, commands & jumps verified`,
+      summary: `EN ${enFirstResultMs}ms, zh-CN ${zhFirstResultMs}ms, no-result ${queryLatenciesMs["no-result (en)"]}ms (from last key); 200-char, commands & jumps verified`,
       defects,
+      queryLatenciesMs,
     });
   } finally {
     await savePart("03-w4-palette", { stills, metrics, motions });
@@ -1912,6 +1932,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
     await window.keyboard.press("ControlOrMeta+Shift+t");
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
     await window.keyboard.press("ControlOrMeta+w");
+    await expect(window.getByTestId("tab-group")).toHaveCount(1);
 
     // 7. Escape layering: Settings › General › Appearance pop-up menu -> 1st Esc closes menu only, 2nd Esc closes Settings
     await window.keyboard.press("ControlOrMeta+,");

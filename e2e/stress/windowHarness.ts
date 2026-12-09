@@ -95,6 +95,21 @@ export interface CaseMetric {
   memoryMb: number;
   summary: string;
   defects: string[];
+  queryLatenciesMs?: Record<string, number>;
+}
+
+/** Appends a per-query palette latency table (last key to visible results) to `GITHUB_STEP_SUMMARY`. */
+export function recordQueryLatencySummary(
+  title: string,
+  latenciesMs: Record<string, number>,
+): void {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  const entries = Object.entries(latenciesMs);
+  if (entries.length === 0) return;
+  const header = ["", `### ${title}`, "", "| Query | Last key to results (ms) |", "| --- | ---: |"];
+  const body = entries.map(([query, ms]) => `| ${query} | ${ms} |`);
+  appendFileSync(summaryPath, `${[...header, ...body, ""].join("\n")}\n`, "utf8");
 }
 
 export async function createWorktreeTempDir(prefix: string): Promise<string> {
