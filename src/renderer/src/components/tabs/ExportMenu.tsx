@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useEffect } from "react";
 import type { DocumentKind, ExportFormat } from "../../../../core/api";
 import type { CommandId } from "../../../../shared/commands";
+import { useAskedAgent } from "../../askedAgent";
 import { useChecks } from "../../checks";
 import { useMindFormatting } from "../../citationFormatting";
 import { useCitationStylePicker, useStyleLabel } from "../../citationStylePicker";
@@ -101,7 +102,10 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
   const noteState = mind ? (states.get(mind.id)?.state ?? null) : null;
   // The count the badge's card shows, so a note edited since its check says how many are still to check.
   const toCheck = mind ? (states.get(mind.id)?.health.toCheck.length ?? 0) : 0;
-  const running = useChecks((state) => state.running[mindId] !== undefined);
+  const askedCheck = useAskedAgent({ kind: "check", mindId });
+  const running =
+    useChecks((state) => state.running[mindId] !== undefined) ||
+    (askedCheck?.asked.background === true && askedCheck.asked.state === "working");
   // The state's own line, never a block on the export (D266): a run in flight opens the card at
   // its progress, not checked starts a Check, and needs a look or not yet cited opens the card at
   // its rows.

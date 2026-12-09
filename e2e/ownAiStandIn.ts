@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
@@ -41,6 +41,10 @@ export async function connectOwnAiStandIn(
   return window.evaluate(
     async ({ ids }) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const secrets = await core.getSecretStorage();
+      if (secrets.protection === "plain-text" && !secrets.plainTextAccepted) {
+        await core.acceptPlainTextSecretStorage();
+      }
       await core.setAgentsEnabled(true);
       const existing = (await core.getAgents()).pairings.find((p) => p.client === "claude-code");
       if (existing) {
@@ -86,4 +90,48 @@ export async function launchWithOwnAi(
   };
   await assertNoBuiltInChatModel(running.window);
   return running;
+}
+
+/** Per-check scenario overrides read by e2e/stress/checkDriverHelper.mjs from INCARNAMIND_STRESS_SCENARIO_DIR. */
+export interface OwnAiCheckConfig {
+  mode?: "normal" | "wait" | "signed-out" | "limit" | "error";
+  holdFile?: string;
+  stepFile?: string;
+  readyFile?: string;
+  batchDelayMs?: number;
+  truth?: Array<{
+    match: string;
+    verdict: string;
+    sourceQuote?: string;
+    explanation?: string;
+    change?: { replace: string; with: string };
+  }>;
+}
+
+/** Writes check.json inside `scenarioDir` for the next sealed Check run on noteOwnAiDriver.mjs. */
+export async function writeOwnAiCheckConfig(
+  scenarioDir: string,
+  config: OwnAiCheckConfig | null,
+): Promise<void> {
+  await mkdir(scenarioDir, { recursive: true });
+  const target = join(scenarioDir, "check.json");
+  if (config === null) {
+    await rm(target, { force: true });
+    return;
+  }
+  await writeFile(target, JSON.stringify(config));
+}
+
+/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`). */
+export async function writeOwnAiControl(
+  scenarioDir: string,
+  control: { signedOut?: boolean; versionFail?: boolean } | null,
+): Promise<void> {
+  await mkdir(scenarioDir, { recursive: true });
+  const target = join(scenarioDir, "control.json");
+  if (control === null) {
+    await rm(target, { force: true });
+    return;
+  }
+  await writeFile(target, JSON.stringify(control));
 }

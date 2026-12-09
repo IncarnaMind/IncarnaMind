@@ -237,6 +237,8 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
     (stage?.kind === "done" || stage?.kind === "clean") && !shownAsked && !problem && state !== null
       ? state.notChecked
       : null;
+  const checkNote = () =>
+    void (verification ? pressCheck({ kind: "note", mindId }) : startCheckAsking(mindId));
   return (
     <BadgeFrame
       mindId={mindId}
@@ -246,9 +248,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       // A problem lands in a card that opened with less, as a Check pressed with it open leaves
       // one: the card takes its height again then, so the line is not left below its fold (#3533).
       holdKey={problem ? "problem" : asked ? "asked" : "plain"}
-      onCheck={() =>
-        void (verification ? pressCheck({ kind: "note", mindId }) : startCheckAsking(mindId))
-      }
+      onCheck={checkNote}
       onStop={running || backgroundRun ? () => void stopItemCheck({ kind: "note", mindId }) : null}
       actions={
         <CheckActions
@@ -258,6 +258,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
           askingMind={askingMind}
           planned={planned}
           again={again}
+          onCheckAgain={checkNote}
         />
       }
     >
@@ -298,6 +299,7 @@ export function CheckActions({
   askingMind,
   planned,
   again,
+  onCheckAgain = () => void startCheckAsking(mindId),
 }: {
   editor: Editor;
   doc: Y.Doc;
@@ -309,6 +311,7 @@ export function CheckActions({
    * changed; else the sentences new or edited since.
    */
   again: number | null;
+  onCheckAgain?: () => void;
 }) {
   const t = useT();
   const running = useChecks((state) => state.running[mindId] !== undefined);
@@ -405,7 +408,7 @@ export function CheckActions({
               type="button"
               data-testid="check-card-again"
               className="check-card-again"
-              onClick={() => void pressCheck({ kind: "note", mindId })}
+              onClick={onCheckAgain}
             >
               {offer === 0
                 ? t("claim.checkAgain")

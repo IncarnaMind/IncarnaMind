@@ -14,6 +14,7 @@ import {
   removeDataFolder,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A sentence's parts card (#2313): it opens with a row per part, each saying Checking…, and the
@@ -97,10 +98,11 @@ const checked = (state: string, parts: Record<string, unknown>[]) => ({
 test("the parts card keeps one height as verdicts land, scrolls a longer result, and fits it when opened again", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
