@@ -25,7 +25,6 @@ import { folderCounts } from "./libraryPage";
 import { isListedDocument } from "./meetingTranscript";
 import { noteTabOf, noteTabRef, tabName } from "./noteTabs";
 import type { ObjectRef, Translate } from "./objects";
-import { hiddenForOwnAiNow } from "./ownAiPanel";
 import { useAppStore } from "./store";
 
 type AppState = ReturnType<typeof useAppStore.getState>;
@@ -177,7 +176,6 @@ findable.register({
   kind: "conversation",
   group: { id: "conversations", title: "palette.group.conversations" },
   objects(t) {
-    if (hiddenForOwnAiNow()) return [];
     const folders = folderNames(store().library);
     return useConversations.getState().list.map(
       (conversation): FoundObject => ({

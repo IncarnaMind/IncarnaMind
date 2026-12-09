@@ -1100,7 +1100,7 @@ export function CitationView({
               />
             )}
           </Popover>,
-          document.body,
+          marker.current.closest("dialog[open]") ?? document.body,
         )}
     </NodeViewWrapper>
   );

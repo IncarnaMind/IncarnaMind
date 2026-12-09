@@ -146,7 +146,7 @@ function Palette() {
     state.openId ? conversationById(state.openId) : undefined,
   );
   // Followed, so the Ask row comes and goes as the panel does (`askGroup`).
-  const hiddenForOwnAi = useHiddenForOwnAi();
+  useHiddenForOwnAi();
   const version = useSyncExternalStore(findable.subscribe, findable.version);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is when the objects changed.
   const found = useMemo(() => findings(t), [version, t]);
@@ -171,7 +171,7 @@ function Palette() {
   const annotations = useFound(searching, text, (words) =>
     core.searchAnnotations(words, { limit: 20 }),
   );
-  const said = useFound(searching && !hiddenForOwnAi, text, core.searchConversations);
+  const said = useFound(searching, text, core.searchConversations);
 
   const groups: PaletteGroup[] = useMemo(() => {
     if (actionsOnly) return actionGroup(words, context, language, found.names, true);
@@ -208,7 +208,7 @@ function Palette() {
     documents,
   ]);
 
-  const asyncHits = [notes, passages, annotations, ...(hiddenForOwnAi ? [] : [said])] as const;
+  const asyncHits = [notes, passages, annotations, said] as const;
   const waiting = searching && asyncHits.some((each) => each === null || each.query !== text);
   const [pendingForText, setPendingForText] = useState<string | null>(null);
   useEffect(() => {
