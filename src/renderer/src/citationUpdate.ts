@@ -174,6 +174,7 @@ async function askOwnAiToUpdate({
   let turn: { conversationId: string; turnId: string } | null = null;
   try {
     const went = await askInNote(mindId, asked, {
+      ...(target?.id !== undefined && { pairingId: target.id }),
       onTurn: (info) => {
         turn = { conversationId: info.conversationId, turnId: info.turnId };
       },
@@ -187,7 +188,7 @@ async function askOwnAiToUpdate({
       if (linked === "asked") openNewVersion?.();
       return linked === "asked";
     }
-    if (went === "problem") {
+    if (went === "problem" || went === "kept-unsent") {
       useUndo.getState().tell({ says: (t) => t("citation.notUpdated") });
       return false;
     }

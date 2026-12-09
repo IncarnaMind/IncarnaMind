@@ -38,6 +38,34 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
     });
     expect(removedUnchanged.some((e) => e.includes("without the sentence changing"))).toBe(true);
 
+    const keptOldValue = evaluateUpdateCitationOutcome({
+      id: "changed-number",
+      sentenceBefore: "For the Supplier, the notice period is sixty (60) days.",
+      sentenceAfter: "The notice period remains 60 days.",
+      citationStateAfter: "settled-new-version",
+      turnState: "landed",
+    });
+    expect(keptOldValue.some((e) => e.includes("45 / forty-five"))).toBe(true);
+
+    const keptOldDate = evaluateUpdateCitationOutcome({
+      id: "changed-date",
+      sentenceBefore: "Initial delivery is scheduled for October 15, 2026 at the Rotterdam depot.",
+      sentenceAfter: "Delivery remains set for October 15, 2026.",
+      citationStateAfter: "settled-new-version",
+      turnState: "landed",
+    });
+    expect(keptOldDate.some((e) => e.includes("November 30, 2026"))).toBe(true);
+
+    const keptRemovedFee = evaluateUpdateCitationOutcome({
+      id: "removed-clause",
+      sentenceBefore:
+        "The Supplier pays a 5% early-termination fee if it cancels before completion.",
+      sentenceAfter: "The Supplier still pays a 5% early-termination fee on cancellation.",
+      citationStateAfter: "removed",
+      turnState: "landed",
+    });
+    expect(keptRemovedFee.some((e) => e.includes("5% early-termination fee"))).toBe(true);
+
     const updated = evaluateUpdateCitationOutcome({
       id: "changed-number",
       sentenceBefore: "For the Supplier, the notice period is sixty (60) days.",

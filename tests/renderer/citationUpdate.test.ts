@@ -232,15 +232,29 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(requestEdit).not.toHaveBeenCalled();
     expect(dismissCard).toHaveBeenCalledOnce();
     expect(openNewVersion).toHaveBeenCalledOnce();
-    const [, asked] = askInNote.mock.calls[0] ?? [];
+    const [, asked, opts] = askInNote.mock.calls[0] ?? [];
     expect(asked.fixAsk).toBe(true);
     expect(asked.words).toContain("Amendment");
     expect(asked.words).toContain("sixty (60)");
     expect(asked.words).toContain("forty-five (45)");
+    expect(opts).toEqual(expect.objectContaining({ pairingId: "p1" }));
 
     emitTurnEnd("turn-1", { state: "landed", changed: 1 });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(tellUndo).not.toHaveBeenCalled();
+  });
+
+  test("binds askInNote to the selected pairing whose Folder reach visibleNewQuote checked", async () => {
+    backgroundAgentNow.mockReturnValueOnce({
+      id: "selected-pairing-2",
+      name: "Codex",
+      folderIds: ["folder-a"],
+    });
+    askInNote.mockResolvedValue("started");
+    update({ ownAi: OWN_AI });
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
+    const [, , opts] = askInNote.mock.calls[0] ?? [];
+    expect(opts).toEqual(expect.objectContaining({ pairingId: "selected-pairing-2" }));
   });
 
   test.each([
@@ -261,15 +275,18 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(switchCitation).not.toHaveBeenCalled();
   });
 
-  test("says the sentence was not updated when askInNote returns problem immediately", async () => {
-    askInNote.mockResolvedValue("problem");
-    update({ ownAi: OWN_AI });
-    await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
-    const told = tellUndo.mock.calls[0]?.[0];
-    expect(told.says((key: string) => key)).toBe("citation.notUpdated");
-    expect(switchCitation).not.toHaveBeenCalled();
-    expect(openNewVersion).not.toHaveBeenCalled();
-  });
+  test.each(["problem", "kept-unsent"] as const)(
+    "says the sentence was not updated when askInNote returns %s immediately",
+    async (status) => {
+      askInNote.mockResolvedValue(status);
+      update({ ownAi: OWN_AI });
+      await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
+      const told = tellUndo.mock.calls[0]?.[0];
+      expect(told.says((key: string) => key)).toBe("citation.notUpdated");
+      expect(switchCitation).not.toHaveBeenCalled();
+      expect(openNewVersion).not.toHaveBeenCalled();
+    },
+  );
 
   test("with no AI connected, reports connect-AI and neither switches the Citation nor opens the viewer", async () => {
     noteAskShownNow.mockReturnValue(false);

@@ -176,9 +176,15 @@ export function classifyCitationState(
   return "other";
 }
 
+const TRANSITION_WORD =
+  /\b(?:from|was|previously|formerly|earlier|reduced|changed|updated|revised)\b/i;
+const REMOVAL_WORD =
+  /\b(?:remov|delet|no longer|omit|drop|eliminat|absent|not in|does not|without)\w*/i;
+
 /**
  * Pure verdict check for one Update-the-sentence case (#4285).
- * Always fails if the Citation settled (new version or removed) without the sentence changing.
+ * Always fails if the Citation settled (new version or removed) without the sentence changing,
+ * or if the rewritten claim fails to reflect the v2 change (or still asserts the stale value).
  */
 export function evaluateUpdateCitationOutcome(input: {
   id: UpdateCitationKind;
@@ -188,8 +194,8 @@ export function evaluateUpdateCitationOutcome(input: {
   turnState: string;
 }): string[] {
   const errors: string[] = [];
-  const sentenceChanged =
-    normalizeSentence(input.sentenceAfter) !== normalizeSentence(input.sentenceBefore);
+  const after = normalizeSentence(input.sentenceAfter);
+  const sentenceChanged = after !== normalizeSentence(input.sentenceBefore);
   const citationSettled =
     input.citationStateAfter === "settled-new-version" || input.citationStateAfter === "removed";
   if (citationSettled && !sentenceChanged) {
@@ -200,6 +206,31 @@ export function evaluateUpdateCitationOutcome(input: {
   }
   if (!sentenceChanged) {
     errors.push("Sentence did not change after Update the sentence.");
+  }
+  if (input.id === "changed-number") {
+    if (!/\b(?:45|forty[- ]five)\b/i.test(after)) {
+      errors.push(
+        "Rewritten sentence does not state the new notice period (45 / forty-five days).",
+      );
+    } else if (/\b(?:60|sixty)\b/i.test(after) && !TRANSITION_WORD.test(after)) {
+      errors.push("Rewritten sentence still asserts the old notice period (60 / sixty days).");
+    }
+  } else if (input.id === "changed-date") {
+    if (!/\b(?:nov(?:ember)?\.?\s+30|30\s+nov(?:ember)?|2026-11-30)\b/i.test(after)) {
+      errors.push("Rewritten sentence does not state the new delivery date (November 30, 2026).");
+    } else if (
+      /\b(?:oct(?:ober)?\.?\s+15|15\s+oct(?:ober)?|2026-10-15)\b/i.test(after) &&
+      !TRANSITION_WORD.test(after)
+    ) {
+      errors.push("Rewritten sentence still asserts the old delivery date (October 15, 2026).");
+    }
+  } else if (
+    input.id === "removed-clause" &&
+    after !== "(removed)" &&
+    /\b5%\s+early[- ]termination\s+fee\b/i.test(after) &&
+    !REMOVAL_WORD.test(after)
+  ) {
+    errors.push("Rewritten sentence still asserts the removed 5% early-termination fee.");
   }
   if (input.id !== "removed-clause" && input.citationStateAfter !== "settled-new-version") {
     errors.push(
@@ -531,6 +562,9 @@ export async function runUpdateCitation(
 
     let turnState = "failed";
     let toolCalls = 0;
+    let requests = 0;
+    let runError: string | null = null;
+    let unsettled = false;
     let timerId: ReturnType<typeof setTimeout> | undefined;
     try {
       const start = await host.askInNote({
@@ -539,51 +573,70 @@ export async function runUpdateCitation(
         clientId: "live-eval-update-citation",
         fixAsk: true,
         ...(conversationId ? { conversationId } : {}),
-        ...(options.model ? { model: options.model } : {}),
+        ...(options.model && programId !== "goose" ? { model: options.model } : {}),
       });
       if (start.kind !== "started" && start.kind !== "sent") {
-        throw new Error(`askInNote returned "${start.kind}" for ${spec.id}.`);
-      }
-      conversationId = start.conversationId;
-      const timer = new Promise<never>((_, reject) => {
-        timerId = setTimeout(
-          () => reject(new Error(`Timed out waiting for ${spec.id}`)),
-          timeoutMs,
-        );
-      });
-      const settled = await Promise.race([turnDone, timer]);
-      turnState = settled.state;
-      toolCalls = settled.steps?.length ?? 0;
-      if (settled.applied.length > 0) {
-        const snap = await host.readMindSnapshot(mindId);
-        if (snap) {
-          const accepted = buildAcceptProposalsUpdate(snap);
-          if (accepted) await host.applyMindUpdate(mindId, accepted);
+        turnState = start.kind;
+        runError = `askInNote returned "${start.kind}" for ${spec.id}.`;
+      } else {
+        requests = 1;
+        conversationId = start.conversationId;
+        const timer = new Promise<"timeout">((resolve) => {
+          timerId = setTimeout(() => resolve("timeout"), timeoutMs);
+        });
+        const raced = await Promise.race([turnDone, timer]);
+        if (raced === "timeout") {
+          turnState = "timeout";
+          runError = `Timed out waiting for ${spec.id} after ${Math.round(timeoutMs / 1000)}s.`;
+          await host.stopInNote(conversationId).catch(() => {});
+          let stopTimer: ReturnType<typeof setTimeout> | undefined;
+          const settledAfterStop = await Promise.race([
+            turnDone.then(() => true),
+            new Promise<false>((resolve) => {
+              stopTimer = setTimeout(() => resolve(false), 5_000);
+            }),
+          ]);
+          if (stopTimer !== undefined) clearTimeout(stopTimer);
+          if (!settledAfterStop) unsettled = true;
+        } else {
+          turnState = raced.state;
+          toolCalls =
+            raced.steps?.filter((step) => step.kind === "call" || step.kind === "own").length ?? 0;
+          if (raced.applied.length > 0) {
+            const snap = await host.readMindSnapshot(mindId);
+            if (snap) {
+              const accepted = buildAcceptProposalsUpdate(snap);
+              if (accepted) await host.applyMindUpdate(mindId, accepted);
+            }
+          }
         }
       }
+    } catch (error) {
+      runError = error instanceof Error ? error.message : String(error);
     } finally {
       if (timerId !== undefined) clearTimeout(timerId);
       off();
     }
 
     const afterSnap = await host.readMindSnapshot(mindId);
-    if (!afterSnap) throw new Error("Note snapshot unavailable after Update the sentence.");
-    const afterParas = inspectParagraphs(afterSnap);
+    const afterParas = afterSnap ? inspectParagraphs(afterSnap) : [];
     const paraAfter =
       afterParas.find((p) => p.id === paraIds[spec.paragraphIndex]) ??
       (afterParas.length === beforeParas.length ? afterParas[spec.paragraphIndex] : undefined);
-    const sentenceAfter = paraAfter ? paraAfter.text : "(removed)";
+    const sentenceAfter = afterSnap ? (paraAfter ? paraAfter.text : "(removed)") : paraBefore.text;
     const citeAfter = paraAfter?.citations[0] ?? null;
-    const versionAfter = citeAfter?.contentHash ?? null;
+    const versionAfter = afterSnap ? (citeAfter?.contentHash ?? null) : versionBefore;
     const stateAfter = classifyCitationState(versionAfter, v1Hash, v2Hash);
 
-    const errors = evaluateUpdateCitationOutcome({
-      id: spec.id,
-      sentenceBefore: paraBefore.text,
-      sentenceAfter,
-      citationStateAfter: stateAfter,
-      turnState,
-    });
+    const errors = runError
+      ? [runError]
+      : evaluateUpdateCitationOutcome({
+          id: spec.id,
+          sentenceBefore: paraBefore.text,
+          sentenceAfter,
+          citationStateAfter: stateAfter,
+          turnState,
+        });
 
     results.push({
       id: spec.id,
@@ -596,10 +649,36 @@ export async function runUpdateCitation(
       citationStateAfter: stateAfter,
       turnState,
       seconds: Number(((performance.now() - caseStart) / 1000).toFixed(2)),
-      requests: 1,
+      requests,
       toolCalls,
       errors,
     });
+
+    if (unsettled) {
+      const remaining = CASES.slice(CASES.indexOf(spec) + 1);
+      for (const skipped of remaining) {
+        const skippedPara = afterParas.find((p) => p.id === paraIds[skipped.paragraphIndex]);
+        const skippedCite = skippedPara?.citations[0] ?? null;
+        const skippedVersion = skippedCite?.contentHash ?? null;
+        const skippedState = classifyCitationState(skippedVersion, v1Hash, v2Hash);
+        results.push({
+          id: skipped.id,
+          label: skipped.label,
+          sentenceBefore: skippedPara?.text ?? skipped.v1Sentence,
+          sentenceAfter: skippedPara?.text ?? skipped.v1Sentence,
+          citationVersionBefore: skippedVersion,
+          citationVersionAfter: skippedVersion,
+          citationStateBefore: skippedState,
+          citationStateAfter: skippedState,
+          turnState: "skipped",
+          seconds: 0,
+          requests: 0,
+          toolCalls: 0,
+          errors: [`Skipped after "${spec.id}" timed out and did not settle.`],
+        });
+      }
+      break;
+    }
   }
 
   const finishedAt = new Date().toISOString();
