@@ -7,16 +7,21 @@ import { createCanvas } from "@napi-rs/canvas";
 import { expect, type Page, test } from "@playwright/test";
 import { expectDocumentStatus } from "./all";
 import {
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A saved web page's chart is read on this computer (#756): a Question about
@@ -51,11 +56,15 @@ const photo = () => createCanvas(640, 480).toBuffer("image/png");
 
 let dataDir: string;
 let home: string;
+let bin: string;
+let scenario: string;
 let server: Server;
 let port: number;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
+  bin = await createDataFolder();
+  scenario = await createDataFolder();
   server = createServer((request, response) => {
     const send = (body: Buffer | string, type: string) => {
       response.writeHead(200, { "Content-Type": type, Connection: "close" });
@@ -75,6 +84,8 @@ test.afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenario);
 });
 
 async function addPage(window: Page): Promise<void> {
@@ -91,22 +102,33 @@ async function addPage(window: Page): Promise<void> {
 test("a chart's text is cited as its section and figure, its card says it was read from a picture, and opening it outlines the chart, in English and Chinese", async () => {
   const script = join(home, "scans.json");
   await writeFile(script, JSON.stringify({ pages: { "1": { lines: CHART_LINES } } }));
+  const claude = await installOwnAiDriverShim(bin);
   const { app, window } = await launchApp(dataDir, {
     home,
     web: port,
-    fakeChat: true,
+    ownAi: claude,
     scans: script,
-    assistantPanel: true,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addPage(window);
 
+  const docId = await documentIdOf(window, "Harbour trade in 2026");
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    entries: [
+      {
+        docId,
+        quoteMatch: CHART_LINES[1],
+        text: "Second quarter container revenue was 44.9 {{H}}.",
+      },
+    ],
+  });
   await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "What was the second quarter container revenue?");
-  const citation = answer.getByTestId("citation");
+  await askNoteOwnAi(window, "What was the second quarter container revenue?");
+  const citation = window.getByTestId("mind-editor").getByTestId("citation");
   await expect(citation).toHaveAttribute("data-check", "found");
   await expect(citation.getByTestId("citation-chip")).toHaveAttribute(
     "aria-label",

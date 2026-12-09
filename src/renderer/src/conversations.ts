@@ -35,6 +35,7 @@ import { cancelExplain } from "./explainQueue";
 import { translateNow } from "./i18n";
 import { currentTabOf, WINDOW_ID } from "./layoutSlice";
 import { useNotices } from "./notices";
+import { openOldConversation } from "./oldConversationSheet";
 import { legacyAssistantPanelAllowed, ownAiOnlyNow, readConversationForOwnAi } from "./ownAiPanel";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
@@ -151,11 +152,10 @@ export function lastAnswer(): ConversationAnswer | undefined {
 }
 
 /** Unfolds the assistant, for what it is asked to show. */
-function unfold(): void {
-  if (useAppStore.getState().layout?.assistant.folded) {
+const unfold = () => {
+  if (useAppStore.getState().layout?.assistant.folded)
     void useAppStore.getState().placeAssistant({ folded: false });
-  }
-}
+};
 
 /**
  * Counts each time the User moves the assistant to a conversation or a new chat: a reply, or a
@@ -183,9 +183,8 @@ export function noMoveSinceAsked(): () => boolean {
 }
 
 /** Keeps the conversation the assistant shows with the window's layout, so it comes back (#258). */
-function keepShown(conversationId: string | null): void {
+const keepShown = (conversationId: string | null) =>
   void core.changeLayout(WINDOW_ID, { type: "conversation", conversationId }).catch(report);
-}
 
 /**
  * Shows the conversation the window kept (#258), as a reload of its page or a quit and reopening
@@ -242,7 +241,8 @@ export async function openConversation(
   conversationId: string,
   answerId?: string,
 ): Promise<boolean> {
-  if (!legacyAssistantPanelAllowed()) return false;
+  if (!legacyAssistantPanelAllowed())
+    return openOldConversation(conversationId, answerId, conversationById(conversationId));
   const move = ++moves;
   try {
     const { messages } = await core.getConversation(conversationId);

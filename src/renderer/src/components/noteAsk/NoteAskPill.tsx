@@ -26,6 +26,7 @@ import {
   firstWordsOf,
   type NoteAsk,
   openOtherNoteNotice,
+  type StoredTurnAsk,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { CloseLineIcon, MindLineIcon } from "../icons";
@@ -397,7 +398,7 @@ export function FailureLine({
   ask: NoteAsk;
   mindId: string;
   className: string;
-  turn?: { request: string; quote: string };
+  turn?: StoredTurnAsk;
 }) {
   const t = useT();
   const language = useLanguage();

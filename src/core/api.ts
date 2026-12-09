@@ -8144,6 +8144,10 @@ export type ClaimCheckFailure =
   | "found-elsewhere"
   | "kept-inside"
   | "outside-scope"
+  /** The sentence checks against Documents the User's own AI cannot read (#4265). */
+  | "beyond-reach"
+  /** The User's own AI is signed out on this computer (#4265). */
+  | "signed-out"
   | "rows-run-failed"
   | "rows-run-timed-out"
   | "rows-unavailable"
@@ -8942,6 +8946,13 @@ export type CheckSentencesResult =
   | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
   /** Nothing was sent: local mode is on, and the model isn't on this computer. */
   | { kind: "local-mode" }
+  /** Nothing was sent: the User's own AI can't run this check now, and `problem` says why (#4265). */
+  | {
+      kind: "own-ai-problem";
+      pairing: AgentPairing;
+      problem: OwnAiCheckProblem;
+      versions?: { found: string; lowest: string };
+    }
   /**
    * Nothing was sent: the scope holds no Document with text to check against. `chosen`: that
    * scope is the Search scope the User set for the Mind, while other Documents are there; its
@@ -9005,7 +9016,7 @@ export interface ContradictionCheckOutcome {
 /** What `checkContradictions` did. */
 export type CheckContradictionsResult =
   | ({ kind: "checked" } & ContradictionCheckOutcome)
-  | Exclude<CheckSentencesResult, { kind: "checked" | "waiting" }>;
+  | Exclude<CheckSentencesResult, { kind: "checked" | "waiting" | "own-ai-problem" }>;
 
 /**
  * The last check for contradictions a new version of a Document in the Mind's
@@ -9136,7 +9147,10 @@ export type CheckMindResult =
   | { kind: "failed"; error: ProviderError }
   /** A Check of this Note is running already, asked from this window or another: none started. */
   | { kind: "running" }
-  | Exclude<CheckSentencesResult, { kind: "checked" | "no-folder" | "only-cited" | "waiting" }>;
+  | Exclude<
+      CheckSentencesResult,
+      { kind: "checked" | "no-folder" | "only-cited" | "waiting" | "own-ai-problem" }
+    >;
 
 /**
  * The last whole-Mind check (#737), in the Mind's settings
@@ -9208,7 +9222,10 @@ export interface MindCheckEarly {
 
 /** Why finding or checking a document's claims sent nothing. */
 type VerifyRefusal =
-  | Exclude<CheckSentencesResult, { kind: "checked" } | { kind: "waiting" }>
+  | Exclude<
+      CheckSentencesResult,
+      { kind: "checked" } | { kind: "waiting" } | { kind: "own-ai-problem" }
+    >
   /** Another document's claims are being found or checked, in that Mind: one run at a time. */
   | { kind: "busy"; mindId: string };
 
@@ -13732,6 +13749,7 @@ export type OwnAiCheckProblem =
   /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
   | "managed-settings"
   | "bad-config"
+  | "missing"
   | "failed";
 
 /**
@@ -13857,6 +13875,10 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
+import type { NoteRequestPurpose } from "./agents/noteAskPurpose";
+
+export type { NoteRequestPurpose };
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13869,6 +13891,8 @@ export interface NoteRequestInput {
   caret?: string;
   /** The agent to ask; absent: the first that can run in the background. */
   pairingId?: string;
+  /** Explicit purpose carried from the control that sent the request (#4267). */
+  purpose?: NoteRequestPurpose;
   /** One of the values `noteModels` gave, or the request is refused; absent: the agent's own default. */
   model?: string;
   /**
@@ -14114,6 +14138,8 @@ export interface NoteTurn {
   agent?: string;
   limit?: NoteTurnLimit;
   versions?: { found: string; lowest: string };
+  /** Explicit purpose recorded when the request was sent (#4267). */
+  purpose?: NoteRequestPurpose;
   seenAt?: string | null;
 }
 
@@ -14175,6 +14201,7 @@ export interface NoteUnseenTurn {
   state: "landed" | "stopped" | "failed";
   request: string;
   quote: string;
+  purpose?: NoteRequestPurpose;
   reply: string;
   newest?: string;
   problem: NoteTurnProblem | null;

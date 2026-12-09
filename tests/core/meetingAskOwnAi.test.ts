@@ -10,6 +10,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import type { NoteTurnEvent } from "../../src/core/api";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { answerEnded } from "../helpers/citations";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
@@ -385,8 +386,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
     }
   });
 
-  // protects=a request on a stopped meeting's Note names its Transcript's documentId and gives the fidelity and multi-line citation rules for Write notes (#3156), while leaving plain Notes untouched; fails_when=a stopped meeting's ask gets no Transcript id or citation guidance, or a plain Note gets meeting rules
-  test("a request on a stopped meeting's Note names its Transcript and grounding rules", async () => {
+  // protects=a Write notes request (purpose: meeting-notes) on a stopped meeting's Note names its Transcript's documentId and gives the fidelity and multi-line citation rules (#3156, #4267), while the same words typed by hand without purpose or an unrelated request carry none of them; fails_when=a stopped meeting's Write notes ask gets no Transcript id or citation guidance, or hand-typed words / unrelated requests receive meeting rules
+  test("Write notes purpose on a stopped meeting's Note names its Transcript and grounding rules, while hand-typed words and unrelated requests do not", async () => {
     const runner = ownAi(answered);
     const started = await startLiveAgentMeeting(
       vi.fn<Summarize>(),
@@ -407,7 +408,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       const { ended } = turnsOf(started.core);
       await started.core.askInNote({
         mindId: started.meeting.mindId,
-        words: "Write notes from the Transcript.",
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
       });
       await ended();
       const prompt = runner.runs[0]?.prompt ?? "";
@@ -417,12 +419,65 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(prompt).toContain("every transcript line it draws on");
       expect(prompt).not.toContain("meeting being recorded");
       expect(prompt).not.toContain("never cite them");
+
+      // Typing the exact same words by hand without purpose carries none of the meeting lines (#4267).
+      const { ended: handTypedEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+      });
+      await handTypedEnded();
+      const handTypedPrompt = runner.runs[1]?.prompt ?? "";
+      expect(handTypedPrompt).not.toContain("This note is for a recorded meeting.");
+      expect(handTypedPrompt).not.toContain("every transcript line it draws on");
+      expect(handTypedPrompt).not.toContain(
+        "keep offers, suggestions, plans, wishes and conditions",
+      );
+
+      // A later unrelated request in the same stopped meeting Note carries none of those lines (#4267).
+      const { ended: followEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Fix the typo in the heading",
+      });
+      await followEnded();
+      const unrelatedPrompt = runner.runs[2]?.prompt ?? "";
+      expect(unrelatedPrompt).not.toContain("This note is for a recorded meeting.");
+      expect(unrelatedPrompt).not.toContain("every transcript line it draws on");
+      expect(unrelatedPrompt).not.toContain(
+        "keep offers, suggestions, plans, wishes and conditions",
+      );
+
+      // Purpose persists on the Write notes turn and is absent on hand-typed turns.
+      const storedTurns = await started.core.noteTurnsForMind(started.meeting.mindId);
+      expect(storedTurns.map((turn) => turn.purpose)).toEqual([
+        { kind: "meeting-notes" },
+        undefined,
+        undefined,
+      ]);
+
+      // Template id rides on the same purpose object for #4270.
+      const { ended: templatedEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Custom template wording",
+        purpose: { kind: "meeting-notes", templateId: "tpl-standup" },
+      });
+      await templatedEnded();
+      expect(runner.runs[3]?.prompt ?? "").toContain(
+        "This note is for a recorded meeting. Its Transcript is",
+      );
+      const afterTemplate = await started.core.noteTurnsForMind(started.meeting.mindId);
+      expect(afterTemplate.at(-1)?.purpose).toEqual({
+        kind: "meeting-notes",
+        templateId: "tpl-standup",
+      });
     } finally {
       started.core.close();
     }
   });
 
-  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing", async () => {
+  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing only on Write notes purpose", async () => {
     const runner = ownAi(answered);
     const started = await startLiveAgentMeeting(
       vi.fn<Summarize>(),
@@ -460,7 +515,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       const { ended } = turnsOf(started.core);
       await started.core.askInNote({
         mindId: memo.mindId,
-        words: "Write the notes from the recording",
+        words: translate("en", "meetings.memo.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
       });
       await ended();
       const prompt = runner.runs[0]?.prompt ?? "";
@@ -468,8 +524,298 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(prompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
       expect(prompt).toContain("in the User's own words");
       expect(prompt).not.toContain("This note is for a recorded meeting.");
+
+      // Typing the exact same memo words by hand without purpose carries none of the memo lines (#4267).
+      const { ended: handTypedEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: memo.mindId,
+        words: translate("en", "meetings.memo.writeNotesRequest"),
+      });
+      await handTypedEnded();
+      const handTypedPrompt = runner.runs[1]?.prompt ?? "";
+      expect(handTypedPrompt).not.toContain("This note is for a voice memo.");
+      expect(handTypedPrompt).not.toContain("in the User's own words");
+      expect(handTypedPrompt).not.toContain("every transcript line it draws on");
+
+      // An unrelated request in the same stopped voice memo Note carries none of the memo lines (#4267).
+      const { ended: followEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: memo.mindId,
+        words: "Fix the typo in the heading",
+      });
+      await followEnded();
+      const unrelatedPrompt = runner.runs[2]?.prompt ?? "";
+      expect(unrelatedPrompt).not.toContain("This note is for a voice memo.");
+      expect(unrelatedPrompt).not.toContain("in the User's own words");
+      expect(unrelatedPrompt).not.toContain("every transcript line it draws on");
     } finally {
       started.core.close();
     }
   });
+
+  // protects=with Codex chosen for meeting notes and Claude Code also connected, both a stopped meeting and a stopped voice memo record Codex as their agentId and Write notes with pairingId runs Codex (or returns link when Codex is outside-only), never Claude Code (#4267); fails_when=Claude Code runs instead of chosen Codex
+  test("chosen Codex runs on Write notes instead of Claude Code, for both meetings and voice memos", async () => {
+    const runner = ownAi(answered);
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      [monday, friday],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    try {
+      const [folderId] = started.pairing.folderIds;
+      const { pairing: codex } = await started.core.connectAgent({
+        name: "Codex CLI",
+        client: "codex",
+        folderIds: folderId ? [folderId] : [],
+      });
+      await started.core.updateSettings({ device: { meetingNotesAgentId: codex.id } });
+
+      // 1. Stopped meeting gets fill.agentId === codex.id; if Codex's hosted consent was taken back, askInNote with pairingId returns link (never falls back to Claude Code).
+      await started.core.revokeConsent("hosted-agents", `agent:${codex.id}`);
+      started.push(2500);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      const meetingFill = await stoppedFill(started);
+      expect(meetingFill).toMatchObject({ state: "own-ai", agentId: codex.id, problem: null });
+      const outsideStart = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        pairingId: codex.id,
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(outsideStart).toEqual({ kind: "link" });
+      expect(runner.runs).toHaveLength(0);
+
+      // 2. Once Codex has hosted consent, Write notes with pairingId: codex.id runs Codex (not Claude Code).
+      await started.core.allowDataFlow("hosted-agents", `agent:${codex.id}`);
+      const { ended } = turnsOf(started.core);
+      const hostedStart = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        pairingId: codex.id,
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(hostedStart).toMatchObject({ kind: "started" });
+      await ended();
+      expect(runner.runs).toHaveLength(1);
+      expect(runner.runs[0]?.client).toBe("codex");
+
+      // 3. Stopped voice memo honors chosen meetingNotesAgentId in both directions:
+      //    (a) older Claude Code when newer Codex is askable[0] (kills mutant ignoring meetingNotesAgentId),
+      //    (b) outside-only Codex when hosted Claude Code would otherwise be picked by ownAiRunsOn.
+      await started.core.updateSettings({
+        device: { meetingNotesAgentId: started.pairing.id },
+      });
+      const memoClaude = await started.core.recordMemo(folderId ? { folderId } : undefined);
+      await until(started.core, memoClaude.id, (state) => state.cloud === "soniox");
+      started.push(2500, "microphone");
+      await until(started.core, memoClaude.id, (state) => state.lines >= 1);
+      const memoClaudeFill = await stoppedFill({ ...started, meeting: memoClaude });
+      expect(memoClaudeFill).toMatchObject({
+        state: "own-ai",
+        agentId: started.pairing.id,
+        problem: null,
+      });
+
+      await started.core.revokeConsent("hosted-agents", `agent:${codex.id}`);
+      await started.core.updateSettings({ device: { meetingNotesAgentId: codex.id } });
+      const memoCodex = await started.core.recordMemo(folderId ? { folderId } : undefined);
+      await until(started.core, memoCodex.id, (state) => state.cloud === "soniox");
+      started.push(2500, "microphone");
+      await until(started.core, memoCodex.id, (state) => state.lines >= 1);
+      const memoCodexFill = await stoppedFill({ ...started, meeting: memoCodex });
+      expect(memoCodexFill).toMatchObject({ state: "own-ai", agentId: codex.id, problem: null });
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=a queued Write notes turn sent into a running conversation carries stopped-meeting framing while a queued ordinary turn with the same words and no purpose does not, and stopping then re-asking a Write notes turn with its stored purpose still carries the Transcript (#4267); fails_when=formatSentAtDelivery always includes or always omits the stopped meeting, or a stopped turn loses its purpose
+  test("queued Write notes turns gate stopped-meeting framing on purpose and stopped turns keep purpose for re-asking", async () => {
+    const delivered: { id: string; prompt: string }[] = [];
+    let holdFirst = Promise.withResolvers<RunEnd>();
+    let firstStarted = Promise.withResolvers<void>();
+    const runner = ownAi(async (_agent, request) => {
+      if (runner.runs.length === 1) {
+        request.own?.meanwhile?.((id, prompt) => {
+          delivered.push({ id, prompt: typeof prompt === "function" ? prompt() : prompt });
+        });
+        firstStarted.resolve();
+        return holdFirst.promise;
+      }
+      return { kind: "finished", reply: "Wrote notes." };
+    });
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      [monday, friday],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    try {
+      started.push(4500);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 2);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+
+      // Start an active turn so queued turns go through run.live.send -> formatSentAtDelivery.
+      const first = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "First ordinary turn",
+      });
+      if (first.kind !== "started") throw new Error("Expected started turn");
+      await firstStarted.promise;
+
+      const queuedWrite = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        conversationId: first.conversationId,
+        intoRunning: true,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      if (queuedWrite.kind !== "sent") throw new Error("Expected queued Write notes turn");
+      await started.core.sendNowInNote(first.conversationId, queuedWrite.turnId);
+
+      const queuedPlain = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        conversationId: first.conversationId,
+        intoRunning: true,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+      });
+      if (queuedPlain.kind !== "sent") throw new Error("Expected queued hand-typed turn");
+      await started.core.sendNowInNote(first.conversationId, queuedPlain.turnId);
+
+      expect(delivered).toHaveLength(2);
+      expect(delivered[0]?.prompt).toContain(
+        "This note is for a recorded meeting. Its Transcript is",
+      );
+      expect(delivered[0]?.prompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
+      expect(delivered[1]?.prompt).not.toContain("This note is for a recorded meeting.");
+      expect(delivered[1]?.prompt).not.toContain("every transcript line it draws on");
+
+      // Stop the active run and start a fresh Write notes turn, stop it, then re-ask using its stored purpose.
+      holdFirst.resolve({ kind: "finished", reply: "Done." });
+      await vi.waitFor(async () => {
+        expect(await started.core.noteRunningTurns()).toHaveLength(0);
+      });
+
+      holdFirst = Promise.withResolvers<RunEnd>();
+      firstStarted = Promise.withResolvers<void>();
+      const writeStart = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        conversationId: null,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      if (writeStart.kind !== "started") throw new Error("Expected started Write notes turn");
+      await started.core.stopInNote(writeStart.conversationId);
+      await vi.waitFor(async () => {
+        const stored = await started.core.noteConversation(writeStart.conversationId);
+        expect(stored[0]?.outcome).toBe("stopped");
+      });
+      const [stoppedTurn] = await started.core.noteConversation(writeStart.conversationId);
+      expect(stoppedTurn?.purpose).toEqual({ kind: "meeting-notes" });
+
+      const { ended } = turnsOf(started.core);
+      const rerun = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        conversationId: writeStart.conversationId,
+        words: stoppedTurn?.request ?? "",
+        ...(stoppedTurn?.purpose && { purpose: stoppedTurn.purpose }),
+      });
+      expect(rerun).toMatchObject({ kind: "started" });
+      await ended();
+      expect(runner.runs.at(-1)?.prompt ?? "").toContain(
+        "This note is for a recorded meeting. Its Transcript is",
+      );
+      expect(runner.runs.at(-1)?.prompt ?? "").toContain(`(documentId: ${saved.documentId ?? ""})`);
+    } finally {
+      holdFirst.resolve({ kind: "finished", reply: "Cleanup." });
+      started.core.close();
+    }
+  });
+
+  // protects=failed Write notes unseen notices (meeting and voice memo) carry their stored purpose through noteUnseenTurns(), so Try again from another Note sends the Transcript and meeting/memo instructions (#4267); fails_when=unseenTurns omits purpose or retrying from another Note drops the Transcript
+  for (const kind of ["meeting", "memo"] as const) {
+    test(`noteUnseenTurns preserves Write notes purpose for a failed ${kind} and retrying from it carries the Transcript`, async () => {
+      let attempt = 0;
+      const runner = ownAi(async () => {
+        attempt += 1;
+        if (attempt === 1) return { kind: "failed", reason: "timeout" };
+        return { kind: "finished", reply: "Done." };
+      });
+      const started = await startLiveAgentMeeting(
+        vi.fn<Summarize>(),
+        false,
+        [monday, friday],
+        "claude-code",
+        { ownAi: runner.adapter },
+      );
+      try {
+        let target = started.meeting;
+        if (kind === "memo") {
+          await started.core.stopMeeting(started.meeting.id);
+          const [folderId] = started.pairing.folderIds;
+          target = await started.core.recordMemo(folderId ? { folderId } : undefined);
+          started.push(2500, "microphone");
+        } else {
+          started.push(4500);
+        }
+        await until(started.core, target.id, (state) => state.lines >= 1);
+        await started.core.stopMeeting(target.id);
+        const saved = await until(
+          started.core,
+          target.id,
+          (state) => state.state === "saved" && !!state.documentId,
+        );
+        const request = translate(
+          "en",
+          kind === "memo" ? "meetings.memo.writeNotesRequest" : "meetings.foot.writeNotesRequest",
+        );
+        const { ended: firstEnded } = turnsOf(started.core);
+        const first = await started.core.askInNote({
+          mindId: target.mindId,
+          words: request,
+          purpose: { kind: "meeting-notes" },
+        });
+        expect(first).toMatchObject({ kind: "started" });
+        await firstEnded();
+
+        const unseen = await started.core.noteUnseenTurns();
+        const notice = unseen.find((each) => each.mindId === target.mindId);
+        expect(notice).toMatchObject({
+          state: "failed",
+          problem: "timeout",
+          request,
+          purpose: { kind: "meeting-notes" },
+        });
+        if (!notice) throw new Error("Expected failed unseen notice");
+
+        const { ended: retryEnded } = turnsOf(started.core);
+        const retry = await started.core.askInNote({
+          mindId: notice.mindId,
+          conversationId: notice.conversationId,
+          words: notice.request,
+          ...(notice.purpose && { purpose: notice.purpose }),
+        });
+        expect(retry).toMatchObject({ kind: "started" });
+        await retryEnded();
+
+        const retryPrompt = runner.runs[1]?.prompt ?? "";
+        expect(retryPrompt).toContain(
+          kind === "memo"
+            ? "This note is for a voice memo. Its Transcript is"
+            : "This note is for a recorded meeting. Its Transcript is",
+        );
+        expect(retryPrompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
+      } finally {
+        started.core.close();
+      }
+    });
+  }
 });

@@ -97,6 +97,7 @@ import {
   HOSTED_FLOW_SENDS,
   serviceOf,
 } from "./agents";
+import { createAcpNarrowChecks } from "./agents/acpNarrowCheck";
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
@@ -393,12 +394,7 @@ import {
   meetingRecord,
   otherCallTranscripts,
 } from "./meetings";
-import {
-  answerWithMeetingAgent,
-  deniedCallHelp,
-  prepareCallHelp,
-  watchCallHelpAccess,
-} from "./meetings/agentHelp";
+import * as agentHelp from "./meetings/agentHelp";
 import { listParts, meetingFolder, sourceRecording } from "./meetings/audioFiles";
 import {
   BRIEF_DISMISSED,
@@ -423,7 +419,7 @@ import {
   transcriptsApart,
   undoMeetingJoin,
 } from "./meetings/oneItem";
-import { BRIEF_SENDS, briefAgentPairing, createBriefPreparation } from "./meetings/prepareBrief";
+import * as briefPrep from "./meetings/prepareBrief";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -3723,6 +3719,13 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.othersHoldTerms(text, except, documentIds, leftOut),
     },
     engine: answerEngine,
+    ownAiCheckSentences: async (input) => {
+      const sealed = await ownAiChecks.checkNarrowed(input);
+      if (sealed.kind !== "no-own-ai") return sealed;
+      return acpNarrowChecks ? acpNarrowChecks.checkNarrowed(input) : sealed;
+    },
+    ownAiCheckRunning: (mindId) =>
+      ownAiChecks.isRunning(mindId) || (acpNarrowChecks?.isRunning(mindId) ?? false),
     retention,
     recheckCitation: (citation) => recheckCitation(documents, citation),
     estimateRead(model, read) {
@@ -6358,13 +6361,17 @@ export function createCore(adapters: CoreAdapters): Core {
       const pairing = agents
         .askable(current.mindId, documentId ?? undefined)
         .find((each) => each.id === pairingId);
-      if (!pairing || (!chosen && !ownCallAgentAllowed(pairing))) return null;
+      if (!pairing) return null;
+      if (chosen && consent.takenBack("hosted-agents", serviceOf(pairing)))
+        return "consent" as const;
+      if (!chosen && !ownCallAgentAllowed(pairing)) return null;
       return pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
     };
     const client = selectedClient();
     const run = adapters.summarizeWithMeetingAgent;
-    if (!client || !run) throw deniedCallHelp();
-    const request = prepareCallHelp(
+    if (client === "consent") throw agentHelp.deniedCallHelpConsent();
+    if (!client || !run) throw agentHelp.deniedCallHelp();
+    const request = agentHelp.prepareCallHelp(
       documentId ? (transcripts?.confirmedCues(meeting.id) ?? []) : [],
       text,
       kind ?? "question",
@@ -6376,12 +6383,10 @@ export function createCore(adapters: CoreAdapters): Core {
       client,
       request,
       run,
-      ...watchCallHelpAccess(
-        events,
-        lifetime.signal,
-        documentId,
-        () => selectedClient() === client,
-      ),
+      ...agentHelp.watchCallHelpAccess(events, lifetime.signal, documentId, () => {
+        const nowClient = selectedClient();
+        return nowClient === "consent" ? "consent" : nowClient === client;
+      }),
     } as const;
   }
   async function askSelectedCallAgent(
@@ -6394,7 +6399,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const sentAt = now();
       check();
       signal.throwIfAborted();
-      const reply = await answerWithMeetingAgent({
+      const reply = await agentHelp.answerWithMeetingAgent({
         request,
         client,
         run,
@@ -6461,7 +6466,11 @@ export function createCore(adapters: CoreAdapters): Core {
         answerId: turn.answer.id,
       };
     } catch (error) {
-      if (signal.aborted) throw deniedCallHelp();
+      if (signal.aborted) {
+        throw signal.reason instanceof InvalidInputError
+          ? signal.reason
+          : agentHelp.deniedCallHelp();
+      }
       if (error instanceof InvalidInputError) throw error;
       (adapters.log ?? silentLogger).warn("meeting.callHelpAgentFailed", {
         kind: error instanceof Error ? error.name : "unknown",
@@ -6675,8 +6684,10 @@ export function createCore(adapters: CoreAdapters): Core {
         // Write notes runs the User's own AI as the Note's input does, on one that runs here in the
         // background first; one asked only in its own app keeps its link (ADR-0034). Never one that
         // doesn't read this Note: the line says so instead (#3762).
-        const agent = (await ownAiRunsOn(mindId)) ?? agents.askable(mindId)[0];
-        if (agent) return { agentId: agent.id, problem: noModel };
+        const agentId =
+          settings.get().device.meetingNotesAgentId ??
+          ((await ownAiRunsOn(mindId)) ?? agents.askable(mindId)[0])?.id;
+        if (agentId) return { agentId, problem: noModel };
         const connected = agents.askable(null);
         const away = connected.find((each) => each.client === "claude-code") ?? connected[0];
         if (!away) return { problem: noModel };
@@ -6946,14 +6957,15 @@ export function createCore(adapters: CoreAdapters): Core {
       unconfirmed: now.transcript?.partials ?? [],
     };
   };
-  /** A Note's meeting, while recording/paused or once stopped with a Transcript (#3762, #3156). */
-  const liveMeetingOf = (mindId: string): OwnAiLiveMeeting | null => {
+  /** A Note's meeting, while recording/paused or (for Write notes) once stopped with a Transcript. */
+  const liveMeetingOf = (mindId: string, includeStopped = false): OwnAiLiveMeeting | null => {
     const meeting = meetings
       .list()
       .find(
         (each) =>
           each.mindId === mindId &&
-          (each.status === "stopped" || (each.kind === "meeting" && isLive(each))),
+          ((includeStopped && each.status === "stopped") ||
+            (each.kind === "meeting" && isLive(each))),
       );
     if (!meeting) return null;
     const documentId = meeting.transcript?.documentId ?? null;
@@ -7689,33 +7701,11 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey, apart) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey, apart),
+      checkTask: (...args) => checks.checkTaskOutside(...args),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (
-        mindId,
-        documentIds,
-        agent,
-        task,
-        judged,
-        libVersion,
-        share,
-        runKey,
-        sessionReadIds,
-      ) =>
-        checks.landJudgedOutside(
-          mindId,
-          documentIds,
-          agent,
-          task,
-          judged,
-          libVersion,
-          share,
-          runKey,
-          sessionReadIds,
-        ),
+      landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
@@ -7973,10 +7963,11 @@ export function createCore(adapters: CoreAdapters): Core {
     });
   }
 
-  const ownBriefAgentAllowed = (pairing: AgentPairing) =>
-    consent.covers("hosted-agents", serviceOf(pairing), BRIEF_SENDS);
+  const ownBriefAgentAllowed = briefPrep.briefAgentAllowed(consent, serviceOf);
+  const briefPairing = (mindId: string, chosen: string | null, hasModel: boolean, id?: string) =>
+    briefPrep.briefAgentPairing(agents.askable(mindId), chosen, hasModel, ownBriefAgentAllowed, id);
 
-  const briefPreparation = createBriefPreparation({
+  const briefPreparation = briefPrep.createBriefPreparation({
     events,
     lifetime: lifetime.signal,
     questionsHidden: (mindId) =>
@@ -7993,7 +7984,7 @@ export function createCore(adapters: CoreAdapters): Core {
           : null;
       const pairing =
         !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
-          ? briefAgentPairing(agents.askable(mindId), chosen, choice !== null, ownBriefAgentAllowed)
+          ? briefPairing(mindId, chosen, choice !== null)
           : null;
       const route = pairing
         ? { id: pairing.id, label: pairing.name, external: true, client: true as const }
@@ -8063,13 +8054,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const chosen = settings.get().device.meetingNotesAgentId;
       const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       if (chosen || (!choice && route.client)) {
-        const agent = briefAgentPairing(
-          agents.askable(mindId),
-          chosen,
-          choice !== null,
-          ownBriefAgentAllowed,
-          route.id,
-        );
+        const agent = briefPairing(mindId, chosen, choice !== null, route.id);
         if (!adapters.summarizeWithMeetingAgent || !agent)
           throw new InvalidInputError({ key: "error.meeting.briefChanged" });
         check();
@@ -8248,6 +8233,7 @@ export function createCore(adapters: CoreAdapters): Core {
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
+  let acpNarrowChecks: ReturnType<typeof createAcpNarrowChecks> | undefined;
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const checkItems = createCheckItems({
@@ -8547,6 +8533,21 @@ export function createCore(adapters: CoreAdapters): Core {
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
+  acpNarrowChecks = createAcpNarrowChecks({
+    runner: adapters.ownAi,
+    db,
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    consent,
+    localOnly: () => embedding.localOnly(),
+    isBusy: (mindId) =>
+      ownAiChecks.isRunning(mindId) ||
+      ownAiConversations.runningTurns().some((turn) => turn.mindId === mindId),
+    askNarrow: ownAiConversations.askNarrow,
+    modeFor: ownAiConversations.modeFor,
+    turnNow: ownAiConversations.now,
+    stop: ownAiConversations.stop,
+    onTurn: (listener) => events.on("agents.noteTurn", listener),
+  });
   const invalidateClientPreflight = (client?: string | null) => {
     if (client === undefined || client === null) {
       ownAiConversations.invalidatePreflight();

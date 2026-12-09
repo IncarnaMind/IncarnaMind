@@ -19,6 +19,7 @@ import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
 import { InfoPanel } from "./components/InfoPanel";
 import { MindStyleHost } from "./components/MindStyle";
+import { OldConversationSheet } from "./components/OldConversationSheet";
 import { PanelBoundary } from "./components/PanelBoundary";
 import { Peek } from "./components/Peek";
 import { PictureViewer } from "./components/PictureViewer";
@@ -366,6 +367,7 @@ export function Workspace() {
           <TagsDialog />
           <RequestedDialogs />
           <InfoPanel />
+          <OldConversationSheet />
           <Peek />
           <PictureViewer />
           <AddWebPageDialog />

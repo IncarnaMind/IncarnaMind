@@ -132,7 +132,10 @@ const { assistantHandle, composerHandle, noteHandle } = await import(
 const { focusComposer } = await import("../../src/renderer/src/commands/assistant");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { useComposer } = await import("../../src/renderer/src/composer");
-const { openConversation } = await import("../../src/renderer/src/conversations");
+const { openConversation, useConversations } = await import("../../src/renderer/src/conversations");
+const { closeOldConversation, useOldConversationSheet } = await import(
+  "../../src/renderer/src/oldConversationSheet"
+);
 const { requestEdit, useEdits } = await import("../../src/renderer/src/editWithAi");
 const { explainSelection } = await import("../../src/renderer/src/editor/explainSelection");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
@@ -871,13 +874,17 @@ describe("asking from elsewhere", () => {
     expect(bridge.asked).toHaveLength(3);
   });
 
-  // protects=row 14, #4255: openConversation never opens the retired panel by default; under the test-only switch it still opens a saved conversation to be read until folded; fails_when=openConversation opens the retired panel without the switch
-  test("openConversation stays closed by default, and opens under the test-only switch", async () => {
+  // protects=row 14, #4255, #4273: openConversation opens the read-only sheet by default without mounting the retired panel; under the test-only switch it still opens in the panel until folded; fails_when=openConversation opens the retired panel without the switch or fails to open the read-only sheet
+  test("openConversation opens the read-only sheet by default, and opens the panel under the test-only switch", async () => {
     user("own AI", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
     await shown();
-    expect(await openConversation("conversation-old")).toBe(false);
+    expect(await openConversation("conversation-old")).toBe(true);
     await act(async () => undefined);
+    expect(useOldConversationSheet.getState().openId).toBe("conversation-old");
+    expect(useConversations.getState().openId).toBeNull();
     expect(state.hidden).toBe(true);
+    expect(useAppStore.getState().layout?.assistant.folded).toBe(true);
+    closeOldConversation();
     await unmount?.();
 
     Object.assign(view, { location: { search: "?testAssistantPanel=1" } });

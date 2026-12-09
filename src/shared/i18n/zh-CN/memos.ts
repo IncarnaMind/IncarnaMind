@@ -20,6 +20,7 @@ export const messages = {
   "memos.fill.undone": "已撤销语音备忘",
   "memos.fill.waiting": "转写稿保存后写入笔记…",
   "memos.hint": "说完后停止录制，笔记就会写在这里。",
+  "memos.notesAgent.ready": "语音备忘转写稿已就绪。",
   "memos.record": "录一段语音备忘",
   "memos.record.keywords": "语音 备忘 录音 口述 听写 转写 笔记 yuyin beiwang luyin koushu tingxie",
   "memos.record.menu": "语音备忘",

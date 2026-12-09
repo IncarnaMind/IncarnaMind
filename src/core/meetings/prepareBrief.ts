@@ -55,10 +55,25 @@ export const BRIEF_SENDS: readonly DataKind[] = [
   "scoped-minds",
 ];
 
+/** Whether `pairing` is allowed for an upcoming meeting brief: taken-back consent always blocks. */
+export function briefAgentAllowed<T, S>(
+  consent: {
+    covers(flow: "hosted-agents", service: S, sends: readonly DataKind[]): boolean;
+    takenBack(flow: "hosted-agents", service: S): boolean;
+  },
+  serviceOf: (pairing: T) => S,
+): (pairing: T, isChosen: boolean) => boolean {
+  return (pairing, isChosen) =>
+    isChosen
+      ? !consent.takenBack("hosted-agents", serviceOf(pairing))
+      : consent.covers("hosted-agents", serviceOf(pairing), BRIEF_SENDS);
+}
+
 /**
  * Picks the connected Claude Code or Codex pairing for an upcoming meeting brief: the chosen
- * `meetingNotesAgentId` when set (never falling back if gone), else the first-connected askable
- * pairing whose hosted consent covers `BRIEF_SENDS` when no built-in model is configured.
+ * `meetingNotesAgentId` when set and not taken back (never falling back if gone), else the
+ * first-connected askable pairing whose hosted consent covers `BRIEF_SENDS` when no built-in model
+ * is configured.
  */
 export function briefAgentPairing<
   T extends { id: string; client: string | null; createdAt: string },
@@ -66,14 +81,15 @@ export function briefAgentPairing<
   askable: readonly T[],
   chosen: string | null,
   hasBuiltInModel: boolean,
-  allowed?: (pairing: T) => boolean,
+  allowed?: (pairing: T, isChosen: boolean) => boolean,
   expectedRouteId?: string,
 ): (T & { client: "codex" | "claude-code" }) | null {
   if (!chosen && hasBuiltInModel) return null;
   const eligible = askable.filter(
     (p): p is T & { client: "codex" | "claude-code" } =>
       (p.client === "codex" || p.client === "claude-code") &&
-      (chosen ? p.id === chosen : !allowed || allowed(p)) &&
+      (!chosen || p.id === chosen) &&
+      (!allowed || allowed(p, chosen !== null)) &&
       (!expectedRouteId || p.id === expectedRouteId),
   );
   if (chosen || eligible.length <= 1) return eligible[0] ?? null;

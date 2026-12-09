@@ -3,7 +3,14 @@ import { act, type ComponentType, createElement, useContext, useEffect } from "r
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Document, Meeting, Mind, NoteTurn, WindowLayout } from "../../src/core/api";
+import type {
+  AgentPairing,
+  Document,
+  Meeting,
+  Mind,
+  NoteTurn,
+  WindowLayout,
+} from "../../src/core/api";
 import type { AppState } from "../../src/renderer/src/store";
 import { translate } from "../../src/shared/i18n";
 import type { PermissionGuideState } from "../../src/shared/permissionGuide";
@@ -822,7 +829,12 @@ function pressEscape(target: EventTarget): Event {
 
 const STOPPED_AT = "2026-11-25T10:00:00.000Z";
 
-const turnOf = (request: string, at: string, outcome: NoteTurn["outcome"] = "landed"): NoteTurn =>
+const turnOf = (
+  request: string,
+  at: string,
+  outcome: NoteTurn["outcome"] = "landed",
+  purpose?: NoteTurn["purpose"],
+): NoteTurn =>
   ({
     id: `turn-${at}`,
     mindId: "note",
@@ -840,6 +852,7 @@ const turnOf = (request: string, at: string, outcome: NoteTurn["outcome"] = "lan
     closed: [],
     mode: null,
     changedCount: 0,
+    ...(purpose && { purpose }),
   }) as NoteTurn;
 
 /** A stopped call whose notes the User's own AI writes, as Stop leaves it. */
@@ -880,21 +893,17 @@ describe("the meeting's control and sheet after #3762's review", () => {
       expect(write.className).toContain("bg-ink");
       expect(write.className).toContain("h-8");
 
-      // Asked before Stop, or asked and failed, it is still to do.
+      // Asked before Stop, asked and failed, or typed by hand without purpose: Write notes is still to do.
       turns = [
-        turnOf(asked, "2026-11-25T09:59:00.000Z"),
-        turnOf(asked, "2026-11-25T10:01:00.000Z", "failed"),
+        turnOf(asked, "2026-11-25T09:59:00.000Z", "landed", { kind: "meeting-notes" }),
+        turnOf(asked, "2026-11-25T10:01:00.000Z", "failed", { kind: "meeting-notes" }),
+        turnOf(asked, "2026-11-25T10:01:30.000Z", "landed"),
       ];
       await reopen();
       expect(container.querySelector('[data-testid="meeting-write-notes"]')).not.toBeNull();
 
-      // Asked since Stop, in either language, it stays gone when the Note opens again.
-      turns = [turnOf(translate("en", "meetings.foot.writeNotesRequest"), "2026-11-25T10:02:00Z")];
-      await reopen();
-      expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
-      turns = [
-        turnOf(translate("zh-CN", "meetings.foot.writeNotesRequest"), "2026-11-25T10:02:00Z"),
-      ];
+      // Asked since Stop with the meeting-notes purpose (regardless of wording), it stays gone when the Note opens again.
+      turns = [turnOf("Any phrasing", "2026-11-25T10:02:00Z", "landed", { kind: "meeting-notes" })];
       await reopen();
       expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
 
@@ -909,16 +918,40 @@ describe("the meeting's control and sheet after #3762's review", () => {
     },
   );
 
-  test("Write notes goes at once when pressed and stays gone across a reopen while its request runs", async () => {
+  test("Write notes goes at once when pressed, passes the meeting's agentId and purpose, and stays gone across a reopen while its request runs", async () => {
     const stoppedAt = "2026-11-25T11:00:00.000Z";
-    actions.core.askInNote = async () => ({
-      kind: "started",
-      turnId: "write-turn",
-      pairing: { id: "pairing", name: "Claude Code" },
+    const askedInputs: unknown[] = [];
+    actions.core.askInNote = async (input: unknown) => {
+      askedInputs.push(input);
+      return {
+        kind: "started",
+        turnId: "write-turn",
+        pairing: { id: "codex-foot", name: "Codex" },
+      };
+    };
+    useMeetings.setState({
+      meetings: [
+        ownAiCall({
+          stoppedAt,
+          fill: {
+            state: "own-ai",
+            agentId: "codex-foot",
+            mode: null,
+            local: false,
+            problem: null,
+          },
+        }),
+      ],
     });
-    useMeetings.setState({ meetings: [ownAiCall({ stoppedAt })] });
     await show();
     await click("meeting-write-notes");
+    expect(askedInputs).toEqual([
+      expect.objectContaining({
+        mindId: "note",
+        pairingId: "codex-foot",
+        purpose: { kind: "meeting-notes" },
+      }),
+    ]);
     expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
     await reopen();
     expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
@@ -1586,6 +1619,194 @@ describe("the meeting's control and sheet after #3762's review", () => {
       expect(button.textContent).toBe(translate(language, "meetings.brief.settingsMeetings"));
       await act(async () => button.click());
       expect(actions.openSettings).toHaveBeenCalledWith("meetings");
+    },
+  );
+
+  test.each(["en", "zh-CN"] as const)(
+    "MeetingBrief says to allow your AI in Settings › Privacy when the chosen AI had its agreement taken back (%s)",
+    async (language) => {
+      const { MeetingBrief } = await import(
+        "../../src/renderer/src/components/meetings/MeetingBrief"
+      );
+      actions.language = language;
+      actions.openSettings.mockClear();
+      useAppStore.setState({
+        settings: {
+          device: { meetingNotesAgentId: "claude-revoked" },
+          user: { chatModel: null },
+        } as unknown as AppState["settings"],
+      });
+      actions.core.listAgentsToAsk = () =>
+        Promise.resolve([
+          {
+            id: "claude-revoked",
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [],
+            createdAt: "2026-11-25T09:00:00.000Z",
+          },
+        ]);
+      actions.core.listNoteAgents = () => Promise.resolve([]);
+      actions.core.getMeetingBriefHistory = () =>
+        Promise.resolve([
+          {
+            meetingId: "earlier-1",
+            itemId: "item-1",
+            text: "Confirm the renewal price.",
+            title: "Earlier call",
+            citation: {
+              passageId: "p-1",
+              documentId: "d-1",
+              documentName: "Earlier call",
+              contentHash: "h-1",
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: "Confirm the renewal price.",
+              check: "found",
+              checkReason: null,
+            },
+          },
+        ]);
+      actions.core.getMeetingBriefPreparation = () =>
+        Promise.resolve({
+          route: null,
+          invitation: [],
+          questions: [],
+          prepared: true,
+        });
+      await act(async () =>
+        root?.render(createElement(MeetingBrief, { mindId: "mind-brief-revoked" })),
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const note = find("meeting-brief-needs-ai");
+      expect(note.textContent).toContain(translate(language, "meetings.brief.allowAi"));
+      const button = find("meeting-brief-allow-ai");
+      expect(button.textContent).toBe(translate(language, "meetings.brief.settingsPrivacy"));
+      await act(async () => button.click());
+      expect(actions.openSettings).toHaveBeenCalledWith("privacy");
+    },
+  );
+
+  test.each(["en", "zh-CN"] as const)(
+    "MeetingAgentNotes uses voice memo ready text and Write notes label for a stopped memo (%s)",
+    async (language) => {
+      const { MeetingAgentNotes } = await import(
+        "../../src/renderer/src/components/meetings/MeetingAgentNotes"
+      );
+      actions.language = language;
+      actions.core.listAgentsToAsk = () =>
+        Promise.resolve([
+          {
+            id: "claude-memo",
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [],
+            createdAt: "2026-11-25T09:00:00.000Z",
+          },
+        ]);
+      const memo = meetingOf({
+        id: `memo-${language}`,
+        kind: "memo",
+        status: "stopped",
+        transcript: {
+          state: "saved",
+          documentId: "doc-memo",
+          lines: 2,
+          partials: [],
+          problem: null,
+          separating: false,
+        },
+        fill: { state: "own-ai", agentId: "claude-memo", problem: null },
+      } as unknown as Partial<Meeting>);
+      await act(async () =>
+        root?.render(createElement(MeetingAgentNotes, { meeting: memo, agentId: "claude-memo" })),
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const line = find("meeting-agent-notes");
+      expect(line.textContent).toContain(translate(language, "memos.notesAgent.ready"));
+      expect(line.textContent).not.toContain(translate(language, "meetings.notesAgent.ready"));
+      const button = line.querySelector("button");
+      expect(button?.textContent).toBe(translate(language, "meetings.foot.writeNotes"));
+
+      const askedInputs: unknown[] = [];
+      actions.core.askInNote = async (input: unknown) => {
+        askedInputs.push(input);
+        return {
+          kind: "started",
+          conversationId: `conv-memo-${language}`,
+          turnId: `turn-memo-${language}`,
+          pairing: { id: "claude-memo", name: "Claude Code", client: "claude-code" },
+        };
+      };
+      const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
+      const prevReadiness = useAppStore.getState().chatReadiness;
+      useAppStore.setState({ chatReadiness: { ready: false, reason: "no-provider" } });
+      const pairing = {
+        id: "claude-memo",
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [],
+        createdAt: "2026-11-25T09:00:00.000Z",
+      } as unknown as AgentPairing;
+      useAskable.setState({
+        runsHere: ["claude-code"],
+        runsHereRead: true,
+        byMind: { "": [pairing], note: [pairing] },
+        noteByMind: { "": [pairing], note: [pairing] },
+      });
+      try {
+        await act(async () => {
+          button?.click();
+        });
+        await vi.waitFor(() =>
+          expect(askedInputs).toEqual([
+            expect.objectContaining({
+              mindId: "note",
+              pairingId: "claude-memo",
+              words: translate(language, "meetings.memo.writeNotesRequest"),
+              purpose: { kind: "meeting-notes" },
+            }),
+          ]),
+        );
+      } finally {
+        useAppStore.setState({ chatReadiness: prevReadiness });
+      }
+    },
+  );
+
+  test.each(["en", "zh-CN"] as const)(
+    "a stopped voice memo's empty Note hint changes from recording hint to Start writing (%s)",
+    async (language) => {
+      const { buildNoteHintText } = await import("../../src/renderer/src/editor/EndHint");
+      const t = translate.bind(null, language);
+      const recording = buildNoteHintText({
+        t,
+        place: "empty",
+        meetingKind: "memo",
+        meetingStopped: false,
+        explained: true,
+        noteAskShown: true,
+        shortcut: "⌘J",
+      });
+      expect(recording.before).toBe(translate(language, "memos.hint"));
+      const stopped = buildNoteHintText({
+        t,
+        place: "empty",
+        meetingKind: "memo",
+        meetingStopped: true,
+        explained: true,
+        noteAskShown: true,
+        shortcut: "⌘J",
+      });
+      expect(stopped.before).toBe(translate(language, "editor.hint.empty.plain"));
+      expect(stopped.before).not.toBe(translate(language, "memos.hint"));
     },
   );
 });

@@ -395,6 +395,19 @@ async function collectTranscriptHandles(callTool, documentId, targetCount) {
   return handles;
 }
 
+function isSubstantiveQuote(quote) {
+  const text = String(quote ?? "").trim();
+  if (!text) return false;
+  const latinWords = text.toLowerCase().match(/[a-z]{4,}|\d+(?:[.,]\d+)?/g) ?? [];
+  if (latinWords.length >= 3) return true;
+  const hanRuns = text.match(/\p{Script=Han}+/gu) ?? [];
+  let bigrams = 0;
+  for (const run of hanRuns) {
+    if (run.length >= 2) bigrams += run.length - 1;
+  }
+  return bigrams >= 2;
+}
+
 /** Fills a meeting Note from its saved Transcript Document using real [:P.Sxx] handles. */
 export async function runMeetingFill({
   prompt,
@@ -427,8 +440,10 @@ export async function runMeetingFill({
         : null;
   const targetCitations = explicitTarget ?? 12;
   const handles = documentId
-    ? await collectTranscriptHandles(callTool, documentId, targetCitations)
+    ? await collectTranscriptHandles(callTool, documentId, Math.max(targetCitations * 2, 16))
     : [];
+  const substantive = handles.filter((h) => isSubstantiveQuote(h.quote));
+  const pool = substantive.length > 0 ? substantive : handles;
 
   const userRequest =
     prompt.match(/the User's request:\s*([^\n]*)/)?.[1] ?? prompt.trim().split("\n").at(-1) ?? "";
@@ -437,17 +452,15 @@ export async function runMeetingFill({
     scenario.lang === "zh" ||
     scenario.lang === "zh-CN" ||
     /[\u4e00-\u9fff]/.test(userRequest) ||
-    handles.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
+    pool.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
 
-  const totalItems =
-    handles.length > 0
-      ? explicitTarget !== null
-        ? Math.max(explicitTarget, handles.length)
-        : handles.length
-      : 0;
+  const ungrounded =
+    Boolean(scenario.ungrounded) || process.env.STRESS_MEETING_FILL_UNGROUNDED === "1";
 
-  let lines;
+  const lines = [];
+  let totalItems = 0;
   if (isMemo && handles.length > 0) {
+    totalItems = explicitTarget !== null ? explicitTarget : handles.length;
     const firstQuote = handles[0].quote;
     const title = zh
       ? firstQuote.replace(/[。！？.!?]+$/u, "").slice(0, 24)
@@ -456,13 +469,13 @@ export async function runMeetingFill({
           .split(/\s+/)
           .slice(0, 4)
           .join(" ");
-    lines = [`# ${title}`, ""];
+    lines.push(`# ${title}`, "");
     for (let i = 0; i < totalItems; i++) {
       const item = handles[i % handles.length];
       lines.push(`${item.quote} ${item.handle}`, "");
     }
-  } else {
-    lines = [
+  } else if (ungrounded) {
+    lines.push(
       zh ? "## 会议摘要" : "## Meeting Summary",
       "",
       zh
@@ -471,13 +484,15 @@ export async function runMeetingFill({
       "",
       zh ? "## 讨论要点与原文引用" : "## Key Discussion Points & Cited Evidence",
       "",
-    ];
+    );
+    totalItems = handles.length > 0 ? targetCitations : 0;
     for (let i = 0; i < totalItems; i++) {
       const item = handles[i % handles.length];
-      const point = zh
-        ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
-        : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`;
-      lines.push(point);
+      lines.push(
+        zh
+          ? `- 要点 ${i + 1}：会议记录确认了“${item.quote.slice(0, 90)}”这一关键内容，并纳入本次季度复盘与执行跟踪清单 ${item.handle}。`
+          : `- Point ${i + 1}: The call confirmed "${item.quote.slice(0, 90)}" as a tracked operational record for the quarterly review and follow-up schedule ${item.handle}.`,
+      );
     }
     if (handles.length > 0) {
       const last = handles[handles.length - 1];
@@ -489,6 +504,14 @@ export async function runMeetingFill({
           ? `- 跟进落实：按会议共识推进执行，并在截止时间前完成核验与同步 ${last.handle}。`
           : `- Follow-up action: Execute the agreed steps and verify delivery before the deadline ${last.handle}.`,
       );
+    }
+  } else {
+    lines.push(zh ? "## 会议笔记" : "## Meeting notes", "");
+    totalItems = pool.length > 0 ? targetCitations : 0;
+    for (let i = 0; i < totalItems; i++) {
+      const item = pool[i % pool.length];
+      const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
+      lines.push(`- ${clean} ${item.handle}${zh ? "。" : "."}`);
     }
   }
 

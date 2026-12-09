@@ -20,6 +20,7 @@ export const messages = {
   "memos.fill.undone": "Memo undone",
   "memos.fill.waiting": "Your note is written once the transcript is saved…",
   "memos.hint": "Speak, then Stop: your note is written here.",
+  "memos.notesAgent.ready": "Your voice memo transcript is ready.",
   "memos.record": "Record a voice memo",
   "memos.record.keywords":
     "voice memo dictate dictation speak think out loud record note transcribe audio",
