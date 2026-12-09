@@ -1071,7 +1071,17 @@ async function runTurn(message) {
       }
     }
 
-    if (updateMode === "delete" || scenario.mode === "update-citation-delete") {
+    const dryModeFile = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
+    let effectiveUpdateMode = updateMode;
+    if (!effectiveUpdateMode && dryModeFile) {
+      try {
+        effectiveUpdateMode = readFileSync(dryModeFile, "utf8").trim();
+      } catch {
+        effectiveUpdateMode = "";
+      }
+    }
+
+    if (effectiveUpdateMode === "delete" || scenario.mode === "update-citation-delete") {
       let refusedText = "";
       try {
         const res = await agent.callTool({
@@ -1097,21 +1107,6 @@ async function runTurn(message) {
       return;
     }
 
-    let replacementText = newQuote
-      ? newQuote
-      : (scenario.removedReplacement ??
-        (zhPrompt
-          ? `新版《${docName || "文档"}》已不再包含该条款。`
-          : `The new version of ${docName || "the document"} no longer includes this clause.`));
-    if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
-      replacementText += ".";
-    }
-    const replacement = handle
-      ? replacementText.endsWith(".")
-        ? `${replacementText.slice(0, -1)}${handle}.`
-        : `${replacementText}${handle}`
-      : replacementText;
-
     // Replace only the targeted sentence (allowing inline citation tokens right before or after
     // its closing punctuation) when the paragraph holds other sentences.
     const citeSeq = "(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*";
@@ -1120,9 +1115,46 @@ async function runTurn(message) {
       ? `${oldSentence.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}${oldEndMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`
       : `${oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`;
     const sentenceWithCites = new RegExp(sentencePattern);
-    const updatedBody = sentenceWithCites.test(matchedBody)
-      ? matchedBody.replace(sentenceWithCites, () => replacement)
-      : replacement;
+
+    let updatedBody;
+    if (effectiveUpdateMode === "recite-only") {
+      const recited = handle
+        ? oldSentence.endsWith(".")
+          ? `${oldSentence.slice(0, -1)}${handle}.`
+          : `${oldSentence}${handle}`
+        : oldSentence;
+      updatedBody = sentenceWithCites.test(matchedBody)
+        ? matchedBody.replace(sentenceWithCites, () => recited)
+        : recited;
+    } else {
+      let replacementText = newQuote
+        ? newQuote
+        : (scenario.removedReplacement ??
+          (zhPrompt
+            ? `新版《${docName || "文档"}》已不再包含该条款。`
+            : `The new version of ${docName || "the document"} no longer includes this clause.`));
+      if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
+        replacementText += ".";
+      }
+      const replacement = handle
+        ? replacementText.endsWith(".")
+          ? `${replacementText.slice(0, -1)}${handle}.`
+          : `${replacementText}${handle}`
+        : replacementText;
+      updatedBody = sentenceWithCites.test(matchedBody)
+        ? matchedBody.replace(sentenceWithCites, () => replacement)
+        : replacement;
+      if (effectiveUpdateMode === "neighbor-rewrite") {
+        updatedBody = updatedBody.includes("England and Wales")
+          ? updatedBody.replace("England and Wales", "Scotland")
+          : updatedBody.includes("Either party may end it in writing.")
+            ? updatedBody.replace(
+                "Either party may end it in writing.",
+                "Neither party may end it in writing.",
+              )
+            : `Altered neighbour. ${updatedBody}`;
+      }
+    }
 
     await callTool("propose_changes", {
       mindId: targetMindId,

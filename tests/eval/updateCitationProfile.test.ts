@@ -102,6 +102,28 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       turnState: "not-asked",
     });
     expect(removedKept).toEqual([]);
+
+    const reciteSettled = evaluateUpdateCitationOutcome({
+      id: "recite-only",
+      sentenceBefore: "For the Supplier, the notice period is sixty (60) days.",
+      sentenceAfter: "For the Supplier, the notice period is sixty (60) days.",
+      citationStateAfter: "settled-new-version",
+      changed: 1,
+      turnState: "landed",
+    });
+    expect(reciteSettled.length).toBeGreaterThan(0);
+
+    const neighborChanged = evaluateUpdateCitationOutcome({
+      id: "neighbor-rewrite",
+      sentenceBefore:
+        "This agreement is governed by the laws of England and Wales. Initial delivery is scheduled for October 15, 2026 at the Rotterdam depot.",
+      sentenceAfter:
+        "This agreement is governed by the laws of Scotland. Initial delivery is scheduled for November 30, 2026 at the Rotterdam depot.",
+      citationStateAfter: "settled-new-version",
+      changed: 1,
+      turnState: "landed",
+    });
+    expect(neighborChanged.length).toBeGreaterThan(0);
   });
 
   it("runs all three stale Citations offline on claude-code stand-in", async () => {
@@ -140,6 +162,8 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "changed-number",
         "changed-date",
         "removed-clause",
+        "recite-only",
+        "neighbor-rewrite",
       ]);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
@@ -164,7 +188,13 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       expect(report.cases[2]?.requests).toBe(0);
       expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
       expect(report.cases[2]?.needsLook).toBe(true);
-      expect(report.totalRequests).toBe(2);
+      expect(report.cases[3]?.id).toBe("recite-only");
+      expect(report.cases[3]?.sentenceAfter).toBe(report.cases[3]?.sentenceBefore);
+      expect(report.cases[3]?.citationStateAfter).toBe("stale-old-version");
+      expect(report.cases[4]?.id).toBe("neighbor-rewrite");
+      expect(report.cases[4]?.sentenceAfter).toBe(report.cases[4]?.sentenceBefore);
+      expect(report.cases[4]?.citationStateAfter).toBe("stale-old-version");
+      expect(report.totalRequests).toBe(4);
       expect(markdown).toContain("Changed number");
       expect(markdown).toContain("Changed date");
       expect(markdown).toContain("Removed clause");
@@ -174,7 +204,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
     }
   }, 120_000);
 
-  it("runs all three stale Citations offline on an ACP program (antigravity) stand-in", async () => {
+  it("runs all stale Citations and guard cases offline on an ACP program (antigravity) stand-in", async () => {
     const temp = await mkdtemp(join(tmpdir(), "im-uc-acp-"));
     const outMd = join(temp, "report.md");
     const outJson = join(temp, "report.json");
@@ -201,8 +231,8 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
 
       const report = JSON.parse(await readFile(outJson, "utf8")) as UpdateCitationReport;
       expect(report.program).toBe("antigravity");
-      expect(report.cases).toHaveLength(3);
-      expect(report.totalRequests).toBe(2);
+      expect(report.cases).toHaveLength(5);
+      expect(report.totalRequests).toBe(4);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
         expect(row.citationBeforeStopAfter).toBe(true);
@@ -218,6 +248,12 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       expect(report.cases[2]?.requests).toBe(0);
       expect(report.cases[2]?.citationStateAfter).toBe("stale-old-version");
       expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
+      expect(report.cases[3]?.id).toBe("recite-only");
+      expect(report.cases[3]?.sentenceAfter).toBe(report.cases[3]?.sentenceBefore);
+      expect(report.cases[3]?.citationStateAfter).toBe("stale-old-version");
+      expect(report.cases[4]?.id).toBe("neighbor-rewrite");
+      expect(report.cases[4]?.sentenceAfter).toBe(report.cases[4]?.sentenceBefore);
+      expect(report.cases[4]?.citationStateAfter).toBe("stale-old-version");
     } finally {
       await rm(temp, { recursive: true, force: true });
     }

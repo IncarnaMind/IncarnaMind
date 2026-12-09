@@ -4,15 +4,24 @@ import type {
   AgentPairing,
   CitationAttributes,
   CitedOrigin,
-  RecheckResult,
   TranscriptSpeakers,
 } from "../../core/api";
 import { canShowPassage } from "../../core/checkRecord/wallGate";
-import { quoteStanding } from "../../shared/citations";
 import { updateCitationRequestWords } from "../../shared/fixRequest";
 import { formatLocation } from "../../shared/locations";
 import { askFirstAgent, noModel } from "./askYourAi";
 import { mindTextLanguageOf } from "./citationFormatting";
+import {
+  citationQuoteGone,
+  citationUpdateKey,
+  finishCitationUpdate,
+  type OwnAiCitationUpdate,
+  ownAiUpdateOf,
+  startCitationUpdate,
+  useCitationUpdating,
+} from "./citationUpdateState";
+import { sentenceAround } from "./editor/citationSentence";
+import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { noteBusy, requestEdit, useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
 import { groupsMerged } from "./layoutSlice";
@@ -30,29 +39,13 @@ import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 import { rendererAgentReach, rendererWallGate } from "./walls";
 
-export interface OwnAiCitationUpdate {
-  documentId: string;
-  documentName: string;
-  newQuote: string | null;
-  /** True when the cited words are gone in the Document's new version: never ask an AI to rewrite. */
-  quoteGone?: boolean;
-}
-
-/** Whether a stale Citation's quote was removed in the Document's current version (#4285). */
-export function citationQuoteGone(
-  attributes: Partial<Pick<CitationAttributes, "pageFrom" | "pageTo" | "location">>,
-  recheck: RecheckResult | "failed" | null,
-  lookedAt: string | null,
-): boolean {
-  return (
-    lookedAt !== null &&
-    recheck !== null &&
-    recheck !== "failed" &&
-    !("keptInside" in recheck) &&
-    !recheck.changed &&
-    quoteStanding(attributes, recheck) === "gone"
-  );
-}
+export {
+  citationQuoteGone,
+  citationUpdateKey,
+  type OwnAiCitationUpdate,
+  ownAiUpdateOf,
+  useCitationUpdating,
+};
 
 /** Opens the Citation's updated Document version beside the Note (`stay: true`). */
 export function openUpdatedCitationTarget(input: {
@@ -146,17 +139,13 @@ async function askOwnAiToUpdate({
   dismissCard?: () => void;
   openNewVersion?: () => void;
 }): Promise<boolean> {
-  if (ownAi.quoteGone) {
-    dismissCard?.();
-    useUndo.getState().tell({ says: (t) => t("citation.changed.gone") });
-    return false;
-  }
+  const key = ownAi.updatingKey ?? null;
   const sentence = editor.state.doc
     .textBetween(range.from, range.to, " ", "")
     .replace(/\s+/g, " ")
     .replace(/ ([.,;:!?。，；：！？])/gu, "$1")
     .trim();
-  if (sentence === "") return false;
+  if (sentence === "" || !startCitationUpdate(key)) return false;
   const inNote = noteAskShownNow(mindId) && !checksHandedFile(mindId);
   const target = inNote ? (backgroundAgentNow(mindId) ?? undefined) : undefined;
   const newQuote = visibleNewQuote(mindId, ownAi.documentId, ownAi.newQuote, target);
@@ -165,24 +154,26 @@ async function askOwnAiToUpdate({
     mindTextLanguageOf(editor.state),
   );
   dismissCard?.();
-  if (!inNote) {
-    const went = await askFirstAgent(
-      mindId,
-      { kind: "question", text: words },
-      { documentId: ownAi.documentId, reportNone: true },
-    );
-    if (went === "asked") openNewVersion?.();
-    return went === "asked";
-  }
-  const asked: NoteAsked = {
-    words,
-    quote: "",
-    selection: null,
-    fixAsk: true,
-    purpose: { kind: "update-citation" },
-  };
-  let turn: { conversationId: string; turnId: string } | null = null;
   try {
+    if (!inNote) {
+      const went = await askFirstAgent(
+        mindId,
+        { kind: "question", text: words },
+        { documentId: ownAi.documentId, reportNone: true },
+      );
+      if (went === "asked") openNewVersion?.();
+      return went === "asked";
+    }
+    const asked: NoteAsked = {
+      words,
+      quote: "",
+      selection: null,
+      fixAsk: true,
+      purpose: ownAi.target
+        ? { kind: "update-citation", target: ownAi.target }
+        : { kind: "update-citation" },
+    };
+    let turn: { conversationId: string; turnId: string } | null = null;
     const went = await askInNote(mindId, asked, {
       ...(target?.id !== undefined && { pairingId: target.id }),
       onTurn: (info) => {
@@ -217,6 +208,8 @@ async function askOwnAiToUpdate({
   } catch (error) {
     useAppStore.getState().reportError(error);
     return false;
+  } finally {
+    finishCitationUpdate(key);
   }
 }
 
@@ -261,4 +254,54 @@ export function followNewVersion({
   const doc = ySyncPluginKey.getState(editor.state)?.binding?.doc;
   if (asks && doc) void requestEdit(editor, mindId, doc, "follow-citation", undefined, range);
   return true;
+}
+
+/** Runs Update the sentence from a CitationView card press (#99, #4285). */
+export function updateCitedSentence(input: {
+  editor: Editor;
+  mindId: string | null;
+  pos: number | undefined;
+  attributes: CitationAttributes;
+  newVersion: Partial<CitationAttributes>;
+  documentId: string;
+  documentName: string;
+  lookedAt: string | null;
+  wordsChanged: boolean;
+  origin: CitedOrigin;
+  number: number;
+  from: string | undefined;
+  speakers: TranscriptSpeakers | null;
+  t: Parameters<typeof formatLocation>[1];
+  dismiss: () => void;
+  updateAttributes: (attrs: Partial<CitationAttributes>) => void;
+}): void {
+  const { editor, mindId, pos, attributes, newVersion, documentId, documentName, lookedAt } = input;
+  const sentence = pos === undefined ? null : sentenceAround(editor.state.doc, pos);
+  const openNewVersion = () => openUpdatedCitationTarget(input);
+  followNewVersion({
+    editor,
+    mindId,
+    range: sentence,
+    wordsChanged: input.wordsChanged,
+    dismissCard: input.dismiss,
+    openNewVersion,
+    ownAi: ownAiUpdateOf({
+      editor,
+      mindId,
+      pos,
+      attributes,
+      documentId,
+      documentName,
+      newQuote: newVersion.quote ?? null,
+      lookedAt,
+    }),
+    switchCitation: () => {
+      input.dismiss();
+      asOneStep(editor, () => input.updateAttributes(newVersion));
+      offerEditorUndo(editor, (key) => key("citation.updated"));
+      openNewVersion();
+      const chain = editor.chain().focus();
+      (sentence ? chain.setTextSelection(sentence) : chain).run();
+    },
+  });
 }

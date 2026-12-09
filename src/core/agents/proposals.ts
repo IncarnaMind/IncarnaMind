@@ -138,7 +138,7 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
-import * as citeGuard from "./updateCitationGuard";
+import { checkedUpdateCitation, type UpdateCitationGuard } from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -1554,8 +1554,8 @@ export interface ProposeOptions {
   checkpoint?(): void;
   /** True when the change will apply at once even though its Checkpoint is saved on the editor thread (#3839). */
   allowEmptyTab?: boolean;
-  /** True during Update the sentence: refuses sentence deletion and closes stray stop-Citation space (#4285). */
-  updateCitation?: boolean;
+  /** Enforces Update-the-sentence constraints on `propose_changes` (#4285). */
+  updateCitation?: UpdateCitationGuard;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
@@ -1720,7 +1720,7 @@ function rewriteText(
     throw new ChangeRefused("agents.propose.formula", name);
   }
   return {
-    text: citeGuard.tightenStopCitationText(rewrite.text, options.updateCitation === true),
+    text: rewrite.text,
     fresh: rewrite.fresh,
     kept: rewrite.kept,
   };
@@ -1751,7 +1751,7 @@ function withTokens(
 export function newBlocks(
   written: string,
   name: string,
-  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals" | "updateCitation">,
+  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals">,
   before: NodeJSON | null = null,
   keeps?: Keeps,
 ): { nodes: NodeJSON[]; cited: Attributes[]; refused: VisualRefused[]; kept: Kept } {
@@ -1896,10 +1896,9 @@ export function newBlocks(
     const at = attributes ? cited.indexOf(attributes) : -1;
     if (at >= 0) cited.splice(at, 1);
   }
-  const parsedNodes = citeGuard.tightenStopCitationSpaces(placed.blocks, !!options.updateCitation);
   const { nodes, refused } = options.visuals
-    ? placeVisuals(parsedNodes, pictures, options.visuals, before)
-    : { nodes: parsedNodes, refused: [] };
+    ? placeVisuals(placed.blocks, pictures, options.visuals, before)
+    : { nodes: placed.blocks, refused: [] };
   // A token the parse took into a formula or a link's address is neither a Citation nor words:
   // it never came back, or its held place is still there.
   const kept = JSON.stringify(nodes);
@@ -2096,7 +2095,11 @@ export function proposeNamed(
     made,
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
-  const outcome = change.write((copy) => writeNamed(copy, note, changes, options));
+  const outcome = change.write((copy) =>
+    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, () => {
+      throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
+    }),
+  );
   switch (outcome.kind) {
     case "written":
       return outcome.value;
@@ -2491,8 +2494,6 @@ function writeNamed(
   const own = options.own;
   const tabled = tableChangesIn(blocks, note, asked, own);
   const changes = tabled.changes;
-  if (options.updateCitation && citeGuard.rejectsUpdateCitationDelete(changes, note, tabled.tables))
-    throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
   if (!own || !hasOwnProposals(own)) return writeChanges(blocks, note, changes, options, tabled);
   // What this change does to a table never leaves an earlier change of the run undecidable (#3958).
   return keepingTablesDecidable(

@@ -105,7 +105,15 @@ vi.mock("../../src/renderer/src/walls", () => ({
   rendererWallGate: () => ({ seesAllDocuments: true }),
 }));
 
-const { followNewVersion } = await import("../../src/renderer/src/citationUpdate");
+const { citationQuoteGone, citationUpdateKey, followNewVersion } = await import(
+  "../../src/renderer/src/citationUpdate"
+);
+const { finishCitationUpdate, startCitationUpdate } = await import(
+  "../../src/renderer/src/citationUpdateState"
+);
+const { goneCitationPositions, showLook } = await import(
+  "../../src/renderer/src/editor/citationLooks"
+);
 
 const textBetweenMock = vi.fn(() => "The closing period is sixty (60) days from signing.");
 const editor = {
@@ -138,7 +146,12 @@ const update = (
     range?: typeof RANGE | null;
     ownAi?:
       | typeof OWN_AI
-      | { documentId: string; documentName: string; newQuote: string | null; quoteGone?: boolean };
+      | {
+          documentId: string;
+          documentName: string;
+          newQuote: string | null;
+          updatingKey?: string | null;
+        };
   } = {},
 ) =>
   followNewVersion({
@@ -308,26 +321,13 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(openNewVersion).not.toHaveBeenCalled();
   });
 
-  test("when the cited clause was removed in the new version (quoteGone), never asks the AI and says the quote is gone", async () => {
-    update({
-      ownAi: { documentId: "doc-1", documentName: "Amendment", newQuote: null, quoteGone: true },
-    });
-    await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
-    const told = tellUndo.mock.calls[0]?.[0];
-    expect(told.says((key: string) => key)).toBe("citation.changed.gone");
-    expect(askInNote).not.toHaveBeenCalled();
-    expect(askFirstAgent).not.toHaveBeenCalled();
-    expect(switchCitation).not.toHaveBeenCalled();
-    expect(openNewVersion).not.toHaveBeenCalled();
-  });
-
-  test("when newQuote is hidden behind a Folder wall (quoteGone false), asks to update without saying or remove", async () => {
+  test("when newQuote is hidden behind a Folder wall, asks to update without saying or remove", async () => {
     askInNote.mockImplementation(async (_mindId, _asked, opts) => {
       opts?.onTurn?.({ conversationId: "conv-1", turnId: "turn-3", status: "working" });
       return "started";
     });
     update({
-      ownAi: { documentId: "doc-1", documentName: "Amendment", newQuote: null, quoteGone: false },
+      ownAi: { documentId: "doc-1", documentName: "Amendment", newQuote: null },
     });
     await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
     const [, asked] = askInNote.mock.calls[0] ?? [];
@@ -338,9 +338,164 @@ describe("Update the sentence… on the User's own AI with no model in the app (
     expect(asked.words).not.toContain("The new version says:");
   });
 
+  test("ignores a second Update press while a request for that Citation is running, and re-enables after it finishes", async () => {
+    askInNote.mockImplementation(async (_mindId, _asked, opts) => {
+      opts?.onTurn?.({ conversationId: "conv-1", turnId: "turn-busy", status: "working" });
+      return "started";
+    });
+    const key = citationUpdateKey("mind", { id: "cit-busy", documentId: "doc-1" });
+    update({ ownAi: { ...OWN_AI, updatingKey: key } });
+    await vi.waitFor(() => expect(askInNote).toHaveBeenCalledOnce());
+    // Second press for the same Citation while running is ignored
+    expect(startCitationUpdate(key)).toBe(false);
+    update({ ownAi: { ...OWN_AI, updatingKey: key } });
+    expect(askInNote).toHaveBeenCalledOnce();
+    // Turn fails -> Citation update key is cleared so retry is allowed
+    emitTurnEnd("turn-busy", { state: "failed", changed: 0 });
+    await vi.waitFor(() => expect(tellUndo).toHaveBeenCalledOnce());
+    expect(startCitationUpdate(key)).toBe(true);
+    finishCitationUpdate(key);
+  });
+
   test("a quote that only moved still switches directly with no AI", () => {
     expect(update({ wordsChanged: false, ownAi: OWN_AI })).toBe(true);
     expect(switchCitation).toHaveBeenCalledOnce();
     expect(askInNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
+  test("counts gone only when whereQuoteStands says gone — never when a PDF or Word quote only moved", () => {
+    const pdfCited = {
+      pageFrom: 2,
+      pageTo: 2,
+      location: { kind: "page" as const, from: 2, to: 2 },
+    };
+    // PDF: page added before it (moved to p. 3, checkReason: quoted-words-not-on-pages)
+    expect(
+      citationQuoteGone(
+        pdfCited,
+        {
+          check: "not-found",
+          checkReason: "quoted-words-not-on-pages",
+          contentHash: "v2",
+          pageFrom: 3,
+          pageTo: 3,
+          location: { kind: "page", from: 3, to: 3 },
+          passageId: "p3",
+        },
+        "v2",
+      ),
+    ).toBe(false);
+
+    // PDF: split across a page break (found elsewhere on pp. 3-4)
+    expect(
+      citationQuoteGone(
+        pdfCited,
+        {
+          check: "not-found",
+          checkReason: null,
+          contentHash: "v2",
+          pageFrom: 2,
+          pageTo: 2,
+          location: null,
+          passageId: null,
+          elsewhere: {
+            location: { kind: "page", from: 3, to: 4 },
+          },
+        },
+        "v2",
+      ),
+    ).toBe(false);
+
+    // Word: clause moved under another heading
+    expect(
+      citationQuoteGone(
+        {
+          pageFrom: 1,
+          pageTo: 1,
+          location: { kind: "section", heading: "Section 2", paragraphs: { from: 4, to: 4 } },
+        },
+        {
+          check: "not-found",
+          checkReason: null,
+          contentHash: "v2",
+          pageFrom: 1,
+          pageTo: 1,
+          location: null,
+          passageId: null,
+          elsewhere: {
+            location: { kind: "section", heading: "Section 5", paragraphs: { from: 9, to: 9 } },
+          },
+        },
+        "v2",
+      ),
+    ).toBe(false);
+
+    // Still looking (elsewhere undefined) -> NOT gone
+    expect(
+      citationQuoteGone(
+        pdfCited,
+        {
+          check: "not-found",
+          checkReason: null,
+          contentHash: "v2",
+          pageFrom: 2,
+          pageTo: 2,
+          location: null,
+          passageId: null,
+        },
+        "v2",
+      ),
+    ).toBe(false);
+
+    // Truly gone (elsewhere === null, no changed wording) -> gone!
+    expect(
+      citationQuoteGone(
+        pdfCited,
+        {
+          check: "not-found",
+          checkReason: null,
+          contentHash: "v2",
+          pageFrom: 2,
+          pageTo: 2,
+          location: null,
+          passageId: null,
+          elsewhere: null,
+        },
+        "v2",
+      ),
+    ).toBe(true);
+  });
+
+  test("goneCitationPositions reads live getPos across typing and deleting above the Citation", () => {
+    const fakeView = {} as never;
+    let livePos = 42;
+    const stop = showLook(fakeView, {
+      key: "view:gone-1",
+      check: "found",
+      recheck: true,
+      getPos: () => livePos,
+      gone: true,
+      badge: "Needs re-check",
+      quote: "Removed clause.",
+      pageFrom: 1,
+      pageTo: 1,
+      changed: null,
+      here: () => ({}),
+      fix: null,
+    });
+    try {
+      expect([...goneCitationPositions(fakeView)]).toEqual([42]);
+      // Typing characters above shifts the Citation's live position forward
+      livePos = 47;
+      expect([...goneCitationPositions(fakeView)]).toEqual([47]);
+      // Deleting characters above shifts it back
+      livePos = 40;
+      expect([...goneCitationPositions(fakeView)]).toEqual([40]);
+    } finally {
+      stop();
+    }
+    expect([...goneCitationPositions(fakeView)]).toEqual([]);
   });
 });

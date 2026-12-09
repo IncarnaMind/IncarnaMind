@@ -309,38 +309,71 @@ async function handleUpdateCitationPrompt(session, sessionId, promptText, mindId
     const handles = extractHandles(found?.passages ?? []);
     handle = findHandle(handles, newQuote);
   }
-  let replacementText = newQuote
-    ? newQuote
-    : zh
-      ? `新版《${docName || "文档"}》已不再包含该条款。`
-      : `The new version of ${docName || "the document"} no longer includes this clause.`;
-  if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
-    replacementText += ".";
+  const dryModeFile = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
+  let dryMode = "";
+  if (dryModeFile) {
+    try {
+      dryMode = readFileSync(dryModeFile, "utf8").trim();
+    } catch {
+      dryMode = "";
+    }
   }
-  const replacement = handle
-    ? replacementText.endsWith(".")
-      ? `${replacementText.slice(0, -1)}${handle}.`
-      : `${replacementText}${handle}`
-    : replacementText;
   const citeSeq = "(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*";
   const oldEndMatch = oldSentence.match(/([.!?。！？])$/);
   const sentencePattern = oldEndMatch
     ? `${oldSentence.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}${oldEndMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`
     : `${oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`;
   const sentenceWithCites = new RegExp(sentencePattern);
-  const updatedBody = sentenceWithCites.test(matchedBody)
-    ? matchedBody.replace(sentenceWithCites, () => replacement)
-    : replacement;
+  let updatedBody;
+  if (dryMode === "recite-only") {
+    const recited = handle
+      ? oldSentence.endsWith(".")
+        ? `${oldSentence.slice(0, -1)}${handle}.`
+        : `${oldSentence}${handle}`
+      : oldSentence;
+    updatedBody = sentenceWithCites.test(matchedBody)
+      ? matchedBody.replace(sentenceWithCites, () => recited)
+      : recited;
+  } else {
+    let replacementText = newQuote
+      ? newQuote
+      : zh
+        ? `新版《${docName || "文档"}》已不再包含该条款。`
+        : `The new version of ${docName || "the document"} no longer includes this clause.`;
+    if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
+      replacementText += ".";
+    }
+    const replacement = handle
+      ? replacementText.endsWith(".")
+        ? `${replacementText.slice(0, -1)}${handle}.`
+        : `${replacementText}${handle}`
+      : replacementText;
+    updatedBody = sentenceWithCites.test(matchedBody)
+      ? matchedBody.replace(sentenceWithCites, () => replacement)
+      : replacement;
+    if (dryMode === "neighbor-rewrite") {
+      updatedBody = updatedBody.includes("England and Wales")
+        ? updatedBody.replace("England and Wales", "Scotland")
+        : `Altered neighbour. ${updatedBody}`;
+    }
+  }
 
-  await session.mcp.callTool("propose_changes", {
-    mindId,
-    version: read.version,
-    changes: [{ paragraph: matchedPara, text: updatedBody }],
-  });
-  sendUpdate(sessionId, {
-    sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: zh ? "已更新这句话。" : "Updated the sentence." },
-  });
+  try {
+    await session.mcp.callTool("propose_changes", {
+      mindId,
+      version: read.version,
+      changes: [{ paragraph: matchedPara, text: updatedBody }],
+    });
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: zh ? "已更新这句话。" : "Updated the sentence." },
+    });
+  } catch (err) {
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: String(err instanceof Error ? err.message : err) },
+    });
+  }
 }
 
 async function handleNotePrompt(session, sessionId, promptText) {

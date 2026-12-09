@@ -158,7 +158,7 @@ export const messages = {
     "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，把文字连同其后的整张表格一起发送给 {name}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
   "agents.propose.text": "给出 {name} 的文字。",
   "agents.propose.updateCitationNoDelete":
-    "更新引用时不能删去原句或将其留空。请保留这句话或修改它的表述。",
+    "更新引用时只能修改被引用的这句话并引用新版本，不能删去原句、保留原话不变或改动其他文字。",
   "agents.propose.textTooLong":
     "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",

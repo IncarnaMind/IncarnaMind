@@ -551,6 +551,10 @@ for (const language of ["en", "zh-CN"] as const) {
       const turnsBefore = await noteTurnCount(window);
       const card = await showCitationCard(window, chip);
       await expect(card.getByTestId("citation-changed-words")).toHaveCount(0);
+      // A quote that only moved is not counted as needing a look (#4285 B2).
+      await expect(
+        window.getByTestId("note-head-badge").getByTestId("note-check"),
+      ).not.toHaveAttribute("title", new RegExp(words.needsLook));
       await pointAndClick(window, card.getByTestId("citation-update"));
       await expect(chip).not.toHaveAttribute("data-recheck", "true");
       // No rewrite was asked: the text is as it was, no turn started, and the line that stays is the switch's own.
@@ -804,6 +808,9 @@ for (const language of ["en", "zh-CN"] as const) {
           { timeout: 15_000 },
         )
         .toBe("update-waiting");
+      // While the update request for this Citation is running, Update the sentence is not offered.
+      const busyCard = await showCitationCard(window, chip);
+      await expect(busyCard.getByTestId("citation-update")).toHaveCount(0);
       await pointAndClick(window, window.getByTestId("note-ask-stop"));
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("stopped");
       await expect(chip).toHaveAttribute("data-recheck", "true");
@@ -841,10 +848,44 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       await expect(notice).toContainText(words.notUpdated);
 
+      // 4b. AI re-cites the new version without changing the sentence words: refused by core (#4285 B1).
+      await writeOwnAiScenario(scenarioDir, { mode: "update-citation", updateMode: "recite-only" });
+      turnsBefore = await noteTurnCount(window);
+      card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      await expect(editor).toContainText("sixty (60)");
+      expect(await storedCitation(editor)).toEqual({
+        contentHash: cited,
+        quote: OLD,
+        keptOver: null,
+      });
+      await expect(notice).toContainText(words.notUpdated);
+
+      // 4c. AI rewrites the neighbouring sentence as well: refused by core (#4285 B1).
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "update-citation",
+        updateMode: "neighbor-rewrite",
+      });
+      turnsBefore = await noteTurnCount(window);
+      card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      await expect(editor).toContainText("sixty (60)");
+      await expect(editor).toContainText("Either party may end it in writing.");
+      expect(await storedCitation(editor)).toEqual({
+        contentHash: cited,
+        quote: OLD,
+        keptOver: null,
+      });
+      await expect(notice).toContainText(words.notUpdated);
+
       // 5. Clause removed from the new version: Update the sentence is NOT offered (never deletes
       // the sentence, zero AI requests); the sentence stays as written, the Citation stays on the
       // old version saying the quote is no longer in the new version, and the Note counts it as
-      // needing a look.
+      // needing a look — and keeps counting it after typing and deleting above the Citation (#4285 B2).
       const prevHash = await contentHashOf(window, file);
       await writeFile(file, amendmentWithoutNotice());
       await utimes(file, CHANGED, CHANGED);
@@ -862,10 +903,19 @@ for (const language of ["en", "zh-CN"] as const) {
         keptOver: null,
       });
       expect(await noteTurnCount(window)).toBe(turnsBefore);
-      await expect(window.getByTestId("note-head-badge").getByTestId("note-check")).toHaveAttribute(
-        "title",
-        new RegExp(words.needsLook),
-      );
+      const badge = window.getByTestId("note-head-badge").getByTestId("note-check");
+      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+
+      // Dismiss card, type above the Citation, then delete it: needs-a-look count holds live.
+      await window.keyboard.press("Escape");
+      await focusSettled(window, editor);
+      await editor.evaluate((dom) => {
+        (dom as unknown as { editor: Editor }).editor.commands.setTextSelection(1);
+      });
+      await window.keyboard.type("Lead ");
+      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+      for (let i = 0; i < 5; i++) await window.keyboard.press("Backspace");
+      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
     } finally {
       await app.close();
     }

@@ -51,7 +51,7 @@ import { checkedByMe } from "../../../shared/signOffs";
 import { useAnswers } from "../answers";
 import { CallStartsContext, OtherCallsContext, useTranscriptStart } from "../callStarts";
 import { useMindFormatting } from "../citationFormatting";
-import { citationQuoteGone, followNewVersion, openUpdatedCitationTarget } from "../citationUpdate";
+import * as citationUpdate from "../citationUpdate";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { applyCitationWording, citationWordingFix } from "../citationWording";
 import { citationHandle } from "../commands/handles";
@@ -105,7 +105,6 @@ import {
   useScannedQuote,
   useScannedText,
 } from "./citationScan";
-import { sentenceAround } from "./citationSentence";
 import { pressesWords, underlineFocused } from "./citedWords";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
@@ -558,47 +557,36 @@ export function CitationView({
     offerEditorUndo(editor, (t) => t("citation.keptOld"));
     if (!groupsMerged()) editor.view.focus();
   };
-  const quoteGone = citationQuoteGone(attributes, recheck, lookedAt);
+  const said = useQuoteLook(
+    attributes,
+    recheckAsked || cardShown ? recheck : null,
+    mindId,
+    conversationId,
+  );
+  const quoteGone = citationUpdate.citationQuoteGone(attributes, said, lookedAt);
+  const updatingCitation = citationUpdate.useCitationUpdating(mindId, attributes);
   const wordsChanged =
     lookedAt !== null && recheck !== null && recheck !== "failed" && !!recheck.changed;
   const updateSentence = () => {
     const documentId = state.documentId ?? attributes.documentId;
     if (!newVersion || !documentId) return;
-    const at = getPos();
-    const sentence = at === undefined ? null : sentenceAround(editor.state.doc, at);
-    const openNewVersion = () =>
-      openUpdatedCitationTarget({
-        attributes,
-        newVersion,
-        documentId,
-        lookedAt,
-        origin,
-        number,
-        from: place?.groupId,
-        speakers,
-        t,
-      });
-    followNewVersion({
+    citationUpdate.updateCitedSentence({
       editor,
       mindId,
-      range: sentence,
+      pos: getPos(),
+      attributes,
+      newVersion,
+      documentId,
+      documentName: shown.documentName ?? attributes.documentName ?? "",
+      lookedAt,
       wordsChanged,
-      dismissCard: dismiss,
-      openNewVersion,
-      ownAi: {
-        documentId,
-        documentName: shown.documentName ?? attributes.documentName ?? "",
-        newQuote: newVersion.quote ?? null,
-      },
-      switchCitation: () => {
-        if (!newVersion) return;
-        dismiss();
-        asOneStep(editor, () => updateAttributes(newVersion));
-        offerEditorUndo(editor, (t) => t("citation.updated"));
-        openNewVersion();
-        const chain = editor.chain().focus();
-        (sentence ? chain.setTextSelection(sentence) : chain).run();
-      },
+      origin,
+      number,
+      from: place?.groupId,
+      speakers,
+      t,
+      dismiss,
+      updateAttributes,
     });
   };
   const openFromCardRef = useRef(openFromCard);
@@ -661,7 +649,7 @@ export function CitationView({
     },
   });
   const choices = {
-    update: recheckAsked && newVersion ? updateSentence : null,
+    update: recheckAsked && newVersion && !updatingCitation ? updateSentence : null,
     keepOld: recheckAsked && lookedAt ? keepOldVersion : null,
     pageChecked: pageCheck,
     useDocumentWording,
@@ -729,16 +717,15 @@ export function CitationView({
   const markerCheck =
     state.check === "cant-check" && state.reason === "unsure-word" ? "not-found" : state.check;
   const hasFix = choices.update !== null;
-  const lookKey = group?.key ?? (citationAt !== undefined ? `pos:${citationAt}` : null);
+  const lookKey = group?.key ?? `view:${menuId}`;
   const changed =
     recheckAsked && recheck !== null && recheck !== "failed" ? (recheck.changed ?? null) : null;
   useEffect(() => {
-    if (lookKey === null) return;
     return showLook(editor.view, {
       key: lookKey,
       check: markerCheck,
       recheck: recheckAsked,
-      pos: citationAt,
+      getPos,
       gone: recheckAsked && quoteGone,
       badge: badgeText,
       quote: attributes.quote ?? "",
@@ -753,7 +740,7 @@ export function CitationView({
   }, [
     editor,
     lookKey,
-    citationAt,
+    getPos,
     quoteGone,
     markerCheck,
     recheckAsked,
@@ -1067,6 +1054,7 @@ export function CitationView({
                 state={state}
                 attributes={shown}
                 recheck={recheck}
+                said={said}
                 recheckAsked={recheckAsked}
                 badgeText={badgeText}
                 started={started}
@@ -1131,6 +1119,7 @@ function CitationCard({
   state,
   attributes,
   recheck,
+  said,
   recheckAsked,
   badgeText,
   started,
@@ -1163,6 +1152,7 @@ function CitationCard({
   state: CitationState;
   attributes: CitationAttributes;
   recheck: CitationRecheck | "failed" | null;
+  said: ReturnType<typeof useQuoteLook>;
   recheckAsked: boolean;
   badgeText: string;
   /** When its call started, beside its name (`CallStartsContext`, `useTranscriptStart`). */
@@ -1261,12 +1251,6 @@ function CitationCard({
   const scanned = useScannedQuote(attributes);
   const scannedText = useScannedText(state.reason === "unsure-word" ? state.documentId : null);
   const quote = useReadableQuote(attributes);
-  const said = useQuoteLook(
-    attributes,
-    recheck,
-    useContext(MindIdContext),
-    useContext(ConversationIdContext),
-  );
   const { note: changed, on } = changedSourceLines(
     state.changedAfterCited,
     attributes,

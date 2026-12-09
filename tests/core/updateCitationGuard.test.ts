@@ -1,301 +1,676 @@
-import { getSchema } from "@tiptap/core";
+import { getSchema, type JSONContent } from "@tiptap/core";
 import { prosemirrorToYXmlFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
+import type { UpdateCitationTarget } from "../../src/core/agents/noteAskPurpose";
 import {
   ChangeRefused,
-  type NamedNote,
+  type CitedToken,
+  type NamedChange,
   namedNote,
   proposeNamed,
 } from "../../src/core/agents/proposals";
-import {
-  rejectsUpdateCitationDelete,
-  tightenStopCitationSpaces,
-  tightenStopCitationText,
-} from "../../src/core/agents/updateCitationGuard";
 import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
 
-const noteWith = (...paragraphs: string[]): NamedNote =>
-  ({
-    paragraphs: paragraphs.map((text, index) => ({
-      name: `¶${index + 1}`,
-      blockId: `b${index + 1}`,
-      text,
-    })),
-  }) as unknown as NamedNote;
+const schema = getSchema(noteExtensions());
 
-describe("Update the sentence core guards (#4285)", () => {
-  test("refuses remove, empty/citation-only rewrites, and sentence deletion in a multi-sentence paragraph", () => {
-    const single = noteWith(
-      "The Supplier pays a 5% early-termination fee if it cancels before completion.[kept:1]",
-    );
-    expect(rejectsUpdateCitationDelete([{ kind: "remove", at: 0 }], single)).toBe(true);
-    expect(rejectsUpdateCitationDelete([{ kind: "rewrite", at: 0, text: "   " }], single)).toBe(
-      true,
-    );
-    expect(
-      rejectsUpdateCitationDelete([{ kind: "rewrite", at: 0, text: "[cite:abc12345]" }], single),
-    ).toBe(true);
-    expect(
-      rejectsUpdateCitationDelete(
-        [
-          {
-            kind: "rewrite",
-            at: 0,
-            text: "For the Supplier, the notice period is forty-five (45) days[cite:abc12345].",
-          },
-        ],
-        single,
-      ),
-    ).toBe(false);
+const V1 = "hash-docA-v1";
+const V2 = "hash-docA-v2";
+const OTHER_DOC_HASH = "hash-docB-v1";
 
-    const twoSentences = noteWith(
-      "Governing law is England and Wales. The Supplier pays a 5% early-termination fee[kept:1].",
-    );
-    expect(
-      rejectsUpdateCitationDelete(
-        [{ kind: "rewrite", at: 0, text: "Governing law is England and Wales." }],
-        twoSentences,
-      ),
-    ).toBe(true);
-    expect(
-      rejectsUpdateCitationDelete(
-        [
-          {
-            kind: "rewrite",
-            at: 0,
-            text: "Governing law is England and Wales. Notice is forty-five (45) days[cite:abc12345].",
-          },
-        ],
-        twoSentences,
-      ),
-    ).toBe(false);
-  });
+function citeNode(id: string, documentId: string, contentHash: string, quote: string): JSONContent {
+  return {
+    type: CITATION_NODE,
+    attrs: {
+      id,
+      passageId: `p-${id}`,
+      documentId,
+      documentName: documentId === "docA" ? "Contract.md" : "Schedule.md",
+      contentHash,
+      quote,
+      pageFrom: 1,
+      pageTo: 1,
+      check: "found",
+    },
+  };
+}
 
-  test("tightens an added space right before a Citation that stands before closing punctuation", () => {
-    const cite: NodeJSON = { type: CITATION_NODE, attrs: { id: "c1" } };
-    const blocks: NodeJSON[] = [
-      {
-        type: "paragraph",
-        content: [
-          { type: "text", text: "For the Supplier, the notice period is forty-five (45) days " },
-          cite,
-          { type: "text", text: "." },
-        ],
+function makeNote(content: JSONContent[]) {
+  const doc = new Y.Doc();
+  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  prosemirrorToYXmlFragment(schema.nodeFromJSON({ type: "doc", content }), blocks);
+  return { doc, blocks };
+}
+
+function citedToken(token: string): CitedToken | null {
+  if (token === "v2tok") {
+    return {
+      citable: true,
+      minted: { documentId: "docA", quote: "Notice period is forty-five days.", pageFrom: 1 },
+      attributes: {
+        id: "cit-v2",
+        passageId: "p-v2",
+        documentId: "docA",
+        documentName: "Contract.md",
+        contentHash: V2,
+        quote: "Notice period is forty-five days.",
+        pageFrom: 1,
+        pageTo: 1,
+        check: "found",
       },
-      {
-        type: "paragraph",
-        content: [
-          {
-            type: "text",
-            text: "Initial delivery is scheduled for November 30, 2026 at the Rotterdam depot ",
-          },
-          cite,
-          { type: "text", text: "." },
-        ],
-      },
-    ];
-    const tightened = tightenStopCitationSpaces(blocks);
-    expect(tightened[0]?.content).toEqual([
-      { type: "text", text: "For the Supplier, the notice period is forty-five (45) days" },
-      cite,
-      { type: "text", text: "." },
-    ]);
-    expect(tightened[1]?.content).toEqual([
-      {
-        type: "text",
-        text: "Initial delivery is scheduled for November 30, 2026 at the Rotterdam depot",
-      },
-      cite,
-      { type: "text", text: "." },
-    ]);
-  });
-
-  test("tightens space before stop Citation markers in ordinary rewrites without touching code", () => {
-    expect(tightenStopCitationText("The fee is 7% [1].", true)).toBe("The fee is 7%[1].");
-    expect(tightenStopCitationText("The fee is 7% [1][2] .", true)).toBe("The fee is 7%[1][2] .");
-    expect(tightenStopCitationText("Keep `code [1].` and fix days [1].", true)).toBe(
-      "Keep `code [1].` and fix days[1].",
-    );
-    expect(tightenStopCitationText("The fee is 7% [1].", false)).toBe("The fee is 7% [1].");
-  });
-
-  test("proposeNamed tightens ordinary paragraph rewrites and refuses table row deletion on updateCitation", () => {
-    const schema = getSchema(noteExtensions());
-    const doc = new Y.Doc();
-    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
-    prosemirrorToYXmlFragment(
-      schema.nodeFromJSON({
-        type: "doc",
-        content: [
-          {
-            type: "paragraph",
-            attrs: { id: "p1" },
-            content: [{ type: "text", text: "The fee is 5%." }],
-          },
-          {
-            type: "table",
-            attrs: { id: "t1" },
-            content: [
-              {
-                type: "tableRow",
-                content: [
-                  {
-                    type: "tableHeader",
-                    content: [
-                      {
-                        type: "paragraph",
-                        attrs: { id: "h1" },
-                        content: [{ type: "text", text: "Clause" }],
-                      },
-                    ],
-                  },
-                  {
-                    type: "tableHeader",
-                    content: [
-                      {
-                        type: "paragraph",
-                        attrs: { id: "h2" },
-                        content: [{ type: "text", text: "Terms" }],
-                      },
-                    ],
-                  },
-                ],
-              },
-              {
-                type: "tableRow",
-                content: [
-                  {
-                    type: "tableCell",
-                    content: [
-                      {
-                        type: "paragraph",
-                        attrs: { id: "c1" },
-                        content: [{ type: "text", text: "Notice" }],
-                      },
-                    ],
-                  },
-                  {
-                    type: "tableCell",
-                    content: [
-                      {
-                        type: "paragraph",
-                        attrs: { id: "c2" },
-                        content: [{ type: "text", text: "Sixty days." }],
-                      },
-                    ],
-                  },
-                ],
-              },
-              {
-                type: "tableRow",
-                content: [
-                  {
-                    type: "tableCell",
-                    content: [
-                      {
-                        type: "paragraph",
-                        attrs: { id: "c3" },
-                        content: [{ type: "text", text: "Fee" }],
-                      },
-                    ],
-                  },
-                  {
-                    type: "tableCell",
-                    content: [
-                      {
-                        type: "paragraph",
-                        attrs: { id: "c4" },
-                        content: [{ type: "text", text: "5% fee." }],
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      }),
-      blocks,
-    );
-
-    const cited = (token: string) =>
-      token === "tok1"
-        ? {
-            citable: true as const,
-            minted: { documentId: "doc1", quote: "The fee is 7%.", pageFrom: 1 },
-            attributes: {
-              id: "cit1",
-              passageId: "p-tok1",
-              documentId: "doc1",
-              documentName: "Contract.md",
-              contentHash: "hash-doc1",
-              quote: "The fee is 7%.",
-              pageFrom: 1,
-              pageTo: 1,
-              check: "found",
-            },
-          }
-        : null;
-    let seq = 0;
-    const baseOptions = {
-      request: "req-1",
-      made: {
-        source: "outside-agent" as const,
-        agent: "Claude Code",
-        pairingId: "pair-1",
-        createdAt: "2026-12-09T00:00:00.000Z",
-      },
-      cited,
-      notFound: "[not found]",
-      newId: () => `id-${++seq}`,
-      updateCitation: true,
     };
+  }
+  if (token === "v1tok") {
+    return {
+      citable: true,
+      minted: { documentId: "docA", quote: "Notice period is sixty days.", pageFrom: 1 },
+      attributes: {
+        id: "cit-v1-new",
+        passageId: "p-v1",
+        documentId: "docA",
+        documentName: "Contract.md",
+        contentHash: V1,
+        quote: "Notice period is sixty days.",
+        pageFrom: 1,
+        pageTo: 1,
+        check: "found",
+      },
+    };
+  }
+  if (token === "otherdoc") {
+    return {
+      citable: true,
+      minted: { documentId: "docB", quote: "Fee is 5%.", pageFrom: 1 },
+      attributes: {
+        id: "cit-docB-new",
+        passageId: "p-docB",
+        documentId: "docB",
+        documentName: "Schedule.md",
+        contentHash: OTHER_DOC_HASH,
+        quote: "Fee is 5%.",
+        pageFrom: 1,
+        pageTo: 1,
+        check: "found",
+      },
+    };
+  }
+  return null;
+}
 
-    const noteBefore = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
-    const tableIndex = noteBefore.paragraphs.findIndex((p) => p.table);
-    expect(tableIndex).toBeGreaterThan(-1);
+function runPropose(
+  doc: Y.Doc,
+  blocks: Y.XmlFragment,
+  changes: readonly NamedChange[],
+  target: UpdateCitationTarget,
+): { ok: true; waiting: number } | { ok: false; key: string } {
+  const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+  let seq = 0;
+  try {
+    const written = doc.transact(() =>
+      proposeNamed(blocks, note, changes, {
+        request: "req-update",
+        made: {
+          source: "outside-agent",
+          agent: "Claude Code",
+          pairingId: "pair-1",
+          createdAt: "2026-12-09T00:00:00.000Z",
+        },
+        cited: citedToken,
+        notFound: "[not found]",
+        newId: () => `id-${++seq}`,
+        updateCitation: { kind: "update-citation", target },
+      }),
+    );
+    return { ok: true, waiting: written.waiting };
+  } catch (error) {
+    if (error instanceof ChangeRefused) return { ok: false, key: error.key };
+    throw error;
+  }
+}
 
-    // Omitting a body row in a whole-table rewrite is refused when updateCitation is true.
-    let tableError: unknown = null;
-    try {
-      doc.transact(() =>
-        proposeNamed(
+describe("Update the sentence core guard (#4285)", () => {
+  const twoSentenceDoc = (): JSONContent[] => [
+    {
+      type: "paragraph",
+      attrs: { id: "p1" },
+      content: [
+        { type: "text", text: "Governing law is England and Wales " },
+        citeNode("c-keep", "docB", OTHER_DOC_HASH, "England and Wales"),
+        { type: "text", text: ". Notice period is sixty days" },
+        citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+        { type: "text", text: "." },
+      ],
+    },
+    {
+      type: "paragraph",
+      attrs: { id: "p2" },
+      content: [{ type: "text", text: "Other paragraph stays untouched." }],
+    },
+  ];
+
+  const twoSentenceTarget: UpdateCitationTarget = {
+    blockId: "p1",
+    before: "Governing law is England and Wales . ",
+    sentence: "Notice period is sixty days.",
+    after: "",
+    documentId: "docA",
+    newContentHash: V2,
+    citationId: "c-stale",
+  };
+
+  test("refuses re-cite only, neighbouring sentence rewrite, other paragraph edit, and deletion", () => {
+    // 1. Re-cite only without changing words
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Notice period is sixty days[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // 2. Re-cite only with an added stray space before punctuation
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Notice period is sixty days [cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // 3. Rewrites another sentence in the same paragraph
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is Scotland [kept:1]. Notice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // 4. Drops the user's space before the untouched Citation in the neighbouring sentence (B3)
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales[kept:1]. Notice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // 5. Drops the untouched Citation in the neighbouring sentence
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales . Notice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // 6. Touches another paragraph
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
+          },
+          { kind: "rewrite", at: 1, text: "Other paragraph was altered." },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // 7. Rewrites the cited sentence without citing the new version (no cite / v1 cite / other doc)
+    for (const badText of [
+      "Governing law is England and Wales [kept:1]. Notice period is forty-five days.",
+      "Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:v1tok].",
+      "Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:otherdoc].",
+      "Governing law is England and Wales [kept:1]. Notice period is forty-five days[kept:2][cite:v2tok].",
+    ]) {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [{ kind: "rewrite", at: 0, text: badText }],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // 8. Removes the paragraph or leaves the cited sentence empty
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      expect(runPropose(doc, blocks, [{ kind: "remove", at: 0 }], twoSentenceTarget)).toEqual({
+        ok: false,
+        key: "agents.propose.updateCitationNoDelete",
+      });
+      expect(
+        runPropose(
+          doc,
           blocks,
-          noteBefore,
           [
             {
               kind: "rewrite",
-              at: tableIndex,
-              text: "| Clause | Terms |\n| --- | --- |\n| Notice | Forty-five days. |",
+              at: 0,
+              text: "Governing law is England and Wales [kept:1]. [cite:v2tok]",
             },
           ],
-          baseOptions,
+          twoSentenceTarget,
         ),
-      );
-    } catch (error) {
-      tableError = error;
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
     }
-    expect(tableError).toBeInstanceOf(ChangeRefused);
-    expect((tableError as ChangeRefused).key).toBe("agents.propose.updateCitationNoDelete");
+  });
 
-    // Ordinary paragraph rewrite with a space before the Citation before "." tightens to no space.
-    const written = doc.transact(() =>
-      proposeNamed(
+  test("preserves spaces in neighbouring sentences (B3) and accepts valid, unrelated, abbreviation, and Chinese rewrites", () => {
+    // Valid rewrite keeps the user's space before [kept:1] untouched
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
         blocks,
-        noteBefore,
-        [{ kind: "rewrite", at: 0, text: "The fee is 7% [cite:tok1]." }],
-        baseOptions,
-      ),
-    );
-    expect(written.waiting).toBeGreaterThan(0);
-    const after = (yXmlFragmentToProsemirrorJSON(blocks) as { content?: NodeJSON[] }).content ?? [];
-    const firstContent = after[0]?.content ?? [];
-    const citeIndex = firstContent.findIndex((node: NodeJSON) => node.type === CITATION_NODE);
-    expect(citeIndex).toBeGreaterThan(0);
-    expect(firstContent[citeIndex - 1]?.text?.endsWith(" ")).toBe(false);
-    expect(firstContent[citeIndex + 1]?.text?.startsWith(".")).toBe(true);
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res.ok).toBe(true);
+      const after =
+        (yXmlFragmentToProsemirrorJSON(blocks) as { content?: NodeJSON[] }).content ?? [];
+      const firstText = after[0]?.content?.[0]?.text ?? "";
+      expect(firstText).toBe("Governing law is England and Wales ");
+    }
+
+    // Unrelated replacement of the cited sentence still passes (a)-(c)
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Delivery occurs at Hamburg port[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+
+    // Abbreviations ("approx. Sixty days…", "the U.S. Treasury", "Jan. Fifteenth") land cleanly
+    for (const abbrevText of [
+      "Governing law is England and Wales [kept:1]. Notice is approx. Forty-five days from receipt[cite:v2tok].",
+      "Governing law is England and Wales [kept:1]. Payment follows the U.S. Treasury schedule[cite:v2tok].",
+      "Governing law is England and Wales [kept:1]. The cutoff is Jan. Fifteenth each year[cite:v2tok].",
+    ]) {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [{ kind: "rewrite", at: 0, text: abbrevText }],
+        twoSentenceTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+
+    // Chinese sentences (no spaces between sentences, and two Chinese clauses merged inside cited span)
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "zh1" },
+          content: [
+            { type: "text", text: "本协议适用英国法律" },
+            citeNode("zh-keep", "docB", OTHER_DOC_HASH, "英国法律"),
+            { type: "text", text: "。通知期为六十天。须书面通知" },
+            citeNode("zh-stale", "docA", V1, "通知期为六十天。须书面通知"),
+            { type: "text", text: "。" },
+          ],
+        },
+      ]);
+      const zhTarget: UpdateCitationTarget = {
+        blockId: "zh1",
+        before: "本协议适用英国法律。",
+        sentence: "通知期为六十天。须书面通知。",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "zh-stale",
+      };
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "本协议适用英国法律[kept:1]。通知期改为四十五天并须书面送达[cite:v2tok]。",
+          },
+        ],
+        zhTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+  });
+
+  test("works on a list item, a table cell, a heading, and a sentence with two Citations where one is stale", () => {
+    // List item
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  attrs: { id: "li1" },
+                  content: [
+                    { type: "text", text: "Notice is sixty days" },
+                    citeNode("c-li", "docA", V1, "Notice is sixty days."),
+                    { type: "text", text: "." },
+                  ],
+                },
+              ],
+            },
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  attrs: { id: "li2" },
+                  content: [{ type: "text", text: "Second item unchanged." }],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      const liTarget: UpdateCitationTarget = {
+        blockId: "li1",
+        before: "",
+        sentence: "Notice is sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-li",
+      };
+      expect(
+        runPropose(
+          doc,
+          blocks,
+          [{ kind: "rewrite", at: 0, text: "Notice is forty-five days[cite:v2tok]." }],
+          liTarget,
+        ).ok,
+      ).toBe(true);
+    }
+
+    // Table cell (whole-table rewrite omitting a row refused; updating only that cell passes)
+    {
+      const tableDoc: JSONContent[] = [
+        {
+          type: "table",
+          attrs: { id: "t1" },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "h1" },
+                      content: [{ type: "text", text: "Clause" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "h2" },
+                      content: [{ type: "text", text: "Terms" }],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "c1" },
+                      content: [{ type: "text", text: "Notice" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "c2" },
+                      content: [
+                        { type: "text", text: "Sixty days" },
+                        citeNode("c-cell", "docA", V1, "Sixty days."),
+                        { type: "text", text: "." },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "c3" },
+                      content: [{ type: "text", text: "Fee" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "c4" },
+                      content: [{ type: "text", text: "5% fee." }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      const cellTarget: UpdateCitationTarget = {
+        blockId: "c2",
+        before: "",
+        sentence: "Sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-cell",
+      };
+
+      const { doc: d1, blocks: b1 } = makeNote(tableDoc);
+      const n1 = namedNote(b1, { citation: () => null, waiting: "", busy: "" });
+      const tableIdx = n1.paragraphs.findIndex((p) => p.table);
+      expect(
+        runPropose(
+          d1,
+          b1,
+          [
+            {
+              kind: "rewrite",
+              at: tableIdx,
+              text: "| Clause | Terms |\n| --- | --- |\n| Notice | Forty-five days[cite:v2tok]. |",
+            },
+          ],
+          cellTarget,
+        ),
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+
+      const { doc: d2, blocks: b2 } = makeNote(tableDoc);
+      const n2 = namedNote(b2, { citation: () => null, waiting: "", busy: "" });
+      const cellIdx = n2.paragraphs.findIndex((p) => p.blockId === "c2");
+      expect(
+        runPropose(
+          d2,
+          b2,
+          [{ kind: "rewrite", at: cellIdx, text: "Forty-five days[cite:v2tok]." }],
+          cellTarget,
+        ).ok,
+      ).toBe(true);
+    }
+
+    // Heading (both plain rewrite and Markdown ## replacement pass)
+    {
+      const headingDoc = (): JSONContent[] => [
+        {
+          type: "heading",
+          attrs: { id: "hd1", level: 2 },
+          content: [
+            { type: "text", text: "Notice is sixty days" },
+            citeNode("c-hd", "docA", V1, "Notice is sixty days"),
+          ],
+        },
+      ];
+      const hdTarget: UpdateCitationTarget = {
+        blockId: "hd1",
+        before: "",
+        sentence: "Notice is sixty days",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-hd",
+      };
+      const { doc: d1, blocks: b1 } = makeNote(headingDoc());
+      expect(
+        runPropose(
+          d1,
+          b1,
+          [{ kind: "rewrite", at: 0, text: "Notice is forty-five days[cite:v2tok]" }],
+          hdTarget,
+        ).ok,
+      ).toBe(true);
+
+      const { doc: d2, blocks: b2 } = makeNote(headingDoc());
+      expect(
+        runPropose(
+          d2,
+          b2,
+          [{ kind: "rewrite", at: 0, text: "## Notice is forty-five days[cite:v2tok]" }],
+          hdTarget,
+        ).ok,
+      ).toBe(true);
+    }
+
+    // Sentence with two Citations where one is stale (docA v1) and one is current (docB)
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-two" },
+          content: [
+            { type: "text", text: "Notice is sixty days" },
+            citeNode("c-stale-a", "docA", V1, "Notice is sixty days."),
+            { type: "text", text: " and fee is 5%" },
+            citeNode("c-fresh-b", "docB", OTHER_DOC_HASH, "Fee is 5%."),
+            { type: "text", text: "." },
+          ],
+        },
+      ]);
+      const twoCiteTarget: UpdateCitationTarget = {
+        blockId: "p-two",
+        before: "",
+        sentence: "Notice is sixty days and fee is 5%.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale-a",
+      };
+      expect(
+        runPropose(
+          doc,
+          blocks,
+          [
+            {
+              kind: "rewrite",
+              at: 0,
+              text: "Notice is forty-five days[cite:v2tok] and fee is 5%[kept:2].",
+            },
+          ],
+          twoCiteTarget,
+        ).ok,
+      ).toBe(true);
+    }
   });
 });

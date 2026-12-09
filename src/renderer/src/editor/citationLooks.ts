@@ -14,8 +14,8 @@ export interface CitationLook {
   check: CitationCheck;
   /** Its Document has a newer version where its quote isn't as cited (#99). */
   recheck: boolean;
-  /** Its ProseMirror position in the Note, when known. */
-  pos?: number;
+  /** Live ProseMirror position of this Citation node in the Note (#4285). */
+  getPos?: () => number | undefined;
   /** True when the cited quote is gone in the Document's new version and needs a look (#4285). */
   gone?: boolean;
   /** Its card's state line. */
@@ -82,7 +82,13 @@ export function goneCitationPositions(view: EditorView | null | undefined): Read
   if (!looks) return NO_POSITIONS;
   const out = new Set<number>();
   for (const look of looks.byKey.values()) {
-    if (look.gone && look.pos !== undefined) out.add(look.pos);
+    if (!look.gone || !look.getPos) continue;
+    try {
+      const pos = look.getPos();
+      if (typeof pos === "number") out.add(pos);
+    } catch {
+      // Node view may already be detached before unmount.
+    }
   }
   return out;
 }

@@ -13599,7 +13599,7 @@ export function createAgentAccess(
           notFound: t("agents.answer.notFound"),
           visuals,
           newId: deps.newId,
-          updateCitation: madeFor?.purpose?.kind === "update-citation",
+          updateCitation: madeFor?.purpose,
         };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;

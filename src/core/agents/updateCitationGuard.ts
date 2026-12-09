@@ -1,148 +1,330 @@
-import type { NodeJSON } from "../../shared/blockJson";
-import { sentenceSpans } from "../../shared/sentences";
-import { CITATION_NODE } from "../api";
-import type { NamedChange, NamedNote } from "./proposals";
-import type { ReadTable, TablePlan } from "./tableChanges";
+import * as Y from "yjs";
+import { markValueOf } from "../../shared/markKeys";
+import { readProposalAttribute, readProposalRef, targetText } from "../../shared/proposals";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_DELETE_MARK,
+  PROPOSAL_INSERT_MARK,
+} from "../api";
+import { refusalOf, type WriteReport } from "../proposals/apply";
+import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 
-const INLINE_TOKENS = /\[(?:cite|kept|note|figure):[^\]]*\]|\[:[^\]]+\]/g;
-const CLOSING_PUNCTUATION = /^[.,;:!?)\]。，、；：！？）”’】」』]/u;
-const TRAILING_SPACES = /[^\S\r\n]+$/u;
-const SPACE_BEFORE_STOP_CITATION =
-  /[^\S\r\n]+(?=(?:\[\d+\])+[^\S\r\n]*[.,;:!?)\]。，、；：！？）”’】」』])/gu;
-const CODE_SPAN = /(`+)(?:(?!\1)[\s\S])*?\1/g;
-
-export interface UpdateCitationTableChange {
-  readonly read: ReadTable;
-  readonly plan: TablePlan;
-  readonly rebuilt: ReadonlyMap<string, readonly string[]>;
+interface InlineRef {
+  offset: number;
+  signature: string;
 }
 
-function plainProse(text: string): string {
-  return text.replace(INLINE_TOKENS, "").replace(/\s+/g, " ").trim();
+interface CitationInfo {
+  offset: number;
+  id: string | null;
+  documentId: string | null;
+  contentHash: string | null;
 }
 
-function dropsSentences(beforeText: string, afterText: string): boolean {
-  const afterPlain = plainProse(afterText);
-  if (afterPlain === "") return true;
-  const beforePlain = plainProse(beforeText);
-  if (beforePlain === "") return false;
-  return sentenceSpans(afterPlain).length < sentenceSpans(beforePlain).length;
+interface BlockRead {
+  prose: string;
+  inlines: InlineRef[];
+  citations: CitationInfo[];
+  hasRequestProposal: boolean;
 }
 
-function rejectsTableDelete(tables: readonly UpdateCitationTableChange[]): boolean {
-  for (const table of tables) {
-    for (const rowPair of table.plan.rows) {
-      if (rowPair.old === null || rowPair.next !== null) continue;
-      const row = table.read.rows[rowPair.old];
-      if (row && !row.hidden && row.cells.some((cell) => plainProse(cell.shown) !== "")) {
-        return true;
-      }
-    }
-    for (const colPair of table.plan.columns) {
-      if (colPair.old === null || colPair.next !== null) continue;
-      for (const rowPair of table.plan.rows) {
-        if (rowPair.old === null || rowPair.next === null) continue;
-        const cell = table.read.rows[rowPair.old]?.cells[colPair.old];
-        if (cell && plainProse(cell.shown) !== "") return true;
-      }
-    }
-    for (const [atKey, texts] of table.rebuilt) {
-      const [rowText, colText] = atKey.split(",");
-      const cell = table.read.rows[Number(rowText)]?.cells[Number(colText)];
-      if (!cell || plainProse(cell.shown) === "") continue;
-      if (dropsSentences(cell.shown, texts.join(" "))) return true;
-    }
+interface DeltaRun {
+  insert?: unknown;
+  attributes?: Record<string, unknown>;
+}
+
+const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
+
+function stringAttr(element: Y.XmlElement, key: string): string | null {
+  const value: unknown = element.getAttribute(key);
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function normalizeWords(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,;:!?。，；：！？])/gu, "$1")
+    .trim();
+}
+
+function inlineSignature(element: Y.XmlElement): string {
+  if (element.nodeName === CITATION_NODE) {
+    return JSON.stringify([
+      "citation",
+      stringAttr(element, "documentId"),
+      stringAttr(element, "contentHash"),
+      stringAttr(element, "quote"),
+      element.getAttribute("pageFrom") ?? null,
+      element.getAttribute("pageTo") ?? null,
+    ]);
   }
-  return false;
+  return JSON.stringify([
+    element.nodeName,
+    stringAttr(element, BLOCK_ID_ATTRIBUTE) ?? stringAttr(element, "id"),
+    targetText(element),
+  ]);
 }
 
-/**
- * Refuses `propose_changes` during an Update-the-sentence turn when the AI deletes a Block,
- * leaves a rewritten Block empty/citation-only, drops a sentence from it, or drops a non-empty
- * table row, column or cell sentence (#4285).
- */
-export function rejectsUpdateCitationDelete(
-  placed: readonly NamedChange[],
-  note: NamedNote,
-  tables: readonly UpdateCitationTableChange[] = [],
+function readBlock(element: Y.XmlElement, request: string, side: "before" | "after"): BlockRead {
+  let prose = "";
+  const inlines: InlineRef[] = [];
+  const citations: CitationInfo[] = [];
+  let hasRequestProposal = false;
+
+  for (const child of element.toArray()) {
+    if (child instanceof Y.XmlText) {
+      for (const run of child.toDelta() as DeltaRun[]) {
+        const added = readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
+        const removed = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
+        if (added?.request === request || removed?.request === request) {
+          hasRequestProposal = true;
+        }
+        if (side === "before" && added?.request === request) continue;
+        if (side === "after" && removed?.request === request) continue;
+        if (typeof run.insert === "string") prose += run.insert;
+      }
+      continue;
+    }
+    if (!(child instanceof Y.XmlElement)) continue;
+    const attr = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (attr?.request === request) hasRequestProposal = true;
+    if (side === "before" && attr?.request === request && attr.kind === "insert") continue;
+    if (side === "after" && attr?.request === request && attr.kind === "delete") continue;
+    if (child.nodeName === "hardBreak") {
+      prose += "\n";
+      continue;
+    }
+    if (child.nodeName === CITATION_NODE) {
+      citations.push({
+        offset: prose.length,
+        id: stringAttr(child, "id"),
+        documentId: stringAttr(child, "documentId"),
+        contentHash: stringAttr(child, "contentHash"),
+      });
+    }
+    inlines.push({ offset: prose.length, signature: inlineSignature(child) });
+  }
+
+  return { prose, inlines, citations, hasRequestProposal };
+}
+
+function findBlockById(
+  parent: Y.XmlFragment | Y.XmlElement,
+  blockId: string,
+): { element: Y.XmlElement; parent: Y.XmlFragment | Y.XmlElement; index: number } | null {
+  const children = parent.toArray();
+  for (let index = 0; index < children.length; index++) {
+    const child = children[index];
+    if (!(child instanceof Y.XmlElement)) continue;
+    if (child.getAttribute(BLOCK_ID_ATTRIBUTE) === blockId) {
+      return { element: child, parent, index };
+    }
+    const nested = findBlockById(child, blockId);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function hasOtherRequestProposal(
+  parent: Y.XmlFragment | Y.XmlElement,
+  request: string,
+  allowed: ReadonlySet<Y.XmlElement>,
 ): boolean {
-  if (rejectsTableDelete(tables)) return true;
-  for (const change of placed) {
-    if (change.kind === "remove") return true;
-    if (change.kind !== "rewrite") continue;
-    const before = note.paragraphs[change.at];
-    if (!before) {
-      if (plainProse(change.text) === "") return true;
+  for (const child of parent.toArray()) {
+    if (child instanceof Y.XmlText) {
+      for (const run of child.toDelta() as DeltaRun[]) {
+        const added = readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
+        const removed = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
+        if (added?.request === request || removed?.request === request) return true;
+      }
       continue;
     }
-    if (before.table) {
-      const readTable = note.tables?.get(before.blockId);
-      const beforeTable = readTable
-        ? readTable.rows
-            .filter((row) => !row.hidden)
-            .flatMap((row) => row.cells.map((cell) => cell.shown))
-            .join(" ")
-        : "";
-      if (dropsSentences(beforeTable, change.text)) return true;
-      continue;
-    }
-    if (dropsSentences(before.text, change.text)) return true;
+    if (!(child instanceof Y.XmlElement)) continue;
+    if (allowed.has(child)) continue;
+    const attr = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (attr?.request === request) return true;
+    if (hasOtherRequestProposal(child, request, allowed)) return true;
   }
   return false;
 }
 
-/**
- * Removes horizontal space right before a Citation marker standing before closing punctuation
- * ("days [1]." -> "days[1].") in ordinary paragraph rewrites when `enabled` is true (#4285).
- */
-export function tightenStopCitationText(text: string, enabled = true): string {
-  if (!enabled) return text;
-  let out = "";
-  let at = 0;
-  for (const match of text.matchAll(CODE_SPAN)) {
-    const start = match.index ?? 0;
-    out += text.slice(at, start).replace(SPACE_BEFORE_STOP_CITATION, "") + match[0];
-    at = start + match[0].length;
+function sameInlineList(
+  before: readonly InlineRef[],
+  after: readonly InlineRef[],
+  measure: (ref: InlineRef, isAfter: boolean) => number,
+): boolean {
+  if (before.length !== after.length) return false;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i];
+    const b = after[i];
+    if (!a || !b) return false;
+    if (measure(a, false) !== measure(b, true) || a.signature !== b.signature) return false;
   }
-  return out + text.slice(at).replace(SPACE_BEFORE_STOP_CITATION, "");
+  return true;
 }
 
-function tightenInline(content: readonly NodeJSON[]): NodeJSON[] {
-  const out: NodeJSON[] = content.map((node) =>
-    node.content && node.type !== "codeBlock"
-      ? { ...node, content: tightenInline(node.content) }
-      : { ...node },
-  );
-  for (let i = 0; i < out.length; i++) {
-    const node = out[i];
-    if (node?.type !== "text" || typeof node.text !== "string") continue;
-    if (!TRAILING_SPACES.test(node.text)) continue;
-    let j = i + 1;
-    let sawCitation = false;
-    while (j < out.length && out[j]?.type === CITATION_NODE) {
-      sawCitation = true;
-      j++;
+function acceptsLegacyWithoutTarget(afterBlocks: Y.XmlFragment, request: string): boolean {
+  let sawRewrite = false;
+  const walk = (parent: Y.XmlFragment | Y.XmlElement): boolean => {
+    for (const child of parent.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const attr = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+      if (attr?.request === request && attr.kind === "delete") return false;
+      const before = readBlock(child, request, "before");
+      const after = readBlock(child, request, "after");
+      if (before.hasRequestProposal || after.hasRequestProposal) {
+        const normAfter = normalizeWords(after.prose);
+        if (normAfter === "" || !HAS_WORD_CHAR.test(normAfter)) return false;
+        if (normAfter === normalizeWords(before.prose)) return false;
+        sawRewrite = true;
+      }
+      if (!walk(child)) return false;
     }
-    if (!sawCitation) continue;
-    const after = out[j];
-    if (after?.type !== "text" || typeof after.text !== "string") continue;
-    if (!CLOSING_PUNCTUATION.test(after.text)) continue;
-    const trimmed = node.text.replace(TRAILING_SPACES, "");
-    out[i] = { ...node, text: trimmed };
+    return true;
+  };
+  return walk(afterBlocks) && sawRewrite;
+}
+
+export type UpdateCitationGuard = NoteRequestPurpose | UpdateCitationTarget | true;
+
+function resolveGuard(guard: UpdateCitationGuard | undefined): UpdateCitationTarget | true | null {
+  if (!guard) return null;
+  if (guard === true) return true;
+  if ("kind" in guard) {
+    return guard.kind === "update-citation" ? (guard.target ?? true) : null;
   }
-  return out.filter((node) => node.type !== "text" || (node.text ?? "") !== "");
+  return guard;
 }
 
 /**
- * Removes an added space right before a Citation that stands before closing punctuation
- * ("days [cite]." -> "days[cite].") when `enabled` is true so Update the sentence keeps
- * the sentence's punctuation tight (#4285).
+ * Decides in code whether a `propose_changes` result under an Update-the-sentence turn may land
+ * (#4285):
+ *   (a) the words of the cited sentence changed to non-empty prose;
+ *   (b) nothing else in the Note changed (prefix and suffix of the cited Block are byte-equal,
+ *       inline nodes outside the cited sentence are unchanged, and no other Block is touched);
+ *   (c) the cited sentence carries a Citation on the Document's new version.
  */
-export function tightenStopCitationSpaces(blocks: readonly NodeJSON[], enabled = true): NodeJSON[] {
-  if (!enabled) return [...blocks];
-  return blocks.map((block) =>
-    block.content && block.type !== "codeBlock"
-      ? { ...block, content: tightenInline(block.content) }
-      : block,
+export function acceptsUpdateCitation(
+  afterBlocks: Y.XmlFragment,
+  request: string,
+  rawGuard: UpdateCitationGuard,
+): boolean {
+  const guard = resolveGuard(rawGuard);
+  if (guard === null) return true;
+  if (guard === true) return acceptsLegacyWithoutTarget(afterBlocks, request);
+  const found = findBlockById(afterBlocks, guard.blockId);
+  if (!found) return false;
+  const { element: targetEl, parent, index } = found;
+
+  const targetAttr = readProposalAttribute(targetEl.getAttribute(PROPOSAL_ATTRIBUTE));
+  let afterEl: Y.XmlElement = targetEl;
+  const allowed = new Set<Y.XmlElement>([targetEl]);
+
+  if (targetAttr?.request === request) {
+    if (targetAttr.kind !== "delete") return false;
+    const next = parent.toArray()[index + 1];
+    if (!(next instanceof Y.XmlElement)) return false;
+    const nextAttr = readProposalAttribute(next.getAttribute(PROPOSAL_ATTRIBUTE));
+    if (nextAttr?.request !== request || nextAttr.kind !== "insert") return false;
+    if (next.nodeName !== targetEl.nodeName) return false;
+    if (
+      targetEl.nodeName === "heading" &&
+      targetEl.getAttribute("level") !== next.getAttribute("level")
+    ) {
+      return false;
+    }
+    afterEl = next;
+    allowed.add(next);
+  }
+
+  if (hasOtherRequestProposal(afterBlocks, request, allowed)) return false;
+
+  const beforeState = readBlock(targetEl, request, "before");
+  const afterState = readBlock(afterEl, request, "after");
+  if (afterEl === targetEl && !beforeState.hasRequestProposal && !afterState.hasRequestProposal) {
+    return false;
+  }
+
+  // (b) Exact prefix and suffix byte-equality on the cited Block.
+  const { before: expectedBefore, sentence: expectedSentence, after: expectedAfter } = guard;
+  if (
+    !beforeState.prose.startsWith(expectedBefore) ||
+    !beforeState.prose.endsWith(expectedAfter) ||
+    beforeState.prose.length < expectedBefore.length + expectedAfter.length
+  ) {
+    return false;
+  }
+  if (
+    !afterState.prose.startsWith(expectedBefore) ||
+    !afterState.prose.endsWith(expectedAfter) ||
+    afterState.prose.length < expectedBefore.length + expectedAfter.length
+  ) {
+    return false;
+  }
+
+  const start = expectedBefore.length;
+  const beforeEnd = beforeState.prose.length - expectedAfter.length;
+  const afterEnd = afterState.prose.length - expectedAfter.length;
+
+  const beforePrefixInlines = beforeState.inlines.filter((ref) => ref.offset <= start);
+  const afterPrefixInlines = afterState.inlines.filter((ref) => ref.offset <= start);
+  if (!sameInlineList(beforePrefixInlines, afterPrefixInlines, (ref) => ref.offset)) {
+    return false;
+  }
+  const beforeSuffixInlines = beforeState.inlines.filter((ref) => ref.offset > beforeEnd);
+  const afterSuffixInlines = afterState.inlines.filter((ref) => ref.offset > afterEnd);
+  if (
+    !sameInlineList(beforeSuffixInlines, afterSuffixInlines, (ref, isAfter) =>
+      isAfter ? afterState.prose.length - ref.offset : beforeState.prose.length - ref.offset,
+    )
+  ) {
+    return false;
+  }
+
+  // (a) Cited sentence words changed to non-empty prose (no sentence splitting of new text).
+  const newSentence = afterState.prose.slice(start, afterEnd);
+  const normNew = normalizeWords(newSentence);
+  const normOld = normalizeWords(expectedSentence);
+  if (normNew === "" || !HAS_WORD_CHAR.test(normNew) || normNew === normOld) {
+    return false;
+  }
+
+  // (c) Citation on the cited sentence points to the Document's new version.
+  const sentenceCitations = afterState.citations.filter(
+    (cite) => cite.offset > start && cite.offset <= afterEnd,
   );
+  const hasNewVersionCitation = sentenceCitations.some(
+    (cite) => cite.documentId === guard.documentId && cite.contentHash === guard.newContentHash,
+  );
+  if (!hasNewVersionCitation) return false;
+  if (
+    guard.citationId &&
+    sentenceCitations.some(
+      (cite) => cite.id === guard.citationId && cite.contentHash !== guard.newContentHash,
+    )
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+/** Runs `onReject` when a committed `writeNamed` result violates Update-the-sentence rules (#4285). */
+export function checkedUpdateCitation<T extends { changed: boolean } & WriteReport>(
+  copy: Y.XmlFragment,
+  wrote: T,
+  options: { request: string; updateCitation?: UpdateCitationGuard },
+  onReject: () => never,
+): T {
+  if (
+    options.updateCitation &&
+    wrote.changed &&
+    !refusalOf(wrote) &&
+    !acceptsUpdateCitation(copy, options.request, options.updateCitation)
+  ) {
+    onReject();
+  }
+  return wrote;
 }
