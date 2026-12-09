@@ -206,8 +206,12 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     },
     listNoteAgents: (mindId) => core.listNoteAgents(mindId),
     noteModels: (mindId, conversationId) => core.noteModels(mindId, conversationId),
-    async createMind(title, folderId) {
-      const mind = await core.createMind({ title, folderId });
+    async createMind(title, folderId, scope) {
+      const mind = await core.createMind({
+        title,
+        folderId,
+        ...(scope ? { scope } : {}),
+      });
       return mind.id;
     },
     chooseNoteMode: (mindId, conversationId, mode) =>

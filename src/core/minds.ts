@@ -55,7 +55,7 @@ export function parseFolderChoice(folderId: unknown): string | null {
 }
 
 /** What the store needs to make a Mind; making it `headed` is the core's (`makeMind`). */
-export type NewMind = Required<Omit<CreateMindInput, "headed" | "model">>;
+export type NewMind = Required<Omit<CreateMindInput, "headed" | "model" | "scope">>;
 
 export function parseCreateMindInput(input: unknown): NewMind {
   if (input === undefined) return { title: "", kind: DEFAULT_MIND_KIND, folderId: null };
