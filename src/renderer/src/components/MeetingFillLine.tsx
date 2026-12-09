@@ -7,6 +7,7 @@ import { fixAction } from "../fixAction";
 import { useT } from "../i18n";
 import { billingUrlOfProvider } from "../keyRefusals";
 import { useFillStep } from "../meetingFillSteps";
+import { useNotesAsked } from "../meetingNotesAsked";
 import { useMeetings } from "../meetings";
 import { clockTime } from "../meetingTime";
 import { showMeetingNoteView } from "../meetingViews";
@@ -123,6 +124,10 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
   const problem = useMeetings((state) => state.problems[meeting.id]);
   const provider = useProviderProblem(meeting.fill?.problem);
   const noAi = useNoAiForNote(meeting.mindId);
+  const memoNotesAsked = useNotesAsked(
+    meeting,
+    meeting.kind === "memo" && meeting.fill?.state === "own-ai",
+  );
   if (!meeting.fill) return null;
   // The editor holding the fill on its own Undo is ahead of the core, which follows it.
   const fill =
@@ -132,8 +137,8 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
         ? { ...meeting.fill, state: "filled" as const }
         : meeting.fill;
   // Write notes at the Note's foot asks the User's own AI there (#3762).
-  if (fill.state === "own-ai" && fill.agentId && meeting.kind === "meeting") return null;
   if (fill.state === "own-ai" && fill.agentId) {
+    if (meeting.kind === "meeting" || memoNotesAsked !== false) return null;
     return <MeetingAgentNotes meeting={meeting} agentId={fill.agentId} />;
   }
   const words = WORDS[meeting.kind];
@@ -166,7 +171,9 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
   const connectAi: ProblemAction | undefined =
     fill.problem?.kind === "no-model" && noAi
       ? {
-          label: t("agents.install.connectYourAi"),
+          label: t(
+            fill.problem.agent ? "meetings.notesAgent.settings" : "agents.install.connectYourAi",
+          ),
           testId: "meeting-fill-connect",
           onClick: () => useAppStore.getState().openSettings("ai"),
         }
@@ -176,8 +183,10 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
     t(
       meeting.kind === "memo" && problem?.kind === "not-allowed"
         ? "memos.fill.problem.notAllowed"
-        : REASONS[problem?.kind ?? "model"],
-      { service: problem?.service ?? "" },
+        : problem?.kind === "no-model" && problem.agent
+          ? "meetings.fill.problem.agentUnreached"
+          : REASONS[problem?.kind ?? "model"],
+      { service: problem?.service ?? "", agent: problem?.agent ?? "" },
     );
 
   // A provider's sentence is one of its own, so it gets a frame of its own (#3099).
