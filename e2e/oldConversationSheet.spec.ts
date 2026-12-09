@@ -240,9 +240,20 @@ test("old assistant conversations open in a plain read-only sheet from ⌘K and 
   }));
   expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
   await log.evaluate((el) => {
-    el.scrollTop = 200;
+    el.scrollTop = el.scrollHeight;
   });
   expect(await log.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // At least 24 px of breathing room after the last Answer at the foot of the thread.
+  const bottomSpace = await log.evaluate((el) => {
+    const lastAnswer = el.querySelector<HTMLElement>(
+      '[data-testid="old-conversation-answer"]:last-of-type',
+    );
+    if (!lastAnswer) return 0;
+    return Math.round(
+      el.getBoundingClientRect().bottom - lastAnswer.getBoundingClientRect().bottom,
+    );
+  });
+  expect(bottomSpace).toBeGreaterThanOrEqual(24);
 
   // Responsive & theme/locale verification + coordinator stills (en & zh-CN, light & dark, 900 & 1600 px + 1100 px).
   await log.evaluate((el) => {
@@ -262,6 +273,7 @@ test("old assistant conversations open in a plain read-only sheet from ⌘K and 
         const box = await sheet.boundingBox();
         expect(box).not.toBeNull();
         if (box) {
+          expect(Math.round(box.width)).toBe(760);
           expect(box.x).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
           expect(box.y).toBeGreaterThanOrEqual(0);

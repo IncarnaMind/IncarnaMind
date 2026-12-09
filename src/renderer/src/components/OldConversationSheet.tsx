@@ -59,7 +59,7 @@ export function OldConversationSheet() {
       data-testid="old-conversation-sheet"
       data-conversation-id={openId ?? undefined}
       aria-labelledby={titleId}
-      className={`${dialogFrameClass} open:flex max-h-[min(760px,calc(100vh-48px))] w-[min(680px,calc(100vw-48px))] max-w-[calc(100vw-48px)] flex-col overflow-hidden focus:outline-none`}
+      className={`${dialogFrameClass} open:flex max-h-[min(760px,calc(100vh-48px))] w-[min(760px,calc(100vw-48px))] max-w-[760px] flex-col overflow-hidden focus:outline-none`}
     >
       {open && (
         <>
@@ -99,14 +99,17 @@ export function OldConversationSheet() {
             role="log"
             aria-label={t("assistant.log", { title })}
             data-testid="old-conversation-log"
-            className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-5 focus-visible:-outline-offset-2"
+            className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pt-5 focus-visible:-outline-offset-2"
           >
             {messages.length === 0 ? (
-              <p data-testid="old-conversation-empty" className="text-ui leading-5 text-ink-meta">
+              <p
+                data-testid="old-conversation-empty"
+                className="pb-6 text-ui leading-5 text-ink-meta"
+              >
                 {t("conversation.readOnly.empty")}
               </p>
             ) : (
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-col gap-4 pb-6">
                 {messages.map((message) =>
                   message.kind === "question" ? (
                     <ReadOnlyQuestion key={message.id} question={message} />
