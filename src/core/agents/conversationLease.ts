@@ -49,11 +49,41 @@ export function trackRetiring(
 }
 
 export interface ScopedWarmLease {
+  key: string;
   pairingId: string;
   client: string;
   conversationId: string;
   mindId: string;
   inUse: boolean;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+}
+
+export const warmLeaseKey = (
+  pairingId: string,
+  client: string,
+  conversationId: string,
+  mindId: string,
+): string => `${client}:${pairingId}:${conversationId}:${mindId}`;
+
+export function clearLeaseTimer(entry: { idleTimer: ReturnType<typeof setTimeout> | null }): void {
+  if (entry.idleTimer !== null) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = null;
+  }
+}
+
+export function scheduleWarmLeaseIdle<T extends ScopedWarmLease>(
+  leases: Map<string, T>,
+  entry: T,
+  idleMs: number,
+  closeEntry: (entry: T) => Promise<void>,
+): void {
+  clearLeaseTimer(entry);
+  const timer = setTimeout(() => {
+    if (!entry.inUse && leases.get(entry.key) === entry) void closeEntry(entry);
+  }, idleMs);
+  timer.unref?.();
+  entry.idleTimer = timer;
 }
 
 /**

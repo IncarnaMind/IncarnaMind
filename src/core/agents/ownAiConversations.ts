@@ -105,7 +105,14 @@ import type {
   SingleSentenceCheckScope,
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
-import { retireStaleWarmLeases, waitOrAbort } from "./conversationLease";
+import {
+  clearLeaseTimer,
+  retireStaleWarmLeases,
+  type ScopedWarmLease,
+  scheduleWarmLeaseIdle,
+  waitOrAbort,
+  warmLeaseKey,
+} from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -829,30 +836,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   };
   const WARM_LEASE_IDLE_MS = options.warmLeaseIdleMs ?? 65_000;
   type ConversationLease = ReturnType<NonNullable<OwnAiConversationsOptions["conversationLease"]>>;
-  interface WarmLeaseEntry {
-    key: string;
-    pairingId: string;
+  interface WarmLeaseEntry extends ScopedWarmLease {
     client: OwnAiClient;
-    conversationId: string;
-    mindId: string;
     lease: ConversationLease;
-    inUse: boolean;
-    idleTimer: ReturnType<typeof setTimeout> | null;
   }
   const warmLeases = new Map<string, WarmLeaseEntry>();
   const retiringWarms = new Map<string, Promise<void>>();
-  const warmLeaseKey = (
-    pairingId: string,
-    client: OwnAiClient,
-    conversationId: string,
-    mindId: string,
-  ) => `${client}:${pairingId}:${conversationId}:${mindId}`;
-  const clearLeaseTimer = (entry: WarmLeaseEntry) => {
-    if (entry.idleTimer !== null) {
-      clearTimeout(entry.idleTimer);
-      entry.idleTimer = null;
-    }
-  };
   const closeLeaseEntry = async (entry: WarmLeaseEntry) => {
     clearLeaseTimer(entry);
     if (warmLeases.get(entry.key) === entry) warmLeases.delete(entry.key);
@@ -862,16 +851,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
     });
   };
-  const scheduleLeaseIdle = (entry: WarmLeaseEntry) => {
-    clearLeaseTimer(entry);
-    const timer = setTimeout(() => {
-      if (!entry.inUse && warmLeases.get(entry.key) === entry) {
-        void closeLeaseEntry(entry);
-      }
-    }, WARM_LEASE_IDLE_MS);
-    timer.unref?.();
-    entry.idleTimer = timer;
-  };
+  const scheduleLeaseIdle = (entry: WarmLeaseEntry) =>
+    scheduleWarmLeaseIdle(warmLeases, entry, WARM_LEASE_IDLE_MS, closeLeaseEntry);
   const closeWarmLeases = async (filter?: {
     pairingId?: string;
     client?: OwnAiClient;
