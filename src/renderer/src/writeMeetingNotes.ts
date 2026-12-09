@@ -1,6 +1,8 @@
-import { askFirstAgent } from "./askYourAi";
+import { askAgent, askFirstAgent } from "./askYourAi";
+import { core } from "./core";
 import { type CallStop, setWriting, useNotesAsked } from "./meetingNotesAsked";
 import { checkFromAssistant } from "./mindCheck";
+import { setSelectedPairingForMind } from "./noteConversations";
 import { askInNote, turnApplied, useNoteAsks } from "./ownAiInNote";
 import { useAppStore } from "./store";
 
@@ -37,13 +39,35 @@ function landed(conversationId: string, turnId: string): Promise<{ changed: numb
  * the Note's input asks, then checks what it wrote in the same press. An AI reached only through
  * its own app gets the request by its link, as the input sends one. Whether the request went.
  */
-export async function writeMeetingNotes(meeting: CallStop, words: string): Promise<boolean> {
+export async function writeMeetingNotes(
+  meeting: CallStop,
+  words: string,
+  agentId?: string | null,
+): Promise<boolean> {
   const { mindId } = meeting;
   setWriting(meeting, true);
   let byLink = false;
   try {
-    const went = await askInNote(mindId, { words, quote: "", selection: null, caret: "" });
+    const went = await askInNote(
+      mindId,
+      { words, quote: "", selection: null, caret: "" },
+      {
+        ...(agentId ? { pairingId: agentId } : {}),
+        purpose: { kind: "meeting-notes" },
+      },
+    );
+    if (agentId && (went === "started" || went === "sent")) {
+      setSelectedPairingForMind(mindId, agentId);
+    }
     if (went === "link") {
+      if (agentId) {
+        const documentId = meeting.transcript?.documentId ?? undefined;
+        const allowed = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
+        const chosen = allowed.find((pairing) => pairing.id === agentId);
+        if (!chosen) return false;
+        byLink = await askAgent(chosen, mindId, { kind: "meeting", meetingId: meeting.id });
+        return byLink;
+      }
       byLink =
         (await askFirstAgent(mindId, { kind: "meeting", meetingId: meeting.id })) === "asked";
       return byLink;

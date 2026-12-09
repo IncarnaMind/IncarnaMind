@@ -5,7 +5,7 @@ export const messages = {
   "meetings.notesAgent.needsAccess":
     "{agent} needs access to the folders holding both the meeting note and its transcript.",
   "meetings.notesAgent.noneReady": "None ready",
-  "meetings.notesAgent.open": "Prepare notes with {agent}",
+  "meetings.notesAgent.open": "Write notes with {agent}",
   "meetings.notesAgent.perNote": "Depends on the note",
   "meetings.notesAgent.ready": "Your meeting transcript is ready.",
   "meetings.notesAgent.setting": "AI for meeting notes",
