@@ -49,20 +49,21 @@ const statesNothing = (text) => {
   return words.length < 4 && !/[.!?。！？]$/.test(trimmed);
 };
 
-/** Splits passage texts into `{ handle, line }` pairs using the real `[:P.Sxx]` handles. */
+/** Splits passage texts into `{ handle, line, document, documentId, passageText }` pairs using the real `[:P.Sxx]` handles. */
 function linesWithHandles(passages, preferredRefs) {
   const map = new Map();
   for (const passage of Array.isArray(passages) ? passages : []) {
-    if (passage?.ref && typeof passage.text === "string") map.set(passage.ref, passage.text);
+    if (passage?.ref && typeof passage.text === "string") map.set(passage.ref, passage);
   }
   const ordered =
     Array.isArray(preferredRefs) && preferredRefs.length > 0
       ? preferredRefs.map((ref) => map.get(ref)).filter(Boolean)
       : [...map.values()];
   // Fall back to all passages in the batch if preferredRefs yielded none.
-  const texts = ordered.length > 0 ? ordered : [...map.values()];
+  const selected = ordered.length > 0 ? ordered : [...map.values()];
   const entries = [];
-  for (const text of texts) {
+  for (const passage of selected) {
+    const text = passage.text;
     const matches = [...text.matchAll(HANDLE_RE)];
     for (let i = 0; i < matches.length; i += 1) {
       const m = matches[i];
@@ -70,10 +71,69 @@ function linesWithHandles(passages, preferredRefs) {
       const start = (m.index ?? 0) + handle.length;
       const end = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
       const line = text.slice(start, end).replace(/\s+/g, " ").trim();
-      if (line) entries.push({ handle, line });
+      if (line) {
+        entries.push({
+          handle,
+          line,
+          document: String(passage.document ?? ""),
+          documentId: String(passage.documentId ?? ""),
+          passageText: text,
+        });
+      }
     }
   }
   return entries;
+}
+
+const subjectWords = (text) => [...(text.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+const yearsOf = (text) => {
+  const out = new Set();
+  for (const m of text.matchAll(/(?:FY)?((?:19|20)\d{2})/gi)) {
+    if (m[1]) out.add(m[1]);
+  }
+  return out;
+};
+const isAmendmentText = (text) => /\bamendment\b|\bupdates\b|补充协议|更新/i.test(text);
+
+function conflictingEntryFor(matchText, best, entries, sentNumbers, zh) {
+  if (sentNumbers.length === 0 || !best.documentId) return null;
+  const normNum = (s) => s.replace(/,/g, "");
+  const sentSubject = new Set(subjectWords(matchText));
+  const bestSubjectHits = subjectWords(best.line).filter((w) => sentSubject.has(w)).length;
+  const sentHan = hanBigrams(matchText);
+  const bestYears = yearsOf(best.line);
+  const sentYears = yearsOf(matchText);
+  if (isAmendmentText(`${best.document} ${best.passageText}`)) return null;
+
+  for (const entry of entries) {
+    if (!entry.documentId || entry.documentId === best.documentId) continue;
+    if (isAmendmentText(`${entry.document} ${entry.passageText}`)) continue;
+    const otherNums = numbersOf(entry.line).map(normNum);
+    if (otherNums.length === 0) continue;
+    const differs = sentNumbers.some((num) => !otherNums.includes(num));
+    if (!differs) continue;
+    const otherYears = yearsOf(entry.line);
+    if (
+      sentYears.size > 0 &&
+      bestYears.size > 0 &&
+      otherYears.size > 0 &&
+      [...sentYears].some((y) => bestYears.has(y) && !otherYears.has(y))
+    ) {
+      continue;
+    }
+    if (zh) {
+      const otherHan = hanBigrams(entry.line);
+      let shared = 0;
+      for (const bg of sentHan) {
+        if (otherHan.has(bg)) shared += 1;
+      }
+      if (shared >= Math.max(4, Math.ceil(best.sharedHan * 0.45))) return entry;
+    } else {
+      const otherSubject = subjectWords(entry.line).filter((w) => sentSubject.has(w)).length;
+      if (otherSubject >= Math.max(4, Math.ceil(bestSubjectHits * 0.45))) return entry;
+    }
+  }
+  return null;
 }
 
 function bestMatchFor(sentenceText, entries) {
@@ -91,12 +151,16 @@ function bestMatchFor(sentenceText, entries) {
       if (lineHan.has(bg)) sharedHan += 1;
     }
     const score = Math.max(sharedWords, sharedHan);
-    const numTie = sentNums.some((num) => numbersOf(entry.line).includes(num)) ? 1 : 0;
-    if (
-      score > 0 &&
-      (!best || score > best.score || (score === best.score && numTie > best.numTie))
-    ) {
-      best = { ...entry, score, sharedWords, sharedHan, numTie };
+    const entryNums = numbersOf(entry.line);
+    const numTie =
+      sentNums.length > 0 && sentNums.every((num) => entryNums.includes(num))
+        ? 2
+        : sentNums.some((num) => entryNums.includes(num))
+          ? 1
+          : 0;
+    const rank = score + numTie * 2;
+    if (score > 0 && (!best || rank > best.rank || (rank === best.rank && numTie > best.numTie))) {
+      best = { ...entry, score, rank, sharedWords, sharedHan, numTie };
     }
   }
   return best;
@@ -182,6 +246,37 @@ function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText
       otherwise: [cite],
       explanation: zh ? `文档写的是：${best.line}` : `The Document says: ${best.line}`,
       change: { replace: from, with: to },
+    };
+  }
+  const conflict = conflictingEntryFor(matchText, best, entries, sentNumbers, zh);
+  if (conflict) {
+    const override = process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE ?? "";
+    if (override === "supported-plain") {
+      return {
+        n: sentence.n,
+        verdict: "supported",
+        cites: [cite],
+        explanation: zh ? "文档是这样写的。" : "The Document says so.",
+      };
+    }
+    const explanation = zh
+      ? `${best.document}与${conflict.document}说法不同：${best.document}称“${best.line}”，而${conflict.document}称“${conflict.line}”。`
+      : `${best.document} and ${conflict.document} disagree: ${best.document} states "${best.line}", while ${conflict.document} states "${conflict.line}".`;
+    if (override === "supported-with-otherwise") {
+      return {
+        n: sentence.n,
+        verdict: "supported",
+        cites: [cite, conflict.handle],
+        otherwise: [conflict.handle],
+        explanation,
+      };
+    }
+    return {
+      n: sentence.n,
+      verdict: "contradicted",
+      cites: [cite, conflict.handle],
+      otherwise: [conflict.handle],
+      explanation,
     };
   }
   return {

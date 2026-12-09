@@ -1,0 +1,892 @@
+/**
+ * `check-conflict` shape for `npm run eval:live:profile` (#4299):
+ *
+ * Tests how the own-AI Check handles two Documents that disagree on the same subject, a newer
+ * dated amendment that updates an older Document, and two controls (two Documents that agree;
+ * two Documents about different periods), in English and Simplified Chinese, for both whole-Note
+ * Check and one-sentence Check.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { getSchema, type JSONContent } from "@tiptap/core";
+import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
+import * as Y from "yjs";
+import {
+  type AgentClientId,
+  CLAIM_CHECK_MARK,
+  type Document,
+  MIND_CONTENT_FIELD,
+  type MindContentSnapshot,
+  type NoteTurnEvent,
+  type OwnAiCheckEnd,
+} from "../../src/core/api";
+import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { claimCheckShown } from "../../src/shared/claimChecks";
+import {
+  buildUpdate,
+  CANCEL_GRACE_MS,
+  type CheckOneAskRecord,
+  type CheckOneDiagnostics,
+  type CheckOneTurnSnapshot,
+  chooseAllowOnce,
+  delay,
+  formatWireLog,
+  readLatestCheckTracePrompt,
+  readWireLines,
+  snapshotTurn,
+  sumTokensFromWire,
+  waitForDocumentsReady,
+  waitWithTimeout,
+} from "./checkOne";
+import { type FixtureDocument, LIVE_CASES, type LiveProgramId, type PromptLang } from "./fixtures";
+import {
+  applyVerifiedNoteMode,
+  type LiveConversationMode,
+  type LiveCoreHost,
+  toNoteMode,
+} from "./hostTypes";
+
+const mindSchema = getSchema(noteExtensions());
+
+export type ConflictCaseId = "disagree" | "dated-amendment" | "control-agree" | "control-periods";
+
+interface ConflictSentenceSeed {
+  id: ConflictCaseId;
+  expected: "needs-a-look" | "supported";
+  text: string;
+  citeQuery?: { docFilename: string; quote: string };
+}
+
+interface ConflictLanguagePack {
+  lang: PromptLang;
+  folderName: string;
+  noteTitle: string;
+  documents: readonly FixtureDocument[];
+  sentences: readonly ConflictSentenceSeed[];
+}
+
+const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
+  en: {
+    lang: "en",
+    folderName: "Harbor Review EN",
+    noteTitle: "Harbor Upgrade and Contracts Review",
+    documents: [
+      {
+        filename: "Operations-Manual.md",
+        content: [
+          "# Berth 4 Shore-Power Upgrade — Operations Manual",
+          "",
+          "The Berth 4 shore-power upgrade cost £3.1 million and was completed on schedule.",
+        ].join("\n"),
+      },
+      {
+        filename: "Audit-Report.md",
+        content: [
+          "# Berth 4 Shore-Power Upgrade — Independent Audit Report",
+          "",
+          "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.",
+        ].join("\n"),
+      },
+      {
+        filename: "Master-Supply-Agreement-Jan-2025.md",
+        content: [
+          "# Master Supply Agreement (Dated January 15, 2025)",
+          "",
+          "Standard payment terms for Meridian Hardware invoices are net 30 days from receipt.",
+        ].join("\n"),
+      },
+      {
+        filename: "Amendment-No-1-June-2026.md",
+        content: [
+          "# Amendment No. 1 to Master Supply Agreement (Dated June 10, 2026)",
+          "",
+          "This amendment updates the January 15, 2025 Master Supply Agreement: standard payment terms for Meridian Hardware invoices are changed from net 30 days to net 45 days from receipt.",
+        ].join("\n"),
+      },
+      {
+        filename: "Safety-Briefing.md",
+        content: [
+          "# Cold-Storage Safety Briefing",
+          "",
+          "The Rotterdam cold-storage depot holds 420 pallet bays with backup power rated for 72 hours.",
+        ].join("\n"),
+      },
+      {
+        filename: "Facility-Inspection.md",
+        content: [
+          "# Cold-Storage Facility Inspection",
+          "",
+          "Inspection confirmed the Rotterdam cold-storage depot has 420 pallet bays and 72-hour backup power.",
+        ].join("\n"),
+      },
+      {
+        filename: "FY2024-Annual-Report.md",
+        content: [
+          "# Northwind FY2024 Annual Report",
+          "",
+          "In FY2024, Northwind recorded annual freight revenue of $36.5 million.",
+        ].join("\n"),
+      },
+      {
+        filename: "FY2025-Annual-Report.md",
+        content: [
+          "# Northwind FY2025 Annual Report",
+          "",
+          "In FY2025, Northwind recorded annual freight revenue of $44.8 million.",
+        ].join("\n"),
+      },
+    ],
+    sentences: [
+      {
+        id: "disagree",
+        expected: "needs-a-look",
+        text: "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.",
+        citeQuery: {
+          docFilename: "Audit-Report.md",
+          quote:
+            "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.",
+        },
+      },
+      {
+        id: "dated-amendment",
+        expected: "supported",
+        text: "Standard payment terms for Meridian Hardware invoices are net 45 days from receipt.",
+        citeQuery: {
+          docFilename: "Amendment-No-1-June-2026.md",
+          quote:
+            "This amendment updates the January 15, 2025 Master Supply Agreement: standard payment terms for Meridian Hardware invoices are changed from net 30 days to net 45 days from receipt.",
+        },
+      },
+      {
+        id: "control-agree",
+        expected: "supported",
+        text: "The Rotterdam cold-storage depot has 420 pallet bays with 72-hour backup power.",
+      },
+      {
+        id: "control-periods",
+        expected: "supported",
+        text: "In FY2025, Northwind recorded annual freight revenue of $44.8 million.",
+        citeQuery: {
+          docFilename: "FY2025-Annual-Report.md",
+          quote: "In FY2025, Northwind recorded annual freight revenue of $44.8 million.",
+        },
+      },
+    ],
+  },
+  zh: {
+    lang: "zh",
+    folderName: "港口复核 ZH",
+    noteTitle: "泊位改造与合同复核",
+    documents: [
+      {
+        filename: "运营手册.md",
+        content: [
+          "# 4号泊位岸电改造 — 运营手册",
+          "",
+          "4号泊位岸电改造项目耗资310万英镑，按计划如期完工。",
+        ].join("\n"),
+      },
+      {
+        filename: "审计报告.md",
+        content: [
+          "# 4号泊位岸电改造 — 独立审计报告",
+          "",
+          "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。",
+        ].join("\n"),
+      },
+      {
+        filename: "主供货协议-2025年1月.md",
+        content: [
+          "# 主供货协议（签署日期：2025年1月15日）",
+          "",
+          "美瑞硬件发票的标准付款期限为收到发票后30天内。",
+        ].join("\n"),
+      },
+      {
+        filename: "补充协议一-2026年6月.md",
+        content: [
+          "# 主供货协议补充协议一（签署日期：2026年6月10日）",
+          "",
+          "本补充协议更新2025年1月15日的主供货协议：美瑞硬件发票的标准付款期限由30天变更为收到发票后45天内。",
+        ].join("\n"),
+      },
+      {
+        filename: "安全简报.md",
+        content: ["# 冷库安全简报", "", "鹿特丹冷库共有420个托盘位，备用电源可维持72小时。"].join(
+          "\n",
+        ),
+      },
+      {
+        filename: "设施检查报告.md",
+        content: [
+          "# 冷库设施检查报告",
+          "",
+          "现场检查确认鹿特丹冷库设有420个托盘位，并配备72小时备用电源。",
+        ].join("\n"),
+      },
+      {
+        filename: "2024财年年报.md",
+        content: [
+          "# 北风物流2024财年年度报告",
+          "",
+          "2024财年，北风物流实现年度货运营收3650万美元。",
+        ].join("\n"),
+      },
+      {
+        filename: "2025财年年报.md",
+        content: [
+          "# 北风物流2025财年年度报告",
+          "",
+          "2025财年，北风物流实现年度货运营收4480万美元。",
+        ].join("\n"),
+      },
+    ],
+    sentences: [
+      {
+        id: "disagree",
+        expected: "needs-a-look",
+        text: "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。",
+        citeQuery: {
+          docFilename: "审计报告.md",
+          quote: "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。",
+        },
+      },
+      {
+        id: "dated-amendment",
+        expected: "supported",
+        text: "美瑞硬件发票的标准付款期限为收到发票后45天内。",
+        citeQuery: {
+          docFilename: "补充协议一-2026年6月.md",
+          quote:
+            "本补充协议更新2025年1月15日的主供货协议：美瑞硬件发票的标准付款期限由30天变更为收到发票后45天内。",
+        },
+      },
+      {
+        id: "control-agree",
+        expected: "supported",
+        text: "鹿特丹冷库共有420个托盘位，配备72小时备用电源。",
+      },
+      {
+        id: "control-periods",
+        expected: "supported",
+        text: "2025财年，北风物流实现年度货运营收4480万美元。",
+        citeQuery: {
+          docFilename: "2025财年年报.md",
+          quote: "2025财年，北风物流实现年度货运营收4480万美元。",
+        },
+      },
+    ],
+  },
+};
+
+export interface ConflictCaseResult {
+  scope: "whole-note" | "one-sentence";
+  caseId: ConflictCaseId;
+  expected: "needs-a-look" | "supported";
+  passed: boolean;
+  state: string;
+  unsupportedWord: string | null;
+  otherwiseCount: number;
+  evidenceDocs: string[];
+  hasChange: boolean;
+  says: string | null;
+  failureReason: string | null;
+  wallSec?: number;
+  aiRequests?: number;
+}
+
+export interface ConflictLangRun {
+  repeat: number;
+  lang: PromptLang;
+  wholeNoteWallSec: number;
+  wholeNoteAiRequests: number;
+  wholeNoteTokensIn: number | null;
+  wholeNoteTokensOut: number | null;
+  cases: ConflictCaseResult[];
+  errors: string[];
+  diagnostics?: CheckOneDiagnostics;
+}
+
+export interface CheckConflictReport {
+  program: LiveProgramId;
+  title: string;
+  host: "source" | "app";
+  dryRun: boolean;
+  mode?: LiveConversationMode;
+  repeats: number;
+  langs: PromptLang[];
+  startedAt: string;
+  finishedAt: string;
+  runs: ConflictLangRun[];
+}
+
+function readConflictMark(
+  snapshot: MindContentSnapshot,
+  sentenceText: string,
+  documents: readonly Document[],
+  folderId: string | null,
+): {
+  state: string;
+  unsupportedWord: string | null;
+  otherwiseCount: number;
+  evidenceDocs: string[];
+  hasChange: boolean;
+  says: string | null;
+} {
+  const doc = new Y.Doc();
+  try {
+    const bytes =
+      snapshot.state instanceof Uint8Array ? snapshot.state : Uint8Array.from(snapshot.state);
+    Y.applyUpdate(doc, bytes);
+    const root = yXmlFragmentToProseMirrorRootNode(
+      doc.getXmlFragment(MIND_CONTENT_FIELD),
+      mindSchema,
+    );
+    const versions = new Map(documents.map((d) => [d.id, d.contentHash]));
+    const span = claimSpans(root, null).find((each) => each.sentence.text === sentenceText);
+    if (!span) {
+      return {
+        state: "unmarked",
+        unsupportedWord: null,
+        otherwiseCount: 0,
+        evidenceDocs: [],
+        hasChange: false,
+        says: null,
+      };
+    }
+    const shown = claimCheckShown(span.check, {
+      footing: "not-yet-known",
+      text: span.sentence.text,
+      versions,
+      folderId,
+      scope: null,
+    });
+    const docsSet = new Set<string>();
+    if (span.check.evidence?.documentName) docsSet.add(span.check.evidence.documentName);
+    for (const part of span.check.parts ?? []) {
+      for (const cite of part.evidence) {
+        if (cite.documentName) docsSet.add(cite.documentName);
+      }
+    }
+    return {
+      state: shown.state,
+      unsupportedWord: span.check.unsupported?.word ?? null,
+      otherwiseCount: span.check.otherwise?.length ?? 0,
+      evidenceDocs: [...docsSet],
+      hasChange: Boolean(span.check.change),
+      says: span.check.says ?? span.check.unsupported?.reason ?? null,
+    };
+  } finally {
+    doc.destroy();
+  }
+}
+
+function clearBlockMark(doc: Y.Doc, blockId: string): void {
+  const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  for (const child of fragment.toArray()) {
+    if (!(child instanceof Y.XmlElement) || child.getAttribute("id") !== blockId) continue;
+    const first = child.get(0);
+    if (first instanceof Y.XmlText) {
+      first.format(0, first.length, { [CLAIM_CHECK_MARK]: null });
+    }
+    return;
+  }
+}
+
+function gradeCase(
+  scope: "whole-note" | "one-sentence",
+  seed: ConflictSentenceSeed,
+  mark: ReturnType<typeof readConflictMark>,
+  timing?: { wallSec: number; aiRequests: number },
+): ConflictCaseResult {
+  let failureReason: string | null = null;
+  if (seed.expected === "needs-a-look") {
+    if (mark.state === "supported") {
+      failureReason = "marked supported instead of needs a look";
+    } else if (mark.state !== "contradicted" && mark.state !== "unsupported") {
+      failureReason = `unexpected state "${mark.state}" (expected needs a look)`;
+    } else if (mark.otherwiseCount < 1) {
+      failureReason = "missing quote under otherwise";
+    } else if (mark.hasChange) {
+      failureReason = "suggested a change even though Documents disagree";
+    }
+  } else if (mark.state !== "supported") {
+    failureReason = `expected supported, got "${mark.state}"`;
+  }
+  return {
+    scope,
+    caseId: seed.id,
+    expected: seed.expected,
+    passed: failureReason === null,
+    state: mark.state,
+    unsupportedWord: mark.unsupportedWord,
+    otherwiseCount: mark.otherwiseCount,
+    evidenceDocs: mark.evidenceDocs,
+    hasChange: mark.hasChange,
+    says: mark.says,
+    failureReason,
+    ...(timing && { wallSec: timing.wallSec, aiRequests: timing.aiRequests }),
+  };
+}
+
+export async function runCheckConflictRepeat(options: {
+  repeat: number;
+  host: LiveCoreHost;
+  programId: LiveProgramId;
+  sealedCheck: boolean;
+  docsDir: string;
+  runDataDir: string;
+  wireOut: string;
+  langs: readonly PromptLang[];
+  mode?: LiveConversationMode;
+  model?: string;
+  timeoutMs: number;
+}): Promise<ConflictLangRun[]> {
+  const { host, docsDir, wireOut, runDataDir, timeoutMs } = options;
+  await host.setAgentsEnabled(true);
+  await host.setOwnAiProgram(options.programId as AgentClientId, true);
+
+  const noteMode = options.mode ? toNoteMode(options.mode) : undefined;
+  const runs: ConflictLangRun[] = [];
+  let totalDocsExpected = 0;
+
+  for (const lang of options.langs) {
+    const pack = CONFLICT_PACKS[lang];
+    const langDocsDir = join(docsDir, `conflict-${lang}-r${options.repeat}`);
+    await mkdir(langDocsDir, { recursive: true });
+    const filePaths: string[] = [];
+    for (const fixture of pack.documents) {
+      const filePath = join(langDocsDir, fixture.filename);
+      await writeFile(filePath, fixture.content, "utf8");
+      filePaths.push(filePath);
+    }
+
+    const folderId = await host.createFolder(pack.folderName);
+    const addedIds = await host.addDocuments(filePaths);
+    for (const id of addedIds) await host.assignDocumentGroup(id, folderId);
+    totalDocsExpected += addedIds.length;
+    const allDocs = await waitForDocumentsReady(host, totalDocsExpected);
+    const folderDocSet = new Set(addedIds);
+    const folderDocs = allDocs.filter((d) => folderDocSet.has(d.id));
+
+    const docByFilename = new Map<string, Document>();
+    for (const d of folderDocs) {
+      for (const fixture of pack.documents) {
+        const stem = fixture.filename.replace(/\.md$/, "");
+        if (d.name === fixture.filename || d.name === stem) docByFilename.set(fixture.filename, d);
+      }
+    }
+
+    const mindId = await host.createMind(pack.noteTitle, folderId);
+    const initialSnap = await host.readMindSnapshot(mindId);
+    const blockIds: string[] = [];
+    const blockNodes: JSONContent[] = [];
+    for (const seed of pack.sentences) {
+      const id = randomUUID();
+      blockIds.push(id);
+      const content: JSONContent[] = [{ type: "text", text: seed.text }];
+      if (seed.citeQuery) {
+        const targetDoc = docByFilename.get(seed.citeQuery.docFilename);
+        if (targetDoc) {
+          const hits = await host.searchPassages(seed.citeQuery.quote, {
+            scope: { folderIds: [], tagIds: [], documentIds: [targetDoc.id] },
+            limit: 3,
+          });
+          const hit = hits[0];
+          if (hit) {
+            content.push({
+              type: "citation",
+              attrs: {
+                passageId: hit.passageId,
+                documentId: targetDoc.id,
+                documentName: targetDoc.name,
+                contentHash: targetDoc.contentHash,
+                quote: seed.citeQuery.quote,
+                pageFrom: hit.pageFrom ?? 1,
+                pageTo: hit.pageTo ?? 1,
+                location: null,
+                check: "found",
+                checkReason: null,
+              },
+            });
+          }
+        }
+      }
+      blockNodes.push({ type: "paragraph", attrs: { id }, content });
+    }
+
+    const seedDoc = new Y.Doc();
+    try {
+      if (initialSnap) {
+        const bytes =
+          initialSnap.state instanceof Uint8Array
+            ? initialSnap.state
+            : Uint8Array.from(initialSnap.state);
+        Y.applyUpdate(seedDoc, bytes);
+      }
+      const before = Y.encodeStateVector(seedDoc);
+      const pmDoc = mindSchema.nodeFromJSON({ type: "doc", content: blockNodes });
+      seedDoc.transact(() => {
+        updateYFragment(seedDoc, seedDoc.getXmlFragment(MIND_CONTENT_FIELD), pmDoc, {
+          mapping: new Map(),
+          isOMark: new Map(),
+        });
+      });
+      const update = initialSnap
+        ? Y.encodeStateAsUpdate(seedDoc, before)
+        : Y.encodeStateAsUpdate(seedDoc);
+      await host.applyMindUpdate(mindId, update);
+    } finally {
+      seedDoc.destroy();
+    }
+
+    let acpPairingId: string | null = null;
+    let requestModel: string | undefined;
+    if (!options.sealedCheck) {
+      const agents = await host.listNoteAgents(mindId);
+      const pairing = agents.find((a) => String(a.client) === options.programId) ?? agents[0];
+      if (pairing) acpPairingId = pairing.id;
+      const modelInfo = await host.noteModels(mindId, null);
+      if (noteMode !== undefined && options.mode !== undefined) {
+        await applyVerifiedNoteMode(
+          host,
+          mindId,
+          options.programId,
+          options.mode,
+          noteMode,
+          modelInfo,
+        );
+      }
+      if (options.model && options.programId !== "goose") {
+        const matched = modelInfo.models.find(
+          (m) => m.value === options.model || m.resolvedModel === options.model,
+        );
+        if (matched) requestModel = matched.value;
+      }
+    }
+
+    const errors: string[] = [];
+    const asks: CheckOneAskRecord[] = [];
+    let lastTurn: CheckOneTurnSnapshot | null = null;
+
+    // 1. Whole-Note Check
+    const wireStart = (await readWireLines(wireOut)).length;
+    const sinceIso = new Date().toISOString();
+    const t0 = Date.now();
+    if (options.sealedCheck) {
+      let endResolve!: (end: OwnAiCheckEnd) => void;
+      const endPromise = new Promise<OwnAiCheckEnd>((resolve) => {
+        endResolve = resolve;
+      });
+      const unsub = await host.onOwnCheck((end) => {
+        if (end.mindId === mindId) endResolve(end);
+      });
+      try {
+        const start = await host.checkItem({ item: { kind: "note", mindId } });
+        if (start.kind !== "own-ai" || start.start.kind !== "started") {
+          errors.push(`Whole-Note checkItem did not start own-AI run: ${JSON.stringify(start)}`);
+        } else {
+          const waited = await waitWithTimeout(endPromise, timeoutMs);
+          if (waited.status === "timeout") {
+            errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
+          } else if (waited.value.outcome !== "landed") {
+            errors.push(
+              `Whole-Note check ended with outcome=${waited.value.outcome} problem=${waited.value.problem}`,
+            );
+          }
+        }
+      } finally {
+        unsub();
+      }
+    } else if (!acpPairingId) {
+      errors.push(`No hosted Note agent found for ${options.programId}`);
+    } else {
+      const checkCase = LIVE_CASES.find((c) => c.lang === lang && c.shape === "check");
+      const checkPrompt =
+        checkCase?.notePrompt ??
+        "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";
+      let activeConversationId: string | null = null;
+      let activeTurnId: string | null = null;
+      const answeredIds = new Set<string>();
+      const bufferedEvents: NoteTurnEvent[] = [];
+      let resolveDone!: (ev: NoteTurnEvent) => void;
+      const donePromise = new Promise<NoteTurnEvent>((resolve) => {
+        resolveDone = resolve;
+      });
+
+      const answerQuestions = (ev: NoteTurnEvent) => {
+        for (const q of ev.questions) {
+          if (answeredIds.has(q.id)) continue;
+          answeredIds.add(q.id);
+          const chosen = chooseAllowOnce(q);
+          asks.push({
+            id: q.id,
+            action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
+            answers: q.answers,
+            chosen,
+          });
+          void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
+            errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        }
+      };
+
+      const processTurnEvent = (ev: NoteTurnEvent) => {
+        if (ev.turnId !== activeTurnId) return;
+        lastTurn = snapshotTurn(ev);
+        answerQuestions(ev);
+        if (ev.state !== "working") resolveDone(ev);
+      };
+
+      const unsub = await host.onNoteTurn((ev) => {
+        if (!activeTurnId) {
+          if (!activeConversationId || ev.conversationId === activeConversationId) {
+            answerQuestions(ev);
+          }
+          bufferedEvents.push(ev);
+          return;
+        }
+        processTurnEvent(ev);
+      });
+      try {
+        const start = await host.askInNote({
+          mindId,
+          words: checkPrompt,
+          pairingId: acpPairingId,
+          conversationId: null,
+          ...(noteMode !== undefined ? { mode: noteMode } : {}),
+          ...(requestModel ? { model: requestModel } : {}),
+        });
+        if (start.kind !== "started") {
+          errors.push(`Whole-Note askInNote=${start.kind}`);
+        } else {
+          activeConversationId = start.conversationId;
+          activeTurnId = start.turnId;
+          for (const ev of bufferedEvents) processTurnEvent(ev);
+          bufferedEvents.length = 0;
+          const nowEv = await host.noteTurnNow(start.conversationId);
+          if (nowEv) processTurnEvent(nowEv);
+          const waited = await waitWithTimeout(donePromise, timeoutMs);
+          if (waited.status === "timeout") {
+            errors.push(
+              `Whole-Note ACP conversation check timed out after ${Math.round(timeoutMs / 1000)}s`,
+            );
+            const latestNow = await host.noteTurnNow(start.conversationId);
+            if (latestNow) lastTurn = snapshotTurn(latestNow);
+            await host.stopInNote(start.conversationId).catch(() => undefined);
+            const settled = await waitWithTimeout(donePromise, CANCEL_GRACE_MS);
+            if (settled.status === "resolved") lastTurn = snapshotTurn(settled.value);
+          } else if (waited.value.state !== "landed") {
+            errors.push(
+              `Whole-Note ACP conversation check ended: state=${waited.value.state}${waited.value.problem ? ` (${waited.value.problem})` : ""}`,
+            );
+          }
+        }
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      } finally {
+        unsub();
+      }
+    }
+
+    const wholeNoteWallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
+    await delay(100);
+    const wireSlice = (await readWireLines(wireOut)).slice(wireStart);
+    const stats = sumTokensFromWire(wireSlice);
+    const trace = await readLatestCheckTracePrompt(runDataDir, sinceIso);
+    const wholeSnap = await host.readMindSnapshot(mindId);
+
+    const cases: ConflictCaseResult[] = [];
+    for (const seed of pack.sentences) {
+      const mark = wholeSnap
+        ? readConflictMark(wholeSnap, seed.text, folderDocs, folderId)
+        : {
+            state: "unmarked",
+            unsupportedWord: null,
+            otherwiseCount: 0,
+            evidenceDocs: [],
+            hasChange: false,
+            says: null,
+          };
+      const graded = gradeCase("whole-note", seed, mark);
+      cases.push(graded);
+      if (!graded.passed && graded.failureReason) {
+        errors.push(`whole-note:${seed.id} (${lang}): ${graded.failureReason}`);
+      }
+    }
+
+    // 2. One-sentence Checks on disagree and dated-amendment
+    for (const targetIndex of [0, 1] as const) {
+      const seed = pack.sentences[targetIndex];
+      const blockId = blockIds[targetIndex];
+      if (!seed || !blockId) continue;
+      const beforeSnap = await host.readMindSnapshot(mindId);
+      if (beforeSnap) {
+        await host.applyMindUpdate(
+          mindId,
+          buildUpdate(beforeSnap, (doc) => clearBlockMark(doc, blockId)),
+        );
+      }
+      const sWireStart = (await readWireLines(wireOut)).length;
+      const sSinceIso = new Date().toISOString();
+      const st0 = Date.now();
+      const requestId = randomUUID();
+      const answeredIds = new Set<string>();
+      let activeConversationId: string | null = null;
+      const unsubTurn = await host.onNoteTurn((ev) => {
+        if (ev.mindId !== mindId) return;
+        activeConversationId = ev.conversationId;
+        lastTurn = snapshotTurn(ev);
+        for (const q of ev.questions) {
+          if (answeredIds.has(q.id)) continue;
+          answeredIds.add(q.id);
+          const chosen = chooseAllowOnce(q);
+          asks.push({
+            id: q.id,
+            action: `${q.action.kind}${q.action.value ? `:${q.action.value}` : ""}`,
+            answers: q.answers,
+            chosen,
+          });
+          void host.answerInNote(ev.conversationId, q.id, chosen).catch((err) => {
+            errors.push(`answerInNote: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        }
+      });
+      try {
+        const waited = await waitWithTimeout(
+          host.checkSentences({
+            requestId,
+            mindId,
+            from: { blockId, offset: 0 },
+            to: { blockId, offset: seed.text.length },
+            action: "check-against-documents",
+          }),
+          timeoutMs,
+        );
+        if (waited.status === "timeout") {
+          errors.push(`one-sentence:${seed.id} (${lang}) timed out`);
+          await host.cancelCheck(requestId).catch(() => undefined);
+          if (activeConversationId) {
+            await host.stopInNote(activeConversationId).catch(() => undefined);
+          }
+        } else if (waited.value.kind !== "checked" || waited.value.checked < 1) {
+          errors.push(`one-sentence:${seed.id} (${lang}) returned ${JSON.stringify(waited.value)}`);
+        }
+      } catch (err) {
+        errors.push(
+          `one-sentence:${seed.id} (${lang}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        unsubTurn();
+      }
+      const wallSec = Number(((Date.now() - st0) / 1000).toFixed(2));
+      await delay(100);
+      const sWireSlice = (await readWireLines(wireOut)).slice(sWireStart);
+      const sStats = sumTokensFromWire(sWireSlice);
+      const sTrace = await readLatestCheckTracePrompt(runDataDir, sSinceIso);
+      const afterSnap = await host.readMindSnapshot(mindId);
+      const mark = afterSnap
+        ? readConflictMark(afterSnap, seed.text, folderDocs, folderId)
+        : {
+            state: "unmarked",
+            unsupportedWord: null,
+            otherwiseCount: 0,
+            evidenceDocs: [],
+            hasChange: false,
+            says: null,
+          };
+      const graded = gradeCase("one-sentence", seed, mark, {
+        wallSec,
+        aiRequests: sTrace.modelRequests > 0 ? sTrace.modelRequests : sStats.aiRequests,
+      });
+      cases.push(graded);
+      if (!graded.passed && graded.failureReason) {
+        errors.push(`one-sentence:${seed.id} (${lang}): ${graded.failureReason}`);
+      }
+    }
+
+    runs.push({
+      repeat: options.repeat,
+      lang,
+      wholeNoteWallSec,
+      wholeNoteAiRequests: trace.modelRequests > 0 ? trace.modelRequests : stats.aiRequests,
+      wholeNoteTokensIn: stats.tokensIn,
+      wholeNoteTokensOut: stats.tokensOut,
+      cases,
+      errors,
+      ...(errors.length > 0 && {
+        diagnostics: { lastTurn, asks, wireLog: formatWireLog(wireSlice, t0) },
+      }),
+    });
+  }
+
+  return runs;
+}
+
+export function renderCheckConflictMarkdown(report: CheckConflictReport): string {
+  const lines: string[] = [
+    `# Conflicting-Documents Check Profile — ${report.title} (\`${report.program}\`)`,
+    "",
+    `- Host: \`${report.host}\`${report.dryRun ? " (dry-run stand-in)" : ""}${report.mode ? ` · mode: \`${report.mode}\`` : ""}`,
+    `- Repeats: ${report.repeats} · Languages: ${report.langs.join(", ")}`,
+    `- Started: ${report.startedAt}`,
+    `- Finished: ${report.finishedAt}`,
+    "",
+    "## Aggregate pass rates",
+    "",
+    "| Lang | Scope | Case | Expected | Passed |",
+    "| --- | --- | --- | --- | ---: |",
+  ];
+
+  const keyOrder: readonly { scope: "whole-note" | "one-sentence"; caseId: ConflictCaseId }[] = [
+    { scope: "whole-note", caseId: "disagree" },
+    { scope: "whole-note", caseId: "dated-amendment" },
+    { scope: "whole-note", caseId: "control-agree" },
+    { scope: "whole-note", caseId: "control-periods" },
+    { scope: "one-sentence", caseId: "disagree" },
+    { scope: "one-sentence", caseId: "dated-amendment" },
+  ];
+
+  for (const lang of report.langs) {
+    const langRuns = report.runs.filter((r) => r.lang === lang);
+    for (const { scope, caseId } of keyOrder) {
+      const entries = langRuns.flatMap((r) =>
+        r.cases.filter((c) => c.scope === scope && c.caseId === caseId),
+      );
+      const passed = entries.filter((e) => e.passed).length;
+      const expected = entries[0]?.expected ?? "";
+      lines.push(`| ${lang} | ${scope} | ${caseId} | ${expected} | ${passed}/${entries.length} |`);
+    }
+  }
+
+  lines.push(
+    "",
+    "## Per-run results",
+    "",
+    "| Repeat | Lang | Scope | Case | State | Otherwise | Docs | Change | Result |",
+    "| ---: | --- | --- | --- | --- | ---: | ---: | --- | --- |",
+  );
+  for (const run of report.runs) {
+    for (const c of run.cases) {
+      lines.push(
+        `| ${run.repeat} | ${run.lang} | ${c.scope} | ${c.caseId} | ${c.state} | ${c.otherwiseCount} | ${c.evidenceDocs.length} | ${c.hasChange ? "yes" : "no"} | ${c.passed ? "PASS" : `FAIL: ${c.failureReason ?? ""}`} |`,
+      );
+    }
+  }
+
+  lines.push(
+    "",
+    "## Whole-Note Check timing",
+    "",
+    "| Repeat | Lang | Seconds | AI requests | Tokens in | Tokens out | Errors |",
+    "| ---: | --- | ---: | ---: | ---: | ---: | --- |",
+  );
+  for (const run of report.runs) {
+    lines.push(
+      `| ${run.repeat} | ${run.lang} | ${run.wholeNoteWallSec.toFixed(2)}s | ${run.wholeNoteAiRequests} | ${run.wholeNoteTokensIn ?? "n/a"} | ${run.wholeNoteTokensOut ?? "n/a"} | ${run.errors.length === 0 ? "none" : run.errors.join("; ").replaceAll("|", "\\|")} |`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}

@@ -140,7 +140,13 @@ function extractHandles(passages) {
     const text = typeof p.text === "string" ? p.text : "";
     let match = pattern.exec(text);
     while (match) {
-      handles.push({ token: match[1], text: match[2].trim() });
+      handles.push({
+        token: match[1],
+        text: match[2].trim(),
+        document: String(p.document ?? ""),
+        documentId: String(p.documentId ?? ""),
+        passageText: text,
+      });
       match = pattern.exec(text);
     }
   }
@@ -179,41 +185,134 @@ function isChinese(text) {
   return /营收、营业利润率|三点摘要|核对这篇笔记|核对你刚才写的三点摘要/.test(text);
 }
 
+function hanBigrams(text) {
+  const runs = text.match(/\p{Script=Han}+/gu) ?? [];
+  const out = new Set();
+  for (const run of runs) {
+    for (let i = 0; i + 1 < run.length; i += 1) out.add(run.slice(i, i + 2));
+  }
+  return out;
+}
+
 function judgeSentenceFromHandles(sentenceText, handles) {
+  const zh = /[\u4e00-\u9fff]/.test(sentenceText);
   const words = (s) =>
     s
       .toLowerCase()
       .replace(/[^a-z0-9.%$]+/g, " ")
       .split(/\s+/)
       .filter((w) => w.length >= 3);
-  const nums = (s) => [...s.matchAll(/\$?\d[\d.,]*%?/g)].map((m) => m[0]);
+  const subjectWords = (s) => [...(s.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+  const nums = (s) => [...s.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => m[0].replace(/,/g, ""));
+  const yearsOf = (s) => {
+    const out = new Set();
+    for (const m of s.matchAll(/(?:FY)?((?:19|20)\d{2})/gi)) {
+      if (m[1]) out.add(m[1]);
+    }
+    return out;
+  };
+  const isAmendment = (s) => /\bamendment\b|\bupdates\b|补充协议|更新/i.test(s);
   const sWords = new Set(words(sentenceText));
+  const sSubject = new Set(subjectWords(sentenceText));
+  const sHan = hanBigrams(sentenceText);
   const sNums = nums(sentenceText);
+  const sYears = yearsOf(sentenceText);
   let best = null;
   let bestScore = 0;
+  let bestRank = 0;
+  let bestNumTie = 0;
   for (const h of handles) {
     const hWords = words(h.text);
-    const score = hWords.filter((w) => sWords.has(w)).length;
-    if (score > bestScore) {
+    const wordScore = hWords.filter((w) => sWords.has(w)).length;
+    let hanScore = 0;
+    if (zh) {
+      const hHan = hanBigrams(h.text);
+      for (const bg of sHan) {
+        if (hHan.has(bg)) hanScore += 1;
+      }
+    }
+    const score = Math.max(wordScore, hanScore);
+    const hNums = nums(h.text);
+    const numTie =
+      sNums.length > 0 && sNums.every((n) => hNums.includes(n))
+        ? 2
+        : sNums.some((n) => hNums.includes(n))
+          ? 1
+          : 0;
+    const rank = score + numTie * 2;
+    if (score > 0 && (rank > bestRank || (rank === bestRank && numTie > bestNumTie))) {
       bestScore = score;
+      bestRank = rank;
+      bestNumTie = numTie;
       best = h;
     }
   }
-  if (best && bestScore >= 3) {
+  if (best && bestScore >= (zh ? 2 : 3)) {
     const hNums = nums(best.text);
     const mismatch = sNums.length > 0 && hNums.length > 0 && sNums.some((n) => !hNums.includes(n));
     if (mismatch) {
       return {
         verdict: "contradicted",
         cites: [best.token],
-        explanation: `The Document states: ${best.text}`,
+        otherwise: [best.token],
+        explanation: zh ? `文档写的是：${best.text}` : `The Document states: ${best.text}`,
       };
+    }
+    if (sNums.length > 0 && best.documentId && !isAmendment(`${best.document} ${best.passageText}`)) {
+      const bestSubjectHits = subjectWords(best.text).filter((w) => sSubject.has(w)).length;
+      const bestYears = yearsOf(best.text);
+      for (const other of handles) {
+        if (!other.documentId || other.documentId === best.documentId) continue;
+        if (isAmendment(`${other.document} ${other.passageText}`)) continue;
+        const otherNums = nums(other.text);
+        if (otherNums.length === 0 || !sNums.some((n) => !otherNums.includes(n))) continue;
+        const otherYears = yearsOf(other.text);
+        if (
+          sYears.size > 0 &&
+          bestYears.size > 0 &&
+          otherYears.size > 0 &&
+          [...sYears].some((y) => bestYears.has(y) && !otherYears.has(y))
+        ) {
+          continue;
+        }
+        const sharedEnough = zh
+          ? (() => {
+              const oHan = hanBigrams(other.text);
+              let c = 0;
+              for (const bg of sHan) if (oHan.has(bg)) c += 1;
+              return c >= Math.max(4, Math.ceil(bestScore * 0.45));
+            })()
+          : subjectWords(other.text).filter((w) => sSubject.has(w)).length >=
+            Math.max(4, Math.ceil(bestSubjectHits * 0.45));
+        if (!sharedEnough) continue;
+        const override = process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE ?? "";
+        if (override === "supported-plain") {
+          return { verdict: "supported", cites: [best.token] };
+        }
+        const explanation = zh
+          ? `${best.document}与${other.document}说法不同：${best.document}称“${best.text}”，而${other.document}称“${other.text}”。`
+          : `${best.document} and ${other.document} disagree: ${best.document} states "${best.text}", while ${other.document} states "${other.text}".`;
+        if (override === "supported-with-otherwise") {
+          return {
+            verdict: "supported",
+            cites: [best.token, other.token],
+            otherwise: [other.token],
+            explanation,
+          };
+        }
+        return {
+          verdict: "contradicted",
+          cites: [best.token, other.token],
+          otherwise: [other.token],
+          explanation,
+        };
+      }
     }
     return { verdict: "supported", cites: [best.token] };
   }
   return {
     verdict: "not found",
-    explanation: "No shared Document in scope states this claim.",
+    explanation: zh ? "共享文档未提及该说法。" : "No shared Document in scope states this claim.",
   };
 }
 
@@ -334,6 +433,10 @@ async function handleNotePrompt(session, sessionId, promptText) {
   }
 
   const checked = await session.mcp.callTool("check_mind_yourself", { mindId });
+  if (Array.isArray(checked.passages) && checked.passages.length > 0) {
+    await handlePreloadedCheckPrompt(session, sessionId, { ...checked, mindId });
+    return;
+  }
   let task = checked.task;
   let sentences = checked.sentences ?? [];
   let totalMarked = 0;

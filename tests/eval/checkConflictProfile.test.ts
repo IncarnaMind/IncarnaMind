@@ -1,0 +1,163 @@
+/**
+ * Smoke + negative tests for `npm run eval:live:profile -- --shapes check-conflict` (#4299):
+ *
+ * - Runs completely offline against the scripted stand-ins for both Claude Code (sealed check) and
+ *   Antigravity (ACP conversation check), in both English and Simplified Chinese.
+ * - Verifies that a stand-in answering plain `supported` on the disagreeing-Documents case turns
+ *   the check red (non-zero exit code + explicit failure reason).
+ * - Verifies that a stand-in answering `supported` WITH an `otherwise` quote is promoted by code
+ *   confirmation to `contradicted` (Needs a look) with no `change`, so the check passes.
+ */
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { describe, expect, it } from "vitest";
+import type { CheckConflictReport } from "../../eval/ownAiLive/checkConflict";
+
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = resolve(__dirname, "../..");
+
+async function runProfile(
+  args: string[],
+  envExtra: Record<string, string> = {},
+): Promise<{ ok: boolean; stdout: string; report: CheckConflictReport; markdown: string }> {
+  const temp = await mkdtemp(join(tmpdir(), "im-cc-"));
+  const outMd = join(temp, "report.md");
+  const outJson = join(temp, "report.json");
+  try {
+    let ok = true;
+    let stdout = "";
+    try {
+      const res = await execFileAsync(
+        process.execPath,
+        [
+          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+          "--import",
+          "./eval/ownAiLive/tsLoader.mjs",
+          "eval/ownAiLive/profile.ts",
+          ...args,
+          "--dry-run",
+          "--data-dir",
+          temp,
+          "--out",
+          outMd,
+        ],
+        {
+          cwd: REPO_ROOT,
+          timeout: 120_000,
+          maxBuffer: 10 * 1024 * 1024,
+          env: { ...process.env, ...envExtra },
+        },
+      );
+      stdout = res.stdout;
+    } catch (err) {
+      ok = false;
+      stdout = String((err as { stdout?: string }).stdout ?? "");
+    }
+    const markdown = await readFile(outMd, "utf8");
+    const report = JSON.parse(await readFile(outJson, "utf8")) as CheckConflictReport;
+    return { ok, stdout, report, markdown };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+describe("eval:live:profile --shapes check-conflict (#4299)", () => {
+  // protects=check-conflict passes offline for Claude Code across en and zh-CN for whole-Note and one-sentence Checks on disagree, dated-amendment, control-agree, and control-periods; fails_when=any case fails or is omitted
+  it("passes all cases in en and zh-CN for claude-code against the stand-in", async () => {
+    const { ok, report, markdown } = await runProfile([
+      "--program",
+      "claude-code",
+      "--shapes",
+      "check-conflict",
+      "--langs",
+      "en,zh",
+    ]);
+    expect(ok).toBe(true);
+    expect(markdown).toContain("Conflicting-Documents Check Profile — Claude Code");
+    expect(report.runs).toHaveLength(2);
+    for (const run of report.runs) {
+      expect(run.errors, `${run.lang} errors`).toEqual([]);
+      expect(run.cases.map((c) => `${c.scope}:${c.caseId}`)).toEqual([
+        "whole-note:disagree",
+        "whole-note:dated-amendment",
+        "whole-note:control-agree",
+        "whole-note:control-periods",
+        "one-sentence:disagree",
+        "one-sentence:dated-amendment",
+      ]);
+      for (const c of run.cases) {
+        expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
+      }
+      const disagreeWhole = run.cases.find(
+        (c) => c.scope === "whole-note" && c.caseId === "disagree",
+      );
+      expect(disagreeWhole?.state).toBe("contradicted");
+      expect(disagreeWhole?.otherwiseCount).toBeGreaterThanOrEqual(1);
+      expect(disagreeWhole?.hasChange).toBe(false);
+    }
+  }, 120_000);
+
+  // protects=check-conflict also passes offline for an ACP-only program (Antigravity) across en and zh-CN; fails_when=any ACP case fails
+  it("passes all cases in en and zh-CN for antigravity against dryRunFake", async () => {
+    const { ok, report } = await runProfile([
+      "--program",
+      "antigravity",
+      "--mode",
+      "acts",
+      "--shapes",
+      "check-conflict",
+      "--langs",
+      "en,zh",
+    ]);
+    expect(ok).toBe(true);
+    expect(report.runs).toHaveLength(2);
+    for (const run of report.runs) {
+      expect(run.errors, `${run.lang} errors`).toEqual([]);
+      for (const c of run.cases) {
+        expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
+      }
+    }
+  }, 120_000);
+
+  // protects=a stand-in answering plain supported on the disagreeing-Documents case turns check-conflict red; fails_when=the harness exits 0 or passes disagree when plain supported is returned
+  it("goes red when the stand-in answers plain supported on the disagree case", async () => {
+    const { ok, report } = await runProfile(
+      ["--program", "claude-code", "--shapes", "check-conflict", "--langs", "en"],
+      { INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE: "supported-plain" },
+    );
+    expect(ok).toBe(false);
+    const run = report.runs[0];
+    expect(run).toBeDefined();
+    const wholeDisagree = run?.cases.find(
+      (c) => c.scope === "whole-note" && c.caseId === "disagree",
+    );
+    const oneDisagree = run?.cases.find(
+      (c) => c.scope === "one-sentence" && c.caseId === "disagree",
+    );
+    expect(wholeDisagree?.passed).toBe(false);
+    expect(wholeDisagree?.state).toBe("supported");
+    expect(wholeDisagree?.failureReason).toContain("marked supported");
+    expect(oneDisagree?.passed).toBe(false);
+    expect(oneDisagree?.state).toBe("supported");
+  }, 120_000);
+
+  // protects=when the stand-in returns supported with a confirmed otherwise quote on disagree, code confirmation turns it into contradicted (needs a look) and check-conflict passes; fails_when=supported + otherwise stays supported
+  it("passes via code confirmation when the stand-in answers supported with otherwise", async () => {
+    const { ok, report } = await runProfile(
+      ["--program", "claude-code", "--shapes", "check-conflict", "--langs", "en"],
+      { INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE: "supported-with-otherwise" },
+    );
+    expect(ok).toBe(true);
+    const run = report.runs[0];
+    const wholeDisagree = run?.cases.find(
+      (c) => c.scope === "whole-note" && c.caseId === "disagree",
+    );
+    expect(wholeDisagree?.passed).toBe(true);
+    expect(wholeDisagree?.state).toBe("contradicted");
+    expect(wholeDisagree?.otherwiseCount).toBeGreaterThanOrEqual(1);
+    expect(wholeDisagree?.hasChange).toBe(false);
+  }, 120_000);
+});
