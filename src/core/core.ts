@@ -393,12 +393,7 @@ import {
   meetingRecord,
   otherCallTranscripts,
 } from "./meetings";
-import {
-  answerWithMeetingAgent,
-  deniedCallHelp,
-  prepareCallHelp,
-  watchCallHelpAccess,
-} from "./meetings/agentHelp";
+import * as agentHelp from "./meetings/agentHelp";
 import { listParts, meetingFolder, sourceRecording } from "./meetings/audioFiles";
 import {
   BRIEF_DISMISSED,
@@ -6358,13 +6353,17 @@ export function createCore(adapters: CoreAdapters): Core {
       const pairing = agents
         .askable(current.mindId, documentId ?? undefined)
         .find((each) => each.id === pairingId);
-      if (!pairing || (!chosen && !ownCallAgentAllowed(pairing))) return null;
+      if (!pairing) return null;
+      if (chosen && consent.takenBack("hosted-agents", serviceOf(pairing)))
+        return "consent" as const;
+      if (!chosen && !ownCallAgentAllowed(pairing)) return null;
       return pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
     };
     const client = selectedClient();
     const run = adapters.summarizeWithMeetingAgent;
-    if (!client || !run) throw deniedCallHelp();
-    const request = prepareCallHelp(
+    if (client === "consent") throw agentHelp.deniedCallHelpConsent();
+    if (!client || !run) throw agentHelp.deniedCallHelp();
+    const request = agentHelp.prepareCallHelp(
       documentId ? (transcripts?.confirmedCues(meeting.id) ?? []) : [],
       text,
       kind ?? "question",
@@ -6376,12 +6375,10 @@ export function createCore(adapters: CoreAdapters): Core {
       client,
       request,
       run,
-      ...watchCallHelpAccess(
-        events,
-        lifetime.signal,
-        documentId,
-        () => selectedClient() === client,
-      ),
+      ...agentHelp.watchCallHelpAccess(events, lifetime.signal, documentId, () => {
+        const nowClient = selectedClient();
+        return nowClient === "consent" ? "consent" : nowClient === client;
+      }),
     } as const;
   }
   async function askSelectedCallAgent(
@@ -6394,7 +6391,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const sentAt = now();
       check();
       signal.throwIfAborted();
-      const reply = await answerWithMeetingAgent({
+      const reply = await agentHelp.answerWithMeetingAgent({
         request,
         client,
         run,
@@ -6461,7 +6458,11 @@ export function createCore(adapters: CoreAdapters): Core {
         answerId: turn.answer.id,
       };
     } catch (error) {
-      if (signal.aborted) throw deniedCallHelp();
+      if (signal.aborted) {
+        throw signal.reason instanceof InvalidInputError
+          ? signal.reason
+          : agentHelp.deniedCallHelp();
+      }
       if (error instanceof InvalidInputError) throw error;
       (adapters.log ?? silentLogger).warn("meeting.callHelpAgentFailed", {
         kind: error instanceof Error ? error.name : "unknown",

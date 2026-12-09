@@ -3,7 +3,14 @@ import { act, type ComponentType, createElement, useContext, useEffect } from "r
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Document, Meeting, Mind, NoteTurn, WindowLayout } from "../../src/core/api";
+import type {
+  AgentPairing,
+  Document,
+  Meeting,
+  Mind,
+  NoteTurn,
+  WindowLayout,
+} from "../../src/core/api";
 import type { AppState } from "../../src/renderer/src/store";
 import { translate } from "../../src/shared/i18n";
 import type { PermissionGuideState } from "../../src/shared/permissionGuide";
@@ -911,16 +918,40 @@ describe("the meeting's control and sheet after #3762's review", () => {
     },
   );
 
-  test("Write notes goes at once when pressed and stays gone across a reopen while its request runs", async () => {
+  test("Write notes goes at once when pressed, passes the meeting's agentId and purpose, and stays gone across a reopen while its request runs", async () => {
     const stoppedAt = "2026-11-25T11:00:00.000Z";
-    actions.core.askInNote = async () => ({
-      kind: "started",
-      turnId: "write-turn",
-      pairing: { id: "pairing", name: "Claude Code" },
+    const askedInputs: unknown[] = [];
+    actions.core.askInNote = async (input: unknown) => {
+      askedInputs.push(input);
+      return {
+        kind: "started",
+        turnId: "write-turn",
+        pairing: { id: "codex-foot", name: "Codex" },
+      };
+    };
+    useMeetings.setState({
+      meetings: [
+        ownAiCall({
+          stoppedAt,
+          fill: {
+            state: "own-ai",
+            agentId: "codex-foot",
+            mode: null,
+            local: false,
+            problem: null,
+          },
+        }),
+      ],
     });
-    useMeetings.setState({ meetings: [ownAiCall({ stoppedAt })] });
     await show();
     await click("meeting-write-notes");
+    expect(askedInputs).toEqual([
+      expect.objectContaining({
+        mindId: "note",
+        pairingId: "codex-foot",
+        purpose: { kind: "meeting-notes" },
+      }),
+    ]);
     expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
     await reopen();
     expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
@@ -1689,6 +1720,50 @@ describe("the meeting's control and sheet after #3762's review", () => {
       expect(line.textContent).not.toContain(translate(language, "meetings.notesAgent.ready"));
       const button = line.querySelector("button");
       expect(button?.textContent).toBe(translate(language, "meetings.foot.writeNotes"));
+
+      const askedInputs: unknown[] = [];
+      actions.core.askInNote = async (input: unknown) => {
+        askedInputs.push(input);
+        return {
+          kind: "started",
+          conversationId: `conv-memo-${language}`,
+          turnId: `turn-memo-${language}`,
+          pairing: { id: "claude-memo", name: "Claude Code", client: "claude-code" },
+        };
+      };
+      const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
+      const prevReadiness = useAppStore.getState().chatReadiness;
+      useAppStore.setState({ chatReadiness: { ready: false, reason: "no-provider" } });
+      const pairing = {
+        id: "claude-memo",
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [],
+        createdAt: "2026-11-25T09:00:00.000Z",
+      } as unknown as AgentPairing;
+      useAskable.setState({
+        runsHere: ["claude-code"],
+        runsHereRead: true,
+        byMind: { "": [pairing], note: [pairing] },
+        noteByMind: { "": [pairing], note: [pairing] },
+      });
+      try {
+        await act(async () => {
+          button?.click();
+        });
+        await vi.waitFor(() =>
+          expect(askedInputs).toEqual([
+            expect.objectContaining({
+              mindId: "note",
+              pairingId: "claude-memo",
+              words: translate(language, "meetings.memo.writeNotesRequest"),
+              purpose: { kind: "meeting-notes" },
+            }),
+          ]),
+        );
+      } finally {
+        useAppStore.setState({ chatReadiness: prevReadiness });
+      }
     },
   );
 

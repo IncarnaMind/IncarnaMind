@@ -1261,6 +1261,24 @@ export async function askAgainInNote(
 /** The requests never sent that are being sent again: a second press sends nothing more. */
 const resending = new Set<string>();
 
+/** Fields stored on a `NoteTurn` that describe how its request was asked (#4267). */
+export type StoredTurnAsk = Pick<NoteTurn, "request" | "quote" | "purpose">;
+
+/**
+ * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `purpose`).
+ * Turns asked about selected words keep only the quote, not where they sit in the Note, so they
+ * cannot be re-sent as a whole-Note request (`null`).
+ */
+export function askedFromTurn(turn: StoredTurnAsk | null | undefined): NoteAsked | null {
+  if (!turn || turn.request === "" || turn.quote !== "") return null;
+  return {
+    words: turn.request,
+    quote: "",
+    selection: null,
+    ...(turn.purpose && { purpose: turn.purpose }),
+  };
+}
+
 /**
  * Sends a request that was never sent as a new one, by the link where no agent runs it here;
  * once it goes, the one not sent goes.
@@ -1268,13 +1286,17 @@ const resending = new Set<string>();
 export async function sendUnsent(
   conversationId: string,
   mindId: string,
-  turn: { id: string; request: string },
+  turn: Pick<NoteTurn, "id" | "request"> & Partial<Pick<NoteTurn, "quote" | "purpose">>,
 ) {
   if (resending.has(turn.id)) return;
   resending.add(turn.id);
   try {
-    const asked = { words: turn.request, quote: "", selection: null };
-    if (await askAgainInNote(mindId, asked, conversationId)) {
+    const asked = askedFromTurn({
+      request: turn.request,
+      quote: turn.quote ?? "",
+      ...(turn.purpose && { purpose: turn.purpose }),
+    });
+    if (asked && (await askAgainInNote(mindId, asked, conversationId))) {
       await discardInNote(conversationId, turn.id);
     }
   } finally {
@@ -1331,20 +1353,12 @@ export function askFromStoredTurn(
     queued: [],
     held: [],
     ...(turn.endedAtAsk && { endedAtAsk: true }),
-    asked:
-      turn.quote === ""
-        ? {
-            words: turn.request,
-            quote: "",
-            selection: null,
-            ...(turn.purpose && { purpose: turn.purpose }),
-          }
-        : {
-            words: "",
-            quote: "",
-            selection: null,
-            ...(turn.purpose && { purpose: turn.purpose }),
-          },
+    asked: askedFromTurn(turn) ?? {
+      words: "",
+      quote: "",
+      selection: null,
+      ...(turn.purpose && { purpose: turn.purpose }),
+    },
   };
 }
 
@@ -1385,7 +1399,7 @@ export function askFromUnseenTurn(notice: NoteUnseenTurn): NoteAsk {
 export async function allowAndAskAgain(
   mindId: string,
   conversationId: string | null,
-  turn?: { request: string; quote: string },
+  turn?: StoredTurnAsk,
   fallbackPairingId?: string,
 ): Promise<void> {
   const state = useNoteAsks.getState();
@@ -1396,11 +1410,7 @@ export async function allowAndAskAgain(
       : ((agent ? state.pendingByPairing[agent.id] : undefined) ?? state.pendingByPairing[mindId]);
   const pairingId = ask?.pairingId ?? fallbackPairingId ?? agent?.id ?? "";
   if (!pairingId) return;
-  const asked = ask
-    ? askedAgain(ask, turn)
-    : turn && turn.request !== "" && turn.quote === ""
-      ? { words: turn.request, quote: "", selection: null }
-      : null;
+  const asked = ask ? askedAgain(ask, turn) : askedFromTurn(turn);
   await core.updateAgent(pairingId, { propose: true });
   if (asked) await askAgainInNote(ask?.mindId || mindId, asked, conversationId);
   else clearNoteAsk(conversationId, mindId, pairingId);
@@ -1412,15 +1422,8 @@ export async function allowAndAskAgain(
  * its changes would no longer be held to them, so such a request is left for the User to ask
  * (null).
  */
-export const askedAgain = (
-  ask: NoteAsk,
-  turn?: { request: string; quote: string },
-): NoteAsked | null =>
-  ask.asked.words !== ""
-    ? ask.asked
-    : turn && turn.request !== "" && turn.quote === ""
-      ? { words: turn.request, quote: "", selection: null }
-      : null;
+export const askedAgain = (ask: NoteAsk, turn?: StoredTurnAsk): NoteAsked | null =>
+  ask.asked.words !== "" ? ask.asked : askedFromTurn(turn);
 
 /**
  * A selection toolbar action sent as a request of the Note's input (ADR-0034), with the words
