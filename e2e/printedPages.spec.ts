@@ -1,20 +1,25 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
   removeDataFolder,
-  setCheck,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 const SPRING = ["Spring and neap tides", "Spring tides happen at new moon and at full moon."];
 
@@ -45,27 +50,77 @@ const THESIS = buildPdf(
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
+
+async function launchOwnAi() {
+  const claude = await installOwnAiDriverShim(bin);
+  const running = await launchApp(dataDir, {
+    home,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
+  await dismissChatSetup(running.window);
+  await connectOwnAiStandIn(running.window);
+  return running;
+}
+
+async function citeSpringTides(window: Page, docName: string) {
+  const docId = await documentIdOf(window, docName);
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen at new moon and at full moon.",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
+  await newMind(window);
+  await askNoteOwnAi(window, "When do spring tides happen?");
+  return window.getByTestId("mind-editor").getByTestId("citation").first();
+}
+
+function setNoteCitationCheck(window: Page, check: string) {
+  return window.getByTestId("mind-editor").evaluate((dom, next) => {
+    const editor = (dom as unknown as { editor: Editor }).editor;
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at < 0 && node.type.name === "citation") at = pos;
+    });
+    if (at < 0) throw new Error("No citation node found in mind-editor.");
+    const node = editor.state.doc.nodeAt(at);
+    if (!node) throw new Error("Citation node disappeared.");
+    editor.view.dispatch(
+      editor.state.tr.setNodeMarkup(at, undefined, { ...node.attrs, check: next }),
+    );
+  }, check);
+}
 
 test("a PDF whose footers print numbers one lower says the printed page, and both in the card, and still opens the PDF's page", async () => {
   await writeFile(join(sources, "Annual Report.pdf"), ANNUAL_REPORT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await addDocuments(window, [join(sources, "Annual Report.pdf")]);
   await setWindowSize(app, window, 1200, 800);
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "When do spring tides happen?");
+  const citation = await citeSpringTides(window, "Annual Report");
 
-  const chip = answer.getByTestId("citation").getByTestId("citation-chip");
+  const chip = citation.getByTestId("citation-chip");
   await expect(chip).toHaveAttribute(
     "aria-label",
     "Citation 1: Annual Report, p. 2. Quote found on p. 2",
@@ -85,17 +140,13 @@ test("a PDF whose footers print numbers one lower says the printed page, and bot
 
 test("in Chinese, a PDF with page labels says the labelled page, and the PDF's page beside it", async () => {
   await writeFile(join(sources, "论文.pdf"), THESIS);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await setLanguage(window, "zh-CN");
   await addDocuments(window, [join(sources, "论文.pdf")]);
   await setWindowSize(app, window, 1200, 800);
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "When do spring tides happen?");
+  const citation = await citeSpringTides(window, "论文");
 
-  const chip = answer.getByTestId("citation").getByTestId("citation-chip");
+  const chip = citation.getByTestId("citation-chip");
   await chip.hover();
   const card = window.getByTestId("citation-card");
   await expect(card.getByTestId("citation-badge")).toHaveText("已在第 2 页找到引文");
@@ -114,16 +165,12 @@ test("a PDF whose printed numbers don't keep step shows its PDF pages, and the c
     { lines: ["Harbours publish the times of high water every year.", "3"] },
   ]);
   await writeFile(join(sources, "Notes.pdf"), odd);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await addDocuments(window, [join(sources, "Notes.pdf")]);
   await setWindowSize(app, window, 1200, 800);
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "When do spring tides happen?");
+  const citation = await citeSpringTides(window, "Notes");
 
-  await answer.getByTestId("citation").getByTestId("citation-chip").hover();
+  await citation.getByTestId("citation-chip").hover();
   const card = window.getByTestId("citation-card");
   await expect(card.getByTestId("citation-badge")).toHaveText("Quote found on p. 3");
   await expect(card.getByTestId("citation-pdf-page")).toHaveCount(0);
@@ -132,19 +179,15 @@ test("a PDF whose printed numbers don't keep step shows its PDF pages, and the c
 
 test("where the card doesn't say the page in its badge, the page shows once, in the line under the name", async () => {
   await writeFile(join(sources, "Annual Report.pdf"), ANNUAL_REPORT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchOwnAi();
   await addDocuments(window, [join(sources, "Annual Report.pdf")]);
   await setWindowSize(app, window, 1200, 800);
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "When do spring tides happen?");
-  const chip = answer.getByTestId("citation").getByTestId("citation-chip");
+  const citation = await citeSpringTides(window, "Annual Report");
+  const chip = citation.getByTestId("citation-chip");
   const card = window.getByTestId("citation-card");
 
   for (const check of ["unsupported", "contradicted", "cant-check"]) {
-    await setCheck(answer, { check });
+    await setNoteCitationCheck(window, check);
     await window.mouse.move(0, 0);
     await chip.hover();
     await expect(card.getByTestId("citation-pdf-page")).toHaveText("p. 2 · page 3 of the PDF");
