@@ -11,6 +11,7 @@ import { type CitedSource, useComposer } from "./composer";
 import { core } from "./core";
 import { translateNow } from "./i18n";
 import { currentTabOf } from "./layoutSlice";
+import { closeOldConversation } from "./oldConversationSheet";
 import { type AppState, useAppStore, type ViewerTarget } from "./store";
 
 /** Whether opening the cited place washes the quote: it is there, unless the check could not find it. */
@@ -106,6 +107,7 @@ export function openCited(
       ...(how.stay && { stay: true }),
     },
   );
+  closeOldConversation();
   useComposer.setState({ citedSource: source });
   void Promise.resolve(opened).then((layout) => {
     if (layout) citationPageOpened(layout, how.origin);
