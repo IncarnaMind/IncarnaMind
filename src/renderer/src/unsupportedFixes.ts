@@ -156,14 +156,14 @@ const ASKED: Partial<Record<MessageKey, AskVerdict>> = {
  * What a sentence's card says that needs a look, as a request to the User's own AI names it
  * (#3373); null for a sentence that needs none, or the User can't change.
  */
-export const askVerdictOf = (editor: Editor, claim: ShownClaim): AskVerdict | null =>
-  claim.kind === "chart" || !editor.isEditable
-    ? null
-    : (ASKED[checkStateKey(editor, claim)] ?? null);
+export const askVerdictOf = (editor: Editor, claim: ShownClaim): AskVerdict | null => {
+  if (claim.kind === "chart" || !editor.isEditable) return null;
+  if (claim.shown.state === "unsupported" && claim.check.citedCaseUnchecked) return null;
+  return ASKED[checkStateKey(editor, claim)] ?? null;
+};
 
-export function offersKeepAsView(editor: Editor, claim: ShownClaim): boolean {
-  return claim.kind !== "chart" && editor.isEditable && claim.shown.state === "contradicted";
-}
+export const offersKeepAsView = (editor: Editor, claim: ShownClaim): boolean =>
+  claim.kind !== "chart" && editor.isEditable && claim.shown.state === "contradicted";
 
 /** A number a check's calculated figure disagrees with, and the figure to write in its place. */
 export interface FigureFix {

@@ -10,6 +10,7 @@ export type CheckTarget =
       kind: "note";
       targetId: string;
       scopeMindId: string;
+      again?: boolean;
       narrow?: SingleSentenceCheckScope;
       onReady?: (agentName: string) => boolean;
     }

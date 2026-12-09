@@ -1,12 +1,13 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  acceptPlainTextKeys,
   addDocuments,
-  assistantAnswers,
   checkCard,
   createDataFolder,
   dismissChatSetup,
@@ -21,8 +22,13 @@ import {
   showEveryCheckResult,
   slideSelect,
   tokenColor,
-  useLocalChatModel,
 } from "./app";
+import {
+  checkSelectionOnOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+} from "./ownAiStandIn";
 
 /*
  * The margin holds one mark per sentence, its verdict (#1112); a Citation's own state shows on
@@ -31,7 +37,7 @@ import {
  * icon on the marker ("?" for a quote that isn't there, never the "!" of an unsupported sentence). One page holds a supported sentence, an unsupported one with two found
  * Citations, a contradicted one, a supported one whose Citation isn't found, and two unchecked
  * ones: a quote that isn't found, and a Citation to a Document that is gone (can't check). The
- * scripted model (src/main/fakeChat/checks.ts) gives the verdicts. A ✓ stands only beside a
+ * own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) gives the verdicts. A ✓ stands only beside a
  * Citation that holds the Passage the check found, so the supported sentence whose Citation isn't
  * found reads Supported, not yet cited (#3019).
  */
@@ -83,13 +89,19 @@ const LANGUAGES = {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -110,9 +122,14 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a sentence has one mark in the margin, its verdict, and a Citation's state shows on its marker, at 1,440 and 900 px (${language})`, async () => {
     test.setTimeout(180_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const claude = await installOwnAiDriverShim(ownBin);
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -196,12 +213,9 @@ for (const language of ["en", "zh-CN"] as const) {
       line: supportedMissing,
       words: "tide tables.",
     });
-    await pointAndClick(
-      window,
-      window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-    );
+    await checkSelectionOnOwnAi(window, language);
     const marks = window.getByTestId("claim-mark");
-    await expect(marks).toHaveCount(4);
+    await expect(marks).toHaveCount(4, { timeout: 30_000 });
     // Every mark, the ✓ and the one that can be cited included, shows with every result (#3358).
     await showEveryCheckResult(window);
     // The local model checks the four sentences one at a time; wait for the run to finish before reading verdicts.
@@ -379,21 +393,33 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("a Citation's dot breathes only while the Answer that checks it is being written", async () => {
+test("a checking mark's dot breathes only while the own-AI check is running", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await newMind(window);
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  // Asked "slowly", the Answer is written word by word, its Citations checking until it ends.
-  await window.keyboard.type("When do spring tides happen? slowly");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
+  const editor = window.getByTestId("mind-editor");
+  await editor.click();
+  await window.keyboard.type(SENTENCES.supported);
+  const line = editor.locator(":scope > p").first();
+
+  const holdFile = join(scenarioDir, "hold-breathe");
+  const readyFile = join(scenarioDir, "ready-breathe");
+  await writeFile(holdFile, "hold");
+  await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
+
+  await slideSelect(window, line, "Spring tides", { line, words: "full moon." });
+  await checkSelectionOnOwnAi(window, "en");
+  await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
   const breathing = () =>
     window.evaluate(
       () =>
@@ -402,12 +428,18 @@ test("a Citation's dot breathes only while the Answer that checks it is being wr
           .filter(
             (animation) =>
               animation.effect instanceof KeyframeEffect &&
-              animation.effect.target?.closest(".citation-marker") !== null,
+              animation.effect.target?.closest('.margin-check[data-check="checking"]') !== null,
           ).length,
     );
-  await expect.poll(breathing, { timeout: 30_000 }).toBeGreaterThan(0);
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 60_000 });
-  await expect(answer.getByTestId("citation-chip").first()).toHaveAttribute("data-check", "found");
+  await expect.poll(breathing, { timeout: 15_000 }).toBeGreaterThan(0);
+  await rm(holdFile, { force: true });
+  await expect(window.getByTestId("claim-mark").first()).toHaveAttribute(
+    "data-check",
+    "supported",
+    {
+      timeout: 30_000,
+    },
+  );
   await expect.poll(breathing).toBe(0);
   await app.close();
 });

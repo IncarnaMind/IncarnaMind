@@ -204,7 +204,8 @@ export function Popover({
     const dismissOnPressOutside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || element.contains(target) || inLater(target)) return;
-      if (anchor instanceof Element && anchor.contains(target)) return;
+      const anchorElement = anchor instanceof Element ? anchor : anchor.contextElement;
+      if (anchorElement?.contains(target)) return;
       const dialog = target instanceof Element ? target.closest("dialog[open]") : null;
       if (dialog && !dialog.contains(element)) return;
       dismiss.current("outside");

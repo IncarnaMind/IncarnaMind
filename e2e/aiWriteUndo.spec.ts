@@ -13,7 +13,6 @@ import {
   acceptPlainTextKeys,
   addDocuments,
   askInNote,
-  useLocalChatModel as chooseScriptedModel,
   clickEditItem,
   connectClaudeCode,
   createDataFolder,
@@ -33,6 +32,7 @@ import {
   toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Cmd+Z and History on AI writes into a Note (#3839):
@@ -729,40 +729,24 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
   }
 });
 
-test("Check reply fixes (Fix the sentence, Accept change, Change to) save History and isolate adjacent typing in EN and ZH-CN", async () => {
+test("Check reply fixes (Accept change, Change to) save History and isolate adjacent typing in EN and ZH-CN", async () => {
   test.setTimeout(120_000);
-  const quote = "The Eastgate terminal opened in September 2025, six months later than planned.";
-  const sentence = "The Eastgate terminal opened on schedule in 2025.";
   const leaseQuote = "The Tenant pays a break fee of $57,000.";
   const leaseSentence = "The Tenant pays a break fee of $99,000.";
-  await writeFile(join(sources, "Annual review.txt"), `${quote}\n`);
   await writeFile(join(sources, "Lease.txt"), `${leaseQuote}\n`);
 
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
-    await chooseScriptedModel(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
-    await addDocuments(window, [join(sources, "Annual review.txt"), join(sources, "Lease.txt")]);
+    await addDocuments(window, [join(sources, "Lease.txt")]);
     const docs = await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
     );
-    const reviewDoc = docs.find((d) => d.name.includes("Annual review"));
     const leaseDoc = docs.find((d) => d.name.includes("Lease"));
-    if (!reviewDoc || !leaseDoc) throw new Error("Missing seeded documents.");
+    if (!leaseDoc) throw new Error("Missing seeded document.");
 
-    const reviewEvidence: CitationAttributes = {
-      passageId: "passage-review",
-      documentId: reviewDoc.id,
-      documentName: reviewDoc.name,
-      contentHash: reviewDoc.contentHash,
-      pageFrom: null,
-      pageTo: null,
-      location: null,
-      quote,
-      check: "found",
-      checkReason: null,
-    };
     const leaseEvidence: CitationAttributes = {
       passageId: "passage-lease",
       documentId: leaseDoc.id,
@@ -776,59 +760,7 @@ test("Check reply fixes (Fix the sentence, Accept change, Change to) save Histor
       checkReason: null,
     };
 
-    // 1. Fix the sentence (reference baseline)
-    await newMind(window);
-    const fixMindId = await frontMind(window).getAttribute("data-mind-id");
-    if (!fixMindId) throw new Error("Missing fix mind id.");
-    await window.getByTestId("mind-editor").evaluate(
-      (dom, content) => {
-        (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, content);
-      },
-      [
-        { type: "paragraph", content: [{ type: "text", text: "Intro." }] },
-        {
-          type: "paragraph",
-          content: [
-            {
-              type: "text",
-              text: sentence,
-              marks: [
-                {
-                  type: "claimCheck",
-                  attrs: {
-                    id: "fix-1",
-                    request: "req-fix-1",
-                    action: "check-against-documents",
-                    state: "contradicted",
-                    providerId: "anthropic",
-                    modelId: "claude-haiku-5-5",
-                    text: sentence,
-                    reason: null,
-                    detail: null,
-                    evidence: reviewEvidence,
-                    says: "The review says it opened six months late.",
-                    unsupported: null,
-                    calculation: null,
-                    citedCaseUnchecked: false,
-                    citedCaseFound: false,
-                    scope: { folderId: null, widened: false },
-                    versions: [],
-                    excluded: [],
-                    checkedAt: new Date(Date.now() + 60_000).toISOString(),
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    );
-    await pointAndClick(window, window.getByTestId("claim-mark").first());
-    await pointAndClick(window, window.getByTestId("claim-card").getByTestId("claim-fix"));
-    await expect(frontMind(window)).toContainText(quote, { timeout: 30_000 });
-    await expect.poll(() => acceptCheckpointsOf(window, fixMindId)).toBe(1);
-
-    // 2. Accept change (own-AI check reply) — with typing just before & just after + History
+    // 1. Accept change (own-AI check reply) — with typing just before & just after + History
     await newMind(window);
     const acceptMindId = await frontMind(window).getAttribute("data-mind-id");
     if (!acceptMindId) throw new Error("Missing accept mind id.");
@@ -904,14 +836,9 @@ test("Check reply fixes (Fix the sentence, Accept change, Change to) save Histor
     await redoKey(window);
     await expect(frontMind(window)).toContainText("$57,000");
 
-    // 3. Change to (no built-in model) — History in ZH-CN too
+    // 2. Change to (no built-in model) — History in ZH-CN too
     await setLanguage(window, "zh-CN");
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      for (const provider of await bridge.listChatProviders()) {
-        await bridge.deleteChatProvider(provider.id);
-      }
-    });
+    await assertNoBuiltInChatModel(window);
     await newMind(window);
     const corrMindId = await frontMind(window).getAttribute("data-mind-id");
     if (!corrMindId) throw new Error("Missing correction mind id.");

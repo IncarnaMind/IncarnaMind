@@ -428,6 +428,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const share = shareLease?.share;
     launched += 1;
     const runPrefix = `pressed-${launched}:`;
+    if (target.kind === "note" && target.again && share) share.everyParties.add(runPrefix);
     const runGrants = new Set<{ end(): Promise<void> }>();
     let landed = false;
     let marks = false;
@@ -806,9 +807,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   }
 
   return {
-    check(mindId: string, pairingId?: string): Promise<OwnAiCheckStart> {
-      return startTarget({ kind: "note", targetId: mindId, scopeMindId: mindId }, pairingId)
-        .started;
+    check(mindId: string, pairingId?: string, again?: boolean): Promise<OwnAiCheckStart> {
+      return startTarget(
+        { kind: "note", targetId: mindId, scopeMindId: mindId, ...(again && { again: true }) },
+        pairingId,
+      ).started;
     },
     checkFromConversation(mindId: string): OwnAiNoteCheck {
       return startTarget(

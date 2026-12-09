@@ -168,7 +168,12 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
   // (#3756).
   if (background && state === "working") {
     return (
-      <span role="status" data-testid="checks-asked" data-state={state} className="sr-only">
+      <span
+        role="status"
+        data-testid="checks-asked"
+        data-state={state}
+        className="sr-only top-0 left-0"
+      >
         {asked.words}
       </span>
     );
