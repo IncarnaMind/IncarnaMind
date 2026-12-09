@@ -350,6 +350,11 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       if (!transcriptDocumentId) {
         throw new Error(`Timed out waiting for seeded meeting ${created.id} transcript to save.`);
       }
+      while (Date.now() < deadline) {
+        const doc = (await core.listDocuments()).find((each) => each.id === transcriptDocumentId);
+        if (doc?.status === "ready") break;
+        await new Promise<void>((r) => setTimeout(r, 50));
+      }
       return { meetingId: created.id, mindId: created.mindId, transcriptDocumentId };
     },
     async close() {
