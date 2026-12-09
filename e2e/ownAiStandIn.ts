@@ -1,7 +1,9 @@
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
+import { type LaunchOptions, launchApp, type RunningApp } from "./app";
 
 export const OWN_AI_DRIVER_PATH = resolve(__dirname, "stress/noteOwnAiDriver.mjs");
 
@@ -61,6 +63,35 @@ export async function connectOwnAiStandIn(
   );
 }
 
+/**
+ * Launches the app with the scripted User's own AI stand-in wired (no built-in model set up in the
+ * app), asserts `assertNoBuiltInChatModel`, and removes the temporary shim folder on `app.close()`.
+ */
+export async function launchWithOwnAi(
+  dataDir: string,
+  options: Omit<LaunchOptions, "fakeChat"> = {},
+): Promise<RunningApp> {
+  const binDir = await mkdtemp(join(tmpdir(), "incarnamind-own-ai-bin-"));
+  let running: RunningApp;
+  try {
+    const shim = options.ownAi ?? (await installOwnAiDriverShim(binDir));
+    running = await launchApp(dataDir, { ...options, fakeChat: false, ownAi: shim });
+  } catch (error) {
+    await rm(binDir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  const close = running.app.close.bind(running.app);
+  let closing: Promise<void> | undefined;
+  running.app.close = () => {
+    closing ??= close().finally(() =>
+      rm(binDir, { recursive: true, force: true }).catch(() => undefined),
+    );
+    return closing;
+  };
+  await assertNoBuiltInChatModel(running.window);
+  return running;
+}
+
 /** Per-check scenario overrides read by e2e/stress/checkDriverHelper.mjs from INCARNAMIND_STRESS_SCENARIO_DIR. */
 export interface OwnAiCheckConfig {
   mode?: "normal" | "wait" | "signed-out" | "limit" | "error" | "stray-tool";
@@ -94,10 +125,17 @@ export async function writeOwnAiCheckConfig(
   await writeFile(target, JSON.stringify(config));
 }
 
-/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`, `version`). */
+/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`, `version`, `summaryFail`, `callHelpFail`, `callHelpEmpty`). */
 export async function writeOwnAiControl(
   scenarioDir: string,
-  control: { signedOut?: boolean; versionFail?: boolean; version?: string } | null,
+  control: {
+    signedOut?: boolean;
+    versionFail?: boolean;
+    version?: string;
+    summaryFail?: boolean;
+    callHelpFail?: boolean;
+    callHelpEmpty?: boolean;
+  } | null,
 ): Promise<void> {
   await mkdir(scenarioDir, { recursive: true });
   const target = join(scenarioDir, "control.json");
