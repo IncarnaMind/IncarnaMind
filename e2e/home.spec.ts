@@ -10,8 +10,10 @@ import type { TestHooks } from "../src/shared/testHooks";
 import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
+  closeSettings,
   controlReads,
   createDataFolder,
+  dismissChatSetup,
   exampleRow,
   expectHomeInFront,
   focusSettled,
@@ -19,11 +21,13 @@ import {
   launchApp,
   newMind,
   openExample,
+  openSettings,
   pointAt,
   removeDataFolder,
   saveProvider,
   setLanguage,
   setWindowSize,
+  showSettingsPage,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -780,5 +784,66 @@ test("Home's input keeps the question: no AI to read a new note is said, and a f
   } finally {
     await app.close();
     await removeDataFolder(bin);
+  }
+});
+
+// protects=switching on a hosted command-line AI later from Settings › AI immediately enables Home's input and clears Note readiness/no-AI notices while leaving Settings › Meetings on its outside-only read; fails_when=Home or Note readers stay behind external-only useAgentsToAskRead (#4239)
+test("connecting a hosted AI later from Settings › AI enables Home's input and clears Note notices immediately (#4239)", async () => {
+  test.skip(
+    process.platform === "win32",
+    "The stand-in for Claude Code starts from a shell script.",
+  );
+  const home = await realpath(await createDataFolder());
+  const bin = await realpath(await createDataFolder());
+  await writeFile(join(home, ".claude.json"), "{}\n");
+  await writeFile(
+    join(bin, "claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "claude"), 0o755);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    agentApps: [bin],
+    ownAi: join(bin, "claude"),
+    extraEnv: {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
+  });
+  try {
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+    await setWindowSize(app, window, 1440, 900);
+    await goHome(window);
+    const ask = window.getByTestId("home-ask");
+    await expect(ask.getByTestId("home-ask-connect")).toBeVisible();
+    await expect(ask.getByTestId("home-ask-input")).toHaveCount(0);
+
+    // Switch on hosted Claude Code in Settings › AI (no outside AI connected).
+    const aiPage = await openSettings(window, "ai");
+    const claudeRow = aiPage.locator('[data-testid="agent-program"][data-client="claude-code"]');
+    await expect(claudeRow).toBeVisible();
+    await expect(claudeRow).toHaveAttribute("data-ticked", "false");
+    await claudeRow.getByRole("switch").click();
+    await expect(claudeRow).toHaveAttribute("data-ticked", "true", { timeout: 10_000 });
+
+    // Settings › Meetings stays on the outside-only read: a ticked-only AI is not offered there.
+    const meetingsAfter = await showSettingsPage(window, "meetings");
+    await expect(meetingsAfter.getByTestId("meeting-summary-connect-ai")).toBeVisible();
+    await expect(meetingsAfter.getByTestId("call-help-agent-no-ai")).toBeVisible();
+
+    // Closing Settings immediately enables Home's input and clears stale Note no-AI notices.
+    await closeSettings(window);
+    await expect(ask.getByTestId("home-ask-input")).toBeVisible({ timeout: 10_000 });
+    await expect(ask.getByTestId("home-ask-connect")).toHaveCount(0);
+
+    await newMind(window);
+    await expect(window.getByTestId("note-ask-input")).toBeVisible({ timeout: 10_000 });
+    await expect(window.getByTestId("chat-readiness")).toHaveCount(0);
+    await expect(window.getByTestId("note-no-ai")).toHaveCount(0);
+  } finally {
+    await app.close();
+    await removeDataFolder(bin);
+    await removeDataFolder(home);
   }
 });

@@ -13,7 +13,7 @@ import {
   noModel,
   noteAgentsNow,
   useAgentsToAsk,
-  useAgentsToAskRead,
+  useConnectedAgentsRead,
   useNoModel,
   useNoteAgents,
   useNoteAgentsRead,
@@ -145,7 +145,7 @@ function useAskedOn(): AskedOn {
   });
   const documentId = useAppStore((state) => documentsOnScreenOf(state.layout, merged)[0] ?? null);
   useReadAgentsToAsk(mindId);
-  const noteAgents = useAgentsToAskRead(mindId);
+  const noteAgents = useConnectedAgentsRead(mindId);
   return askedOn(mindId, documentId, mindId === null ? null : noteAgents);
 }
 
@@ -202,7 +202,7 @@ export function ownAiPillNow(): OwnAiPill | null {
 export function useNoAiForNote(mindId: string): boolean {
   const only = useOwnAiOnly();
   useReadAgentsToAsk(mindId);
-  const agents = useAgentsToAskRead(mindId);
+  const agents = useConnectedAgentsRead(mindId);
   const noteAgents = useNoteAgentsRead(mindId);
   return (
     only === true &&
@@ -216,7 +216,7 @@ export function useNoAiForNote(mindId: string): boolean {
 /** With only their own AI as the way to ask, none of theirs is connected: nothing offers to ask. */
 export function useNoAiConnected(): boolean {
   const only = useOwnAiOnly();
-  const agents = useAgentsToAskRead(null);
+  const agents = useConnectedAgentsRead(null);
   const noteAgents = useNoteAgentsRead(null);
   return (
     only === true &&

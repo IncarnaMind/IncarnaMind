@@ -1,6 +1,6 @@
 import type { AgentPairing, ChatReadiness } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
-import { askAgent, useAgentsToAskRead, useReadAgentsToAsk } from "../askYourAi";
+import { askAgent, useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
 import { dismissCheckProblem } from "../checks";
 import {
   installClaudeCodeFromEntry,
@@ -39,8 +39,8 @@ export function CheckNotReady({
   const openSettings = useAppStore((state) => state.openSettings);
   useReadAgentsToAsk(mindId);
   useReadAgentsToAsk(null);
-  const agents = useAgentsToAskRead(mindId);
-  const connected = useAgentsToAskRead(null);
+  const agents = useConnectedAgentsRead(mindId);
+  const connected = useConnectedAgentsRead(null);
   const installAvailability = useClaudeCodeInstallAvailability();
   const inNote = useNoteAskShown(mindId);
   const dismiss = () => dismissCheckProblem(mindId);
@@ -154,7 +154,7 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
   const readiness = useAppStore((state) => state.chatReadiness);
   const asked = useAskedAgent({ kind: "check", mindId });
   useReadAgentsToAsk(mindId);
-  const agents = useAgentsToAskRead(mindId);
+  const agents = useConnectedAgentsRead(mindId);
   const inNote = useNoteAskShown(mindId);
   if (!asked || !noModelSetUp(readiness)) return null;
   const { agent, background, state } = asked.asked;
