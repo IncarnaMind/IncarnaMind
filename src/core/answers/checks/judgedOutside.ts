@@ -66,7 +66,7 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
-import { explanationLanguage } from "./explanations";
+import { inOtherLanguage } from "./explanations";
 import {
   type FigureOccurrence,
   inValueCell,
@@ -647,12 +647,6 @@ const explainedLanguageOf = perNote((blocks): Language | null => {
   const language = mindTextLanguage(blocks);
   return language === "Chinese" ? "zh-CN" : language === "English" ? "en" : null;
 });
-
-function inOtherLanguage(explanation: string | null, language: Language | null): boolean {
-  if (explanation === null || language === null) return false;
-  const written = explanationLanguage(explanation);
-  return written !== null && written !== language;
-}
 
 function workbookSheetsOf(
   blocks: Y.XmlFragment,
@@ -2432,7 +2426,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (
             explainAsked &&
             !explainAsked.has(item.id) &&
-            item.result.verdict !== "not-checked" &&
+            !["not-checked", "supported"].includes(item.result.verdict) &&
             inOtherLanguage(item.each.explanation, language)
           ) {
             explainAsked.add(item.id);
@@ -2858,7 +2852,7 @@ function workedResult(
   const result: ClaimCheckResult = {
     verdict,
     evidence: first,
-    says: judged.explanation,
+    says: verdict === "supported" ? null : judged.explanation,
     unsupported: null,
     calculation: null,
     ...(working && { working }),
@@ -2975,7 +2969,8 @@ function resultOf(
         ...read,
       };
     }
-    return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
+    const says = verdict === "supported" ? null : explanation;
+    return { verdict, evidence: quoted, says, unsupported: null, ...judgment };
   }
   return {
     verdict: "unsupported",

@@ -91,6 +91,12 @@ const CITED_PASSAGES = /\s*[[(（]\s*P\d{1,4}(?:\s*[,，、;；]\s*P\d{1,4})*\s*
 const WORKINGS =
   /\bP\d{1,4}\b|\b(?:citation|marker)\s+\d|\b(?:reason kind|verdict|evidence|coverage|calculation|topic|roles|scope)\s*[:：]|\|/iu;
 
+export function inOtherLanguage(explanation: string | null, language: Language | null): boolean {
+  if (explanation === null || language === null) return false;
+  const written = explanationLanguage(explanation);
+  return written !== null && written !== language;
+}
+
 /**
  * What can be shown of an explanation in `language` without asking again: the sentence without a
  * label, or null when it names the check's workings or is in another language.

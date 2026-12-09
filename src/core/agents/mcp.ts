@@ -408,7 +408,7 @@ export function createAgentServer(
     {
       title: "Search Documents",
       description:
-        "Search Documents; returns Passages (passageId, Location, text). Pass `cited: true` for Notes/replies to get `[:…]` sentence handles directly (skip `cite`). Page 2 for more. A result's `more`: its Document's other matching Passages (read_passages with its documentId). Same facts from many Documents: one call with `phrases`, never a search each.",
+        "Search Documents; returns Passages (passageId, Location, text). Pass `cited: true` for Notes, replies or report_check to get `[:…]` sentence handles directly (skip `cite`). Page 2 for more. A result's `more`: its Document's other matching Passages (read_passages with its documentId). Same facts from many Documents: one call with `phrases`, never a search each.",
       inputSchema: z.object({
         query: z.string().optional().describe("Words to look for."),
         phrases: z
@@ -421,7 +421,9 @@ export function createAgentServer(
         cited: z
           .boolean()
           .optional()
-          .describe("Prefix sentences with [:…] handles for Notes/replies (skips cite)."),
+          .describe(
+            "Prefix sentences with [:…] handles (Notes, replies, report_check; skips cite).",
+          ),
       }),
       outputSchema: z.object({
         passages: z.array(passageOut.extend({ more: z.number().optional() })).optional(),
@@ -474,7 +476,7 @@ export function createAgentServer(
     "read_passages",
     {
       title: "Read Passages",
-      description: `Read a Document: whole when it fits, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[:…]\` handles (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
+      description: `Read a Document: whole when it fits, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for \`[:…]\` handles in Notes, replies or report_check (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`. \`documentId\`/\`documentIds\` also accept exact Document names (no list_minds first).`,
       inputSchema: z.object({
         documentId: z.string().optional(),
         folderId: z.string().optional(),
@@ -489,7 +491,9 @@ export function createAgentServer(
         cited: z
           .boolean()
           .optional()
-          .describe("Prefix sentences with [:…] handles for Notes/replies (skips cite)."),
+          .describe(
+            "Prefix sentences with [:…] handles (Notes, replies, report_check; skips cite).",
+          ),
       }),
       outputSchema: z.object({
         documentId: z.string().optional(),
@@ -565,7 +569,7 @@ export function createAgentServer(
     {
       title: "Cite quotes",
       description:
-        "Mint [cite:…] tokens for exact quotes from a Passage or file path (Canvases, decks, Word, report_check). For Notes/replies, skip `cite` and pass `cited: true` to search/read_passages.",
+        "Mint [cite:…] tokens for exact quotes from a file path or Passage (Canvases, decks, Word). For Notes, replies or report_check, pass `cited: true` to search/read_passages.",
       inputSchema: z.object({
         citations: z
           .array(
