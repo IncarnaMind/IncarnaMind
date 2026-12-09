@@ -3,7 +3,7 @@
  * red", true to the last night of each. A night is green, red (a test failed) or not measured (a
  * check could not run, as when a provider's key has no credit), and only green closes the issue.
  *
- * Usage: node scripts/nightlyIssue.ts nightly|real-models
+ * Usage: node scripts/nightlyIssue.ts nightly|real-models|stress|stress-weekly
  * Reads GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID, and NEEDS, the workflow's `needs`
  * context as JSON. `--dry-run --run <gh run view --json jobs file>` prints what it would write
  * instead (`--logs <folder of <job id>.log>`, `--previous <body>`, `--date`, `--needs`, `--status`,
@@ -20,7 +20,9 @@ export const ISSUE_TITLE = "Nightly is red";
 export const ISSUE_LABELS = ["priority:P1", "ready-to-build"];
 export const NIGHTLY = "Nightly";
 export const REAL_MODELS = "Nightly real models";
-const WORKFLOWS = [NIGHTLY, REAL_MODELS];
+export const STRESS = "Stress";
+export const STRESS_WEEKLY = "Stress (weekly)";
+const WORKFLOWS = [NIGHTLY, REAL_MODELS, STRESS, STRESS_WEEKLY];
 
 const STATES = ["green", "red", "not measured"] as const;
 export type State = (typeof STATES)[number];
@@ -109,7 +111,7 @@ function cellsOf(line: string): string[] | null {
 const ANSI = /\u001b\[[0-9;]*m/g;
 const STAMP = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z /;
 const PLAYWRIGHT_TOTAL = /^(?:##\[\w+\])?\s*\d+ (failed|interrupted|flaky|skipped|did not run)\s*$/;
-const PLAYWRIGHT_TEST = /^\s+((?:e2e|tests)\/\S+?\.[cm]?tsx?):\d+:\d+ › (.+?)\s*$/;
+const PLAYWRIGHT_TEST = /^\s+((?:(?:e2e|tests|eval)\/)?\S+?\.[cm]?tsx?):\d+:\d+ › (.+?)\s*$/;
 const VITEST_FAIL = /^\s*FAIL\s+(\S+\.[cm]?tsx?)(?: > (.+?))?(?: \[ .* \])?\s*$/;
 
 /**
@@ -174,20 +176,26 @@ const failedStep = (job: Job) => failedSteps(job)[0] ?? "the job failed";
 const stepCoveredByTests = (step: string, tests: readonly string[]): boolean =>
   (/vitest|sandbox/i.test(step) && tests.some((test) => test.startsWith("tests/"))) ||
   (!/\bbuild\b/i.test(step) &&
-    /playwright|packaged|spec|real engines/i.test(step) &&
-    tests.some((test) => test.startsWith("e2e/")));
+    /playwright|packaged|spec|real engines|stress/i.test(step) &&
+    tests.some(
+      (test) => test.startsWith("e2e/") || test.startsWith("eval/") || test.includes(".stress."),
+    ));
 
-/** The Nightly workflow's night, from its jobs (and the logs of the ones that failed), checked against `needs`. */
+const REPORT_ONLY_JOBS = new Set(["A red night shows itself", "Summarize stress suites"]);
+
+/** The Nightly or Stress workflow's night, from its jobs (and the logs of the ones that failed), checked against `needs`. */
 export function nightFromJobs(
   run: Run,
   jobs: readonly Job[],
   logs: ReadonlyMap<number, string>,
   needs: Needs = {},
+  workflow: string = NIGHTLY,
 ): Night {
   const red: string[] = [];
   const gaps: Gap[] = [];
   let measured = false;
   for (const job of jobs) {
+    if (REPORT_ONLY_JOBS.has(job.name)) continue;
     if (job.conclusion === "success") {
       measured = true;
     } else if (job.conclusion !== null && FAILED.has(job.conclusion)) {
@@ -219,7 +227,7 @@ export function nightFromJobs(
   if (!measured && gaps.length === 0) {
     gaps.push({ what: "The nightly's jobs", why: "none of them ran" });
   }
-  return { workflow: NIGHTLY, date: run.date, sha: run.sha, runUrl: run.url, red, gaps, measured };
+  return { workflow, date: run.date, sha: run.sha, runUrl: run.url, red, gaps, measured };
 }
 
 /** What a status holds, or null when the text isn't one. */
@@ -553,9 +561,9 @@ export function githubHub(
   };
 }
 
-/** The night the run made: the Nightly workflow's from its jobs and their logs, the real-model workflow's from its status. */
+/** The night the run made: the Nightly/Stress workflow's from its jobs and their logs, the real-model workflow's from its status. */
 export async function nightOf(
-  kind: "nightly" | "real-models",
+  kind: "nightly" | "real-models" | "stress" | "stress-weekly",
   hub: Hub,
   needs: Needs,
   status: string | undefined,
@@ -578,7 +586,8 @@ export async function nightOf(
     const log = await hub.jobLog(job.id);
     if (log) logs.set(job.id, log);
   }
-  return nightFromJobs(run, jobs, logs, needs);
+  const workflow = kind === "stress" ? STRESS : kind === "stress-weekly" ? STRESS_WEEKLY : NIGHTLY;
+  return nightFromJobs(run, jobs, logs, needs, workflow);
 }
 
 /** Writes the plan's outcome to the issue, and says what it did. */
@@ -655,8 +664,13 @@ function liveHub(env: Record<string, string | undefined>): Hub {
 
 async function main(args: readonly string[], env: Record<string, string | undefined>) {
   const kind = args[0];
-  if (kind !== "nightly" && kind !== "real-models") {
-    throw new Error("Say which night: nightly or real-models.");
+  if (
+    kind !== "nightly" &&
+    kind !== "real-models" &&
+    kind !== "stress" &&
+    kind !== "stress-weekly"
+  ) {
+    throw new Error("Say which night: nightly, real-models, stress, or stress-weekly.");
   }
   const dry = args.includes("--dry-run");
   const needs = JSON.parse((dry ? readNamed(args, "--needs") : env.NEEDS) || "{}") as Needs;
