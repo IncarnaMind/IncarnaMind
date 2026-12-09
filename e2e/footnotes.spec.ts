@@ -8,11 +8,10 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { openFirstNote } from "./all";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   clickEndOf,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   dragBlock,
   launchApp,
   leavingCopies,
@@ -20,14 +19,21 @@ import {
   motionRunning,
   motionSettled,
   newMind,
+  pointAndClick,
   removeDataFolder,
   runCommand,
   setMotionSpeed,
   setWindowSize,
   showCountWhileWriting,
   slideSelect,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Footnotes the User writes (#284): inserted by keyboard, from the "/" menu,
@@ -44,13 +50,16 @@ const TIDES = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(scenarioDir);
 });
 
 /** The core's bridge, as the window has it. */
@@ -88,7 +97,8 @@ const areaTexts = (window: Page) =>
   window.getByTestId("footnote-area").getByTestId("footnote-row").getByTestId("footnote-text");
 
 test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited in place, numbered as Blocks move, deleted and undone", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1280, 800);
   await dismissChatSetup(window);
   await newMind(window);
@@ -262,7 +272,7 @@ test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited i
   await app.close();
 
   // After a restart the footnotes are there, in the same order, with their texts.
-  const again = await launchApp(dataDir, { assistantPanel: true });
+  const again = await launchApp(dataDir);
   await openFirstNote(again.window);
   await expect(again.window.getByTestId("mind-editor").getByTestId("footnote-marker")).toHaveText([
     "1",
@@ -281,12 +291,15 @@ test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited i
 
 test("in Chinese: footnotes typed with an input method number together with an Answer's Citations, one holds a found Citation, and Word gets them as real footnotes", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await setWindowSize(app, window, 1100, 760);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await bridge(window).language("zh-CN");
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const docId = await documentIdOf(window, "Tides");
   await newMind(window);
   await showCountWhileWriting(window);
   const editor = window.getByTestId("mind-editor");
@@ -335,7 +348,19 @@ test("in Chinese: footnotes typed with an input method number together with an A
   await expect(areaTexts(window)).toHaveText(["每月两次。", "小潮在上下弦月"]);
 
   // An Answer's Citation, added to the note after them, is 3, in the text and the area.
-  await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen at new moon",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
   const answer = editor.locator(":scope > p").nth(1);
   await expect(answer.getByTestId("citation-chip")).toHaveText("3");
   const citationRow = area.getByTestId("footnote-row-citation");
@@ -406,15 +431,30 @@ test("in Chinese: footnotes typed with an input method number together with an A
 
 test("two Citations of one page show that page's one footnote number, as Word numbers it (#2292)", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await setWindowSize(app, window, 1100, 760);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const docId = await documentIdOf(window, "Tides");
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
-  await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "reply",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen at new moon",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
   const chip = editor.getByTestId("citation").first().getByTestId("citation-chip");
   await expect(chip).toHaveText("1");
 
@@ -449,11 +489,13 @@ test("two Citations of one page show that page's one footnote number, as Word nu
 for (const motion of ["on", "off"] as const) {
   test(`a Citation's card opened in a footnote closes before the footnote, and only it moves (motion ${motion})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await setWindowSize(app, window, 1280, 800);
     await window.emulateMedia({ reducedMotion: "no-preference" });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await window.evaluate(
       (chosen) =>
         (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
@@ -463,11 +505,24 @@ for (const motion of ["on", "off"] as const) {
     );
     await expect(window.locator("html")).toHaveAttribute("data-motion", motion);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
+    const docId = await documentIdOf(window, "Tides");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await editor.click();
     await window.keyboard.type("Spring tides");
-    await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "reply",
+      entries: [
+        {
+          docId,
+          quoteMatch: "Spring tides happen at new moon",
+          text: "Spring tides happen at new moon and at full moon {{H}}.",
+        },
+      ],
+    });
+    await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+    await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
     await expect(editor.getByTestId("citation")).toHaveAttribute("data-check", "found");
 
     // The Answer's Citation, kept in the note, copied into a footnote's text.

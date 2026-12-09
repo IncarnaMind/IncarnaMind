@@ -2,7 +2,7 @@ import { type CSSProperties, type RefObject, useLayoutEffect, useRef, useState }
 import { CheckMarkIcon, ClaimMarkIcon, NotYetCitedIcon, StopLineIcon } from "../components/icons";
 import { useT } from "../i18n";
 import type { NoteStateMark } from "../noteState";
-import type { CheckButtonView } from "./checkButtonState";
+import { type CheckButtonView, nextHeldWidth } from "./checkButtonState";
 
 /** The state's mark, as the margin draws the worst thing it found. */
 function StateMark({ mark }: { mark: NoteStateMark }) {
@@ -49,8 +49,8 @@ function useHeldWidth(room: RefObject<HTMLElement | null>, held: boolean): numbe
       if (width !== null) setWidth(null);
       return;
     }
-    const now = Math.ceil(room.current?.getBoundingClientRect().width ?? 0);
-    if (now > (width ?? 0)) setWidth(now);
+    const next = nextHeldWidth(width, room.current?.getBoundingClientRect().width ?? 0);
+    if (next !== width) setWidth(next);
   });
   return width;
 }

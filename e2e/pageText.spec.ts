@@ -18,9 +18,9 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
   WORD_KEY,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A Mind's page holds only its text (#908; DESIGN.md › A Mind's page: only its
@@ -85,9 +85,9 @@ const menuItemIds = (menu: Locator) =>
     .evaluateAll((items) => items.map((item) => item.getAttribute("data-testid") ?? ""));
 
 test("the page starts with its text; the ⋯ in its tab strip opens by click and by keyboard, in the sidebar row's order, with the counts first", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await newMind(window);
   await enterContent(window);
@@ -218,9 +218,9 @@ for (const language of ["en", "zh-CN"] as const) {
   // The window's narrowest, 900px, leaves the page about 600px beside the sidebar and the assistant.
   for (const width of [1100, 900]) {
     test(`the page and its ⋯ hold at ${width}px in ${language}, the counts in the language's words`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir);
+      await assertNoBuiltInChatModel(window);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, width, 760);
       await newMind(window);
@@ -276,9 +276,9 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("Style › in the page's ⋯ opens its choices beside it by pointer and by keyboard; a choice shows on the page at once, and Other fonts… opens the list", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await newMind(window);
   await enterContent(window);
