@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task1>",
-      "how": "#45f2844bede9bda5 (16924)",
+      "how": "#f0c25e0a134b03e2 (17038)",
       "sentences": [
         {
           "n": 1,
@@ -210,9 +210,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#779a8c3984a19c70 (7011)"
+        "#d1b337f17b6a00e2 (6904)"
       ],
-      "sheetsNext": 67,
+      "sheetsNext": 66,
       "more": "138 of 166 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -254,7 +254,7 @@
         27,
         28
       ],
-      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 67 (and follow each sheetsNext), then call report_check again."
+      "next": "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: 66 (and follow each sheetsNext), then call report_check again."
     }
   },
   {
@@ -273,7 +273,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#df4ed9e69d4c12a8 (10301)"
+        "#cd07e7e7a5f146b7 (10408)"
       ]
     }
   },
@@ -288,7 +288,7 @@
       "unreported": [],
       "next": "#246effc334105e58 (586)",
       "task": "<task2>",
-      "how": "#26e5304a196031b1 (17003)",
+      "how": "#cc21a11e67e4ccc2 (17117)",
       "sentences": [
         {
           "n": 1,
@@ -461,9 +461,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#e40c5926e0132290 (6583)"
+        "#2472967e32df9bb3 (6476)"
       ],
-      "sheetsNext": 63,
+      "sheetsNext": 62,
       "more": "114 of 138 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -676,7 +676,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task2>",
-      "how": "#c5707da95bda02aa (17511)",
+      "how": "#dfc0a7196f5aaca2 (17625)",
       "sentences": [
         {
           "n": 1,
@@ -849,9 +849,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#2d37e4f2fa26549d (6690)"
+        "#e40c5926e0132290 (6583)"
       ],
-      "sheetsNext": 64,
+      "sheetsNext": 63,
       "more": "114 of 138 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -865,7 +865,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#1524d4a6a2888a37 (10622)"
+        "#bfd0e01bb9d1bc08 (10729)"
       ]
     }
   },
@@ -1083,7 +1083,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task3>",
-      "how": "#9cdb591fd6b70b97 (17489)",
+      "how": "#a4df26460064f8c1 (17603)",
       "sentences": [
         {
           "n": 1,
@@ -1276,9 +1276,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 65,
+      "sheetsNext": 64,
       "more": "139 of 165 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -1292,7 +1292,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -1305,9 +1305,9 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": "#a71b0e5c1ab6b06c (605)",
+      "next": "#43668c4f107294b7 (605)",
       "task": "<task4>",
-      "how": "#26e5304a196031b1 (17003)",
+      "how": "#bfbadeb140308c6a (17117)",
       "sentences": [
         {
           "n": 1,
@@ -1469,21 +1469,14 @@
           "cell": "PL!A48",
           "column": "Line item",
           "rowText": "PL!48: Line item: Commentary row 45: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 46: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A49",
-          "column": "Line item",
-          "rowText": "PL!49: Line item: Commentary row 46: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#92a6aad4538f92fd (6582)"
+        "#51804e0efac24321 (6796)"
       ],
-      "sheetsNext": 63,
-      "more": "115 of 139 sentences remain: report these with report_check, whose result gives the next."
+      "sheetsNext": 65,
+      "more": "116 of 139 sentences remain: report these with report_check, whose result gives the next."
     }
   },
   {
@@ -1694,7 +1687,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task4>",
-      "how": "#cd6adc9322e36d1f (17530)",
+      "how": "#603b137bd7a6045f (17644)",
       "sentences": [
         {
           "n": 1,
@@ -1867,9 +1860,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#338a45d42e919fad (6689)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 64,
+      "sheetsNext": 63,
       "more": "115 of 139 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -1883,7 +1876,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#1524d4a6a2888a37 (10622)"
+        "#bfd0e01bb9d1bc08 (10729)"
       ]
     }
   },
@@ -1896,9 +1889,9 @@
       "marked": 0,
       "unconfirmed": [],
       "unreported": [],
-      "next": "#a495fdecf72ff83d (627)",
+      "next": "#f89e0328176327c9 (627)",
       "task": "<task5>",
-      "how": "#26e5304a196031b1 (17003)",
+      "how": "#9546c9b1cb00afa0 (17117)",
       "sentences": [
         {
           "n": 1,
@@ -2060,21 +2053,14 @@
           "cell": "PL!A72",
           "column": "Line item",
           "rowText": "PL!72: Line item: Commentary row 69: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 70: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A73",
-          "column": "Line item",
-          "rowText": "PL!73: Line item: Commentary row 70: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#92a6aad4538f92fd (6582)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 63,
-      "more": "91 of 115 sentences remain: report these with report_check, whose result gives the next."
+      "sheetsNext": 64,
+      "more": "92 of 115 sentences remain: report these with report_check, whose result gives the next."
     }
   },
   {
@@ -2309,7 +2295,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task5>",
-      "how": "#5bd0f468204f2631 (17552)",
+      "how": "#93b0b428b2cbb2da (17666)",
       "sentences": [
         {
           "n": 1,
@@ -2482,9 +2468,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#338a45d42e919fad (6689)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 64,
+      "sheetsNext": 63,
       "more": "91 of 115 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -2498,7 +2484,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#1524d4a6a2888a37 (10622)"
+        "#bfd0e01bb9d1bc08 (10729)"
       ]
     }
   },
@@ -2511,9 +2497,9 @@
       "marked": 0,
       "unconfirmed": [],
       "unreported": [],
-      "next": "#51041bb8898fcc27 (649)",
+      "next": "#5bb11abe4f1ee8c3 (649)",
       "task": "<task6>",
-      "how": "#26e5304a196031b1 (17003)",
+      "how": "#9546c9b1cb00afa0 (17117)",
       "sentences": [
         {
           "n": 1,
@@ -2675,21 +2661,14 @@
           "cell": "PL!A96",
           "column": "Line item",
           "rowText": "PL!96: Line item: Commentary row 93: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-        },
-        {
-          "n": 24,
-          "text": "Commentary row 94: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-          "cell": "PL!A97",
-          "column": "Line item",
-          "rowText": "PL!97: Line item: Commentary row 94: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
         }
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#92a6aad4538f92fd (6582)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 63,
-      "more": "67 of 91 sentences remain: report these with report_check, whose result gives the next."
+      "sheetsNext": 64,
+      "more": "68 of 91 sentences remain: report these with report_check, whose result gives the next."
     }
   },
   {
@@ -2948,7 +2927,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task6>",
-      "how": "#af09439307c0ce66 (17574)",
+      "how": "#1087205bb6b90ea4 (17688)",
       "sentences": [
         {
           "n": 1,
@@ -3121,9 +3100,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#338a45d42e919fad (6689)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 64,
+      "sheetsNext": 63,
       "more": "67 of 91 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -3137,7 +3116,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#1524d4a6a2888a37 (10622)"
+        "#bfd0e01bb9d1bc08 (10729)"
       ]
     }
   },
@@ -3152,7 +3131,7 @@
       "unreported": [],
       "next": "#e7db446e89c5da15 (671)",
       "task": "<task7>",
-      "how": "#a97553a440ef1b7d (17003)",
+      "how": "#1dfc99d190d2bcb9 (17117)",
       "sentences": [
         {
           "n": 1,
@@ -3318,9 +3297,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#338a45d42e919fad (6689)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 64,
+      "sheetsNext": 63,
       "more": "44 of 67 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -3604,7 +3583,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task7>",
-      "how": "#571c06ba3b2333e9 (17596)",
+      "how": "#7a2201aba55af500 (17710)",
       "sentences": [
         {
           "n": 1,
@@ -3770,9 +3749,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 65,
+      "sheetsNext": 64,
       "more": "44 of 67 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -3786,7 +3765,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -3801,7 +3780,7 @@
       "unreported": [],
       "next": "#b1140668c9e43750 (694)",
       "task": "<task8>",
-      "how": "#a97553a440ef1b7d (17003)",
+      "how": "#1dfc99d190d2bcb9 (17117)",
       "sentences": [
         {
           "n": 1,
@@ -3967,9 +3946,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#338a45d42e919fad (6689)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 64,
+      "sheetsNext": 63,
       "more": "21 of 44 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -4276,7 +4255,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task8>",
-      "how": "#8b61b5ebc6f716e8 (17619)",
+      "how": "#3af7042a7a16a5ce (17733)",
       "sentences": [
         {
           "n": 1,
@@ -4442,9 +4421,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#51804e0efac24321 (6796)"
+        "#338a45d42e919fad (6689)"
       ],
-      "sheetsNext": 65,
+      "sheetsNext": 64,
       "more": "21 of 44 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -4458,7 +4437,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#edd4de72bf511d83 (10515)"
+        "#1524d4a6a2888a37 (10622)"
       ]
     }
   },
@@ -4473,7 +4452,7 @@
       "unreported": [],
       "next": "#9da18b4f051c08b8 (716)",
       "task": "<task9>",
-      "how": "#243de9f8c540d702 (17003)",
+      "how": "#c9ef916a9ac565de (17117)",
       "sentences": [
         {
           "n": 1,
@@ -4626,9 +4605,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#34be6f1c79b3062a (7438)"
+        "#05f3cc11bb712fec (7331)"
       ],
-      "sheetsNext": 71
+      "sheetsNext": 70
     }
   },
   {
@@ -4957,7 +4936,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task9>",
-      "how": "#eb7ab4470692b722 (17641)",
+      "how": "#724b5acf647dcff8 (17755)",
       "sentences": [
         {
           "n": 1,
@@ -5110,9 +5089,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#b6c92dd89ac2131a (7545)"
+        "#34be6f1c79b3062a (7438)"
       ],
-      "sheetsNext": 72
+      "sheetsNext": 71
     }
   },
   {
@@ -5125,7 +5104,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e112b56b4a91f80d (9766)"
+        "#89d80eebbeddff67 (9873)"
       ]
     }
   },

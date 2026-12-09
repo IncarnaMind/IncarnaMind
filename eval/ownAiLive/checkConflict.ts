@@ -24,6 +24,7 @@ import {
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
+import { boundedQuote } from "../../src/shared/claimParts";
 import {
   buildUpdate,
   CANCEL_GRACE_MS,
@@ -52,11 +53,13 @@ const mindSchema = getSchema(noteExtensions());
 
 export type ConflictCaseId = "disagree" | "dated-amendment" | "control-agree" | "control-periods";
 
-interface ConflictSentenceSeed {
+export interface ConflictSentenceSeed {
   id: ConflictCaseId;
   expected: "needs-a-look" | "supported";
   text: string;
   citeQuery?: { docFilename: string; quote: string };
+  agreeingDoc?: string;
+  disagreeingDoc?: string;
 }
 
 interface ConflictLanguagePack {
@@ -143,6 +146,8 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
         id: "disagree",
         expected: "needs-a-look",
         text: "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.",
+        agreeingDoc: "Audit-Report.md",
+        disagreeingDoc: "Operations-Manual.md",
         citeQuery: {
           docFilename: "Audit-Report.md",
           quote:
@@ -248,6 +253,8 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
         id: "disagree",
         expected: "needs-a-look",
         text: "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。",
+        agreeingDoc: "审计报告.md",
+        disagreeingDoc: "运营手册.md",
         citeQuery: {
           docFilename: "审计报告.md",
           quote: "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。",
@@ -322,19 +329,23 @@ export interface CheckConflictReport {
   runs: ConflictLangRun[];
 }
 
+export interface ConflictMarkSummary {
+  state: string;
+  unsupportedWord: string | null;
+  otherwiseCount: number;
+  evidenceDocs: string[];
+  agreeingDocs: string[];
+  otherwiseDocs: string[];
+  hasChange: boolean;
+  says: string | null;
+}
+
 function readConflictMark(
   snapshot: MindContentSnapshot,
   sentenceText: string,
   documents: readonly Document[],
   folderId: string | null,
-): {
-  state: string;
-  unsupportedWord: string | null;
-  otherwiseCount: number;
-  evidenceDocs: string[];
-  hasChange: boolean;
-  says: string | null;
-} {
+): ConflictMarkSummary {
   const doc = new Y.Doc();
   try {
     const bytes =
@@ -352,6 +363,8 @@ function readConflictMark(
         unsupportedWord: null,
         otherwiseCount: 0,
         evidenceDocs: [],
+        agreeingDocs: [],
+        otherwiseDocs: [],
         hasChange: false,
         says: null,
       };
@@ -364,10 +377,20 @@ function readConflictMark(
       scope: null,
     });
     const docsSet = new Set<string>();
-    if (span.check.evidence?.documentName) docsSet.add(span.check.evidence.documentName);
-    for (const part of span.check.parts ?? []) {
-      for (const cite of part.evidence) {
-        if (cite.documentName) docsSet.add(cite.documentName);
+    const agreeingSet = new Set<string>();
+    const otherwiseDocsSet = new Set<string>();
+    const otherwiseQuotes = new Set(span.check.otherwise ?? []);
+    const allEvidence = [
+      ...(span.check.evidence ? [span.check.evidence] : []),
+      ...(span.check.parts ?? []).flatMap((part) => part.evidence),
+    ];
+    for (const cite of allEvidence) {
+      if (!cite.documentName) continue;
+      docsSet.add(cite.documentName);
+      if (cite.quote && otherwiseQuotes.has(boundedQuote(cite.quote))) {
+        otherwiseDocsSet.add(cite.documentName);
+      } else {
+        agreeingSet.add(cite.documentName);
       }
     }
     return {
@@ -375,6 +398,8 @@ function readConflictMark(
       unsupportedWord: span.check.unsupported?.word ?? null,
       otherwiseCount: span.check.otherwise?.length ?? 0,
       evidenceDocs: [...docsSet],
+      agreeingDocs: [...agreeingSet],
+      otherwiseDocs: [...otherwiseDocsSet],
       hasChange: Boolean(span.check.change),
       says: span.check.says ?? span.check.unsupported?.reason ?? null,
     };
@@ -395,25 +420,36 @@ function clearBlockMark(doc: Y.Doc, blockId: string): void {
   }
 }
 
-function gradeCase(
+const matchesDocName = (docs: readonly string[], expected: string): boolean => {
+  const stem = expected.replace(/\.md$/, "");
+  return docs.some((doc) => doc === expected || doc.replace(/\.md$/, "") === stem);
+};
+
+export function gradeCase(
   scope: "whole-note" | "one-sentence",
   seed: ConflictSentenceSeed,
-  mark: ReturnType<typeof readConflictMark>,
+  mark: ConflictMarkSummary,
   timing?: { wallSec: number; aiRequests: number },
 ): ConflictCaseResult {
   let failureReason: string | null = null;
   if (seed.expected === "needs-a-look") {
     if (mark.state === "supported") {
-      failureReason = "marked supported instead of needs a look";
-    } else if (mark.state !== "contradicted" && mark.state !== "unsupported") {
-      failureReason = `unexpected state "${mark.state}" (expected needs a look)`;
+      failureReason = "marked supported instead of contradicted";
+    } else if (mark.state !== "contradicted") {
+      failureReason = `unexpected state "${mark.state}" (expected contradicted)`;
     } else if (mark.otherwiseCount < 1) {
       failureReason = "missing quote under otherwise";
+    } else if (seed.agreeingDoc && !matchesDocName(mark.agreeingDocs, seed.agreeingDoc)) {
+      failureReason = `missing agreeing quote from ${seed.agreeingDoc} in cites`;
+    } else if (seed.disagreeingDoc && !matchesDocName(mark.otherwiseDocs, seed.disagreeingDoc)) {
+      failureReason = `missing disagreeing quote from ${seed.disagreeingDoc} under otherwise`;
     } else if (mark.hasChange) {
       failureReason = "suggested a change even though Documents disagree";
     }
   } else if (mark.state !== "supported") {
     failureReason = `expected supported, got "${mark.state}"`;
+  } else if (seed.id === "dated-amendment" && mark.otherwiseCount > 0) {
+    failureReason = "dated-amendment must leave otherwise empty";
   }
   return {
     scope,
@@ -707,6 +743,8 @@ export async function runCheckConflictRepeat(options: {
             unsupportedWord: null,
             otherwiseCount: 0,
             evidenceDocs: [],
+            agreeingDocs: [],
+            otherwiseDocs: [],
             hasChange: false,
             says: null,
           };
@@ -794,6 +832,8 @@ export async function runCheckConflictRepeat(options: {
             unsupportedWord: null,
             otherwiseCount: 0,
             evidenceDocs: [],
+            agreeingDocs: [],
+            otherwiseDocs: [],
             hasChange: false,
             says: null,
           };

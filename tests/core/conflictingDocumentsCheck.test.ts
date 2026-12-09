@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { howToJudge } from "../../src/core/agents/ownCheck";
+import { confirmOutsideVerdict } from "../../src/core/answers/checks/outsideResult";
 import { judgingRules } from "../../src/core/answers/checks/prompt";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -117,6 +118,8 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
       );
       expect(how).toContain("with no added search");
       expect(how).toContain("unless a dated newer Document updates the older one");
+      expect(how).toContain("the older Document's quote goes in neither `cites` nor `otherwise`");
+      expect(how).toContain("say in `explanation` that it was replaced");
       expect(how).toContain("disagree with nothing telling which Document is right");
     }
     expect(howToJudge(null, true, false)).toContain(
@@ -124,6 +127,9 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
     );
     expect(judgingRules()).not.toContain("unless another given Passage says otherwise");
     expect(judgingRules()).not.toContain("unless a dated newer Document updates the older one");
+    expect(judgingRules()).not.toContain(
+      "the older Document's quote goes in neither `cites` nor `otherwise`",
+    );
   });
 
   // protects=when the AI returns verdict supported with a confirmed quote under otherwise, code confirmation lands it as contradicted (needs a look) with both quotes and no change; plain supported without otherwise stays supported; both Documents arrive preloaded in en and zh-CN; fails_when=supported with otherwise lands as supported or keeps a change
@@ -332,5 +338,271 @@ describe("conflicting Documents in own-AI Check (#4299)", () => {
       "4号泊位岸电改造项目耗资310万英镑，按计划如期完工。",
     ]);
     expect(spansZh[0]?.check.change).toBeUndefined();
+  });
+
+  // protects=code confirmation promotes supported only and never rewrites partly supported, overstated, not found, or own view when an in-scope otherwise quote is present; fails_when=widening confirmOutsideVerdict beyond supported turns any of those four verdicts into contradicted
+  it("never promotes partly supported, overstated, not found, or own view to contradicted", async () => {
+    let auditId = "";
+    let manualId = "";
+    const sentences = [
+      "The Berth 4 shore-power upgrade cost £2.4 million and used titanium cabling.",
+      "The Berth 4 shore-power upgrade cut costs by more than half across every port.",
+      "The Berth 4 shore-power upgrade was approved by the city council in May.",
+      "The Berth 4 shore-power upgrade deserves a regional engineering award.",
+    ];
+    const reportedVerdicts = ["partly supported", "overstated", "not found", "own view"] as const;
+
+    const ownAi = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const task = structured<CheckTaskPayload>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const auditPassage = task.passages.find((p) => p.documentId === auditId);
+      const manualPassage = task.passages.find((p) => p.documentId === manualId);
+      if (!auditPassage || !manualPassage) throw new Error("Missing expected passages");
+      const auditHandle = firstHandleOf(auditPassage.text, "£2.4 million");
+      const manualHandle = firstHandleOf(manualPassage.text, "£3.1 million");
+
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: task.task,
+            results: task.sentences.map((s) => {
+              const idx = sentences.indexOf(s.text);
+              const verdict = reportedVerdicts[idx] ?? "not found";
+              return {
+                n: s.n,
+                verdict,
+                cites: verdict === "own view" ? [] : [auditHandle],
+                otherwise: [manualHandle],
+                explanation: `Reported as ${verdict} with an otherwise quote.`,
+              };
+            }),
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Checked." };
+    });
+
+    const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { canvasFiles, ownAi },
+      { modelSetUp: false },
+    );
+    const sources = await createSourceFolder();
+    const [manual, audit] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Operations-Manual.md", MANUAL_EN),
+      await writeSourceFile(sources, "Audit-Report.md", AUDIT_EN),
+    ]);
+    if (!manual || !audit) throw new Error("Documents were not added.");
+    manualId = manual.id;
+    auditId = audit.id;
+    const folder = await core.createLibraryGroup({ name: "NonSupported", description: "EN" });
+    await core.assignDocumentGroup(manual.id, folder.id);
+    await core.assignDocumentGroup(audit.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: false,
+    });
+
+    const mind = await core.createMind({ title: "Non-supported verdicts", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(
+      client,
+      sentences.map((s) => note(s)),
+    );
+    await client.settled();
+
+    let doneResolve!: () => void;
+    const done = new Promise<void>((resolve) => {
+      doneResolve = resolve;
+    });
+    const unsub = core.on("agents.ownCheck", (ev) => {
+      if (ev.mindId === mind.id) doneResolve();
+    });
+    try {
+      expect(await core.checkWithOwnAi(mind.id)).toMatchObject({ kind: "started" });
+      await done;
+    } finally {
+      unsub();
+    }
+
+    const spans = claimSpans(readMind(client), null);
+    expect(spans).toHaveLength(4);
+    expect(spans[0]?.check.state).toBe("unsupported");
+    expect(spans[0]?.check.unsupported?.word).toBe("partly-supported");
+    expect(spans[1]?.check.state).toBe("unsupported");
+    expect(spans[1]?.check.unsupported?.word).toBe("overstated");
+    expect(spans[2]?.check.state).toBe("unsupported");
+    expect(spans[2]?.check.unsupported?.word).toBe("not-found");
+    expect(spans[3]?.check.state).toBe("unsupported");
+    expect(spans[3]?.check.unsupported?.word).toBe("own-view");
+
+    // Also verify confirmOutsideVerdict leaves every non-supported verdict untouched directly.
+    const cite = spans[0]?.check.parts?.[0]?.evidence[1] ?? spans[3]?.check.unsupported?.quoted;
+    expect(cite).toBeDefined();
+    if (cite) {
+      const dummyCite = {
+        passageId: cite.passageId ?? "",
+        documentId: cite.documentId ?? "",
+        documentName: cite.documentName ?? "",
+        contentHash: cite.contentHash ?? "",
+        quote: cite.quote ?? "",
+        pageFrom: cite.pageFrom,
+        pageTo: cite.pageTo,
+        location: cite.location,
+        check: "found" as const,
+        checkReason: null,
+      };
+      for (const verdict of ["partly-supported", "overstated", "not-found", "own-view"] as const) {
+        const res = confirmOutsideVerdict(
+          {
+            n: 1,
+            verdict,
+            evidence: [dummyCite],
+            otherwise: [dummyCite],
+            worked: null,
+            explanation: "test",
+            change: null,
+          },
+          [dummyCite],
+          [dummyCite],
+        );
+        expect(res.item.verdict).toBe(verdict);
+        expect(res.confirmedOtherwise).toEqual([dummyCite]);
+      }
+    }
+  });
+
+  // protects=workedResult keeps an in-scope otherwise citation outside the working's own inputs as an extra Citation on a worked-out claim; fails_when=extraOtherwise is dropped from workedResult
+  it("preserves an otherwise citation outside working inputs on a worked-out claim", async () => {
+    const LEDGER = [
+      "# Berth 4 Capital Ledger",
+      "",
+      "Phase 1 shore-power works cost £2.0 million and Phase 2 shore-power works cost £3.0 million.",
+    ].join("\n");
+    const SUMMARY = [
+      "# Port Executive Summary",
+      "",
+      "Combined Berth 4 shore-power spending totaled £6.5 million.",
+    ].join("\n");
+    const WORKED_CLAIM = "Combined Berth 4 shore-power spending totaled £5.0 million.";
+
+    let ledgerId = "";
+    let summaryId = "";
+
+    const ownAi = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const task = structured<CheckTaskPayload>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const sentence = task.sentences[0];
+      if (!sentence) throw new Error("Missing sentence in task");
+      const ledgerPassage = task.passages.find((p) => p.documentId === ledgerId);
+      const summaryPassage = task.passages.find((p) => p.documentId === summaryId);
+      if (!ledgerPassage || !summaryPassage) throw new Error("Missing ledger or summary passage");
+      const ledgerHandle = firstHandleOf(ledgerPassage.text, "£2.0 million");
+      const summaryHandle = firstHandleOf(summaryPassage.text, "£6.5 million");
+
+      const reported = structured<{
+        marked: number;
+        unconfirmed: unknown[];
+        unreported: unknown[];
+      }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: task.task,
+            results: [
+              {
+                n: sentence.n,
+                verdict: "supported",
+                cites: [ledgerHandle],
+                otherwise: [summaryHandle],
+                working: {
+                  inputs: [
+                    { name: "phase1", value: 2.0, cite: ledgerHandle },
+                    { name: "phase2", value: 3.0, cite: ledgerHandle },
+                  ],
+                  expression: "phase1 + phase2",
+                  figure: "£5.0 million",
+                },
+                explanation:
+                  "The Capital Ledger sums to £5.0 million, while the Port Executive Summary states £6.5 million.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(reported).toMatchObject({ marked: 1, unconfirmed: [], unreported: [] });
+      return { kind: "finished", reply: "Checked." };
+    });
+
+    const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { canvasFiles, ownAi },
+      { modelSetUp: false },
+    );
+    const sources = await createSourceFolder();
+    const [ledger, summary] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Capital-Ledger.md", LEDGER),
+      await writeSourceFile(sources, "Executive-Summary.md", SUMMARY),
+    ]);
+    if (!ledger || !summary) throw new Error("Documents were not added.");
+    ledgerId = ledger.id;
+    summaryId = summary.id;
+    const folder = await core.createLibraryGroup({ name: "WorkedConflict", description: "EN" });
+    await core.assignDocumentGroup(ledger.id, folder.id);
+    await core.assignDocumentGroup(summary.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: false,
+    });
+
+    const mind = await core.createMind({ title: "Worked conflict", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note(WORKED_CLAIM)]);
+    await client.settled();
+
+    let doneResolve!: () => void;
+    const done = new Promise<void>((resolve) => {
+      doneResolve = resolve;
+    });
+    const unsub = core.on("agents.ownCheck", (ev) => {
+      if (ev.mindId === mind.id) doneResolve();
+    });
+    try {
+      expect(await core.checkWithOwnAi(mind.id)).toMatchObject({ kind: "started" });
+      await done;
+    } finally {
+      unsub();
+    }
+
+    const spans = claimSpans(readMind(client), null);
+    expect(spans).toHaveLength(1);
+    const check = spans[0]?.check;
+    expect(check?.state).toBe("contradicted");
+    expect(check?.change).toBeUndefined();
+    expect(check?.otherwise).toEqual([
+      "Combined Berth 4 shore-power spending totaled £6.5 million.",
+    ]);
+    const citedDocIds = [
+      ...(check?.evidence ? [check.evidence.documentId] : []),
+      ...(check?.parts?.flatMap((p) => p.evidence.map((e) => e.documentId)) ?? []),
+    ];
+    expect(citedDocIds).toContain(ledger.id);
+    expect(citedDocIds).toContain(summary.id);
+    expect(check?.versions?.map((v) => v.documentId)).toContain(summary.id);
   });
 });

@@ -14,7 +14,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import type { CheckConflictReport } from "../../eval/ownAiLive/checkConflict";
+import {
+  type CheckConflictReport,
+  type ConflictMarkSummary,
+  type ConflictSentenceSeed,
+  gradeCase,
+} from "../../eval/ownAiLive/checkConflict";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(__dirname, "../..");
@@ -160,4 +165,72 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
     expect(wholeDisagree?.otherwiseCount).toBeGreaterThanOrEqual(1);
     expect(wholeDisagree?.hasChange).toBe(false);
   }, 120_000);
+
+  // protects=gradeCase strictly requires contradicted, agreeing quote in cites, disagreeing quote under otherwise, and no change on disagree, and requires empty otherwise on dated-amendment; fails_when=unsupported, missing agreeing cite, or non-empty otherwise on dated-amendment slips through
+  it("grades disagree and dated-amendment strictly", () => {
+    const disagreeSeed: ConflictSentenceSeed = {
+      id: "disagree",
+      expected: "needs-a-look",
+      text: "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.",
+      agreeingDoc: "Audit-Report.md",
+      disagreeingDoc: "Operations-Manual.md",
+    };
+    const validDisagree: ConflictMarkSummary = {
+      state: "contradicted",
+      unsupportedWord: null,
+      otherwiseCount: 1,
+      evidenceDocs: ["Audit-Report.md", "Operations-Manual.md"],
+      agreeingDocs: ["Audit-Report.md"],
+      otherwiseDocs: ["Operations-Manual.md"],
+      hasChange: false,
+      says: "Documents disagree.",
+    };
+    expect(gradeCase("whole-note", disagreeSeed, validDisagree).passed).toBe(true);
+
+    const unsupportedRes = gradeCase("whole-note", disagreeSeed, {
+      ...validDisagree,
+      state: "unsupported",
+    });
+    expect(unsupportedRes.passed).toBe(false);
+    expect(unsupportedRes.failureReason).toContain("expected contradicted");
+
+    const missingAgreeRes = gradeCase("whole-note", disagreeSeed, {
+      ...validDisagree,
+      agreeingDocs: [],
+    });
+    expect(missingAgreeRes.passed).toBe(false);
+    expect(missingAgreeRes.failureReason).toContain("missing agreeing quote");
+
+    const missingOtherRes = gradeCase("whole-note", disagreeSeed, {
+      ...validDisagree,
+      otherwiseDocs: [],
+    });
+    expect(missingOtherRes.passed).toBe(false);
+    expect(missingOtherRes.failureReason).toContain("missing disagreeing quote");
+
+    const withChangeRes = gradeCase("whole-note", disagreeSeed, {
+      ...validDisagree,
+      hasChange: true,
+    });
+    expect(withChangeRes.passed).toBe(false);
+    expect(withChangeRes.failureReason).toContain("suggested a change");
+
+    const amendmentSeed: ConflictSentenceSeed = {
+      id: "dated-amendment",
+      expected: "supported",
+      text: "Standard payment terms for Meridian Hardware invoices are net 45 days from receipt.",
+    };
+    const amendmentWithOtherwise = gradeCase("one-sentence", amendmentSeed, {
+      state: "supported",
+      unsupportedWord: null,
+      otherwiseCount: 1,
+      evidenceDocs: ["Amendment-No-1-June-2026.md", "Master-Supply-Agreement-Jan-2025.md"],
+      agreeingDocs: ["Amendment-No-1-June-2026.md"],
+      otherwiseDocs: ["Master-Supply-Agreement-Jan-2025.md"],
+      hasChange: false,
+      says: "Amendment replaces original.",
+    });
+    expect(amendmentWithOtherwise.passed).toBe(false);
+    expect(amendmentWithOtherwise.failureReason).toContain("otherwise empty");
+  });
 });
