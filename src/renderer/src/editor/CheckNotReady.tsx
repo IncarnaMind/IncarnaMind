@@ -1,6 +1,6 @@
 import type { AgentPairing, ChatReadiness } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
-import { askAgent, useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
+import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
 import { dismissCheckProblem } from "../checks";
 import {
   installClaudeCodeFromEntry,
@@ -40,6 +40,7 @@ export function CheckNotReady({
   useReadAgentsToAsk(mindId);
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(mindId);
+  const noteAgents = useNoteAgents(mindId);
   const connected = useConnectedAgentsRead(null);
   const installAvailability = useClaudeCodeInstallAvailability();
   const inNote = useNoteAskShown(mindId);
@@ -48,8 +49,11 @@ export function CheckNotReady({
   const noModel = readiness.reason === "no-provider";
   // Until the agents are read the line holds its place, empty, so the card's height is right when
   // it comes.
-  if (noModel && agents === null) return <p className="mind-health-line">{"\u00A0"}</p>;
-  if (noModel && agents !== null && agents.length > 0) {
+  if (noModel && agents === null && noteAgents.length === 0) {
+    return <p className="mind-health-line">{"\u00A0"}</p>;
+  }
+  const askableAgents = agents && agents.length > 0 ? agents : noteAgents;
+  if (noModel && askableAgents.length > 0) {
     // An agent that runs here checks in the background, as the Note's Check does (#3606); with the
     // Note's own input there is no other chat to continue in (#3896).
     const ask = async (agent: AgentPairing, openChat = false) => {
@@ -60,7 +64,7 @@ export function CheckNotReady({
     };
     return (
       <AskAgentLine
-        agents={agents}
+        agents={askableAgents}
         label={(agent) => t("agents.ask.action", { agent })}
         onAsk={(agent) => void ask(agent).catch(useAppStore.getState().reportError)}
         {...(!inNote && { onContinue: (agent: AgentPairing) => void ask(agent, true) })}

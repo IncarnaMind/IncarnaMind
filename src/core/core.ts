@@ -97,6 +97,7 @@ import {
   HOSTED_FLOW_SENDS,
   serviceOf,
 } from "./agents";
+import { createAcpNarrowChecks } from "./agents/acpNarrowCheck";
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
@@ -3723,6 +3724,13 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.othersHoldTerms(text, except, documentIds, leftOut),
     },
     engine: answerEngine,
+    ownAiCheckSentences: async (input) => {
+      const sealed = await ownAiChecks.checkNarrowed(input);
+      if (sealed.kind !== "no-own-ai") return sealed;
+      return acpNarrowChecks ? acpNarrowChecks.checkNarrowed(input) : sealed;
+    },
+    ownAiCheckRunning: (mindId) =>
+      ownAiChecks.isRunning(mindId) || (acpNarrowChecks?.isRunning(mindId) ?? false),
     retention,
     recheckCitation: (citation) => recheckCitation(documents, citation),
     estimateRead(model, read) {
@@ -7689,33 +7697,11 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey, apart) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey, apart),
+      checkTask: (...args) => checks.checkTaskOutside(...args),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       sheetDelivery: checks.sheetDeliveryOutside,
-      landJudged: (
-        mindId,
-        documentIds,
-        agent,
-        task,
-        judged,
-        libVersion,
-        share,
-        runKey,
-        sessionReadIds,
-      ) =>
-        checks.landJudgedOutside(
-          mindId,
-          documentIds,
-          agent,
-          task,
-          judged,
-          libVersion,
-          share,
-          runKey,
-          sessionReadIds,
-        ),
+      landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
@@ -8248,6 +8234,7 @@ export function createCore(adapters: CoreAdapters): Core {
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
+  let acpNarrowChecks: ReturnType<typeof createAcpNarrowChecks> | undefined;
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const checkItems = createCheckItems({
@@ -8547,6 +8534,21 @@ export function createCore(adapters: CoreAdapters): Core {
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
+  acpNarrowChecks = createAcpNarrowChecks({
+    runner: adapters.ownAi,
+    db,
+    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    consent,
+    localOnly: () => embedding.localOnly(),
+    isBusy: (mindId) =>
+      ownAiChecks.isRunning(mindId) ||
+      ownAiConversations.runningTurns().some((turn) => turn.mindId === mindId),
+    askNarrow: ownAiConversations.askNarrow,
+    modeFor: ownAiConversations.modeFor,
+    turnNow: ownAiConversations.now,
+    stop: ownAiConversations.stop,
+    onTurn: (listener) => events.on("agents.noteTurn", listener),
+  });
   const invalidateClientPreflight = (client?: string | null) => {
     if (client === undefined || client === null) {
       ownAiConversations.invalidatePreflight();

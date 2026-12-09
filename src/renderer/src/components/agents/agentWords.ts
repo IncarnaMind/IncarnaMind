@@ -238,6 +238,7 @@ export function ownCheckProblemKey(
   const { background = true, count } = options;
   const sealedApiKeyClient = client === "qwen-code";
   const sealedAcpClient = client === "qwen-code" || client === "opencode";
+  if (problem === "missing") return "noteAsk.problem.missing" as const;
   if (problem === "signed-out") {
     if (sealedApiKeyClient) {
       return background
