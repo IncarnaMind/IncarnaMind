@@ -1051,3 +1051,285 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+const CARD_PLACE_COPY = {
+  en: {
+    topLead: "The opening briefing confirms the South Berth Upgrade cost £3.1 million ",
+    topTail: ", covering every outer pier survey completed in spring.",
+    paraLead:
+      "Engineers inspected the breakwater pilings along the outer quay wall throughout autumn. The Harbour Operations Manual says it cost £3.1 million ",
+    paraTail: ", and crews finished the remaining concrete work before winter ferries returned.",
+    paraPhrase: "says it cost £3.1 million",
+    pairLead: "Both harbour filings agree the budget lists 3,100,000 for the upgrade ",
+    pairTail: ", matching the final reserve ledger.",
+    pairPhrase: "lists 3,100,000 for the upgrade",
+    listLead: "Monthly inspections confirm the South Berth Upgrade cost £3.1 million ",
+    listTail: " across all slips.",
+    listPhrase: "Monthly inspections confirm",
+    cellLead: "The North Pier audit report records £2.4 million spent ",
+    cellTail: " this year.",
+    cellPhrase: "records £2.4 million spent",
+    bottomLead: "The final closing memorandum confirms £2.4 million spent at North Pier ",
+    bottomTail: ", leaving the reserve intact.",
+    bottomPhrase: "£2.4 million spent at North Pier",
+    topPhrase: "opening briefing confirms",
+  },
+  "zh-CN": {
+    topLead: "开篇简报确认南泊位改造工程花费 310 万英镑 ",
+    topTail: "，涵盖春季完成的全部外码头勘测工作。",
+    paraLead:
+      "工程团队在秋季逐一检查了外码头防波堤沿线的全部混凝土桩基。港口运营手册记录该工程花费 310 万英镑 ",
+    paraTail: "，施工人员在冬季渡轮复航前完成了全部收尾作业。",
+    paraPhrase: "记录该工程花费 310 万英镑",
+    pairLead: "两份港务备案文件均确认预算表列出了 310 万改造经费 ",
+    pairTail: "，与准备金总账一致。",
+    pairPhrase: "列出了 310 万改造经费",
+    listLead: "月度巡检确认南泊位改造经费为 310 万英镑 ",
+    listTail: "，覆盖全部船坞。",
+    listPhrase: "南泊位改造经费为 310 万英镑",
+    cellLead: "北码头审计报告记录年度支出为 240 万英镑 ",
+    cellTail: "，未超出预算。",
+    cellPhrase: "记录年度支出为 240 万英镑",
+    bottomLead: "最终结项备忘录确认北码头共支出 240 万英镑 ",
+    bottomTail: "，准备金余额充足。",
+    bottomPhrase: "确认北码头共支出 240 万英镑",
+    topPhrase: "开篇简报确认南泊位改造工程花费 310 万英镑",
+  },
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a hidden Citation card clears the line it sits on across containers, top/bottom, keyboard and side-by-side (${language})`, async () => {
+    test.setTimeout(180_000);
+    const copy = CARD_PLACE_COPY[language];
+    await writeFile(join(sources, "Harbour.pdf"), HARBOUR_REPORT);
+    const { app, window } = await launchApp(dataDir, { citationNumbers: false });
+    try {
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 1100, 820);
+      await addDocuments(window, [join(sources, "Harbour.pdf")]);
+      const [harbour] = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+      );
+      const cite = (page: number, quote: string) => ({
+        type: "citation",
+        attrs: {
+          documentId: harbour?.id,
+          documentName: "Harbour",
+          contentHash: harbour?.contentHash,
+          pageFrom: page,
+          pageTo: page,
+          location: null,
+          quote,
+          check: "found",
+          checkReason: null,
+        },
+      });
+      const c1 = cite(1, "The South Berth Upgrade cost £3.1 million in 2026.");
+      const c2 = cite(2, "The budget table lists 3,100,000 for the South Berth Upgrade.");
+      const c3 = cite(3, "The North Pier audit report records £2.4 million spent.");
+      const ai = (value: string) => ({
+        type: "text",
+        text: value,
+        marks: [{ type: "generated" }],
+      });
+      const fillers = Array.from({ length: 12 }, (_, i) =>
+        paragraph(text(`Harbour log entry ${i + 1}: steady channel conditions along the pier.`)),
+      );
+
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor");
+      await editor.evaluate(
+        (dom, content) => {
+          (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, content);
+        },
+        [
+          // Near the top of the window (card flips below the line).
+          paragraph(ai(copy.topLead), c1, ai(copy.topTail)),
+          paragraph(text("Spacer one between the opening line and the main body.")),
+          paragraph(text("Spacer two between the opening line and the main body.")),
+          paragraph(text("Spacer three between the opening line and the main body.")),
+          paragraph(text("Spacer four between the opening line and the main body.")),
+          paragraph(text("Spacer five between the opening line and the main body.")),
+          // Wrapped AI-written paragraph in the middle of the window (room above).
+          paragraph(ai(copy.paraLead), c1, ai(copy.paraTail)),
+          // Side-by-side Citations ("1 of 2" and "2 of 2").
+          paragraph(ai(copy.pairLead), c1, ai(" "), c2, ai(copy.pairTail)),
+          // List item.
+          {
+            type: "bulletList",
+            content: [
+              {
+                type: "listItem",
+                content: [paragraph(ai(copy.listLead), c1, ai(copy.listTail))],
+              },
+            ],
+          },
+          // Table cell.
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [paragraph(ai(copy.cellLead), c3, ai(copy.cellTail))],
+                  },
+                ],
+              },
+            ],
+          },
+          ...fillers,
+          // Near the bottom of the window when scrolled down.
+          paragraph(ai(copy.bottomLead), c3, ai(copy.bottomTail)),
+        ],
+      );
+
+      await expect(editor.getByTestId("citation")).toHaveCount(7);
+      await expect(hiddenChips(editor)).toHaveCount(7);
+
+      const card = window.getByTestId("citation-card");
+      const measureCardAndLine = (chipIndex: number) =>
+        editor.evaluate((dom, index) => {
+          const cardEl = document.querySelector<HTMLElement>('[data-testid="citation-card"]');
+          const chipEl = dom.querySelectorAll<HTMLElement>('[data-testid="citation-chip"]')[index];
+          if (!cardEl || !chipEl) return null;
+          const cardRect = cardEl.getBoundingClientRect();
+          const chipRect = chipEl.getBoundingClientRect();
+          const block = chipEl.closest("p, h1, h2, h3, h4, h5, h6, td, th, li");
+          if (!block) return null;
+          const matching: DOMRect[] = [];
+          const walker = dom.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (
+              node.parentElement?.closest(
+                '[contenteditable="false"], .citation-lead-space, .citation-gap-space',
+              )
+            ) {
+              continue;
+            }
+            const range = dom.ownerDocument.createRange();
+            range.selectNodeContents(node);
+            for (const rect of range.getClientRects()) {
+              if (rect.width <= 0 || rect.height <= 0) continue;
+              if (chipRect.top >= rect.top - 4 && chipRect.top <= rect.bottom + 4) {
+                matching.push(rect);
+              }
+            }
+          }
+          if (matching.length === 0) return null;
+          const lineTop = Math.min(...matching.map((r) => r.top));
+          const lineBottom = Math.max(...matching.map((r) => r.bottom));
+          return {
+            cardTop: Number(cardRect.top.toFixed(2)),
+            cardBottom: Number(cardRect.bottom.toFixed(2)),
+            lineTop: Number(lineTop.toFixed(2)),
+            lineBottom: Number(lineBottom.toFixed(2)),
+          };
+        }, chipIndex);
+
+      const assertClear = async (chipIndex: number, label: string, side?: "above" | "below") => {
+        await expect(card).toBeVisible();
+        await motionSettled(window);
+        const box = await measureCardAndLine(chipIndex);
+        expect(box, `${label}: measured card and line box`).not.toBeNull();
+        if (!box) return;
+        const aboveGap = Number((box.lineTop - box.cardBottom).toFixed(2));
+        const belowGap = Number((box.cardTop - box.lineBottom).toFixed(2));
+        const clearAbove = box.cardBottom <= box.lineTop;
+        const clearBelow = box.cardTop >= box.lineBottom;
+        expect(
+          clearAbove || clearBelow,
+          `${label}: card [${box.cardTop}..${box.cardBottom}] overlaps line [${box.lineTop}..${box.lineBottom}]`,
+        ).toBe(true);
+        if (side === "above") expect(clearAbove, `${label}: expected above`).toBe(true);
+        if (side === "below") expect(clearBelow, `${label}: expected below`).toBe(true);
+        const gap = clearAbove ? aboveGap : belowGap;
+        expect(
+          gap,
+          `${label}: gap=${gap}px (card [${box.cardTop}..${box.cardBottom}], line [${box.lineTop}..${box.lineBottom}])`,
+        ).toBeGreaterThanOrEqual(4);
+        expect(gap, `${label}: gap=${gap}px`).toBeLessThanOrEqual(12);
+      };
+
+      // 1. Wrapped AI-written paragraph in the middle of the window (pressed words, above the line).
+      await pressOn(window, editor, copy.paraPhrase);
+      await expect(card).toBeVisible();
+      await motionSettled(window);
+      await screenshot(window, `hidden-citation-card-place-${language}`);
+      await assertClear(1, `paragraph pressed (${language})`, "above");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+
+      // 2. Opened by keyboard (focusing the hidden chip, as Tab does).
+      await editor.getByTestId("citation-chip").nth(1).focus();
+      await assertClear(1, `paragraph keyboard (${language})`, "above");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+
+      // 3. Near the top of the window (flips below the line).
+      await pressOn(window, editor, copy.topPhrase);
+      await assertClear(0, `top paragraph (${language})`, "below");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+
+      // 4. Side-by-side Citations ("1 of 2" and "2 of 2").
+      await pressOn(window, editor, copy.pairPhrase);
+      await assertClear(2, `side-by-side 1 of 2 (${language})`, "above");
+      await pointAndClick(window, card.getByTestId("citation-run-next"));
+      await assertClear(3, `side-by-side 2 of 2 (${language})`, "above");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+
+      // 5. List item.
+      await pressOn(window, editor, copy.listPhrase);
+      await assertClear(4, `list item (${language})`, "above");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+
+      // 6. Table cell.
+      await pressOn(window, editor, copy.cellPhrase);
+      await assertClear(5, `table cell (${language})`, "above");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+
+      // 7. Near the bottom of the window (scrolled down; card stays above the line).
+      await editor.evaluate((dom) => {
+        const scroller = dom.closest(".mind-scroller");
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+      await motionSettled(window);
+      await pressOn(window, editor, copy.bottomPhrase);
+      await assertClear(6, `bottom paragraph (${language})`, "above");
+      await window.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+
+      // 8. Numbered style keeps its place anchored to the visible chip.
+      await runCommandNamed(window, "mind.citationNumbers", "citation.numbers.show");
+      await expect(hiddenChips(editor)).toHaveCount(0);
+      await editor.evaluate((dom) => {
+        const scroller = dom.closest(".mind-scroller");
+        if (scroller) scroller.scrollTop = 0;
+      });
+      await motionSettled(window);
+      await editor.getByTestId("citation-chip").nth(1).focus();
+      await expect(card).toBeVisible();
+      await motionSettled(window);
+      const numberedBox = await editor.evaluate((dom) => {
+        const cardEl = document.querySelector<HTMLElement>('[data-testid="citation-card"]');
+        const chipEl = dom.querySelectorAll<HTMLElement>('[data-testid="citation-chip"]')[1];
+        if (!cardEl || !chipEl) return null;
+        const c = cardEl.getBoundingClientRect();
+        const m = chipEl.getBoundingClientRect();
+        return { gap: Number((m.top - c.bottom).toFixed(2)), chipHeight: m.height };
+      });
+      expect(numberedBox?.chipHeight).toBeGreaterThan(10);
+      expect(numberedBox?.gap).toBeGreaterThanOrEqual(3);
+      expect(numberedBox?.gap).toBeLessThanOrEqual(6);
+    } finally {
+      await app.close();
+    }
+  });
+}

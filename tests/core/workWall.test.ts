@@ -151,6 +151,12 @@ describe("what a place reads", () => {
       ["a2"],
     ],
     [
+      "inside, picked Documents inside the wall narrow it (#4275)",
+      "noteA",
+      scope({ documentIds: ["a1"] }),
+      ["a1"],
+    ],
+    [
       "inside, a picked Document can't widen it",
       "noteA",
       scope({ documentIds: ["o1"] }),

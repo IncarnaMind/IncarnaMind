@@ -1538,7 +1538,7 @@ function MindEditorView({
           createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
         {!readOnly &&
           slots.ask &&
-          createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
+          createPortal(<NoteAsk mindId={mindId} editor={editor} doc={doc} />, slots.ask)}
         {badgeTarget &&
           createPortal(<CheckBadge editor={editor} doc={doc} mindId={mindId} />, badgeTarget)}
         {readOnly && <MindNotice kind="read-only" />}

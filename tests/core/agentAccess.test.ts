@@ -396,6 +396,109 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     expect(own.next).toBe(translate("en", "agents.check.counted"));
   });
 
+  // protects=chosen-scope check marks are counted as supported when chosenScopeWithin confirms the AI reaches every Document in the chosen scope, and masked as notChecked/beyond-reach with countedUnseen when it does not (#4275); fails_when=chosen-scope marks are unconditionally masked as beyond-reach or unconditionally revealed
+  it("counts chosen-scope marks when within reach and masks them when beyond reach", async () => {
+    const chosen = { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b"] };
+    const item = {
+      kind: "sentence" as const,
+      text: "Spring tides come twice a month.",
+      origin: "other" as const,
+      reason: null,
+      row: "supported" as const,
+      result: "supported" as const,
+      says: null,
+      evidence: null,
+      judgedOn: null,
+      toCite: null,
+      check: {
+        model: null,
+        at: "2026-11-01T09:00:00.000Z",
+        scope: { folderId: null, widened: false, chosen },
+      },
+      scope: { folderId: null, widened: false, chosen },
+    };
+    const landed = {
+      marked: 2,
+      unconfirmed: [],
+      unreported: [],
+      unknown: [],
+      changed: [],
+      changesNotKept: [],
+      explainIn: null,
+      evidenceUnkept: [],
+      results: new Map(),
+    };
+    const makeAccess = (covered: boolean) =>
+      accessChecking(
+        async () => CHECKED,
+        () => 0,
+        {
+          chosenScopeWithin: () => covered,
+          checkTask: (_mindId, _reach, _every, _version, _draw, peek) => ({
+            ok: true,
+            value: {
+              task: "t1",
+              sentences: peek ? [] : [{ n: 1, text: item.text, id: "s1" }],
+            },
+          }),
+          landJudged: () => ({ ok: true, value: landed }),
+          checkRecord: async () => ({
+            models: [],
+            sentences: [item, { ...item, text: "Neap tides are smaller." }],
+          }),
+        },
+      );
+
+    const within = makeAccess(true);
+    const { task: t1 } = await within.checkMindYourself({ mindId: "note" });
+    const reportedWithin = await within.reportCheck({
+      mindId: "note",
+      task: t1,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedWithin.counts).toEqual({
+      supported: 2,
+      needLook: 0,
+      notChecked: 0,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedWithin.next).toBe(translate("en", "agents.check.counted"));
+    expect(await within.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 2,
+      notChecked: 0,
+    });
+
+    const outside = makeAccess(false);
+    const { task: t2 } = await outside.checkMindYourself({ mindId: "note" });
+    const reportedOutside = await outside.reportCheck({
+      mindId: "note",
+      task: t2,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedOutside.counts).toEqual({
+      supported: 0,
+      needLook: 0,
+      notChecked: 2,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedOutside.next).toBe(
+      translate("en", "agents.check.countedUnseen.other", { count: 2 }),
+    );
+    expect(await outside.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 0,
+      notChecked: 2,
+      claims: expect.arrayContaining([
+        expect.objectContaining({
+          group: "notChecked",
+          result: "not-checked",
+          reason: "beyond-reach",
+        }),
+      ]),
+    });
+  });
+
   // protects=a sentence the check found to be the writer's own view is counted as one, never as supported and never as a claim that needs a look (#3322); fails_when=it is listed among the claims to fix or counted as supported
   it("counts the writer's own views apart, never as needing a look", async () => {
     const item = {

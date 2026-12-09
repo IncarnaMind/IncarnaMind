@@ -1,8 +1,9 @@
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
-import type { Mind } from "../../core/api";
+import type { Mind, SearchScope } from "../../core/api";
 import { isProcessing } from "../../shared/documentStatus";
 import { isListedMind } from "../../shared/listedMinds";
+import { hasSearchScope } from "../../shared/searchScope";
 import { core } from "./core";
 import { createHomeNoteStateReader, type HomeNoteReading } from "./homeNoteStates";
 import { isListedDocument } from "./meetingTranscript";
@@ -11,12 +12,31 @@ import { type AppState, exampleMindIds, useAppStore } from "./store";
 
 const NO_MINDS: readonly Mind[] = [];
 
-// Home's tab unmounts while another is shown: what the User unfolded and where they scrolled
-// wait here for when they come back.
-export const useHomeView = create<{ all: boolean; scrollTop: number }>()(() => ({
+// Home's tab unmounts while another is shown: what the User unfolded, where they scrolled, and any
+// pending Search scope from "Ask about" wait here for when they come back.
+export const useHomeView = create<{
+  all: boolean;
+  scrollTop: number;
+  askScope: SearchScope | null;
+  askFocusSeq: number;
+}>()(() => ({
   all: false,
   scrollTop: 0,
+  askScope: null,
+  askFocusSeq: 0,
 }));
+
+export function setHomeAskScope(scope: SearchScope | null, focus = false): void {
+  const next = scope && hasSearchScope(scope) ? scope : null;
+  useHomeView.setState((state) => ({
+    askScope: next,
+    ...(focus && { askFocusSeq: state.askFocusSeq + 1 }),
+  }));
+}
+
+export function clearHomeAskFocus(): void {
+  useHomeView.setState((state) => (state.askFocusSeq === 0 ? state : { askFocusSeq: 0 }));
+}
 
 export function ownMindsOf(
   state: Pick<AppState, "minds" | "examples" | "otherExamples">,

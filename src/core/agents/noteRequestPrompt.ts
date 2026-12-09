@@ -210,6 +210,30 @@ const preloadedHasPassages = (raw: string): boolean => {
   }
 };
 
+/** The Note's chosen Search scope, as `promptOf` tells the AI where to look first (#4275). */
+export interface AgentNoteSearchScope {
+  folders: readonly { id: string; name: string }[];
+  documents: readonly { id: string; name: string }[];
+  tags?: readonly { id: string; name: string }[];
+  folderParts?: AgentNoteFolderParts | null;
+}
+
+function scopeLines(scope: AgentNoteSearchScope | null): string[] {
+  if (scope === null) return [];
+  const items = [
+    ...scope.folders.map((each) => `Folder “${each.name}” (folderId: ${each.id})`),
+    ...(scope.tags ?? []).map((each) => `Tag “${each.name}”`),
+    ...scope.documents.map((each) => `“${each.name}” (documentId: ${each.id})`),
+  ];
+  if (items.length === 0) return [];
+  const docsOnly =
+    scope.folders.length === 0 && (scope.tags?.length ?? 0) === 0 && scope.documents.length > 0;
+  const line = docsOnly
+    ? `This note's Search scope is narrowed to: ${items.join("; ")}. Look there first (read them directly with read_passages, documentIds and cited: true, no list_minds first) and answer from those Documents unless the User asks to look elsewhere.`
+    : `This note's Search scope is narrowed to: ${items.join("; ")}. Look there first and answer from that scope unless the User asks to look elsewhere.`;
+  return [line, ...folderLines(scope.folderParts ?? null)];
+}
+
 export function promptOf(
   title: string,
   mindId: string,
@@ -223,6 +247,7 @@ export function promptOf(
   empty = false,
   wholeNoteCheck = true,
   preloadedCheckTask?: string,
+  scope: AgentNoteSearchScope | null = null,
 ): string {
   const where =
     title === ""
@@ -258,7 +283,7 @@ export function promptOf(
           ]
         : []),
     ...meetingLines(meeting),
-    ...folderLines(folder),
+    ...(scope ? scopeLines(scope) : folderLines(folder)),
     ...(english
       ? [
           "For a local Note edit, reuse the latest version and the outline and paragraph names you already have. If you need the text, use read_mind with named: true and bound both ends of the affected range with ¶ names or exact, unique Markdown headings. Send only the requested changes with their Citations. Append directly with ¶end+ and the latest version.",
