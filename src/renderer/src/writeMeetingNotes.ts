@@ -2,6 +2,7 @@ import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
 import { type CallStop, setWriting, useNotesAsked } from "./meetingNotesAsked";
 import { checkFromAssistant } from "./mindCheck";
+import { setSelectedPairingForMind } from "./noteConversations";
 import { askInNote, turnApplied, useNoteAsks } from "./ownAiInNote";
 import { useAppStore } from "./store";
 
@@ -50,6 +51,9 @@ export async function writeMeetingNotes(
     const went = await (agentId
       ? askInNote(mindId, { words, quote: "", selection: null, caret: "" }, { pairingId: agentId })
       : askInNote(mindId, { words, quote: "", selection: null, caret: "" }));
+    if (agentId && (went === "started" || went === "sent")) {
+      setSelectedPairingForMind(mindId, agentId);
+    }
     if (went === "link") {
       if (agentId) {
         const documentId = meeting.transcript?.documentId ?? undefined;

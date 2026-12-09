@@ -40,9 +40,13 @@ const link = vi.hoisted(() => vi.fn<typeof askFirstAgent>());
 const listAgentsToAsk = vi.hoisted(() => vi.fn<() => Promise<AgentPairing[]>>());
 const check = vi.hoisted(() => vi.fn<typeof checkFromAssistant>());
 const applied = vi.hoisted(() => vi.fn<typeof turnApplied>());
+const selectPairing = vi.hoisted(() => vi.fn());
 const reportError = vi.hoisted(() => vi.fn());
 vi.mock("../../src/renderer/src/core", () => ({
   core: { listAgentsToAsk },
+}));
+vi.mock("../../src/renderer/src/noteConversations", () => ({
+  setSelectedPairingForMind: selectPairing,
 }));
 vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   askInNote: ask,
@@ -264,10 +268,12 @@ describe("Write notes", () => {
       { words: WORDS, quote: "", selection: null, caret: "" },
       { pairingId: codex.id },
     );
+    expect(selectPairing).toHaveBeenCalledWith(meeting.mindId, codex.id);
     expect(check).toHaveBeenCalledTimes(1);
     expect(link).not.toHaveBeenCalled();
 
-    // 2. Link fallback: hands off to Codex via askAgent, never askFirstAgent (which would pick Claude Code).
+    // 2. Link fallback: hands off to Codex via askAgent, never askFirstAgent, without switching the hosted view.
+    selectPairing.mockClear();
     ask.mockResolvedValueOnce("link");
     listAgentsToAsk.mockResolvedValueOnce([claude, codex]);
     const withTranscript = {
@@ -287,6 +293,7 @@ describe("Write notes", () => {
       kind: "meeting",
       meetingId: meeting.id,
     });
+    expect(selectPairing).not.toHaveBeenCalled();
     expect(link).not.toHaveBeenCalled();
   });
 });
