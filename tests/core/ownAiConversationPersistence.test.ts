@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
-import type { NoteTurnEvent } from "../../src/core/api";
+import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
+import { DATABASE_FILE } from "../../src/core/core";
+import { migrate, openDatabase } from "../../src/core/storage";
+import { migrations } from "../../src/core/storage/migrations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -637,5 +641,101 @@ describe("own-AI note conversation state lives in the core", () => {
     expect(run.runs).toEqual([]);
     expect(await core.noteConversations()).toEqual([]);
     expect(await core.noteConversation(convId)).toEqual([]);
+  });
+
+  // protects=a profile created on main (schema 188, before own_ai_turns.purpose existed) upgrades cleanly through migration 189 and hydrates existing turns with purpose omitted while persisting purpose on new Write notes turns (#4267); fails_when=old rows with NULL purpose fail to hydrate, lose turns, or crash noteConversation/noteTurnsForMind
+  it("keeps pre-189 Note turns with NULL purpose intact after upgrade and persists purpose on new turns", async () => {
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    const at = "2026-12-08T10:00:00.000Z";
+    const mindId = "00000000-0000-4000-8000-000000000189";
+    const pairingId = "00000000-0000-4000-8000-00000000018a";
+    const convId = "00000000-0000-4000-8000-00000000018b";
+    const oldTurnId = "00000000-0000-4000-8000-00000000018c";
+    try {
+      migrate(
+        db,
+        migrations.filter((migration) => migration.version < 189),
+      );
+      const colsBefore = db
+        .all<{ name: string }>("PRAGMA table_info(own_ai_turns)")
+        .map((row) => row.name);
+      expect(colsBefore).not.toContain("purpose");
+      db.run(
+        "INSERT INTO minds (id, title, created_at, updated_at) VALUES (?, 'Harbour report', ?, ?)",
+        [mindId, at, at],
+      );
+      db.run(
+        `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, created_at, updated_at)
+         VALUES (?, ?, ?, 'session-pre-189', ?, ?)`,
+        [convId, mindId, pairingId, at, at],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns
+           (id, conversation_id, mind_id, mind_title, request, selection, reply, outcome, created_at, updated_at)
+         VALUES (?, ?, ?, 'Harbour report', 'Summarize the harbour notes', '', 'Three berths open.', 'landed', ?, ?)`,
+        [oldTurnId, convId, mindId, at, at],
+      );
+    } finally {
+      db.close();
+    }
+
+    const run = makeRunner(async () => ({ kind: "finished", reply: "Notes written." }));
+    const core = startCore(dataDir, { ownAi: run.adapter });
+    cleanups.push(async () => core.close());
+
+    const byConv = await core.noteConversation(convId);
+    const byMind = await core.noteTurnsForMind(mindId);
+    expect(byConv).toHaveLength(1);
+    expect(byConv[0]).toMatchObject({
+      id: oldTurnId,
+      mindId,
+      request: "Summarize the harbour notes",
+      reply: "Three berths open.",
+      outcome: "landed",
+    });
+    expect("purpose" in (byConv[0] ?? {})).toBe(false);
+    expect(byMind).toEqual(byConv);
+
+    // Connect an AI on the upgraded profile and send a new turn with explicit purpose.
+    await core.setAgentsEnabled(true);
+    const { pairing } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    core.on("consent.requested", (req) => {
+      void core.respondToConsent(req.requestId, true);
+    });
+    const events: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => events.push(event));
+    const started = await core.askInNote({
+      mindId,
+      pairingId: pairing.id,
+      words: "Write the notes from the call",
+      purpose: { kind: "meeting-notes" },
+    });
+    expect(started).toMatchObject({ kind: "started" });
+    await vi.waitFor(() => expect(events.some((e) => e.state === "landed")).toBe(true));
+
+    // Reopen the upgraded profile and verify both old (purpose omitted) and new (purpose persisted) turns survive.
+    core.close();
+    const reopened = startCore(dataDir, { ownAi: run.adapter });
+    cleanups.push(async () => reopened.close());
+    const afterReopen = await reopened.noteTurnsForMind(mindId);
+    expect(afterReopen).toHaveLength(2);
+    expect(afterReopen[0]).toMatchObject({
+      id: oldTurnId,
+      request: "Summarize the harbour notes",
+      reply: "Three berths open.",
+      outcome: "landed",
+    });
+    expect("purpose" in (afterReopen[0] ?? {})).toBe(false);
+    expect(afterReopen[1]).toMatchObject({
+      request: "Write the notes from the call",
+      outcome: "landed",
+      purpose: { kind: "meeting-notes" },
+    });
   });
 });
