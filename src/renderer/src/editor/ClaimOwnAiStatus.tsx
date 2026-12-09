@@ -134,8 +134,9 @@ export function ClaimOwnAiStatus({
     const signedOutClaude =
       problem.problem === "signed-out" && problem.pairing.client === "claude-code";
     const openSettingsAction = SETTINGS_PROBLEMS.has(problem.problem);
-    const byLink = BY_LINK_PROBLEMS.has(problem.problem);
-    const showRetry = !openSettingsAction && !byLink;
+    const byLinkOnly = BY_LINK_PROBLEMS.has(problem.problem);
+    const byLink = byLinkOnly || problem.problem === "too-old";
+    const showRetry = !openSettingsAction && !byLinkOnly;
     return (
       <div data-testid="claim-own-ai-problem" role="status" className="claim-card-problem">
         <p>{text}</p>
@@ -182,7 +183,7 @@ export function ClaimOwnAiStatus({
             <button
               type="button"
               data-testid="claim-own-ai-retry"
-              className={buttonStyle(signedOutClaude ? "secondary" : "primary", "sm")}
+              className={buttonStyle(signedOutClaude || byLink ? "secondary" : "primary", "sm")}
               onClick={() => {
                 setOwnAiClaimProblem(mindId, null);
                 onRetry();
