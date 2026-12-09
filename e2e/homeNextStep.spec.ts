@@ -4,41 +4,50 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
-  addDocuments,
-  askInAssistant,
-  assistantAnswers,
+  acceptPlainTextKeys,
   useOutputLocation as chooseOutputLocation,
-  useLocalChatModel as connectLocalChatModel,
   coreOf,
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
+  frontMind,
   interceptOpenDialog,
   interceptOpenPath,
   launchApp,
-  motionRunning,
   nameMind,
   newMind,
   openExample,
-  paletteOffers,
   pathsOpened,
   removeDataFolder,
   runCommand,
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 const SUPPORTED = "Spring tides happen at new moon and at full moon.";
 const TIDES = buildPdf([{ lines: ["Tides", SUPPORTED] }]);
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 const goHome = (window: Page) => window.getByTestId("sidebar-home").click();
 const row = (window: Page) => window.getByTestId("home-next-step");
@@ -81,21 +90,45 @@ const milestone = async (window: Page) =>
 for (const language of ["en", "zh-CN"] as const)
   for (const width of [900, 1600]) {
     test(`Home performs the first path, then keeps only own-note check states (${language}, ${width}px)`, async () => {
-      test.setTimeout(120_000);
+      test.setTimeout(150_000);
       const t = (key: Parameters<typeof translate>[1], values?: Parameters<typeof translate>[2]) =>
         translate(language, key, values);
+      const shim = await installOwnAiDriverShim(binDir);
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "note",
+        entries: [{ text: "Your Documents answer this: spring tides occur at new and full moon." }],
+        reply: "Wrote the answer into the Note.",
+      });
+      await writeOwnAiCheckConfig(scenarioDir, {
+        mode: "normal",
+        truth: [
+          {
+            match: "Spring tides happen at new moon",
+            verdict: "supported",
+            sourceQuote: SUPPORTED,
+          },
+          {
+            match: "every 6 months",
+            verdict: "not found",
+            explanation: "The tide document does not mention a 6-month schedule.",
+          },
+        ],
+      });
       const running = await launchApp(dataDir, {
         examples: true,
-        fakeChat: true,
-        assistantPanel: true,
+        ownAi: shim,
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
       });
+      await acceptPlainTextKeys(running.window);
       await openExample(running.window);
       let { app, window } = running;
       try {
         await setWindowSize(app, window, width, 800);
         await dismissChatSetup(window);
         await setLanguage(window, language);
-        await connectLocalChatModel(window);
+        await connectOwnAiStandIn(window);
+        await assertNoBuiltInChatModel(window);
         await chooseOutputLocation(window, sources);
         await goHome(window);
         await picture(window, `home-next-initial-${language}-${width}`);
@@ -132,30 +165,24 @@ for (const language of ["en", "zh-CN"] as const)
             ),
           )
           .toBe(true);
-        await palette(window, await shown(window, "ask"));
-        await expect(window.getByTestId("composer-input")).toBeFocused();
-        const answer = await askInAssistant(window, "How do tides work?");
-        await goHome(window);
-        const write = await shown(window, "write");
-        await picture(window, `home-next-write-${language}-${width}`);
+        // With the User's own AI connected, Home asks directly from its own input (no ask next-step row).
+        await expect(row(window)).toHaveCount(0);
+        const homeInput = window.getByTestId("home-ask-input");
+        await expect(homeInput).toBeVisible();
         const before = await (await coreOf(window)).evaluate(
           async (core) => (await core.listMinds()).length,
         );
-        if (width === 900)
-          await write.evaluate((button) => {
-            if (!(button instanceof HTMLButtonElement))
-              throw new Error("The next step is not a button.");
-            button.click();
-            button.click();
-          });
-        else await palette(window, write);
-        await expect(window.getByTestId("mind-editor")).toContainText(/answer this/i);
+        await homeInput.fill("How do tides work?");
+        await homeInput.press("Enter");
+        await expect(frontMind(window).getByTestId("mind-editor")).toContainText(/answer this/i, {
+          timeout: 30_000,
+        });
+        await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
         await expect
           .poll(async () =>
             (await coreOf(window)).evaluate(async (core) => (await core.listMinds()).length),
           )
           .toBe(before + 1);
-        await expect(answer).toHaveAttribute("data-status", "done");
 
         await newMind(window);
         const title =
@@ -172,7 +199,9 @@ for (const language of ["en", "zh-CN"] as const)
         );
         await picture(window, `home-next-check-${language}-${width}`);
         await check.click();
-        await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported");
+        await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported", {
+          timeout: 30_000,
+        });
         await window.keyboard.press("Escape");
         await goHome(window);
         const exporting = await shown(window, "export");
@@ -191,15 +220,16 @@ for (const language of ["en", "zh-CN"] as const)
 
         ({ app, window } = await launchApp(dataDir, {
           examples: true,
-          fakeChat: true,
-          assistantPanel: true,
+          ownAi: shim,
+          extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
         }));
         await setWindowSize(app, window, width, 800);
+        await assertNoBuiltInChatModel(window);
         await expect(window.getByTestId("home")).toBeVisible();
         await expect.poll(() => milestone(window)).toBe(true);
         await expect(row(window)).toHaveCount(0);
         await window.getByTestId("mind-tab").filter({ hasText: title }).click();
-        const editor = window.getByTestId("mind-editor");
+        const editor = frontMind(window).getByTestId("mind-editor");
         await editor.click();
         await window.keyboard.press("ControlOrMeta+End");
         await window.keyboard.type(" The harbour publishes tide times every 6 months.");
@@ -215,7 +245,7 @@ for (const language of ["en", "zh-CN"] as const)
         await palette(window, await shown(window, "check"));
         await expect(
           window.locator('[data-testid="claim-mark"][data-check="unsupported"]'),
-        ).toHaveCount(1);
+        ).toHaveCount(1, { timeout: 30_000 });
         await window.keyboard.press("Escape");
         await goHome(window);
         await picture(window, `home-next-look-${language}-${width}`);
@@ -226,112 +256,3 @@ for (const language of ["en", "zh-CN"] as const)
       }
     });
   }
-
-async function reopenFromPalette(window: Page, name: string) {
-  await window.keyboard.press("ControlOrMeta+k");
-  await expect(window.getByTestId("palette-search")).toBeFocused();
-  await window.keyboard.type(name);
-  const found = window
-    .getByTestId("palette")
-    .locator('[data-testid="palette-group"][data-group="conversations"]')
-    .getByTestId("palette-item")
-    .first();
-  await expect(found).toContainText(name);
-  await found.click();
-  await expect(window.getByTestId("palette")).toBeHidden();
-  await expect.poll(() => motionRunning(window)).toBe(0);
-}
-
-for (const language of ["en", "zh-CN"] as const)
-  test(`Home offers to write an Answer only while the assistant shows it, across a relaunch (${language})`, async () => {
-    test.setTimeout(120_000);
-    const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
-    const question = language === "en" ? "Payment terms" : "付款条件";
-    const minds = async (window: Page) =>
-      (await coreOf(window)).evaluate(async (core) => (await core.listMinds()).length);
-    const commandOffers = (window: Page, id: string, label: Parameters<typeof translate>[1]) =>
-      paletteOffers(window, id, t(label));
-    const writtenFrom = (window: Page, asked: string) =>
-      expect(window.getByTestId("mind-editor").filter({ visible: true })).toContainText(
-        `scripted Answer to: ${asked}`,
-      );
-    let { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-    try {
-      await dismissChatSetup(window);
-      await setLanguage(window, language);
-      await connectLocalChatModel(window);
-      const path = join(sources, "Tides.pdf");
-      await writeFile(path, TIDES);
-      await addDocuments(window, [path]);
-      await goHome(window);
-      const answer = await askInAssistant(window, question);
-      const answerId = await answer.getAttribute("data-answer-id");
-      await expect(await shown(window, "write")).toHaveText(t("home.next.write"));
-      expect(await commandOffers(window, "assistant.writeNote", "assistant.writeNote")).toBe(1);
-      expect(await commandOffers(window, "answer.addToNote", "command.answer.addToNote")).toBe(1);
-
-      // The Answer leaves the assistant, folded or for a new chat, and the offer goes with it.
-      await runCommand(window, "assistant.fold", t("command.assistant.fold"));
-      await expect(answer).toBeHidden();
-      await expect(await shown(window, "ask")).toHaveText(t("home.next.ask"));
-      expect(await commandOffers(window, "assistant.writeNote", "assistant.writeNote")).toBe(0);
-      expect(await commandOffers(window, "answer.addToNote", "command.answer.addToNote")).toBe(0);
-      await runCommand(window, "assistant.fold", t("command.assistant.unfold"));
-      await expect(answer).toBeVisible();
-      await shown(window, "write");
-      await runCommand(window, "assistant.newChat", t("assistant.newChat"));
-      await expect(assistantAnswers(window)).toHaveCount(0);
-      await shown(window, "ask");
-      await app.close();
-
-      ({ app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true }));
-      await expect(window.getByTestId("home")).toBeVisible();
-      await expect(window.getByTestId("assistant-title")).toHaveText(t("conversation.untitled"));
-      await expect(assistantAnswers(window)).toHaveCount(0);
-      await expect
-        .poll(async () =>
-          (await coreOf(window)).evaluate(async (core) => (await core.listConversations()).length),
-        )
-        .toBe(1);
-      await picture(window, `home-offer-relaunch-${language}`);
-      await expect(await shown(window, "ask")).toHaveText(t("home.next.ask"));
-      expect(await commandOffers(window, "assistant.writeNote", "assistant.writeNote")).toBe(0);
-      const before = await minds(window);
-
-      // Opened again, the Answer is on screen, and the offer is back.
-      await reopenFromPalette(window, question);
-      const again = window
-        .getByTestId("assistant")
-        .locator(`[data-testid="assistant-answer"][data-answer-id="${answerId}"]`);
-      await expect(again).toBeVisible();
-      await shown(window, "write");
-      await picture(window, `home-offer-reopened-${language}`);
-
-      // A follow-up on its way: "the Answer" would mean the older one, so neither offers it.
-      const followUp = language === "en" ? "Notice period, slowly" : "通知期限 slowly";
-      await window.keyboard.press("ControlOrMeta+j");
-      await expect(window.getByTestId("composer-input")).toBeFocused();
-      await window.keyboard.type(followUp);
-      await window.keyboard.press("Enter");
-      const coming = assistantAnswers(window).last();
-      await expect(assistantAnswers(window)).toHaveCount(2);
-      await expect(coming).toHaveAttribute("data-status", "streaming");
-      await shown(window, "ask");
-      expect(await commandOffers(window, "assistant.writeNote", "assistant.writeNote")).toBe(0);
-      await expect(coming).toHaveAttribute("data-status", "done", { timeout: 45_000 });
-      // Done, it is the Answer offered, and the one written.
-      await (await shown(window, "write")).click();
-      await expect.poll(() => minds(window)).toBe(before + 1);
-      await writtenFrom(window, followUp);
-      await expect(coming).toBeVisible();
-      // ⌘K's own command writes that newest Answer too, as a second note in a tab of its own.
-      const tabs = await window.getByTestId("mind-tab").count();
-      await runCommand(window, "assistant.writeNote", t("assistant.writeNote"));
-      await expect.poll(() => minds(window)).toBe(before + 2);
-      await expect(window.getByTestId("mind-tab")).toHaveCount(tabs + 1);
-      await writtenFrom(window, followUp);
-      await expect(coming).toBeVisible();
-    } finally {
-      await app.close();
-    }
-  });
