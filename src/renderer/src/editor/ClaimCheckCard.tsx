@@ -56,14 +56,8 @@ import { unreadFiguresOf } from "../../../shared/unreadFigures";
 import { verificationOf } from "../../../shared/verification";
 import { savedPageSource } from "../../../shared/webSource";
 import { useAddedDocuments } from "../addedDocuments";
-import { askToFix, useFixingSentence } from "../askAboutNote";
-import {
-  askedAbout,
-  askFirstAgent,
-  useAgentRequests,
-  useAgentsToAsk,
-  useNoModel,
-} from "../askYourAi";
+import { askToFix, searchWebWithOwnAi, useFixingSentence } from "../askAboutNote";
+import { askedAbout, useAgentRequests, useAgentsToAsk, useNoModel } from "../askYourAi";
 import {
   addAsCitation,
   addPartCitations,
@@ -303,13 +297,6 @@ function rowAt(editor: Editor, at: number): string | null {
     return cells.join(" | ");
   }
   return null;
-}
-
-function searchTheWeb(mindId: string, sentence: string): void {
-  const text = translateNow("claim.webQuestion", { sentence });
-  // With only their own AI, it searches the web itself (#3612).
-  if (ownAiOnlyNow()) void askFirstAgent(mindId, { kind: "question", text }, { reportNone: true });
-  else void askInAssistant({ text, mindId });
 }
 
 /** Lazily allocated interaction state for a mark once the pointer or keyboard touches it (#3943). */
@@ -804,7 +791,15 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               done();
             }}
             onSearchWeb={() => {
-              searchTheWeb(mindId, sentenceOf(editor, currentClaim()));
+              const sentence = sentenceOf(editor, currentClaim());
+              if (ownAiOnlyNow()) {
+                void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
+              } else {
+                void askInAssistant({
+                  text: translateNow("claim.webQuestion", { sentence }),
+                  mindId,
+                });
+              }
               done();
             }}
             onTurnOnWebSearch={() => {

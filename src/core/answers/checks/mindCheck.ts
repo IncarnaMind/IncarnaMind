@@ -792,12 +792,12 @@ export function createMindCheck(options: MindCheckOptions) {
     if (empty) return empty;
     let scope = found;
     if (reach) {
-      // A wider or whole-Library check is the User's to run: an agent would learn from it what it may not read.
-      if (found.marked.chosen || widened.size > 0 || userOwned.size > 0)
-        throw new NotAsked("beyond-reach");
+      // A wider check is the User's to run; a chosen scope is checkable when every Document it names is in `reach` (#4275).
+      if (widened.size > 0 || userOwned.size > 0) throw new NotAsked("beyond-reach");
       // A Folder with no Document searches every Document.
       if (found.marked.widened) throw new NotAsked("no-documents");
-      const admitted = readsWithin(found.scope, reach, options.searched);
+      const chosen = Boolean(found.marked.chosen);
+      const admitted = readsWithin(found.scope, reach, options.searched, chosen);
       if (admitted === null) throw new NotAsked("beyond-reach");
       // What was admitted is all the run searches, every request it sends: a Document filed
       // where the agent may not read while the run goes on is never searched (#3364).

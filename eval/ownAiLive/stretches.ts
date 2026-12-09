@@ -66,6 +66,15 @@ export interface StretchRow {
   };
 }
 
+export interface ScopeProfileReport {
+  target: string;
+  expectedDocs: string[];
+  searchedDocs: string[];
+  readDocs: string[];
+  outsideDocs: string[];
+  inScopeOnly: boolean;
+}
+
 export interface RequestProfile {
   repeat: number;
   mode: "note" | "standalone";
@@ -111,6 +120,7 @@ export interface RequestProfile {
     unreported: number;
     total: number;
   } | null;
+  scopeReport?: ScopeProfileReport;
   errors: string[];
 }
 
@@ -224,6 +234,7 @@ export function buildRequestProfile(input: {
   noteAcceptMs?: number;
   noteSummary: "yes" | "no" | "—";
   checkCounts: RequestProfile["checkCounts"];
+  scopeReport?: ScopeProfileReport;
   errors: string[];
 }): RequestProfile {
   const { startedAtMs, finishedAtMs } = input;
@@ -725,6 +736,7 @@ export function buildRequestProfile(input: {
     ...(input.noteAcceptMs !== undefined && { noteAcceptMs: input.noteAcceptMs }),
     noteSummary: input.noteSummary,
     checkCounts: input.checkCounts,
+    ...(input.scopeReport ? { scopeReport: input.scopeReport } : {}),
     errors: input.errors,
   };
 }
@@ -830,9 +842,9 @@ export function renderProfileMarkdown(meta: {
         const style = executed[0]?.totals.textStyle ?? "none";
         const endMed = median(executed.map((p) => p.totals.endMs));
         const outcomeCol =
-          shape === "summary" && mode === "note"
+          (shape === "summary" || shape === "scoped-docs") && mode === "note"
             ? group.map((p) => (p.skipped ? "skip" : p.noteSummary)).join("/")
-            : shape === "check" && mode === "note"
+            : (shape === "check" || shape === "scoped-check") && mode === "note"
               ? group
                   .map((p) =>
                     p.skipped
@@ -855,6 +867,27 @@ export function renderProfileMarkdown(meta: {
           `| ${mode === "note" ? "Note" : "Alone"} | ${lang.toUpperCase()} | ${first.label} | ${fmtSec(screenMed)} | ${fmtSec(totMed)} | ${fmtSec(fwMed)} | ${fmtSec(startMed)} | ${turnsMed ?? 0}t / ${fmtSec(modelMed)} | ${toolCountMed ?? 0} (${fmtSec(toolMed)}s, ${oursMed ?? 0}ms) | ${askCountMed ?? 0} (${fmtSec(askMed)}) | ${fmtSec(writeMed)} | ${chunksMed ?? 0}ch / ${fmtSec(textMed)}s (${style}) | ${fmtSec(endMed)} | ${outcomeCol} | ${errText} |`,
         );
       }
+    }
+  }
+
+  const scopedProfiles = meta.profiles.filter((p) => p.scopeReport !== undefined);
+  if (scopedProfiles.length > 0) {
+    lines.push(
+      "",
+      "## Scoped requests (searched & read against Note Search scope)",
+      "",
+      "| Repeat | Lang | Step | Scope | Seconds | Requests (tools / turns) | Searched | Read | Outside scope | Check |",
+      "|---:|---|---|---|---:|---|---|---|---|---|",
+    );
+    for (const p of scopedProfiles) {
+      const report = p.scopeReport;
+      if (!report) continue;
+      const checkCol = p.checkCounts
+        ? `sup:${p.checkCounts.supported} con:${p.checkCounts.contradicted} unsup:${p.checkCounts.unsupported} notChecked:${p.checkCounts.notChecked}`
+        : "—";
+      lines.push(
+        `| R${p.repeat} | ${p.lang.toUpperCase()} | ${p.label} | ${report.target} | ${fmtSec(p.totalMs)} | ${p.totals.tools} tools / ${p.totals.modelTurns} turns | ${report.searchedDocs.join(", ") || "none"} | ${report.readDocs.join(", ") || "none"} | ${report.outsideDocs.length === 0 ? "none" : report.outsideDocs.join(", ")} | ${checkCol} |`,
+      );
     }
   }
 

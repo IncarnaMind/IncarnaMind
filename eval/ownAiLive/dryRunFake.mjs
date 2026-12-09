@@ -160,23 +160,20 @@ function extractPromptText(prompt) {
 }
 
 function detectShape(text) {
-  if (
-    /What were Northwind's Q3 2026 revenue|营收、营业利润率以及三个中心的总员工人数/i.test(text)
-  ) {
-    return "question";
+  if (/Check every claim|核对这篇笔记里的每一条说法|对照这篇笔记的搜索范围核对|核对你刚才写的三点摘要/i.test(text)) {
+    return "check";
   }
-  if (/three-point summary|三点摘要/i.test(text)) {
-    if (/Check every claim|核对你刚才写的三点摘要/i.test(text)) return "check";
+  if (/three-point summary|two-point summary|三点摘要|两点简明摘要/i.test(text)) {
     return "summary";
   }
-  if (/Check every claim in this Note|核对这篇笔记里的每一条说法/i.test(text)) {
-    return "check";
+  if (/on-time delivery|准时交付率/i.test(text)) {
+    return "followup";
   }
   return "question";
 }
 
 function isChinese(text) {
-  return /营收、营业利润率|三点摘要|核对这篇笔记|核对你刚才写的三点摘要/.test(text);
+  return /营收|营业利润率|三点摘要|两点简明摘要|核对这篇笔记|核对每一条说法|准时交付率/.test(text);
 }
 
 async function handleNotePrompt(session, sessionId, promptText) {
@@ -211,6 +208,15 @@ async function handleNotePrompt(session, sessionId, promptText) {
   const marginCite = findHandle(handles, "18.4%");
   const staffCite = findHandle(handles, "1,420");
   const solarCite = findHandle(handles, "22%");
+  const onTimeCite = findHandle(handles, "96.7%");
+
+  if (shape === "followup") {
+    const reply = zh
+      ? `2026 年第三季度三个中心的车队准时交付率为 96.7% ${onTimeCite}。`
+      : `Fleet on-time delivery stood at 96.7% across all three hubs during Q3 2026 ${onTimeCite}.`;
+    sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+    return;
+  }
 
   if (shape === "question") {
     const reply = zh

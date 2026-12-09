@@ -1,0 +1,133 @@
+import { hasSearchScope, oneFolderOf } from "../../shared/searchScope";
+import type { Document, SearchScope } from "../api";
+import type { AgentNoteFolderParts } from "./access";
+import type { AgentNoteSearchScope } from "./noteRequestPrompt";
+
+/**
+ * Default Document set for `search` when the AI gave no `folderIds` in a Note conversation
+ * whose Note has a chosen Search scope (#4275). Bounded by `allowedIds`; never refuses.
+ */
+export function defaultNoteSearchScope(
+  mindId: string | null,
+  folderIds: unknown,
+  preferredOf: ((mindId: string) => readonly string[] | null) | undefined,
+  allowedIds: () => readonly string[],
+): string[] | null {
+  if (mindId === null) return null;
+  if (folderIds !== undefined && (!Array.isArray(folderIds) || folderIds.length > 0)) return null;
+  const preferred = preferredOf?.(mindId) ?? null;
+  if (preferred === null) return null;
+  const allowed = new Set(allowedIds());
+  return [...new Set(preferred)].filter((id) => allowed.has(id));
+}
+
+export interface ResolveNoteSearchScopeDeps {
+  chosen: SearchScope | null;
+  reads(scope: { folderIds: readonly string[]; documentIds: readonly string[] }): {
+    folderIds: string[];
+    documentIds: string[];
+  };
+  folders(): readonly { id: string; name: string }[];
+  tags(): readonly { id: string; name: string }[];
+  documents(ids: readonly string[]): readonly { id: string; name: string }[];
+  folderParts(folderId: string): AgentNoteFolderParts | null;
+}
+
+/**
+ * Resolves a Note's chosen Search scope into the named Folders, Documents, Tags, and (for a
+ * single Folder) folder parts that `promptOf` includes in each request (#4275).
+ */
+export function resolveNoteSearchScope(
+  deps: ResolveNoteSearchScopeDeps,
+): AgentNoteSearchScope | null {
+  const { chosen } = deps;
+  if (!chosen || !hasSearchScope(chosen)) return null;
+  const allowed = deps.reads({ folderIds: chosen.folderIds, documentIds: chosen.documentIds });
+  const folderById = new Map(deps.folders().map((each) => [each.id, each.name]));
+  const tagById = new Map(deps.tags().map((each) => [each.id, each.name]));
+  const docById = new Map(deps.documents(allowed.documentIds).map((each) => [each.id, each.name]));
+  const folders = allowed.folderIds.flatMap((id) => {
+    const name = folderById.get(id);
+    return name !== undefined ? [{ id, name }] : [];
+  });
+  const tags = chosen.tagIds.flatMap((id) => {
+    const name = tagById.get(id);
+    return name !== undefined ? [{ id, name }] : [];
+  });
+  const documents = allowed.documentIds.flatMap((id) => {
+    const name = docById.get(id);
+    return name !== undefined ? [{ id, name }] : [];
+  });
+  if (folders.length === 0 && tags.length === 0 && documents.length === 0) return null;
+  const singleFolder = oneFolderOf(chosen);
+  const folderParts =
+    singleFolder && allowed.folderIds.includes(singleFolder)
+      ? deps.folderParts(singleFolder)
+      : null;
+  return {
+    folders,
+    documents,
+    ...(tags.length > 0 && { tags }),
+    ...(folderParts && { folderParts }),
+  };
+}
+
+/** Splits reachable Documents into readable vs unreadable for a Note conversation's scope (#4275). */
+export function classifyLiveDocuments(docs: readonly Document[]): {
+  readable: Map<string, { id: string; name: string; contentHash: string }>;
+  unreadable: Map<
+    string,
+    { documentId: string; name: string; reason: "processing" | "failed" | "no-text" }
+  >;
+} {
+  const readable = new Map<string, { id: string; name: string; contentHash: string }>();
+  const unreadable = new Map<
+    string,
+    { documentId: string; name: string; reason: "processing" | "failed" | "no-text" }
+  >();
+  for (const doc of docs) {
+    const isReadable =
+      doc.fileStatus !== "missing" &&
+      (doc.status === "ready" || doc.status === "embedding" || doc.status === "waiting-for-model");
+    if (isReadable) {
+      readable.set(doc.id, { id: doc.id, name: doc.name, contentHash: doc.contentHash });
+    } else {
+      const reason =
+        doc.status === "no-text"
+          ? "no-text"
+          : doc.status === "queued" || doc.status === "extracting"
+            ? "processing"
+            : "failed";
+      unreadable.set(doc.id, { documentId: doc.id, name: doc.name, reason });
+    }
+  }
+  return { readable, unreadable };
+}
+
+/** Shapes a Folder's whole-Document part summary for `folderParts` / `noteFolderParts` (#4275). */
+export function summarizeFolderParts<TPlan extends { plan: readonly unknown[]; handle: string }>(
+  folderId: string,
+  name: string,
+  documentIds: readonly string[],
+  unread: readonly { id: string }[],
+  line: string | null,
+  countParts: (readIds: string[]) => { plan: TPlan; tokens: number } | { plan: null },
+  handOver: (plan: TPlan) => void,
+): AgentNoteFolderParts {
+  const unreadIds = new Set(unread.map((each) => each.id));
+  const readIds = documentIds.filter((id) => !unreadIds.has(id));
+  const said: AgentNoteFolderParts = {
+    folderId,
+    name,
+    documents: documentIds.length,
+    ...(line !== null && { unread: line, unreadDocumentIds: unread.map((each) => each.id) }),
+  };
+  if (readIds.length === 0) return said;
+  const counted = countParts(readIds);
+  if (counted.plan === null || !("tokens" in counted)) return { ...said, tooMuch: true };
+  const { plan, tokens } = counted;
+  if (plan.plan.length === 0) return said;
+  if (plan.plan.length === 1) return { ...said, whole: { parts: 1, tokens } };
+  handOver(plan);
+  return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
+}

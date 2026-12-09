@@ -9,6 +9,7 @@ import type {
   NoteRequestInput,
   NoteRequestStart,
   NoteTurnEvent,
+  SearchScope,
 } from "../../src/core/api";
 
 export type LiveConversationMode = "asks" | "acts";
@@ -56,7 +57,7 @@ export interface LiveCoreHost {
   setCustomAcpCommand(command: string): Promise<void>;
   listNoteAgents(mindId: string): Promise<AgentPairing[]>;
   noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
-  createMind(title: string, folderId: string): Promise<string>;
+  createMind(title: string, folderId: string | null, scope?: SearchScope | null): Promise<string>;
   chooseNoteMode(
     mindId: string,
     conversationId: string | null,

@@ -21,9 +21,13 @@ export function useKeptScope(mindId: string, doc: Y.Doc): void {
   }, [mindId, doc]);
 }
 
-export function useMindScope(doc: Y.Doc): SearchScope | null {
-  const [scope, setScope] = useState(() => mindScopeOf(doc));
+export function useMindScope(doc: Y.Doc | null | undefined): SearchScope | null {
+  const [scope, setScope] = useState(() => (doc ? mindScopeOf(doc) : null));
   useEffect(() => {
+    if (!doc) {
+      setScope(null);
+      return;
+    }
     setScope(mindScopeOf(doc));
     return observeMindScope(doc, () => setScope(mindScopeOf(doc)));
   }, [doc]);

@@ -1,0 +1,132 @@
+import {
+  type AgentPairing,
+  ALL_SHARED_ID,
+  type LibraryGroup,
+  NOT_IN_A_FOLDER_ID,
+  type SearchScope,
+} from "../../core/api";
+import { TranslatableError } from "../../core/errors";
+import { hasSearchScope, oneFolderOf } from "../../shared/searchScope";
+import { decideNoneNotice, folderReachable } from "./askYourAiStore";
+import { core } from "./core";
+import { folderWallOf } from "./folders";
+import { setHomeAskScope } from "./home";
+import { useNotices } from "./notices";
+import { useAppStore } from "./store";
+
+type GroupRow = Pick<LibraryGroup, "id" | "name" | "parentId" | "keepInside">;
+
+export function targetFolderForScope(
+  agent: AgentPairing,
+  scope: SearchScope | null,
+  groups: readonly GroupRow[],
+  folderByDoc: ReadonlyMap<string, string | null>,
+): string | null {
+  if (!scope || !hasSearchScope(scope)) return null;
+  const singleFolder = oneFolderOf(scope);
+  if (singleFolder !== null) return singleFolder;
+  const sharesAll = agent.folderIds.includes(ALL_SHARED_ID);
+  for (const id of scope.folderIds) {
+    if (folderWallOf(groups, id) !== null) return id;
+  }
+  for (const id of scope.documentIds) {
+    const folderId = folderByDoc.get(id);
+    if (folderId && folderWallOf(groups, folderId) !== null) return folderId;
+  }
+  if (sharesAll) return null;
+  const firstFolder = scope.folderIds.find((id) => folderReachable(groups, agent.folderIds, id));
+  if (firstFolder) return firstFolder;
+  for (const id of scope.documentIds) {
+    const folderId = folderByDoc.get(id);
+    if (folderId && folderReachable(groups, agent.folderIds, folderId)) return folderId;
+  }
+  return null;
+}
+
+export function agentReachesScopeForNote(
+  agent: AgentPairing,
+  scope: SearchScope | null,
+  groups: readonly GroupRow[],
+  folderByDoc: ReadonlyMap<string, string | null>,
+): boolean {
+  if (!scope || !hasSearchScope(scope)) return agent.folderIds.includes(ALL_SHARED_ID);
+  const reachesFolders = scope.folderIds.every((id) =>
+    folderReachable(groups, agent.folderIds, id),
+  );
+  if (!reachesFolders) return false;
+  const reachesDocs = scope.documentIds.every((id) => {
+    const folderId = folderByDoc.get(id) ?? NOT_IN_A_FOLDER_ID;
+    return folderId === NOT_IN_A_FOLDER_ID
+      ? agent.folderIds.includes(ALL_SHARED_ID) || agent.folderIds.includes(NOT_IN_A_FOLDER_ID)
+      : folderReachable(groups, agent.folderIds, folderId);
+  });
+  if (!reachesDocs) return false;
+  const target = targetFolderForScope(agent, scope, groups, folderByDoc);
+  return target !== null
+    ? folderReachable(groups, agent.folderIds, target)
+    : agent.folderIds.includes(ALL_SHARED_ID);
+}
+
+export function folderByDocumentMap(
+  assignments?: readonly { documentId: string; groupId: string | null }[],
+): Map<string, string | null> {
+  return new Map((assignments ?? []).map((each) => [each.documentId, each.groupId]));
+}
+
+export async function openHomeIfHostedReaches(scope: SearchScope): Promise<boolean> {
+  const raw = typeof core.listNoteAgents === "function" ? await core.listNoteAgents(null) : [];
+  const hosted = Array.isArray(raw) ? raw : [];
+  const state = useAppStore.getState();
+  const groups = state.library?.groups ?? [];
+  const folderByDoc = folderByDocumentMap(state.library?.assignments);
+  if (!hosted.some((agent) => agentReachesScopeForNote(agent, scope, groups, folderByDoc))) {
+    return false;
+  }
+  setHomeAskScope(scope, true);
+  await state.openHome();
+  return true;
+}
+
+export async function showNoAskableAgentNotice(
+  allExternal: readonly AgentPairing[] | undefined,
+  target: { documentId?: string; scope?: SearchScope },
+): Promise<void> {
+  const [askable, hosted, agents] = await Promise.all([
+    allExternal !== undefined ? Promise.resolve(allExternal) : core.listAgentsToAsk(null),
+    typeof core.listNoteAgents === "function" ? core.listNoteAgents(null) : Promise.resolve([]),
+    core.getAgents(),
+  ]);
+  const decision = decideNoneNotice(
+    {
+      pairings: Array.isArray(agents?.pairings) ? agents.pairings : [],
+      askable: Array.isArray(askable) ? askable : [],
+      hosted: Array.isArray(hosted) ? hosted : [],
+      enabled: agents?.enabled ?? true,
+      paused: agents?.paused ?? null,
+      tickedOnly: Array.isArray(agents?.tickedOnly) ? agents.tickedOnly : [],
+      consentTakenBack: Array.isArray(agents?.consentTakenBack) ? agents.consentTakenBack : [],
+    },
+    target,
+  );
+  if (decision.kind === "connect") {
+    useNotices.getState().showError(new TranslatableError({ key: "noteAsk.noAi" }), {
+      label: (t) => t("agents.install.connectYourAi"),
+      run: () => useAppStore.getState().openSettings("ai"),
+    });
+  } else if (decision.kind === "cant-read") {
+    useNotices.getState().showError(new TranslatableError(decision.wording), {
+      label: (t) => t("meetings.notesAgent.settings"),
+      run: () => useAppStore.getState().openSettings("ai"),
+    });
+  } else {
+    useNotices.getState().showError(new TranslatableError(decision.wording), {
+      label: (t) =>
+        t(
+          decision.settings === "privacy"
+            ? "noteAsk.settingsPrivacy"
+            : "meetings.notesAgent.settings",
+        ),
+      run: () => useAppStore.getState().openSettings(decision.settings),
+    });
+  }
+}

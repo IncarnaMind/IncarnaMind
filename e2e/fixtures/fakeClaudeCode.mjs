@@ -346,6 +346,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   turns = 0;
   if (modeFile !== "") {
     appendFileSync(`${modeFile}.requests`, "request\n");
+    appendFileSync(
+      `${modeFile}.prompts`,
+      `${JSON.stringify(String(message.message?.content ?? ""))}\n`,
+    );
     if (own) appendFileSync(`${modeFile}.modes`, `turn ${permission}\n`);
   }
   for (let next = message; next; next = pending.shift()) {

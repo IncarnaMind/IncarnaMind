@@ -516,7 +516,11 @@ export function readsWithin(
   scope: EvidenceScope,
   reach: ReadonlySet<string>,
   searched: Searched,
+  chosen = false,
 ): string[] | null {
+  if (chosen && scope.documentIds !== null && !scope.documentIds.every((id) => reach.has(id))) {
+    return null;
+  }
   const read = [...searched(scope.documentIds)];
   return read.every((id) => reach.has(id)) ? read : null;
 }
@@ -1320,8 +1324,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       return { ok: false as const, reason: "reading" as const };
     if (empty || check.marked.widened)
       return { ok: false as const, reason: "no-documents" as const };
-    // A scope the User chose is the User's to check: an agent would learn from it what it may not read.
-    const read = check.marked.chosen ? null : readsWithin(check.scope, reach, options.searched);
+    // A chosen scope is checkable by the agent when every Document it names is within `reach` (#4275).
+    const read = readsWithin(check.scope, reach, options.searched, Boolean(check.marked.chosen));
     if (read === null) return { ok: false as const, reason: "beyond-reach" as const };
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),

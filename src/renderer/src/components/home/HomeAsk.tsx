@@ -1,5 +1,10 @@
-import { type KeyboardEvent, useState } from "react";
-import { type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { hasSearchScope } from "../../../../shared/searchScope";
+import {
+  agentReachesScopeForNote,
+  folderByDocumentMap,
+  targetFolderForScope,
+} from "../../askScopeReach";
 import {
   askFirstAgent,
   noteAgentsNow,
@@ -12,23 +17,17 @@ import { menuKeysLabel } from "../../commands/keymap";
 import { commands } from "../../commands/registry";
 import { core } from "../../core";
 import { withKeys } from "../../editor/withShortcut";
+import { setHomeAskScope, useHomeView } from "../../home";
 import { useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
 import { runsInBackground, useOwnAiOnly } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
+import { AskScopeChips } from "../AskScopeChips";
 import { AskArrowIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
 import { ProblemLine } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { buttonStyle } from "../ui";
-
-/**
- * The connected AI apps that may read a Note Home starts, which is in no Folder: those given all of
- * the User's Documents and Notes. One given chosen Folders, or Not in a Folder, reads only the
- * Notes in those Folders and those it wrote itself (`pairingReaches` in src/core/agents/access.ts).
- */
-const newNoteReaders = (agents: readonly AgentPairing[]) =>
-  agents.filter((each) => each.folderIds.includes(ALL_SHARED_ID));
 
 /**
  * The Note made for an ask that never went: the User didn't make it, so none of it waits in
@@ -57,17 +56,31 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const pickDocuments = useAppStore((state) => state.pickDocuments);
   const addLinkedFolder = useAppStore((state) => state.addLinkedFolder);
   const openSettings = useAppStore((state) => state.openSettings);
+  const library = useAppStore((state) => state.library);
+  const askScope = useHomeView((state) => state.askScope);
+  const askFocusSeq = useHomeView((state) => state.askFocusSeq);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [words, setWords] = useState("");
   const [sending, setSending] = useState(false);
   // An ask the core found no AI to read, though one seemed to: said as when none may, the words kept.
   const [refused, setRefused] = useState(false);
   const newMind = commands.get("mind.new");
   const newMindKeys = newMind ? menuKeysLabel(newMind) : null;
-  const readers = agents ? newNoteReaders(agents) : null;
+  const groups = library?.groups ?? [];
+  const folderByDoc = folderByDocumentMap(library?.assignments);
+  const activeScope = askScope && hasSearchScope(askScope) ? askScope : null;
+  const readers = agents
+    ? agents.filter((each) => agentReachesScopeForNote(each, activeScope, groups, folderByDoc))
+    : null;
   const agent = readers?.find((each) => runsInBackground(each, runsHere)) ?? readers?.[0] ?? null;
   const cantRead = agents !== null && agents.length > 0 && (refused || agent === null);
   const noAi = agents !== null && agents.length === 0 && ownAiOnly;
   const placeholder = agent ? t("home.ask.placeholder", { agent: agent.name }) : "";
+
+  useEffect(() => {
+    if (askFocusSeq === 0 || !agent) return;
+    inputRef.current?.focus();
+  }, [askFocusSeq, agent]);
 
   const send = async () => {
     const typed = words.trim();
@@ -76,7 +89,13 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     const store = useAppStore.getState();
     let mindId: string | null = null;
     try {
-      mindId = (await core.createMind()).id;
+      const targetFolderId = targetFolderForScope(agent, activeScope, groups, folderByDoc);
+      mindId = (
+        await core.createMind({
+          ...(targetFolderId !== null && { folderId: targetFolderId }),
+          ...(activeScope && { scope: activeScope }),
+        })
+      ).id;
       const runsInNote =
         noteAgentsNow(null).some((each) => each.id === agent.id) ||
         runsInBackground(agent, ownAiRunsHereNow());
@@ -90,7 +109,13 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
       // Started, or stopped with its problem: either way it is the Note's now, which shows it
       // with the question, as its own input does.
       const asked =
-        went === "link" ? await askFirstAgent(mindId, { kind: "question", text: typed }) : went;
+        went === "link"
+          ? await askFirstAgent(
+              mindId,
+              { kind: "question", text: typed },
+              activeScope ? { scope: activeScope } : undefined,
+            )
+          : went;
       if (asked === "none" || asked === "failed") {
         // Nothing went: the empty Note goes, and the words stay here to send again. Why is said
         // here: no AI may read the new note, or the failure's own notice.
@@ -100,6 +125,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
       }
       store.openMind(mindId);
       setWords("");
+      if (activeScope) setHomeAskScope(null);
     } catch (error) {
       if (mindId) await discardNote(mindId).catch(store.reportError);
       store.reportError(error);
@@ -117,31 +143,49 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   return (
     <section data-testid="home-ask" className="mb-8 flex flex-col gap-3">
       {agent && (
-        <div className="flex items-end gap-2 rounded-[22px] bg-sheet py-2 pr-2 pl-[18px] shadow-[inset_0_0_0_1px_var(--color-rule-strong),0_1px_3px_var(--color-shadow-soft)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]">
-          <TypingTextarea
-            data-testid="home-ask-input"
-            aria-label={placeholder}
-            placeholder={placeholder}
-            rows={1}
-            value={words}
-            onChange={(event) => {
-              setWords(event.target.value);
-              setRefused(false);
-            }}
-            onKeyDown={onKeyDown}
-            className="max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 text-ui text-ink outline-none [field-sizing:content] placeholder:text-ink-placeholder"
-          />
-          <button
-            type="button"
-            data-testid="home-ask-send"
-            aria-label={t("noteAsk.send")}
-            title={t("noteAsk.send")}
-            disabled={words.trim() === "" || sending}
-            onClick={() => void send()}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-on-primary disabled:bg-chip disabled:text-ink-meta"
-          >
-            <AskArrowIcon />
-          </button>
+        <div
+          data-testid="home-ask-box"
+          className="flex flex-col rounded-[22px] bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule-strong),0_1px_3px_var(--color-shadow-soft)] focus-within:shadow-[inset_0_0_0_1px_var(--color-accent)]"
+        >
+          <div className="flex items-end gap-2 py-2 pr-2 pl-[18px]">
+            <TypingTextarea
+              ref={inputRef}
+              data-testid="home-ask-input"
+              aria-label={placeholder}
+              placeholder={placeholder}
+              rows={1}
+              value={words}
+              onChange={(event) => {
+                setWords(event.target.value);
+                setRefused(false);
+              }}
+              onKeyDown={onKeyDown}
+              className="max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 text-ui text-ink outline-none [field-sizing:content] placeholder:text-ink-placeholder"
+            />
+            <button
+              type="button"
+              data-testid="home-ask-send"
+              aria-label={t("noteAsk.send")}
+              title={t("noteAsk.send")}
+              disabled={words.trim() === "" || sending}
+              onClick={() => void send()}
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-on-primary disabled:bg-chip disabled:text-ink-meta"
+            >
+              <AskArrowIcon />
+            </button>
+          </div>
+          {activeScope && (
+            <div data-testid="home-ask-scope" className="px-3.5 pt-0.5 pb-2.5">
+              <AskScopeChips
+                scope={activeScope}
+                onChange={(next) => {
+                  setHomeAskScope(next);
+                  setRefused(false);
+                }}
+                testIdPrefix="home-ask-scope"
+              />
+            </div>
+          )}
         </div>
       )}
       {cantRead && agents && (

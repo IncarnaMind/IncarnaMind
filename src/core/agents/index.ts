@@ -217,7 +217,10 @@ export interface AgentsOptions {
   now(): string;
   clock(): number;
   secrets: Pick<Secrets, "set" | "tryGet" | "delete">;
-  consent: Pick<Consent, "status" | "allows" | "choose" | "putBack" | "revoke" | "registry">;
+  consent: Pick<
+    Consent,
+    "status" | "allows" | "choose" | "putBack" | "revoke" | "takenBack" | "registry"
+  >;
   readValue(key: string): unknown;
   writeValue(key: string, value: unknown): void;
   /** Local mode is on: every pairing is paused. */
@@ -499,15 +502,24 @@ export function createAgents(options: AgentsOptions) {
     const skills = pairings.map((each) => ({ id: each.id, ...options.skillState(each.client) }));
     const hostedEnabled: AgentClientId[] = [];
     const checksOnly: AgentClientId[] = [];
+    const consentTakenBack: string[] = [];
     for (const pairing of pairings) {
-      if (!pairing.client || !isNoteConversationClient(pairing.client)) continue;
       const service = serviceOf(pairing);
+      const hostedAllowed = options.consent.allows("hosted-agents", service);
+      const outsideAllowed =
+        !tickedOnly.has(pairing.id) && options.consent.status("agents", service) === "accepted";
+      if (
+        !hostedAllowed &&
+        !outsideAllowed &&
+        (options.consent.takenBack("hosted-agents", service) ||
+          options.consent.takenBack("agents", service))
+      ) {
+        consentTakenBack.push(pairing.id);
+      }
+      if (!pairing.client || !isNoteConversationClient(pairing.client)) continue;
       if (options.consent.status("hosted-agents", service) === "accepted") {
         if (!hostedEnabled.includes(pairing.client)) hostedEnabled.push(pairing.client);
-      } else if (
-        options.consent.allows("hosted-agents", service) &&
-        !checksOnly.includes(pairing.client)
-      ) {
+      } else if (hostedAllowed && !checksOnly.includes(pairing.client)) {
         checksOnly.push(pairing.client);
       }
     }
@@ -532,6 +544,7 @@ export function createAgents(options: AgentsOptions) {
       hostedEnabled,
       checksOnly: checksOnly.filter((id) => !hostedEnabled.includes(id)),
       tickedOnly: pairings.filter((each) => tickedOnly.has(each.id)).map((each) => each.id),
+      ...(consentTakenBack.length > 0 && { consentTakenBack }),
       ...(disconnectedNames && { disconnectedNames }),
       customAcpCommand,
     };
@@ -1396,9 +1409,10 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       named: { folderIds: readonly string[]; documentIds: readonly string[] },
       mindId: string | null = null,
+      askableOptions?: { hosted?: boolean },
     ): { folderIds: string[]; documentIds: string[] } {
       try {
-        const admitted = admissible(pairingId);
+        const admitted = admissible(pairingId, undefined, askableOptions?.hosted === true);
         const deps = lendingIn(admitted, mindId);
         const reached = reachedFolders(deps, admitted);
         const readable = documentsReadBy(deps, admitted, reached);
@@ -1420,10 +1434,11 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       folderIds: readonly string[],
       mindId: string | null = null,
+      askableOptions?: { hosted?: boolean },
     ): string[] {
       if (folderIds.length === 0) return [];
       try {
-        const admitted = admissible(pairingId);
+        const admitted = admissible(pairingId, undefined, askableOptions?.hosted === true);
         const deps = lendingIn(admitted, mindId);
         const reached = reachedFolders(deps, admitted);
         const expanded = new Set<string>();
@@ -1942,6 +1957,24 @@ export function createAgents(options: AgentsOptions) {
      * The Folder a Note is in, with the parts its Documents' whole text is read in, for the request
      * the Note's conversation hands the connection's AI; null for one it doesn't reach (#3970).
      */
+    folderParts(
+      pairingId: string,
+      folderId: string,
+      startedVersion?: string | null,
+      deliveryVerified = false,
+    ): AgentNoteFolderParts | null {
+      const started = {
+        ...hostedAccessDeps,
+        partBound: (id: string) => partBoundOf(id, true, startedVersion, deliveryVerified),
+      };
+      try {
+        return createAgentAccess(started, pairingId).folderParts(folderId);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        return null;
+      }
+    },
+
     noteFolderParts(
       pairingId: string,
       mindId: string,

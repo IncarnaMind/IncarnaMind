@@ -219,6 +219,7 @@ import {
   versionFromOtherAgent,
   versionFromOtherNote,
 } from "./namedNotePlaces";
+import { defaultNoteSearchScope, summarizeFolderParts } from "./noteSearchScope";
 import {
   InvalidNoteWrite,
   invalidNoteWrite,
@@ -1301,6 +1302,7 @@ export interface AgentAccess {
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
    */
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
+  folderParts(folderId: string): AgentNoteFolderParts | null;
   /**
    * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
    * returns null when the pairing cannot write to `mindId`.
@@ -1838,6 +1840,8 @@ export interface AgentAccessDeps {
   beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   /** A Mind as Markdown, each Citation's footnote as `footnote` words it (see ../exports). */
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
+  /** Live Document ids of a Note's chosen Search scope, or null when unscoped: `search` default only (#4275). */
+  noteSearchScope?(mindId: string): readonly string[] | null;
   /** A new, empty Mind in a Folder, or in none; with no `title`, its text names it. */
   createMind(title: string, folderId: string | null): Mind;
   /** How many Notes the pairing wrote since `since` (ISO 8601, UTC). */
@@ -3943,6 +3947,14 @@ export function createAgentAccess(
     );
   };
 
+  const grantMindId = grant?.kind === "conversation" ? grant.front.mindId : null;
+  const defaultSearchScope = (pairing: AdmittedPairing, folderIds: unknown) =>
+    defaultNoteSearchScope(grantMindId, folderIds, deps.noteSearchScope, () =>
+      scopeOf(pairing, undefined),
+    );
+  const searchScopeOf = (pairing: AdmittedPairing, folderIds: unknown) =>
+    defaultSearchScope(pairing, folderIds) ?? scopeOf(pairing, folderIds);
+
   /**
    * The pairing as it is admitted now, once a call has waited: what the User grants may have
    * changed meanwhile (#3458). Refused unless it still reaches every Document in `told`, so nothing
@@ -5850,14 +5862,14 @@ export function createAgentAccess(
       resumed;
     let activePairing = pairing;
     let reachAtStart = deps.reachVersion?.();
-    let documentIds = scopeOf(activePairing, input.folderIds);
+    let documentIds = searchScopeOf(activePairing, input.folderIds);
     let scannedDirty = false;
     const refresh = deps.refreshLiveTranscripts(documentIds);
     if (refresh) {
       const refreshedChanged = await refresh;
       activePairing = deps.admit(pairingId);
       reachAtStart = deps.reachVersion?.();
-      const current = new Set(scopeOf(activePairing, input.folderIds));
+      const current = new Set(searchScopeOf(activePairing, input.folderIds));
       documentIds = documentIds.filter((id) => current.has(id));
       const changedLive = Array.isArray(refreshedChanged)
         ? refreshedChanged
@@ -5944,7 +5956,9 @@ export function createAgentAccess(
       versionNow === reachAtStart &&
       granted.folderIds.length === activePairing.folderIds.length &&
       granted.folderIds.every((id, index) => id === activePairing.folderIds[index]);
-    const reachNow = new Set(reachUnchanged ? documentIds : scopeOf(granted, input.folderIds));
+    const reachNow = new Set(
+      reachUnchanged ? documentIds : searchScopeOf(granted, input.folderIds),
+    );
     const orderedNow = ordered.filter((doc) => reachNow.has(doc.id));
     const readNow = readIds.filter((id) => reachNow.has(id));
     const read = readNow.length;
@@ -10735,7 +10749,9 @@ export function createAgentAccess(
         );
         const declared: RunCallDeclaredScope | undefined =
           declaredFolders.length > 0 ? { folderIds: [...new Set(declaredFolders)] } : undefined;
+        const noteDefault = defaultSearchScope(activePairing, input?.folderIds);
         let allOpenCount =
+          noteDefault === null &&
           sharesAll(activePairing) &&
           (input?.folderIds === undefined || input.folderIds.length === 0) &&
           deps.allOpenDocumentCount
@@ -10743,13 +10759,13 @@ export function createAgentAccess(
             : null;
         let documentIds: string[] = [];
         if (allOpenCount === null) {
-          documentIds = scopeOf(activePairing, input?.folderIds);
+          documentIds = noteDefault ?? scopeOf(activePairing, input?.folderIds);
           const refresh = deps.refreshLiveTranscripts(documentIds);
           if (refresh) {
             await refresh;
             activePairing = deps.admit(pairingId);
             reachAtStart = deps.reachVersion?.();
-            const current = new Set(scopeOf(activePairing, input?.folderIds));
+            const current = new Set(searchScopeOf(activePairing, input?.folderIds));
             documentIds = documentIds.filter((id) => current.has(id));
           }
         }
@@ -10797,7 +10813,8 @@ export function createAgentAccess(
           () => {
             if (reachStillUnchanged()) return documentIds;
             allOpenCount = null;
-            const nextIds = scopeOf(granted, input?.folderIds);
+            const nextIds =
+              defaultSearchScope(granted, input?.folderIds) ?? scopeOf(granted, input?.folderIds);
             reach = new Set(nextIds);
             return documentIds.length > 0 ? documentIds.filter((id) => reach?.has(id)) : nextIds;
           },
@@ -11441,43 +11458,33 @@ export function createAgentAccess(
       return resolveReplyCitations(reply, false, cache, (tokens) => this.citationsNow(tokens));
     },
 
-    noteFolderParts(mindId) {
+    folderParts(folderId) {
       const pairing = deps.reachOf(pairingId);
-      const mind = deps.minds().find((each) => each.id === mindId);
-      if (!mind) return null;
-      const folderId = mind.folderId ?? NOT_IN_A_FOLDER_ID;
       if (!reachedFolders(deps, pairing).has(folderId)) return null;
       const documentIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
       if (documentIds.length === 0) return null;
       const unread = unreadOf(documentIds);
       const line = unreadLine(unread, documentIds.length);
-      const unreadIds = new Set(unread.map((each) => each.id));
-      const readIds = documentIds.filter((id) => !unreadIds.has(id));
-      const name =
+      const folderName =
         folderId === NOT_IN_A_FOLDER_ID
           ? ""
-          : clipLabel(deps.folders().find((each) => each.id === folderId)?.name ?? "");
-      const said = {
+          : (deps.folders().find((f) => f.id === folderId)?.name ?? "");
+      const asked = { asked: { folderId }, cited: true, listed: false } as const;
+      return summarizeFolderParts(
         folderId,
-        name,
-        documents: documentIds.length,
-        ...(line !== null && { unread: line, unreadDocumentIds: unread.map((each) => each.id) }),
-      };
-      if (readIds.length === 0) return said;
-      // Counted as list_minds counts a Folder, for `cited`: what the request names, a part serves.
-      const counted = partsOf(
-        pairing,
-        readIds,
+        clipLabel(folderName),
+        documentIds,
+        unread,
         line,
-        { asked: { folderId }, cited: true, listed: false },
-        MAX_LISTED_PART_CHARS,
+        (readIds) => partsOf(pairing, readIds, line, asked, MAX_LISTED_PART_CHARS),
+        handOver,
       );
-      if (counted.plan === null) return { ...said, tooMuch: true };
-      const { plan, tokens } = counted;
-      if (plan.plan.length === 0) return said;
-      if (plan.plan.length === 1) return { ...said, whole: { parts: 1, tokens } };
-      handOver(plan);
-      return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
+    },
+
+    noteFolderParts(mindId) {
+      const mind = deps.minds().find((each) => each.id === mindId);
+      if (!mind) return null;
+      return this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID);
     },
 
     draftTarget(mindId, front, version) {

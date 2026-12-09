@@ -225,6 +225,8 @@ export interface CreateMindInput {
    * it is the Answers default or its provider isn't saved.
    */
   model?: ChatModelChoice | null;
+  /** The Search scope the Note starts with, stored in its Yjs settings (`setMindScope`, #4275). */
+  scope?: SearchScope | null;
 }
 
 /**
@@ -13343,6 +13345,8 @@ export interface AgentSettings {
    * file or Skill written yet.
    */
   tickedOnly?: string[];
+  /** Live pairings whose outside or hosted permission was taken back in Settings › Privacy (#4275). */
+  consentTakenBack?: string[];
   /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
   disconnectedNames?: Record<string, string>;
   /** Saved command for "Another program…" (custom ACP v1 CLI) on this device (#4049). */
