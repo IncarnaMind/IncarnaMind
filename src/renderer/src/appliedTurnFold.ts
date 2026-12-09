@@ -55,12 +55,13 @@ export function checkpointForTurnWrite(
 ): Promise<{ id: string } | null> | undefined {
   if (foldInto) return foldInto.fold.checkpoint;
   if (!enabled || !checkpointBeforeAccept(doc, requests)) return undefined;
-  return core
-    .saveCheckpoint(mindId, "accept", turn ? { turnId: turn } : undefined)
-    .catch((error) => {
-      useAppStore.getState().reportError(error);
-      return null;
-    });
+  const saved = turn
+    ? core.saveCheckpoint(mindId, "accept", { turnId: turn })
+    : core.saveCheckpoint(mindId, "accept");
+  return saved.catch((error) => {
+    useAppStore.getState().reportError(error);
+    return null;
+  });
 }
 
 /** Computes the post-accept user-editable snapshot and composed per-request revert entries (#4272). */
