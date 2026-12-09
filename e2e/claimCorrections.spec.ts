@@ -506,6 +506,10 @@ for (const [language, width] of [
     for (const side of ["x", "y", "width", "height"] as const) {
       expect(after.body[side], `the body's ${side}`).toBeCloseTo(before.body[side], 0);
     }
+    expect(
+      await card.evaluate((el) => el.scrollHeight - el.clientHeight),
+      "the outer card doesn't overflow vertically",
+    ).toBeLessThanOrEqual(0);
     await rm(holdFile, { force: true });
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
     await app.close();

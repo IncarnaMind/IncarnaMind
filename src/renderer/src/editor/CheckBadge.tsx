@@ -649,7 +649,7 @@ function BadgeFrame({
         >
           <div
             ref={body}
-            className="check-card-body scroll-fade thin-scrollbar"
+            className="check-card-body scroll-fade thin-scrollbar relative"
             style={heldHeight !== null ? { height: heldHeight, overflowY: "auto" } : undefined}
           >
             <div>
