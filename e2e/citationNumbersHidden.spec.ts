@@ -811,3 +811,243 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+const WRAP_COPY = {
+  en: {
+    part1: "The Harbour Operations Manual reports that the South Berth Upgrade cost £3.1 million ",
+    part2:
+      ", and engineers checked every concrete piling along the outer quay wall throughout the autumn maintenance window before any winter ferries resumed service across the main shipping channel. The Kestrel Bay budget table lists 3,100,000 for the South Berth Upgrade ",
+    part3:
+      ", while the North Pier audit report records £2.4 million spent across both eastern slips and confirms the final settlement stayed within the harbour authority's approved reserve for the fiscal year.",
+    listPart1:
+      "Monthly engineering inspections confirmed the South Berth Upgrade cost £3.1 million ",
+    listPart2:
+      ", and crews documented every tide gauge reading along the breakwater from January through December without finding any structural settlement.",
+    cellPart1: "The Kestrel Bay budget table records 3,100,000 for the South Berth Upgrade ",
+    cellPart2:
+      ", and the North Pier audit report confirms final spending remained within the approved capital reserve throughout every quarterly review across the harbour authority's operating accounts.",
+    headingPart1: "Summary of the South Berth Upgrade expenditure and audit ",
+    headingPart2: ", across the Kestrel Bay harbour maintenance programme for the full fiscal year",
+    quotePart1: "The harbour authority confirmed that the South Berth Upgrade cost £3.1 million ",
+    quotePart2:
+      ", and every contractor invoice along the outer pier cleared final inspection before the autumn storms arrived in October.",
+  },
+  "zh-CN": {
+    part1: "港口运营手册记录南泊位改造工程共花费 310 万英镑 ",
+    part2:
+      "，工程团队在秋季维护窗口期逐一检查了外码头防波堤沿线的每一根混凝土桩基，确认冬季渡轮恢复主航道通航前所有设施状态良好。茶隼湾预算表列出了 310 万英镑的南泊位改造经费 ",
+    part3:
+      "，同时北码头审计报告记录东侧两座船坞共支出 240 万英镑，并确认最终结算金额仍在港务局本财政年度核准的准备金范围之内。",
+    listPart1: "月度工程巡检确认南泊位改造工程总计花费 310 万英镑 ",
+    listPart2:
+      "，技术人员从一月到十二月完整记录了防波堤沿线全部潮位计读数，未发现任何结构沉降或位移异常，同时按季度复核外码头全部混凝土护岸与导航灯桩的维护台账。",
+    cellPart1: "茶隼湾预算表记录南泊位改造经费为 310 万英镑 ",
+    cellPart2:
+      "，北码头审计报告确认最终支出保持在核准的资本准备金范围内，并在港务局运营账目各季度复核中全部核验无误，未产生任何超支或追加拨款事项。",
+    headingPart1: "茶隼湾港务局南泊位改造经费支出与年度审计摘要 ",
+    headingPart2: "，涵盖外码头维护计划与北码头东侧船坞全年最终结算核查结果及全部季度财务复核明细",
+    quotePart1: "港务局在年度公报中确认南泊位改造工程花费 310 万英镑 ",
+    quotePart2:
+      "，外码头沿线全部承包商账单均已在十月秋季风暴来临前通过终验并完成财务核销归档，港务工程部门随后将全部验收记录纳入下一年度防波堤维护基准。",
+  },
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`wrapped cited lines keep even line pitch in AI text, typed text, and every container (${language})`, async () => {
+    test.setTimeout(180_000);
+    const copy = WRAP_COPY[language];
+    await writeFile(join(sources, "Harbour.pdf"), HARBOUR_REPORT);
+    const { app, window } = await launchApp(dataDir, { citationNumbers: false });
+    try {
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 1100, 900);
+      await addDocuments(window, [join(sources, "Harbour.pdf")]);
+      const [harbour] = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+      );
+      const cite = (page: number, quote: string) => ({
+        type: "citation",
+        attrs: {
+          documentId: harbour?.id,
+          documentName: "Harbour",
+          contentHash: harbour?.contentHash,
+          pageFrom: page,
+          pageTo: page,
+          location: null,
+          quote,
+          check: "found",
+          checkReason: null,
+        },
+      });
+      const c1 = cite(1, "The South Berth Upgrade cost £3.1 million in 2026.");
+      const c2 = cite(2, "The budget table lists 3,100,000 for the South Berth Upgrade.");
+      const c3 = cite(3, "The North Pier audit report records £2.4 million spent.");
+      const ai = (value: string) => ({
+        type: "text",
+        text: value,
+        marks: [{ type: "generated" }],
+      });
+
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor");
+      await editor.evaluate(
+        (dom, content) => {
+          (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, content);
+        },
+        [
+          // 0: AI-written wrapped paragraph with 1 Citation and 3 side-by-side Citations.
+          paragraph(
+            ai(copy.part1),
+            c1,
+            ai(copy.part2),
+            c1,
+            ai(" "),
+            c2,
+            ai(" "),
+            c3,
+            ai(copy.part3),
+          ),
+          // 1: Person-typed wrapped paragraph with 1 Citation and 3 side-by-side Citations.
+          paragraph(
+            text(copy.part1),
+            c1,
+            text(copy.part2),
+            c1,
+            text(" "),
+            c2,
+            text(" "),
+            c3,
+            text(copy.part3),
+          ),
+          // 2: List item with hidden Citation.
+          {
+            type: "bulletList",
+            content: [
+              {
+                type: "listItem",
+                content: [paragraph(ai(copy.listPart1), c1, ai(copy.listPart2))],
+              },
+            ],
+          },
+          // 3: Table cell with hidden Citation.
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [paragraph(ai(copy.cellPart1), c2, ai(copy.cellPart2))],
+                  },
+                ],
+              },
+            ],
+          },
+          // 4: Heading with hidden Citation.
+          {
+            type: "heading",
+            attrs: { level: 2 },
+            content: [ai(copy.headingPart1), c1, ai(copy.headingPart2)],
+          },
+          // 5: Quote Block with hidden Citation.
+          {
+            type: "blockquote",
+            content: [paragraph(ai(copy.quotePart1), c1, ai(copy.quotePart2))],
+          },
+        ],
+      );
+
+      await expect(editor.getByTestId("citation")).toHaveCount(12);
+      await expect(hiddenChips(editor)).toHaveCount(12);
+      await screenshot(window, `citation-line-pitch-hidden-${language}`);
+
+      const measureBlocks = () =>
+        editor.evaluate((dom) => {
+          const lineTops = (block: Element | null) => {
+            if (!block) return [] as number[];
+            const tops: number[] = [];
+            const walker = dom.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const parent = node.parentElement;
+              if (
+                parent?.closest(
+                  '[contenteditable="false"], .citation-lead-space, .citation-gap-space',
+                )
+              ) {
+                continue;
+              }
+              const range = dom.ownerDocument.createRange();
+              range.selectNodeContents(node);
+              for (const rect of range.getClientRects()) {
+                if (rect.width <= 0 || rect.height <= 0) continue;
+                const existing = tops.find((top) => Math.abs(top - rect.top) < 4);
+                if (existing === undefined) tops.push(rect.top);
+              }
+            }
+            tops.sort((a, b) => a - b);
+            return tops;
+          };
+          const pitchesOf = (block: Element | null) => {
+            const tops = lineTops(block);
+            const pitches = tops
+              .slice(1)
+              .map((top, i) => Number((top - (tops[i] ?? 0)).toFixed(2)));
+            const spread =
+              pitches.length > 0
+                ? Number((Math.max(...pitches) - Math.min(...pitches)).toFixed(2))
+                : 0;
+            return { lines: tops.length, pitches, spread };
+          };
+          const paragraphs = [...dom.querySelectorAll(":scope > p")];
+          return {
+            aiParagraph: pitchesOf(paragraphs[0] ?? null),
+            typedParagraph: pitchesOf(paragraphs[1] ?? null),
+            listItem: pitchesOf(dom.querySelector("li > p")),
+            tableCell: pitchesOf(dom.querySelector("td > p")),
+            heading: pitchesOf(dom.querySelector("h2")),
+            blockquote: pitchesOf(dom.querySelector("blockquote > p")),
+          };
+        });
+
+      const assertEven = (measured: Awaited<ReturnType<typeof measureBlocks>>, label: string) => {
+        expect(measured.aiParagraph.lines, `${label} aiParagraph lines`).toBeGreaterThanOrEqual(4);
+        expect(
+          measured.aiParagraph.spread,
+          `${label} aiParagraph pitches=${JSON.stringify(measured.aiParagraph.pitches)}`,
+        ).toBeLessThanOrEqual(0.5);
+        expect(
+          measured.typedParagraph.lines,
+          `${label} typedParagraph lines`,
+        ).toBeGreaterThanOrEqual(4);
+        expect(
+          measured.typedParagraph.spread,
+          `${label} typedParagraph pitches=${JSON.stringify(measured.typedParagraph.pitches)}`,
+        ).toBeLessThanOrEqual(0.5);
+        for (const [name, block] of [
+          ["listItem", measured.listItem],
+          ["tableCell", measured.tableCell],
+          ["heading", measured.heading],
+          ["blockquote", measured.blockquote],
+        ] as const) {
+          expect(block.lines, `${label} ${name} lines`).toBeGreaterThanOrEqual(3);
+          expect(
+            block.spread,
+            `${label} ${name} pitches=${JSON.stringify(block.pitches)}`,
+          ).toBeLessThanOrEqual(0.5);
+        }
+      };
+
+      assertEven(await measureBlocks(), `hidden (${language})`);
+
+      await runCommandNamed(window, "mind.citationNumbers", "citation.numbers.show");
+      await expect(hiddenChips(editor)).toHaveCount(0);
+      await screenshot(window, `citation-line-pitch-numbered-${language}`);
+      assertEven(await measureBlocks(), `numbered (${language})`);
+    } finally {
+      await app.close();
+    }
+  });
+}
