@@ -3,7 +3,7 @@
  * `INCARNAMIND_MODEL_CACHE` (default `~/.cache/incarnamind-packaged-models`), reusing the app's
  * own pinned revisions, sizes, and SHA-256 verification. Instant no-op on a warm cache hit.
  */
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -44,7 +44,7 @@ export async function ensureSpeechModels(cacheRoot: string): Promise<void> {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const cacheRoot =
     process.env.INCARNAMIND_MODEL_CACHE ?? join(homedir(), ".cache", "incarnamind-packaged-models");
   await ensureSpeechModels(cacheRoot);

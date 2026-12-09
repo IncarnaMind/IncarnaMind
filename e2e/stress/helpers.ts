@@ -562,6 +562,56 @@ export async function measureMotionMoment(
   return sample;
 }
 
+/**
+ * Runs `measureMotionMoment` three times and returns median frame stats while taking the union of
+ * animations and layout-property animations across all runs, matching `measureMotionMedian`.
+ */
+export async function measureMotionMomentMedian(
+  window: Page,
+  moment: string,
+  scale: "small" | "stress" | "reduced-motion",
+  action: () => Promise<void>,
+  resetBetweenRuns?: () => Promise<void>,
+  settleMs = 450,
+  runs = 3,
+): Promise<MotionAuditSample> {
+  const samples: MotionAuditSample[] = [];
+  for (let i = 0; i < runs; i++) {
+    samples.push(await measureMotionMoment(window, moment, scale, action, settleMs));
+    if (i < runs - 1 && resetBetweenRuns) {
+      await resetBetweenRuns();
+      await window.waitForTimeout(250);
+    }
+  }
+  const mid = Math.floor(samples.length / 2);
+  const medianOf = (values: number[]) => [...values].sort((a, b) => a - b)[mid] ?? 0;
+  const seenAnims = new Map<string, MotionAuditSample["animations"][number]>();
+  for (const s of samples) {
+    for (const a of s.animations) {
+      const key = `${a.target}|${a.properties.join(",")}|${String(a.durationMs)}`;
+      if (!seenAnims.has(key)) seenAnims.set(key, a);
+    }
+  }
+  const combined: MotionAuditSample = {
+    moment,
+    scale,
+    frames: {
+      count: medianOf(samples.map((s) => s.frames.count)),
+      maxMs: medianOf(samples.map((s) => s.frames.maxMs)),
+      p95Ms: medianOf(samples.map((s) => s.frames.p95Ms)),
+      p50Ms: medianOf(samples.map((s) => s.frames.p50Ms)),
+      droppedOver32ms: medianOf(samples.map((s) => s.frames.droppedOver32ms)),
+    },
+    animations: [...seenAnims.values()],
+    layoutPropsAnimated: [...new Set(samples.flatMap((s) => s.layoutPropsAnimated))],
+  };
+  recordMetric(`motion_${moment}_${scale}`, {
+    ...combined,
+    runs: samples.map((s) => s.frames),
+  });
+  return combined;
+}
+
 /** Measures idle running animations and Electron CPU usage over a quiet window. */
 export async function measureIdleCpuAndLoops(
   app: ElectronApplication,

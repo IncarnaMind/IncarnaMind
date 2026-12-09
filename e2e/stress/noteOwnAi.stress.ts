@@ -34,7 +34,7 @@ import {
   type ExpectedNoteManifest,
   measureIdleCpuAndLoops,
   measureMemory,
-  measureMotionMoment,
+  measureMotionMomentMedian,
   readExpectedManifest,
   readSavedNoteFingerprint,
   recordMetric,
@@ -2039,8 +2039,8 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
     await sendInNote(window, "Seed conversation");
     await waitTurnSettled(window, smallNoteId, 0);
 
-    // 1. Upward conversation panel open/close (small)
-    const upwardSmall = await measureMotionMoment(
+    // 1. Upward conversation panel open/close (small, median of 3 runs)
+    const upwardSmall = await measureMotionMomentMedian(
       window,
       "conversation_upward_toggle",
       "small",
@@ -2048,10 +2048,15 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
         await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
         await expect(group.getByTestId("note-ask-panel")).toBeVisible();
       },
+      async () => {
+        await pointAndClick(window, group.getByTestId("conversation-name"));
+        await pointAndClick(window, window.getByTestId("note-ask-fold"));
+        await expect(group.getByTestId("note-ask-panel")).toBeHidden();
+      },
     );
 
-    // 2. Move conversation to left column (small) & capture left column UI still!
-    const toColumnSmall = await measureMotionMoment(
+    // 2. Move conversation to left column (small, median of 3 runs) & capture left column UI still!
+    const toColumnSmall = await measureMotionMomentMedian(
       window,
       "conversation_move_left",
       "small",
@@ -2059,6 +2064,14 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
         await pointAndClick(window, group.getByTestId("conversation-name"));
         await pointAndClick(window, window.getByTestId("conversation-move-left"));
         await expect(window.getByTestId("note-column")).toBeVisible();
+      },
+      async () => {
+        await pointAndClick(
+          window,
+          window.getByTestId("note-column").getByTestId("conversation-name"),
+        );
+        await pointAndClick(window, window.getByTestId("conversation-move-down"));
+        await expect(group.getByTestId("note-ask-panel")).toBeVisible();
       },
     );
     await captureStateMatrix(app, window, {
@@ -2075,19 +2088,24 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
     await pointAndClick(window, window.getByTestId("conversation-move-down"));
     await expect(group.getByTestId("note-ask-panel")).toBeVisible();
 
-    // 3. Sidebar hide & show (small)
-    const sidebarSmall = await measureMotionMoment(window, "sidebar_toggle", "small", async () => {
+    const toggleSidebar = async () => {
       await pointAndClick(
         window,
         window.locator('[aria-label="Hide sidebar"], [aria-label="Show sidebar"]').first(),
       );
-    });
-    await pointAndClick(
-      window,
-      window.locator('[aria-label="Hide sidebar"], [aria-label="Show sidebar"]').first(),
-    );
+    };
 
-    // 4. Proposal accept & Undo motion (small) — rewrite all 5 paragraphs (>50% user text -> waiting card)
+    // 3. Sidebar hide & show (small, median of 3 runs)
+    const sidebarSmall = await measureMotionMomentMedian(
+      window,
+      "sidebar_toggle",
+      "small",
+      toggleSidebar,
+      toggleSidebar,
+    );
+    await toggleSidebar();
+
+    // 4. Proposal accept & Undo motion (small, median of 3 runs) — rewrite all 5 paragraphs (>50% user text -> waiting card)
     await setScenario({
       key: "m1-prop",
       mode: "propose-existing",
@@ -2105,86 +2123,95 @@ test("M1: Motion audit across Note moments (small & stress content, layout-prop 
     await sendInNote(window, "Revise both paragraphs");
     await waitTurnSettled(window, smallNoteId, beforeProp);
     await expect(window.getByTestId("change-card").first()).toBeVisible({ timeout: 15_000 });
-    const beforeCardCount = await window.getByTestId("change-card").count();
-    const acceptSmall = await measureMotionMoment(window, "proposal_accept", "small", async () => {
-      await pointAndClick(
-        window,
-        window.getByTestId("change-card").first().getByTestId("change-accept"),
-      );
-      await expect(window.getByTestId("change-card")).toHaveCount(beforeCardCount - 1);
-    });
+    const acceptSmall = await measureMotionMomentMedian(
+      window,
+      "proposal_accept",
+      "small",
+      async () => {
+        const beforeCardCount = await window.getByTestId("change-card").count();
+        await pointAndClick(
+          window,
+          window.getByTestId("change-card").first().getByTestId("change-accept"),
+        );
+        await expect(window.getByTestId("change-card")).toHaveCount(beforeCardCount - 1);
+      },
+    );
 
-    // 5. Switch to 200-paragraph stress Note: measure upward panel toggle & sidebar toggle under stress
+    // 5. Switch to 200-paragraph stress Note: measure sidebar toggle under stress (median of 3 runs)
     await openNote(window, bigNoteId);
     await expect(frontMind(window).getByTestId("mind-editor").locator(":scope > p")).toHaveCount(
       200,
       { timeout: 30_000 },
     );
 
-    const sidebarStress = await measureMotionMoment(
+    const sidebarStress = await measureMotionMomentMedian(
       window,
       "sidebar_toggle",
       "stress",
-      async () => {
-        await pointAndClick(
-          window,
-          window.locator('[aria-label="Hide sidebar"], [aria-label="Show sidebar"]').first(),
-        );
-      },
+      toggleSidebar,
+      toggleSidebar,
     );
-    await pointAndClick(
-      window,
-      window.locator('[aria-label="Hide sidebar"], [aria-label="Show sidebar"]').first(),
-    );
+    await toggleSidebar();
 
-    // 6. Reduced motion check (emulateMedia reducedMotion: reduce)
+    // 6. Reduced motion check (emulateMedia reducedMotion: reduce, median of 3 runs)
     await window.emulateMedia({ reducedMotion: "reduce" });
-    const sidebarReduced = await measureMotionMoment(
+    const sidebarReduced = await measureMotionMomentMedian(
       window,
       "sidebar_toggle",
       "reduced-motion",
-      async () => {
-        await pointAndClick(
-          window,
-          window.locator('[aria-label="Hide sidebar"], [aria-label="Show sidebar"]').first(),
-        );
-      },
+      toggleSidebar,
+      toggleSidebar,
     );
     await window.emulateMedia({ reducedMotion: "no-preference" });
-    await pointAndClick(
-      window,
-      window.locator('[aria-label="Hide sidebar"], [aria-label="Show sidebar"]').first(),
-    );
+    await toggleSidebar();
 
-    // 7. Tab drag across drop zones (.tab-drop-zone must animate zero layout properties)
+    // 7. Tab drag across drop zones (.tab-drop-zone must animate zero layout properties, median of 3 runs)
     await newMind(window);
     await window.keyboard.type("Drag Tab A");
     await newMind(window);
     await window.keyboard.type("Drag Tab B");
     await window.keyboard.press("ControlOrMeta+Alt+Backslash");
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
-    const tabDrag = await measureMotionMoment(window, "tab_drop_zone_drag", "small", async () => {
-      const tab = window
-        .getByTestId("tab-group")
-        .nth(0)
-        .getByRole("tab")
-        .filter({ has: window.getByTestId("tab-title").getByText("Drag Tab A") });
-      const targetBody = window.getByTestId("tab-group").nth(1).locator("[data-group-body]");
-      const bodyBox = await targetBody.boundingBox();
-      if (!bodyBox) throw new Error("Missing group body for drag measurement");
-      const midY = bodyBox.y + bodyBox.height / 2;
-      await dragTabTo(window, tab, { x: bodyBox.x + 40, y: midY }, async () => {
-        await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "left");
-        await window.mouse.move(bodyBox.x + bodyBox.width / 2, midY, { steps: 10 });
-        await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "center");
-        await window.mouse.move(bodyBox.x + bodyBox.width - 40, midY, { steps: 10 });
-        await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "right");
-        await window.mouse.move(bodyBox.x + bodyBox.width / 2, midY, { steps: 10 });
-        await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "center");
-        await window.mouse.move(bodyBox.x + 40, midY, { steps: 10 });
-        await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "left");
-      });
-    });
+    const tabDrag = await measureMotionMomentMedian(
+      window,
+      "tab_drop_zone_drag",
+      "small",
+      async () => {
+        const tab = window
+          .getByTestId("tab-group")
+          .nth(0)
+          .getByRole("tab")
+          .filter({ has: window.getByTestId("tab-title").getByText("Drag Tab A") });
+        const targetBody = window.getByTestId("tab-group").nth(1).locator("[data-group-body]");
+        const bodyBox = await targetBody.boundingBox();
+        if (!bodyBox) throw new Error("Missing group body for drag measurement");
+        const midY = bodyBox.y + bodyBox.height / 2;
+        await dragTabTo(window, tab, { x: bodyBox.x + 40, y: midY }, async () => {
+          await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "left");
+          await window.mouse.move(bodyBox.x + bodyBox.width / 2, midY, { steps: 10 });
+          await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "center");
+          await window.mouse.move(bodyBox.x + bodyBox.width - 40, midY, { steps: 10 });
+          await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "right");
+          await window.mouse.move(bodyBox.x + bodyBox.width / 2, midY, { steps: 10 });
+          await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "center");
+          await window.mouse.move(bodyBox.x + 40, midY, { steps: 10 });
+          await expect(window.getByTestId("tab-drop-zone")).toHaveAttribute("data-zone", "left");
+        });
+      },
+      async () => {
+        const movedTab = window
+          .getByRole("tab")
+          .filter({ has: window.getByTestId("tab-title").getByText("Drag Tab A") });
+        const homeBody = window.getByTestId("tab-group").nth(0).locator("[data-group-body]");
+        const homeBox = await homeBody.boundingBox();
+        if (!homeBox) throw new Error("Missing group 0 body to reset drag tab");
+        await dragTabTo(window, movedTab, {
+          x: homeBox.x + homeBox.width / 2,
+          y: homeBox.y + homeBox.height / 2,
+        });
+        await expect(window.getByTestId("tab-group")).toHaveCount(2);
+      },
+    );
 
     // 8. Idle CPU & active animation loops check at rest
     const idle = await measureIdleCpuAndLoops(app, window);

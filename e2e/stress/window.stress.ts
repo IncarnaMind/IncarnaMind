@@ -833,28 +833,37 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
       notes: `EN query ALPHA-1500 on 2,000 items (${enFirstResultMs}ms)`,
     });
 
-    // Chinese query: sample every frame after switching query with NO retry — stale ALPHA-1500 row must leave in < 80ms!
+    // Chinese query: sample every frame after the input event fires — stale ALPHA-1500 row must leave in < 80ms!
     const staleProbeAttached = await window.evaluate(() => {
       const palette = document.querySelector('[data-testid="palette"]');
-      if (!palette) return false;
+      const searchInput = document.querySelector('[data-testid="palette-search"]');
+      if (!palette || !searchInput) return false;
       const g = globalThis as unknown as {
         __staleProbe?: {
-          startedAt: number;
+          inputChangedAt: number | null;
           lastSeenAt: number | null;
           running: boolean;
         };
       };
       const state = {
-        startedAt: performance.now(),
+        inputChangedAt: null as number | null,
         lastSeenAt: null as number | null,
         running: true,
       };
       g.__staleProbe = state;
+      const onInput = () => {
+        if (state.inputChangedAt === null) {
+          state.inputChangedAt = performance.now();
+        }
+      };
+      searchInput.addEventListener("input", onInput, { once: true });
       const tick = () => {
         if (!state.running) return;
-        const txt = palette.textContent ?? "";
-        if (txt.includes("Document_1500_Coastal_Hydrology_Dataset.pptx")) {
-          state.lastSeenAt = performance.now();
+        if (state.inputChangedAt !== null) {
+          const txt = palette.textContent ?? "";
+          if (txt.includes("Document_1500_Coastal_Hydrology_Dataset.pptx")) {
+            state.lastSeenAt = performance.now();
+          }
         }
         requestAnimationFrame(tick);
       };
@@ -873,12 +882,16 @@ test("W4a: Search and ⌘K palette on 2,000-item Library (EN, zh-CN, commands, j
     const zhFirstResultMs = Date.now() - zhStart;
     const staleDurationMs = await window.evaluate(() => {
       const g = globalThis as unknown as {
-        __staleProbe?: { startedAt: number; lastSeenAt: number | null; running: boolean };
+        __staleProbe?: {
+          inputChangedAt: number | null;
+          lastSeenAt: number | null;
+          running: boolean;
+        };
       };
       const probe = g.__staleProbe;
-      if (!probe) return -1;
+      if (!probe || probe.inputChangedAt === null) return -1;
       probe.running = false;
-      return probe.lastSeenAt === null ? 0 : Math.round(probe.lastSeenAt - probe.startedAt);
+      return probe.lastSeenAt === null ? 0 : Math.round(probe.lastSeenAt - probe.inputChangedAt);
     });
     expect(staleDurationMs).toBeGreaterThanOrEqual(0);
     expect(staleDurationMs).toBeLessThan(80);

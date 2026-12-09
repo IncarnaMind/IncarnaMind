@@ -75,7 +75,8 @@ runs:
       run: |
         export INCARNAMIND_MODEL_CACHE="$HOME/.cache/incarnamind-packaged-models"
         mkdir -p "$INCARNAMIND_MODEL_CACHE"
-        node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs scripts/ensureSpeechModels.ts
+        npx esbuild scripts/ensureSpeechModels.ts --bundle --platform=node --format=esm --packages=external --outfile="$RUNNER_TEMP/ensureSpeechModels.mjs"
+        node "$RUNNER_TEMP/ensureSpeechModels.mjs"
     - name: Cache synthesized meeting audio
       if: ${{ inputs.needs-speech == 'true' }}
       uses: actions/cache@v5
