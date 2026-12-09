@@ -290,3 +290,13 @@ function leftParts(state: NoteState, t: Translate, language: Language): string[]
     ...(unread === null ? [] : [unread]),
   ];
 }
+
+// Blink subpixel layout can report `min-width: Npx` as `N + 0.000122px` on fractional split
+// panes; `Math.ceil` without tolerance ratchets N -> N+1 -> ... into React error #185.
+const SUBPIXEL_TOLERANCE_PX = 0.05;
+
+/** Widest held button width in integer px, ignoring subpixel layout drift above `current`. */
+export function nextHeldWidth(current: number | null, measured: number): number | null {
+  const now = Math.max(0, Math.ceil(measured - SUBPIXEL_TOLERANCE_PX));
+  return now > (current ?? 0) ? now : current;
+}
