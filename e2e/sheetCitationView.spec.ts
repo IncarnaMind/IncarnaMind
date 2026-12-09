@@ -5,17 +5,23 @@ import { xlsxPackage } from "../tests/helpers/office";
 import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
-  askInAssistant,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   motionSettled,
+  newMind,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A Citation to a workbook's cells opens the sheet scrolled to them, whether they are off to the
@@ -27,13 +33,22 @@ const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 const MONTHS = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
@@ -118,7 +133,7 @@ const within = (inner: Box, outer: Box) =>
  */
 async function expectCitedFigureInView(
   window: Page,
-  answer: Locator,
+  chip: Locator,
   sheet: string,
   figureRef: string,
   figure: string,
@@ -127,7 +142,12 @@ async function expectCitedFigureInView(
 ) {
   // From the Citation's card, as the accountant did: "Open the rows".
   await window.mouse.move(0, 0);
-  await answer.getByTestId("citation-chip").first().focus();
+  if (!(await chip.isVisible())) {
+    await window.getByTestId("mind-tab").first().click();
+    await window.keyboard.press("Escape");
+    await expect(window.getByTestId("citation-card")).toHaveCount(0);
+  }
+  await chip.focus();
   const card = window.getByTestId("citation-card");
   await expect(card).toBeVisible();
   await pointAndClick(window, card.getByTestId("citation-open"));
@@ -193,27 +213,48 @@ async function start(width: number): Promise<{ app: ElectronApplication; window:
       activeTab: 0,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claude = await installOwnAiDriverShim(bin);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
-  await connectLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [file]);
   await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
   return { app, window };
 }
 
-/** The Answer to `question`, held by its id: `askInAssistant` gives the last Answer, whichever it is. */
-async function ask(window: Page, question: string): Promise<Locator> {
-  const id = await (await askInAssistant(window, question)).getAttribute("data-answer-id");
-  return window.locator(`[data-testid="assistant-answer"][data-answer-id="${id}"]`);
-}
-
 for (const width of [1440, 1100, 900]) {
   test(`a Citation to workbook cells scrolls to them and its mark never covers them (${width}px)`, async () => {
     const { app, window } = await start(width);
+    const docId = await documentIdOf(window, "Calderbeck trial balance");
+    await writeOwnAiScenario(scenario, {
+      mode: "cite-script",
+      entries: [
+        { docId, quoteMatch: "Trade debtors", text: "Trade debtors closing balance {{H}}." },
+        {
+          docId,
+          quoteMatch: "Per confirmation statement",
+          text: "Bank confirmation statement {{H}}.",
+        },
+        { docId, quoteMatch: "Rounding suspense", text: "Rounding suspense balance {{H}}." },
+      ],
+    });
+    await newMind(window);
+    await askNoteOwnAi(
+      window,
+      "Cite trade debtors, confirmation statement, and rounding suspense.",
+    );
+    const chips = window.getByTestId("mind-editor").getByTestId("citation-chip");
+    await expect(chips).toHaveCount(3);
+    const debtors = chips.nth(0);
+    const rec = chips.nth(1);
+    const suspense = chips.nth(2);
 
     // Off to the right: the closing balance in column O of a row the Citation quotes whole.
-    const debtors = await ask(window, "What are the trade debtors?");
     await expectCitedFigureInView(
       window,
       debtors,
@@ -224,10 +265,7 @@ for (const width of [1440, 1100, 900]) {
       true,
     );
 
-    // On another sheet, past a wide label column: the sheet switches, and the figure shows. The
-    // scripted model cites the workbook's first Passage unless the Question says "each", when it
-    // cites the Passage whose line shares the most words with it.
-    const rec = await ask(window, "In each sheet, what does the confirmation statement say?");
+    // On another sheet, past a wide label column: the sheet switches, and the figure shows.
     await expectCitedFigureInView(
       window,
       rec,
@@ -238,7 +276,6 @@ for (const width of [1440, 1100, 900]) {
     );
 
     // Far down, and off to the right.
-    const suspense = await ask(window, "In each sheet, where is the rounding suspense?");
     await expectCitedFigureInView(
       window,
       suspense,

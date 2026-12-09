@@ -132,3 +132,85 @@ export async function checkSelectionOnOwnAi(
     await window.keyboard.press("ControlOrMeta+\\");
   }
 }
+
+export interface CiteScriptEntry {
+  docId?: string;
+  quoteMatch?: string;
+  citeQuote?: string;
+  rowSpan?: number;
+  rawPassageQuote?: string;
+  text?: string;
+  before?: string;
+  after?: string;
+}
+
+export interface CiteScriptScenario {
+  mode: "cite-script";
+  entries: readonly CiteScriptEntry[];
+  target?: "note" | "reply" | "both";
+  join?: "paragraphs" | "inline";
+  paragraph?: string;
+  reply?: string;
+}
+
+/** Writes scenario.json (or scenario.<mindId>.json) for noteOwnAiDriver.mjs. */
+export async function writeOwnAiScenario(
+  scenarioDir: string,
+  scenario: CiteScriptScenario | Record<string, unknown>,
+  mindId?: string,
+): Promise<void> {
+  await mkdir(scenarioDir, { recursive: true });
+  const target = mindId
+    ? join(scenarioDir, `scenario.${mindId}.json`)
+    : join(scenarioDir, "scenario.json");
+  await writeFile(target, JSON.stringify(scenario));
+}
+
+/** Sends a request through the Note's own-AI input and waits for the turn to settle. */
+export async function askNoteOwnAi(
+  window: Page,
+  prompt: string,
+  options?: { openReply?: boolean },
+): Promise<void> {
+  const input = window.getByTestId("note-ask-input");
+  await expect(input).toBeVisible();
+  const mindId = await window.evaluate(
+    () =>
+      document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ?? null,
+  );
+  const countTurns = () =>
+    window.evaluate(async (id) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const convId = id ? await core.latestNoteConversation(id) : null;
+      if (!convId) return { count: 0, outcome: "none" as string };
+      const turns = await core.noteConversation(convId);
+      return { count: turns.length, outcome: turns.at(-1)?.outcome ?? "none" };
+    }, mindId);
+  const before = await countTurns();
+  await input.click();
+  await input.fill(prompt);
+  await input.press("Enter");
+  await expect
+    .poll(
+      async () => {
+        const now = await countTurns();
+        if (now.count <= before.count) return "pending";
+        return now.outcome;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe("landed");
+  const stop = window.getByTestId("note-ask-stop");
+  await expect(stop).toHaveCount(0, { timeout: 15_000 });
+  if (options?.openReply) {
+    const reply = window.getByTestId("note-column-reply");
+    if ((await reply.count()) === 0) {
+      const opener = window
+        .getByTestId("note-ask-pill-open")
+        .or(window.getByTestId("note-ask-handle-toggle"))
+        .first();
+      await opener.click();
+    }
+    await expect(reply.last()).toBeVisible({ timeout: 15_000 });
+  }
+}

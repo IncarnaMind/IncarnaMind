@@ -1,4 +1,5 @@
 export const messages = {
+  "meetings.brief.allowAi": "Allow your AI in Settings › Privacy to prepare questions",
   "meetings.brief.chooseAi": "Choose an AI for meetings in Settings to prepare questions",
   "meetings.brief.clientDisclosure":
     "Sends the meeting title and permitted excerpts from earlier meetings and authorized documents linked to this note, in its folder, or in its selected search scope to {service}. Your connected AI account manages its own billing.",
@@ -20,5 +21,6 @@ export const messages = {
   "meetings.brief.readInvite": "Find meeting sources",
   "meetings.brief.sending": "Preparing meeting brief…",
   "meetings.brief.settingsMeetings": "Settings › Meetings",
+  "meetings.brief.settingsPrivacy": "Settings › Privacy",
   "meetings.brief.title": "Meeting brief",
 } as const satisfies Record<string, string>;

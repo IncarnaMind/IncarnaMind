@@ -12,14 +12,17 @@ import { type ProblemAction, ProblemLine } from "../ProblemLine";
 
 type Translate = ReturnType<typeof useT>;
 
-/** Prepare notes: in the Note's own conversation where it has its input (#3896), else by the link. */
+/** Write notes: in the Note's own conversation where it has its input (#3896), else by the link. */
 const openIn = (
   t: Translate,
   meeting: Meeting,
   agent: AgentPairing,
   onAsked?: () => void,
+  named = false,
 ): ProblemAction => ({
-  label: t("meetings.notesAgent.open", { agent: agent.name }),
+  label: named
+    ? t("meetings.notesAgent.open", { agent: agent.name })
+    : t("meetings.foot.writeNotes"),
   onClick: async () => {
     // Loaded when pressed: the notes' writer brings the editor's AI, which the meeting line needn't.
     const went = noteAskShownNow(meeting.mindId)
@@ -31,6 +34,7 @@ const openIn = (
                 ? "meetings.memo.writeNotesRequest"
                 : "meetings.foot.writeNotesRequest",
             ),
+            agent.id,
           )
           .catch((error: unknown) => {
             useAppStore.getState().reportError(error);
@@ -64,7 +68,7 @@ export function MeetingAgentNotes({
       testId="meeting-agent-notes"
       action={openIn(t, meeting, agent, onAsked)}
     >
-      {t("meetings.notesAgent.ready")}
+      {t(meeting.kind === "memo" ? "memos.notesAgent.ready" : "meetings.notesAgent.ready")}
     </ProblemLine>
   );
 }
@@ -119,7 +123,7 @@ export function MeetingAgentUnavailable({
         role={role}
         testId="meeting-agent-unavailable"
         action={fix}
-        also={allowed[0] ? openIn(t, meeting, allowed[0], onAsked) : undefined}
+        also={allowed[0] ? openIn(t, meeting, allowed[0], onAsked, true) : undefined}
       >
         {connected
           ? t(canMove ? "meetings.notesAgent.unshared" : "meetings.notesAgent.needsAccess", {
