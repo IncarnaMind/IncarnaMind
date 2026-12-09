@@ -7282,8 +7282,12 @@ export function createAgentAccess(
           });
         const offerWithPassages =
           offer && !sentSheets && (!sheets || sheets.length === 0)
-            ? attachPreloadOfferPassages({
-                entries: await withPassages(mindId, claimed.value),
+            ? await attachPreloadOfferPassages({
+                loadEntries: () => withPassages(mindId, claimed.value),
+                onLoadError: (error) => {
+                  if (error instanceof AgentRefusedError) throw error;
+                  deps.reportError(error);
+                },
                 givenHow: () =>
                   offer.givenHow({
                     framed: peeked.value.framed === true,

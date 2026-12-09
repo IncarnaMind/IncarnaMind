@@ -1,5 +1,9 @@
 import * as Y from "yjs";
-import type { FragmentBlockSnapshot } from "../../shared/appliedBlockRevert";
+import {
+  type FragmentBlockSnapshot,
+  fragmentSnapshotsEqual,
+  snapshotFragment,
+} from "../../shared/appliedBlockRevert";
 import type { ChangeCounts } from "./changeFacts";
 import type { planChanges } from "./editor/arrivedChanges";
 import type { FollowedSteps, UndoStack, UndoStep } from "./editor/editorUndo";
@@ -10,6 +14,7 @@ export interface TurnFold {
   facts: ChangeCounts;
   planned: ReturnType<typeof planChanges>;
   beforeBlocks?: ReadonlyMap<string, FragmentBlockSnapshot>;
+  afterBlocks?: ReadonlyMap<string, FragmentBlockSnapshot>;
   cancelOffer: (() => void) | null;
 }
 
@@ -30,6 +35,7 @@ export function foldMatch<T extends { mindId: string; followed: { onTop(): boole
   prior: T | undefined,
   mindId: string,
   turn: string | undefined,
+  currentBefore?: ReadonlyMap<string, FragmentBlockSnapshot>,
 ): { edit: T; fold: TurnFold } | null {
   if (
     !prior ||
@@ -41,8 +47,27 @@ export function foldMatch<T extends { mindId: string; followed: { onTop(): boole
     return null;
   }
   const fold = turnFolds.get(prior);
-  return fold && fold.turn === turn ? { edit: prior, fold } : null;
+  if (!fold || fold.turn !== turn) return null;
+  if (currentBefore && !fragmentSnapshotsEqual(fold.afterBlocks, currentBefore)) return null;
+  return { edit: prior, fold };
 }
+
+export function matchTurnFold<T extends { mindId: string; followed: { onTop(): boolean } | null }>(
+  prior: T | undefined,
+  mindId: string,
+  turn: string | undefined,
+  blocks: Y.XmlFragment,
+  requests: ReadonlySet<string>,
+): {
+  foldInto: { edit: T; fold: TurnFold } | null;
+  beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot>;
+} {
+  const currentBefore = snapshotFragment(blocks, (ref) => requests.has(ref.request));
+  const foldInto = foldMatch(prior, mindId, turn, currentBefore);
+  return { foldInto, beforeBlocks: foldInto?.fold.beforeBlocks ?? currentBefore };
+}
+
+export type TurnFoldMatch<T> = { edit: T; fold: TurnFold } | null;
 
 export function mergeTurnFacts(earlier: ChangeCounts, added: ChangeCounts): ChangeCounts {
   const removed =
@@ -82,8 +107,15 @@ export function combineTurnFold(
   };
 }
 
-export function rememberTurnFold(edit: object, fold: TurnFold | null): void {
-  if (fold) turnFolds.set(edit, fold);
+export function rememberTurnFold(
+  edit: object,
+  turn: string | undefined,
+  merged: Pick<TurnFold, "requests" | "facts" | "planned">,
+  beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined,
+  afterBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined,
+  cancelOffer: (() => void) | null,
+): void {
+  if (turn) turnFolds.set(edit, { turn, ...merged, beforeBlocks, afterBlocks, cancelOffer });
 }
 
 export function liveStepsOf(edit: {

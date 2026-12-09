@@ -583,4 +583,98 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       done();
     }
   });
+
+  // protects=when another window edits one of the person's Blocks between two writes of the same turn, write 2 does not fold over the stale snapshot and persisted Undo after reopen preserves the other window's edit (#4213); fails_when=the fold diffs from a pre-edit snapshot and reopened Undo removes the person's edit from the other window
+  test("does not fold across an intervening edit from another window and preserves that edit on Undo after reopen", async () => {
+    const win1 = openNote(2);
+    const doc2 = new Y.Doc();
+    Y.applyUpdate(doc2, Y.encodeStateAsUpdate(win1.doc));
+    const forward12 = (update: Uint8Array, origin: unknown) => {
+      if (origin !== "remote-win2") Y.applyUpdate(doc2, update, "remote-win1");
+    };
+    const forward21 = (update: Uint8Array, origin: unknown) => {
+      if (origin !== "remote-win1") Y.applyUpdate(win1.doc, update, "remote-win2");
+    };
+    win1.doc.on("update", forward12);
+    doc2.on("update", forward21);
+
+    let reopenedEditor: Editor | null = null;
+    let unregisterReopened: (() => void) | null = null;
+    try {
+      const base = await beginTurn("two-window-edit");
+
+      // Write 1 lands and applies early in Window 1.
+      writeProposals(win1.doc, "r-2w-1", { adds: ["First AI paragraph."] });
+      const a1 = [row("r-2w-1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(undoStackOf(win1.editor)?.undoStack.length).toBe(1);
+      expect(paragraphs(win1.editor)).toContain("First AI paragraph.");
+
+      // Window 2 edits one of the person's own Blocks (b1) between write 1 and write 2.
+      doc2.transact(() => {
+        const b1 = doc2.getXmlFragment(MIND_CONTENT_FIELD).get(0);
+        if (!(b1 instanceof Y.XmlElement)) throw new Error("Expected b1");
+        const text = b1.get(0);
+        if (!(text instanceof Y.XmlText)) throw new Error("Expected XmlText");
+        text.insert(text.length, " Edited in window 2.");
+      }, "win2-local");
+      await settle();
+      expect(paragraphs(win1.editor)[0]).toContain("Edited in window 2.");
+      // Local Undo stack in Window 1 did not change from the remote edit.
+      expect(undoStackOf(win1.editor)?.undoStack.length).toBe(1);
+
+      // Write 2 lands in the same turn: must NOT fold across the intervening remote edit.
+      writeProposals(win1.doc, "r-2w-2", { adds: ["Second AI paragraph."] });
+      const a2 = [...a1, row("r-2w-2")];
+      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      expect(undoStackOf(win1.editor)?.undoStack.length).toBe(2);
+      expect(paragraphs(win1.editor)).toContain("First AI paragraph.");
+      expect(paragraphs(win1.editor)).toContain("Second AI paragraph.");
+      expect(paragraphs(win1.editor)[0]).toContain("Edited in window 2.");
+
+      // Reopen the Note in a fresh Y.Doc + Editor (no live Undo stack -> persisted block-level Undo).
+      const savedBytes = Y.encodeStateAsUpdate(win1.doc);
+      win1.doc.off("update", forward12);
+      doc2.off("update", forward21);
+      win1.done();
+      doc2.destroy();
+
+      const reopenedDoc = new Y.Doc();
+      Y.applyUpdate(reopenedDoc, savedBytes);
+      reopenedEditor = new Editor({
+        element: document.createElement("div"),
+        injectCSS: false,
+        extensions: [
+          ...noteExtensions(),
+          Collaboration.configure({ document: reopenedDoc, field: MIND_CONTENT_FIELD }),
+          ProposalReview.configure({
+            asked: (_state, request) => writingAsAsked(reopenedDoc, "m1", request),
+          }),
+          AppliedEditLine,
+        ],
+      });
+      reopenedEditor.view.updateState(
+        reopenedEditor.state.reconfigure({ plugins: reopenedEditor.extensionManager.plugins }),
+      );
+      unregisterReopened = registerMindEditor("m1", reopenedEditor);
+
+      const undone = await undoAppliedChange(reopenedEditor, "m1", reopenedDoc);
+      await settle();
+      expect(undone).toBe(true);
+      expect(paragraphs(reopenedEditor)).not.toContain("Second AI paragraph.");
+      expect(paragraphs(reopenedEditor)[0]).toContain("Edited in window 2.");
+    } finally {
+      win1.doc.off("update", forward12);
+      doc2.off("update", forward21);
+      unregisterReopened?.();
+      reopenedEditor?.destroy();
+      if (!win1.editor.isDestroyed) win1.done();
+      doc2.destroy();
+    }
+  });
 });

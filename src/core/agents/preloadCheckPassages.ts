@@ -276,8 +276,9 @@ export function resolvePreparedPreloadDelivery<R>(
   return prepared.taskJson;
 }
 
-export function attachPreloadOfferPassages(params: {
-  entries: readonly SentencePassages[];
+export async function attachPreloadOfferPassages(params: {
+  loadEntries: () => Promise<readonly SentencePassages[]>;
+  onLoadError: (error: unknown) => void;
   givenHow: () => { how: string; commit: () => void };
   makeCandidate: (
     sentences: AgentCheckSentence[],
@@ -288,9 +289,20 @@ export function attachPreloadOfferPassages(params: {
   plainHow: string;
   onPlainFallback: (plainTask: object) => void;
   resultFits: (value: object) => boolean;
-}): { sentences: AgentCheckSentence[]; passages: AgentCheckPassage[]; how: string } | null {
+}): Promise<{
+  sentences: AgentCheckSentence[];
+  passages: AgentCheckPassage[];
+  how: string;
+} | null> {
+  let entries: readonly SentencePassages[];
+  try {
+    entries = await params.loadEntries();
+  } catch (error) {
+    params.onLoadError(error);
+    return null;
+  }
   const attached = tryAttachOfferPassages({
-    entries: params.entries,
+    entries,
     givenHow: params.givenHow,
     buildCandidate: (sentences, passages, candidateHow) =>
       params.makeCandidate(sentences, candidateHow, passages),

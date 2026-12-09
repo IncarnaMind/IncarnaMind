@@ -63,10 +63,11 @@ import {
 } from "./appliedHeld";
 import {
   combineTurnFold,
-  foldMatch,
   foldStepsInStack,
   liveStepsOf,
+  matchTurnFold,
   rememberTurnFold,
+  type TurnFoldMatch,
 } from "./appliedTurnFold";
 
 export { type HeldReason, heldReasonOf, syncHeldOutsideProposals };
@@ -1159,7 +1160,7 @@ export function applyArrived(
         .filter((each) => requests.has(each.request))
         .map((each) => each.id);
   const owner = historyOwnerOf(editor);
-  const foldInto = !application ? foldMatch(lastApplied.get(owner), mindId, turn) : null;
+  let foldInto: TurnFoldMatch<KeptApplying> = null;
   const edit = beginEdit(editor, mindId, `assistant:${request}`);
   if (!edit) return null;
   let planned: ReturnType<typeof planChanges>;
@@ -1170,6 +1171,7 @@ export function applyArrived(
     let savedCheckpoint: Promise<{ id: string } | null> | undefined;
     let revert: AppliedBlockRevertEntry[] | undefined;
     let beforeBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined;
+    let afterBlocks: ReadonlyMap<string, FragmentBlockSnapshot> | undefined;
     if (application) {
       planned = [];
       const status = coreApplicationStatus(editor, application);
@@ -1232,9 +1234,13 @@ export function applyArrived(
         );
       }
       const contentBlocks = edit.doc.getXmlFragment(MIND_CONTENT_FIELD);
-      beforeBlocks =
-        foldInto?.fold.beforeBlocks ??
-        snapshotFragment(contentBlocks, (ref) => requests.has(ref.request));
+      ({ foldInto, beforeBlocks } = matchTurnFold(
+        lastApplied.get(owner),
+        mindId,
+        turn,
+        contentBlocks,
+        requests,
+      ));
       if (foldInto) edit.steps.push(...liveStepsOf(foldInto.edit));
       asEditStep(edit, editor, () => {
         resolved = writeAccepted(
@@ -1247,7 +1253,8 @@ export function applyArrived(
         );
       });
       if (foldInto) foldSteps(edit, editor);
-      revert = diffFragmentSnapshots(beforeBlocks, snapshotFragment(contentBlocks));
+      afterBlocks = snapshotFragment(contentBlocks);
+      revert = diffFragmentSnapshots(beforeBlocks, afterBlocks);
       const entries = aiUseOfAccepted(edit.doc, mindId, resolved, new Date().toISOString());
       if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
     }
@@ -1306,7 +1313,7 @@ export function applyArrived(
         }
       } else {
         offer = offerEditorUndo(editor, (t) => changeFact(t, said, null), pageUndoPlace);
-        if (turn) rememberTurnFold(edit, { turn, ...merged, beforeBlocks, cancelOffer: offer });
+        rememberTurnFold(edit, turn, merged, beforeBlocks, afterBlocks, offer);
       }
     }
     if (onRollback && rollbackTracker) {
@@ -1389,7 +1396,13 @@ export function applyArrivedInHistory(
   }
   const request = pending[0]?.request;
   if (!request) return null;
-  const foldInto = foldMatch(lastApplied.get(history), mindId, turn);
+  const { foldInto, beforeBlocks } = matchTurnFold(
+    lastApplied.get(history),
+    mindId,
+    turn,
+    blocks,
+    requests,
+  );
   latest.get(history)?.forget();
   lineWhenHidden.delete(history);
   pendingHidden.delete(history);
@@ -1483,7 +1496,7 @@ export function applyArrivedInHistory(
       silent: true,
     },
   );
-  if (turn) rememberTurnFold(edit, { turn, ...merged, cancelOffer });
+  rememberTurnFold(edit, turn, merged, beforeBlocks, snapshotFragment(blocks), cancelOffer);
   return "applied";
 }
 

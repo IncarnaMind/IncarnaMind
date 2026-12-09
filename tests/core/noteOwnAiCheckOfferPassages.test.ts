@@ -1,14 +1,24 @@
 import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
-import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import type {
-  AgentCheckPassage,
-  AgentCheckSentence,
-  AgentCheckTask,
+import {
+  type AgentAccessDeps,
+  type AgentCheckPassage,
+  type AgentCheckSentence,
+  type AgentCheckTask,
+  AgentRefusedError,
+  createAgentAccess,
+  createCheckRuns,
 } from "../../src/core/agents/access";
-import type { AgentLaunch, NoteTurnEvent } from "../../src/core/api";
+import { CONVERSATION_TOOLS, createAskedChecks } from "../../src/core/agents/askedChecks";
+import { createHandOverTurns } from "../../src/core/agents/handedFiles";
+import { createAgentWorkings } from "../../src/core/agents/workings";
+import type { AgentLaunch, Mind, NoteTurnEvent } from "../../src/core/api";
+import { libraryLists } from "../../src/core/library/lists";
 import { checkReadOf } from "../../src/shared/checkRead";
+import { translate } from "../../src/shared/i18n";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -752,5 +762,212 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     expect(promptSeen).not.toContain(
       "Its `passages` holds the cited and closest Passages for these sentences",
     );
+  });
+
+  // protects=when Passage search rejects while drawing a preloaded Check offer, the offer falls back to the plain no-Passages offer instead of being dropped, while AgentRefusedError is still propagated (#4213); fails_when=a search rejection drops the whole preloaded offer or an access refusal is swallowed
+  it("falls back to the plain preloaded offer when Passage search rejects during offer draw", async () => {
+    const AT = "2026-12-08T10:00:00.000Z";
+    const pairingInfo = {
+      id: "p1",
+      name: "Antigravity",
+      folderIds: ["f1"],
+      createdAt: AT,
+      propose: true,
+    };
+    const minds: Mind[] = [
+      {
+        id: "mind-1",
+        title: "Harbour Brief",
+        autoTitle: "",
+        kind: "note",
+        createdAt: AT,
+        updatedAt: AT,
+        folderId: "f1",
+      },
+    ];
+    const reported: unknown[] = [];
+    const recordedActivity: unknown[] = [];
+    let admitCalls = 0;
+    let revokeOnSecondAdmit = false;
+
+    const makeAccess = (search: AgentAccessDeps["search"]) => {
+      const deps: AgentAccessDeps = {
+        sorting: { list: vi.fn(), submit: vi.fn() },
+        admit: () => {
+          admitCalls += 1;
+          if (revokeOnSecondAdmit && admitCalls >= 2) {
+            throw new AgentRefusedError("no-folders", "Access revoked.");
+          }
+          return pairingInfo;
+        },
+        reachOf: () => pairingInfo,
+        folders: () => [{ id: "f1", name: "Harbour", parentId: null, keepInside: false }],
+        wallOf: () => null,
+        foldersInScope: (ids) => [...ids],
+        foldersInside: (folderId) => [folderId],
+        documentsIn: () => ["doc-1"],
+        noteTranscripts: () => [],
+        refreshLiveTranscripts: () => undefined,
+        search,
+        searchPage: async () => ({
+          passages: [],
+          results: 0,
+          matchedPassages: 0,
+          matchedDocuments: 0,
+          unmatched: [],
+        }),
+        phraseDocuments: () => null,
+        passage: () => null,
+        passagesBetween: () => [],
+        citationSource: () => null,
+        pageTexts: () => [],
+        libraryLists: () =>
+          libraryLists({
+            source: { kind: "library" },
+            documents: [],
+            folders: [],
+            folderOf: new Map(),
+            tagNames: new Map(),
+            notes: [],
+          }),
+        libraryVersion: () => "v1",
+        citing: { citeQuote: () => null, locate: () => null },
+        citeFile: vi.fn(),
+        citedOutside: () => false,
+        citedFiles: () => [],
+        notCited: () => false,
+        recheck: () => {
+          throw new Error("unused");
+        },
+        minds: () => minds,
+        documentsNamed: () => [],
+        duplicatedFrom: () => null,
+        exampleNotes: () => [],
+        exampleDocuments: () => null,
+        liveDocuments: () => [],
+        mindBlocks: (_mindId, look) => look(new Y.Doc().getXmlFragment("blocks")),
+        editMind: () => {
+          throw new Error("unused");
+        },
+        editOwnMind: () => {
+          throw new Error("unused");
+        },
+        checkpoint: () => undefined,
+        noteChanged: () => undefined,
+        show: () => undefined,
+        opened: () => undefined,
+        mindMarkdown: () => "",
+        createMind: () => {
+          throw new Error("unused");
+        },
+        notesWrittenSince: () => 0,
+        answer: async () => ({ asked: false, reason: "not-ready" }),
+        checkNote: () => {
+          throw new Error("unused");
+        },
+        checkRecord: async () => ({ models: [], sentences: [] }),
+        checkTask: (_mindId, _reach, _every, _version, draw) => {
+          const id = "s1";
+          const taskId = "task-1";
+          if (draw?.share) {
+            draw.share.all.add(id);
+            draw.share.held.set(id, taskId);
+            draw.share.tasks.set(taskId, {
+              lines: [id],
+              numbers: [1],
+              givenBack: false,
+            });
+          }
+          return {
+            ok: true,
+            value: {
+              task: taskId,
+              sentences: [
+                { id, n: 1, text: "The morning ferry departs at 07:40 daily.", cited: [] },
+              ],
+              notRead: 0,
+              drawn: { documentIds: ["doc-1"], cited: [[]] },
+            },
+          };
+        },
+        landJudged: () => {
+          throw new Error("unused");
+        },
+        giveBack: () => undefined,
+        trim: () => undefined,
+        keepTaskOnly: () => undefined,
+        markTooLong: () => ({ ok: true, value: 0 }),
+        checkRuns: createCheckRuns(),
+        workings: createAgentWorkings(),
+        handOverTurns: createHandOverTurns(),
+        versions: new Map(),
+        citations: {
+          find: () => null,
+          near: () => [],
+          mint: () => {
+            throw new Error("unused");
+          },
+          documentsOf: () => new Set(),
+        },
+        requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
+        askedChecks: createAskedChecks(() => AT),
+        record: (entry) => {
+          recordedActivity.push(entry);
+        },
+        say: (key, params) => translate("en", key, params),
+        language: () => "en",
+        clock: () => Date.parse(AT),
+        now: () => AT,
+        newId: () => "id-1",
+        reportError: (error) => {
+          reported.push(error);
+        },
+        canvases: {
+          list: () => [],
+          get: () => null,
+          version: () => {
+            throw new Error("unused");
+          },
+          publish: () => {
+            throw new Error("unused");
+          },
+          update: () => {
+            throw new Error("unused");
+          },
+        },
+        canvasChanged: () => undefined,
+        doneSince: () => 0,
+        handedAt: () => null,
+        handedNote: () => null,
+        handOver: () => Promise.reject(new Error("unused")),
+        handedCheck: () => Promise.reject(new Error("unused")),
+        wordFile: () => Promise.reject(new Error("unused")),
+        saveWordFile: () => Promise.reject(new Error("unused")),
+        checksWritten: () => false,
+      };
+      return createAgentAccess(deps, "p1", {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "mind-1", selection: null, words: "Check this note.", folder: null },
+      });
+    };
+
+    const searchError = new Error("search index offline");
+    const access = makeAccess(() => Promise.reject(searchError));
+    const json = await access.preloadCheckTask?.("mind-1");
+    expect(json).toBeTruthy();
+    const offer = JSON.parse(json ?? "") as AgentCheckTask;
+    expect(offer.sentences).toHaveLength(1);
+    expect(offer.passages).toBeUndefined();
+    expect(offer.how).toContain("For each sentence: search the Documents with `search`");
+    expect(reported).toEqual([searchError]);
+    expect(access.deliverPreloadedCheckTask?.()).toBe(json);
+    expect(recordedActivity).toHaveLength(0);
+
+    // An AgentRefusedError during passage resolution (e.g. access revoked mid-search) must still propagate.
+    admitCalls = 0;
+    revokeOnSecondAdmit = true;
+    const revokingAccess = makeAccess(async () => []);
+    await expect(revokingAccess.preloadCheckTask?.("mind-1")).rejects.toThrow(AgentRefusedError);
   });
 });
