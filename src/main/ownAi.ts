@@ -298,7 +298,7 @@ const endedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
 class StrayRunError extends Error {
   constructor(what: string) {
     super(`A check run on Claude Code showed ${what}, so it was stopped.`);
-    this.name = "StrayRunError";
+    this.name = `StrayRunError (${what})`;
   }
 }
 

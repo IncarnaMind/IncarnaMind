@@ -28,6 +28,8 @@ export const messages = {
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.managed-settings":
     "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.missing":
+    "{agent} isn’t installed on this computer. Install it or choose another AI in Settings › AI.",
   "agents.ownCheck.problem.no-answer":
     "{agent} didn’t answer on this computer, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.no-marks":

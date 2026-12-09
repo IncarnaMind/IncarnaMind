@@ -1,5 +1,11 @@
-import type { NoteRequestPurpose } from "../api";
 import { InvalidInputError } from "../errors";
+
+/** Why a specialized Note request was sent, carried on the turn as data (#4267). */
+export type NoteRequestPurpose = {
+  kind: "meeting-notes";
+  /** Optional meeting template id when filling notes with a template (#4270). */
+  templateId?: string | null;
+};
 
 const CONTROL = /[\p{Cc}\p{Cf}]/u;
 const MAX_TEMPLATE_ID = 200;

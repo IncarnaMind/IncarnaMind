@@ -12,6 +12,7 @@ import type {
   NoteRequestInput,
   NoteRequestStart,
   NoteTurnEvent,
+  OwnAiCheckEnd,
 } from "../../src/core/api";
 import type { ProgramSpec } from "./fixtures";
 import type { LiveCoreHost } from "./hostTypes";
@@ -104,6 +105,7 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
   });
 
   const listeners = new Set<(event: NoteTurnEvent) => void>();
+  const ownCheckListeners = new Set<(end: OwnAiCheckEnd) => void>();
   let page: Awaited<ReturnType<typeof app.firstWindow>>;
   try {
     page = await app.firstWindow();
@@ -120,13 +122,20 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
     await page.exposeFunction("__incarnamindLiveNoteTurn", (event: NoteTurnEvent) => {
       for (const listener of listeners) listener(event);
     });
+    await page.exposeFunction("__incarnamindLiveOwnCheck", (end: OwnAiCheckEnd) => {
+      for (const listener of ownCheckListeners) listener(end);
+    });
     await page.evaluate(() => {
       const win = globalThis as unknown as {
         incarnamind: { on(name: string, fn: (payload: unknown) => void): () => void };
         __incarnamindLiveNoteTurn: (payload: unknown) => void;
+        __incarnamindLiveOwnCheck: (payload: unknown) => void;
       };
       win.incarnamind.on("agents.noteTurn", (payload) => {
         win.__incarnamindLiveNoteTurn(payload);
+      });
+      win.incarnamind.on("agents.ownCheck", (payload) => {
+        win.__incarnamindLiveOwnCheck(payload);
       });
     });
   } catch (error) {
@@ -237,6 +246,16 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+    searchPassages: (query, opts) => callBridge("searchPassages", [query, opts]),
+    checkItem: (input) => callBridge("checkItem", [input]),
+    checkSentences: (input) => callBridge("checkSentences", [input]),
+    cancelCheck: (requestId) => callBridge("cancelCheck", [requestId]),
+    async onOwnCheck(listener) {
+      ownCheckListeners.add(listener);
+      return () => {
+        ownCheckListeners.delete(listener);
       };
     },
     async close() {
