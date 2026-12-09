@@ -152,6 +152,7 @@ type CheckObservation = ReturnType<typeof observeCheck>;
 type CheckAttempt = {
   started: Promise<OwnAiCheckStart>;
   observation: CheckObservation;
+  narrow: boolean;
 };
 
 export function createOwnAiChecks(options: OwnAiChecksOptions) {
@@ -234,13 +235,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   ): CheckAttempt {
     // Another press is still deciding: this one goes as it goes, so no line waits for an end
     // that never comes.
+    const isNarrow = target.kind === "note" && target.narrow !== undefined;
     const deciding = pressing.get(target.targetId);
-    if (deciding && !deciding.observation.signal.aborted) return deciding;
+    if (deciding && !deciding.observation.signal.aborted && deciding.narrow === isNarrow)
+      return deciding;
     const already = running.get(target.targetId);
-    if (already && !already.stopping()) {
+    if (already && !already.stopping() && already.narrow === isNarrow) {
       return {
         started: Promise.resolve({ kind: "started", pairing: already.pairing }),
         observation: already.observation,
+        narrow: already.narrow,
       };
     }
     const observation = observeCheck(startedBy);
@@ -249,7 +253,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (observation.signal.aborted) return { kind: "stopped" as const };
       return decide(target, pairingId, observation);
     })();
-    const entry = { started, observation };
+    const entry: CheckAttempt = { started, observation, narrow: isNarrow };
     pressing.set(target.targetId, entry);
     const decided = () => {
       if (pressing.get(target.targetId) === entry) pressing.delete(target.targetId);
@@ -509,9 +513,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
      * leaves them to one more run, up to a bound.
      */
     const orphansLeft = (): boolean => {
-      if (shareLease === undefined || stopped() || lost || halted() || runs >= MOST_RUNS * 2) {
+      if (!wholeNote || !shareLease || stopped() || lost || halted() || runs >= MOST_RUNS * 2)
         return false;
-      }
       const released = shareLease.releaseOwn();
       const now = progressOf();
       return now?.pending !== undefined ? now.pending > 0 : released;
@@ -811,9 +814,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     },
     checkInProgress(mindId: string): OwnAiNoteCheck | undefined {
       const attempt = pressing.get(mindId);
-      if (attempt && !attempt.observation.signal.aborted) return attempt.observation.note;
+      if (attempt && !attempt.observation.signal.aborted && !attempt.narrow)
+        return attempt.observation.note;
       const active = running.get(mindId);
-      if (active && !active.stopping()) return active.observation.note;
+      if (active && !active.stopping() && !active.narrow) return active.observation.note;
     },
     stop(mindId: string): void {
       stopTarget(mindId);

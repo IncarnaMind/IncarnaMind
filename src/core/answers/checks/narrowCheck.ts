@@ -188,6 +188,7 @@ export async function runNarrowCheckOnOwnAi(
 
   const markPending = (agentName: string): boolean => {
     if (signal.aborted) return false;
+    if (targets.length > 0) return true;
     const startedAt = deps.now().toISOString();
     const added = deps.content.edit(mindId, (blocks) => {
       const read = deps.select(blocks);

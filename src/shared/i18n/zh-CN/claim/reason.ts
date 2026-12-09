@@ -11,9 +11,9 @@ export const messages = {
   "claim.reason.answer-failed": "回答出错停止，这句话尚未核对。",
   "claim.reason.assistant-conclusion": "助手自己的结论未核对。句子的其余部分有依据。",
   "claim.reason.beyond-reach":
-    "{detail} 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移动笔记。",
+    "{detail} 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
   "claim.reason.beyond-reach.unnamed":
-    "你的 AI 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移动笔记。",
+    "你的 AI 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
   "claim.reason.consent-revoked": "未核对：你关闭了向此服务发送内容。",
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多",
   "claim.reason.cost-cap": "核对这句话可能超出你设置的每月上限。",
