@@ -821,7 +821,65 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       expect(s4.kind).toBe("started");
       if (s4.kind === "started") expect(s4.scopeOutside).toBeUndefined();
       await env.waitForTurn(5);
+
+      // 5. Tag scope whose tagged Document is outside reach (pins resolveNoteScopeOutside tagDocs, N12).
+      const outTag = await env.core.createTag({ name: "DesertOnlyTag" });
+      await env.core.addDocumentTag(env.docC.id, outTag.id);
+      const taggedOutside = await env.core.createMind({
+        title: "Tagged outside scope",
+        folderId: env.harbor.id,
+        scope: { folderIds: [], tagIds: [outTag.id], documentIds: [] },
+      });
+      const s5 = await env.core.askInNote({
+        mindId: taggedOutside.id,
+        words: "Ask tagged outside.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(s5.kind).toBe("started");
+      if (s5.kind === "started") expect(s5.scopeOutside).toEqual({ target: "document" });
+      await env.waitForTurn(6);
     } finally {
+      await env.stop();
+    }
+  });
+
+  it("reports scopeOutside on a queued turn sent while a run is still in progress (N14)", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const env = await setupScopedCore(async () => {
+      await gate;
+      return { kind: "finished", reply: "ok" };
+    });
+    try {
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+      const outNote = await env.core.createMind({
+        title: "Queued outside scope",
+        folderId: env.harbor.id,
+        scope: { folderIds: [env.desert.id], tagIds: [], documentIds: [] },
+      });
+      const first = await env.core.askInNote({
+        mindId: outNote.id,
+        words: "First turn while running.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(first.kind).toBe("started");
+      if (first.kind !== "started") return;
+      const queued = await env.core.askInNote({
+        mindId: outNote.id,
+        words: "Second turn queued behind first.",
+        pairingId: env.pairing.id,
+        conversationId: first.conversationId,
+      });
+      expect(queued.kind).toBe("sent");
+      if (queued.kind === "sent") expect(queued.scopeOutside).toEqual({ target: "folder" });
+      release();
+      await env.waitForTurn(2);
+    } finally {
+      release();
       await env.stop();
     }
   });

@@ -2048,6 +2048,38 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
         values: { agent: "Claude Code" },
       });
 
+      // Walled Folder at turn start uses the walled wording rather than "wasn't given" (N18).
+      bridge.nextNoteAskStart = () => ({
+        kind: "started",
+        pairing: claudeCode,
+        conversationId: "conv-walled-1",
+        turnId: "turn-walled-1",
+        scopeOutside: { target: "folder", walled: true },
+      });
+      useNotices.setState({ errors: [], confirmation: null });
+      await askInNote(MIND, { words: "Check walled scope.", quote: "", selection: null });
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadFolder.walled.one",
+        values: { agent: "Claude Code" },
+      });
+
+      // Queued turn ("sent") also reports scopeOutside when the Note's scope is outside reach (N15b).
+      bridge.nextNoteAskStart = () => ({
+        kind: "sent",
+        pairing: claudeCode,
+        conversationId: "conv-out-sent",
+        turnId: "turn-out-sent",
+        scopeOutside: { target: "folder" },
+      });
+      useNotices.setState({ errors: [], confirmation: null });
+      await askInNote(MIND, { words: "Queued follow-up.", quote: "", selection: null });
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadFolder.one",
+        values: { agent: "Claude Code" },
+      });
+
       // Inside (no scopeOutside).
       bridge.nextNoteAskStart = () => ({
         kind: "started",
