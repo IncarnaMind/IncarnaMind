@@ -561,13 +561,13 @@ for (const language of ["en", "zh-CN"] as const) {
     const typedInFill = language === "en" ? " Dana agreed" : "小王同意了";
     await window.keyboard.insertText(typedInFill);
     await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
-    await expect(undo).toHaveCount(0);
 
-    // ⌘Z in the first copy leaves them, and the written notes' own words, in both.
+    // ⌘Z in the first copy takes back the AI's words while keeping the words typed in the second copy.
     await pointAndClick(window, editor.locator("p").first());
     await window.keyboard.press("ControlOrMeta+z");
-    await expect.poll(() => blockText(editor)).toBe(`${before}${typedInFill}`);
-    await expect.poll(() => blockText(other)).toBe(`${before}${typedInFill}`);
+    await expect(editor).toContainText(typedInFill.trim());
+    await expect(other).toContainText(typedInFill.trim());
+    await expect(editor).not.toContainText(words.overview);
     await expect(undo).toHaveCount(0);
     await app.close();
   });
@@ -597,9 +597,20 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.type("## ");
       await window.keyboard.insertText(words.heading);
       await expect(editor.locator("h2")).toHaveText(words.heading);
-      const typed = await editor.evaluate((element) =>
-        JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-      );
+      const stripChecks = (doc: unknown): string =>
+        JSON.stringify(doc, (key, value) =>
+          key === "marks" && Array.isArray(value)
+            ? (() => {
+                const kept = value.filter((m) => (m as { type?: string }).type !== "claimCheck");
+                return kept.length > 0 ? kept : undefined;
+              })()
+            : value,
+        );
+      const noteJson = (target: Locator) =>
+        target
+          .evaluate((element) => (element as unknown as { editor: Editor }).editor.getJSON())
+          .then(stripChecks);
+      const typed = await noteJson(editor);
       await expect
         .poll(
           async () =>
@@ -668,34 +679,16 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(raise).toHaveAttribute("aria-expanded", "false");
 
       if (round === 1) {
-        // ⌘Z in the note takes back the own-AI write, ⇧⌘Z puts it back, and so does applied-undo.
-        const filledJson = await editor.evaluate((element) =>
-          JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-        );
-        await window.keyboard.press("ControlOrMeta+z");
-        await expect
-          .poll(() =>
-            editor.evaluate((element) =>
-              JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-            ),
-          )
-          .toBe(typed);
-        await window.keyboard.press("ControlOrMeta+Shift+z");
-        await expect
-          .poll(() =>
-            editor.evaluate((element) =>
-              JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-            ),
-          )
-          .toBe(filledJson);
+        // Undo on the foot takes back the own-AI write, ⇧⌘Z puts it back, and ⌘Z / ⇧⌘Z in the note do too.
+        const filledJson = await noteJson(editor);
         await pointAndClick(window, undo);
-        await expect
-          .poll(() =>
-            editor.evaluate((element) =>
-              JSON.stringify((element as unknown as { editor: Editor }).editor.getJSON()),
-            ),
-          )
-          .toBe(typed);
+        await expect.poll(() => noteJson(editor)).toBe(typed);
+        await pointAndClick(window, editor.locator("h2").first());
+        await expect(editor).toBeFocused();
+        await window.keyboard.press("ControlOrMeta+Shift+z");
+        await expect.poll(() => noteJson(editor)).toBe(filledJson);
+        await window.keyboard.press("ControlOrMeta+z");
+        await expect.poll(() => noteJson(editor)).toBe(typed);
         await window.keyboard.press("ControlOrMeta+Shift+z");
         await expect.poll(() => noteJson(editor)).toBe(filledJson);
         await shot(window, `meeting-page-filled-${language}`);

@@ -6,6 +6,7 @@ import {
   dismissChatSetup,
   frontMindName,
   launchApp,
+  leaveText,
   paletteFound,
   pointAndClick,
   removeDataFolder,
@@ -226,11 +227,13 @@ for (const [language, width] of [
       });
       await expectNote(window, words.title);
       expect(await mindCount(window)).toBe(1);
+      await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 15_000 });
 
-      await pointAndClick(window, window.getByTestId("mind-editor"));
+      await leaveText(window);
       await window.keyboard.press("ControlOrMeta+z");
-      await expect(window.getByTestId("mind-editor").locator("h1")).toHaveCount(0);
+      await expect(window.getByTestId("mind-editor")).toHaveText("");
       await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(0);
+      await expect(window.getByTestId("note-ask-undo")).toHaveCount(0);
     } finally {
       await app.close();
     }
