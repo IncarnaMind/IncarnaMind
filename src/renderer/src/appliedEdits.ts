@@ -69,7 +69,6 @@ import {
   liveStepsOf,
   matchTurnFold,
   rememberTurnFold,
-  snapshotUserEditable,
   type TurnFoldMatch,
 } from "./appliedTurnFold";
 
@@ -1398,7 +1397,7 @@ export function applyArrivedInHistory(
   }
   const request = pending[0]?.request;
   if (!request) return null;
-  const { foldInto } = matchTurnFold(lastApplied.get(history), mindId, turn, blocks);
+  const { foldInto, beforeBlocks } = matchTurnFold(lastApplied.get(history), mindId, turn, blocks);
   latest.get(history)?.forget();
   lineWhenHidden.delete(history);
   pendingHidden.delete(history);
@@ -1487,15 +1486,8 @@ export function applyArrivedInHistory(
     undefined,
     { silent: true },
   );
-  rememberTurnFold(
-    edit,
-    turn,
-    merged,
-    snapshotUserEditable(blocks),
-    undefined,
-    savedCheckpoint,
-    cancelOffer,
-  );
+  const { afterEditable, revert } = finishTurnFoldRevert(foldInto, beforeBlocks, blocks);
+  rememberTurnFold(edit, turn, merged, afterEditable, revert, savedCheckpoint, cancelOffer);
   return "applied";
 }
 

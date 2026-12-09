@@ -134,7 +134,7 @@ export const NOTE_NODE_ATTR_OWNERSHIP: Readonly<
     verdict: "app",
     verdictDocuments: "app",
     quotedWords: "app",
-    keptOver: "app",
+    keptOver: "user",
     foundByCheck: "app",
   },
   calculatedFigure: { figure: "user", analysisId: "user" },

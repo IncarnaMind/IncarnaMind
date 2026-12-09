@@ -16,6 +16,12 @@ import {
 } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
+  applyExactRevertBlocks,
+  diffFragmentSnapshots,
+  mergeRevertEntries,
+  snapshotFragment,
+} from "../../src/shared/appliedBlockRevert";
+import {
   classifyNoteAttr,
   classifyNoteMark,
   NOTE_GLOBAL_ATTR_OWNERSHIP,
@@ -130,7 +136,7 @@ describe("Note schema user-editable vs app-owned classification (#4272)", () => 
     if (!afterAppWrites) throw new Error("Expected post-app snapshot");
     expect(snapshotHash(afterAppWrites)).toBe(baselineHash);
 
-    // User-editable mark (bold) MUST change the editableOnly snapshot.
+    // User-editable mark (bold) and keptOver choice MUST change the editableOnly snapshot.
     doc.transact(() => {
       text.format(0, 7, { bold: true });
     });
@@ -139,6 +145,52 @@ describe("Note schema user-editable vs app-owned classification (#4272)", () => 
     if (!afterBold) throw new Error("Expected post-bold snapshot");
     expect(snapshotHash(afterBold)).not.toBe(baselineHash);
 
+    doc.transact(() => {
+      cite.setAttribute("keptOver", "v2-hash");
+    });
+    const afterKeptOver = snapshotXmlElement(p, () => true, { editableOnly: true });
+    expect(afterKeptOver).not.toBeNull();
+    if (!afterKeptOver) throw new Error("Expected post-keptOver snapshot");
+    expect(snapshotHash(afterKeptOver)).not.toBe(snapshotHash(afterBold));
+
     doc.destroy();
+  });
+
+  // protects=mergeRevertEntries rebases sequential deletion anchors back to the original pre-turn Block order so persisted Undo restores [A, B, C] in order; fails_when=deleting B then C restores [A, C, B]
+  test("mergeRevertEntries restores sequential deletions in original Block order", () => {
+    for (const order of ["B-then-C", "C-then-B"] as const) {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment("content");
+      const addBlock = (id: string, label: string) => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute(BLOCK_ID_ATTRIBUTE, id);
+        p.insert(0, [new Y.XmlText(label)]);
+        blocks.push([p]);
+      };
+      addBlock("A", "Alpha");
+      addBlock("B", "Beta");
+      addBlock("C", "Gamma");
+
+      const before1 = snapshotFragment(blocks);
+      blocks.delete(order === "B-then-C" ? 1 : 2, 1);
+      const after1 = snapshotFragment(blocks);
+      const revert1 = diffFragmentSnapshots(before1, after1);
+
+      const before2 = snapshotFragment(blocks);
+      blocks.delete(1, 1);
+      const after2 = snapshotFragment(blocks);
+      const revert2 = diffFragmentSnapshots(before2, after2);
+
+      const merged = mergeRevertEntries(revert1, revert2, after2);
+      expect(merged).toBeDefined();
+      expect(applyExactRevertBlocks(blocks, merged)).toBe(true);
+
+      const restoredIds = blocks
+        .toArray()
+        .filter((item): item is Y.XmlElement => item instanceof Y.XmlElement)
+        .map((item) => item.getAttribute(BLOCK_ID_ATTRIBUTE));
+      expect(restoredIds).toEqual(["A", "B", "C"]);
+      doc.destroy();
+    }
   });
 });

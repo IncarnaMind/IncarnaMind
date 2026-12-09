@@ -152,55 +152,7 @@ export function diffFragmentSnapshots(
   return entries;
 }
 
-/**
- * Composes two sequential block-level revert diffs from one AI turn so persisted Undo only ever
- * touches blocks modified by the turn's own requests (#4272).
- */
-export function mergeRevertEntries(
-  earlier: readonly AppliedBlockRevertEntry[] | undefined,
-  later: readonly AppliedBlockRevertEntry[] | undefined,
-  currentAfter?: ReadonlyMap<string, FragmentBlockSnapshot>,
-): AppliedBlockRevertEntry[] | undefined {
-  if (!earlier || !later) return undefined;
-  const byId = new Map<string, AppliedBlockRevertEntry>();
-  for (const entry of earlier) {
-    if (entry.afterHash !== null && currentAfter) {
-      const live = currentAfter.get(entry.id)?.snapshot;
-      if (live) {
-        byId.set(entry.id, { ...entry, afterHash: snapshotHash(live) });
-        continue;
-      }
-    }
-    byId.set(entry.id, entry);
-  }
-  for (const entry of later) {
-    const prev = byId.get(entry.id);
-    if (!prev) {
-      byId.set(entry.id, entry);
-      continue;
-    }
-    if (
-      (prev.before === null && entry.afterHash === null) ||
-      (prev.before !== null &&
-        entry.afterHash !== null &&
-        snapshotHash(prev.before) === entry.afterHash)
-    ) {
-      byId.delete(entry.id);
-      continue;
-    }
-    byId.set(entry.id, {
-      id: entry.id,
-      before: prev.before,
-      afterHash: entry.afterHash,
-      prevBlockId: prev.prevBlockId,
-      nextBlockId: prev.nextBlockId,
-    });
-  }
-  const merged = [...byId.values()];
-  if (merged.length === 0) return undefined;
-  if (JSON.stringify(merged).length > MAX_REVERT_JSON) return undefined;
-  return merged;
-}
+export { mergeRevertEntries } from "./mergeRevertEntries";
 
 function findBlockIndex(blocks: Y.XmlFragment, blockId: string): number {
   const items = blocks.toArray();
