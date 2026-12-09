@@ -1,19 +1,17 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { allItem, allItems, fromAllItemMenu, openAll, openFromAll } from "./all";
+import { allItem, allItems, fromAllItemMenu, openAll } from "./all";
 import {
   coreOf,
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  mindWrittenBefore,
-  moveAssistant,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 let dataDir: string;
 test.beforeEach(async () => {
@@ -43,8 +41,9 @@ const mindsNamed = (window: Page, ...titles: string[]) =>
 
 for (const language of LANGUAGES) {
   test(`after Record a meeting and the first time's Start, it records and the notes have the focus, with no start block or card (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1100, 720);
     await setLanguage(window, language);
 
@@ -65,8 +64,9 @@ for (const language of LANGUAGES) {
 }
 
 test("after Record a meeting by keyboard, Enter on the first time's Start records and what is typed next goes into the notes", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1100, 720);
 
   await window.getByTestId("plus-menu").focus();
@@ -88,8 +88,9 @@ test("after Record a meeting by keyboard, Enter on the first time's Start record
 
 for (const language of LANGUAGES) {
   test(`after Delete in a Mind's menu, the focus is on the next Mind's row, and Undo brings the Mind back (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
     await mindsNamed(window, "Alpha", "Bravo", "Charlie");
@@ -121,8 +122,9 @@ for (const language of LANGUAGES) {
 }
 
 test("after Delete of the only item in All, the focus is on All's filter, and Undo brings the Mind back", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await mindsNamed(window, "Solo");
   await openAll(window);
@@ -140,8 +142,9 @@ test("after Delete of the only item in All, the focus is on All's filter, and Un
 });
 
 test("after Delete from a Mind's menu opened with the keyboard, the focus is on the next row", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await mindsNamed(window, "Alpha", "Bravo", "Charlie");
   await expect.poll(() => rowTitles(window)).toEqual(["Charlie", "Bravo", "Alpha"]);
@@ -154,45 +157,5 @@ test("after Delete from a Mind's menu opened with the keyboard, the focus is on 
   await window.keyboard.press("Enter");
   await expect(mindItem(window, "Bravo")).toHaveCount(0);
   await expect(mindItem(window, "Alpha")).toBeFocused();
-  await app.close();
-});
-
-for (const language of LANGUAGES) {
-  test(`after Move assistant to a place, the focus is on the assistant's ⋯ in its new place (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-    await dismissChatSetup(window);
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await setWindowSize(app, window, 1440, 900);
-    await setLanguage(window, language);
-    await mindWrittenBefore(window, "Harbour log", [{ note: "The harbour log for the week." }]);
-    await openFromAll(window, "Harbour log");
-    const assistant = window.getByTestId("assistant");
-
-    for (const place of ["bottom", "float", "left", "right"] as const) {
-      await moveAssistant(window, place);
-      await expect(assistant).toHaveAttribute("data-chosen-dock", place);
-      await expect(window.getByTestId("assistant-more")).toBeFocused();
-    }
-    await app.close();
-  });
-}
-
-test("after Move assistant chosen with the keyboard, the focus is on the assistant's ⋯", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-  await dismissChatSetup(window);
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-  await setWindowSize(app, window, 1440, 900);
-  await mindWrittenBefore(window, "Harbour log", [{ note: "The harbour log for the week." }]);
-  await openFromAll(window, "Harbour log");
-
-  await window.getByTestId("assistant-more").focus();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("assistant-menu-move")).toBeFocused();
-  await window.keyboard.press("ArrowRight");
-  await window.getByTestId("assistant-menu-bottom").focus();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("assistant")).toHaveAttribute("data-chosen-dock", "bottom");
-  await expect(window.getByTestId("assistant-more")).toBeFocused();
   await app.close();
 });

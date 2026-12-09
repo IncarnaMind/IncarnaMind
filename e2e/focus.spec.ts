@@ -1,13 +1,19 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
 import { createDataFolder, launchApp, leaveFirstOpen, openExample, removeDataFolder } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 let dataDir: string;
+let binDir: string;
+let homeDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  binDir = await createDataFolder();
+  homeDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(binDir);
+  await removeDataFolder(homeDir);
 });
 
 /** A Tab stop: what it is, where it is, and whether its focus shows. */
@@ -29,11 +35,11 @@ async function pressTab(window: Page): Promise<Stop | null> {
   return window.evaluate(async () => {
     const element = document.activeElement as HTMLElement | null;
     if (!element || element === document.body) return null;
-    // As it looks once its colours have faded in (a button's 80ms; the composer's edge).
-    const composer = element.closest(".composer");
+    // As it looks once its colours have faded in (a button's 80ms; the Note ask box's edge).
+    const askBox = element.closest(".note-ask-box");
     const fading = [
       ...element.getAnimations({ subtree: true }),
-      ...(composer?.getAnimations() ?? []),
+      ...(askBox?.getAnimations() ?? []),
     ].filter((each) => {
       return each instanceof CSSTransition;
     });
@@ -68,10 +74,10 @@ async function pressTab(window: Page): Promise<Stop | null> {
           (element.matches(".pane-divider--gap") &&
             getComputedStyle(element).backgroundImage.includes(accent) &&
             getComputedStyle(element).backgroundSize.startsWith("2px")))) ||
-      // The composer's text: the composer's edge turns blue, as a field's does.
-      (element.matches(".composer-input") &&
-        composer !== null &&
-        getComputedStyle(composer).borderTopColor === accent);
+      // The Note foot's own-AI input: the box's edge turns blue, as a field's does.
+      (element.matches(".note-ask-input-text") &&
+        askBox !== null &&
+        getComputedStyle(askBox).borderTopColor === accent);
     const label =
       element.getAttribute("aria-label") ||
       element.getAttribute("title") ||
@@ -116,20 +122,14 @@ async function pointAndClick(window: Page, target: Locator): Promise<void> {
 }
 
 test("every Tab stop in a Mind, the sidebar and Settings shows the blue focus ring", async () => {
-  // The example Mind is a working one: a Question with a scope, an Answer with checked Citations.
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  // The example Mind is a working one with checked Citations; connect the own-AI stand-in so
+  // the Note foot shows its own-AI input and model control with no built-in model set up.
+  const shim = await installOwnAiDriverShim(binDir);
+  const { app, window } = await launchApp(dataDir, { examples: true, home: homeDir, ownAi: shim });
+  await connectOwnAiStandIn(window);
   await openExample(window);
   await leaveFirstOpen(window);
-  // A chat model, so the composer shows its model chip: an Ollama on a closed port, never called.
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await core.saveChatProvider({
-      kind: "ollama",
-      modelId: "a-model",
-      baseUrl: "http://127.0.0.1:9",
-    });
-  });
-  await expect(window.getByTestId("composer-model")).toBeVisible();
+  await expect(window.getByTestId("note-ask-input")).toBeVisible();
   const checks = window
     .getByTestId("mind-pane")
     .getByTestId("mind-editor")

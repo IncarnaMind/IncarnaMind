@@ -19,11 +19,11 @@ import {
   openSettings,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setWindowSize,
   showCountWhileWriting,
   splitFromPageMenu,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 let dataDir: string;
 test.beforeEach(async () => {
@@ -55,9 +55,10 @@ async function expectNoPointerFocusRing(
 }
 
 test("two groups showing the same Note: Export… from one group's ⋯ opens that group's Export menu, never the other's (#3815)", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await newMind(window);
     await nameMind(window, "Shared harbour note");
@@ -106,10 +107,10 @@ test("two groups showing the same Note: Export… from one group's ⋯ opens tha
 });
 
 test("pointer-opened menus and submenus with checked items draw no focus ring while an input has keyboard focus (#3815)", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await newMind(window);
     await nameMind(window, "Focus ring check");
@@ -139,24 +140,6 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
     await expect(styleTrigger).toBeVisible();
     await styleTrigger.hover();
     await expectNoPointerFocusRing(window, group.getByTestId("page-style-menu"), {
-      checkArrow: false,
-    });
-    await window.keyboard.press("Escape");
-    await window.keyboard.press("Escape");
-
-    // Assistant ⋯ → Move assistant submenu (useSubmenu with checked dock item).
-    const assistantMore = window.getByTestId("assistant-more");
-    await expect(assistantMore.or(window.getByTestId("assistant-fold")).first()).toBeVisible();
-    if (!(await assistantMore.isVisible())) {
-      await pointAndClick(window, window.getByTestId("assistant-fold"));
-    }
-    await expect(assistantMore).toBeVisible();
-    await focusEditor();
-    await pointAndClick(window, assistantMore);
-    const moveTrigger = window.getByTestId("assistant-menu-move");
-    await expect(moveTrigger).toBeVisible();
-    await moveTrigger.hover();
-    await expectNoPointerFocusRing(window, window.getByTestId("assistant-menu-docks"), {
       checkArrow: false,
     });
     await window.keyboard.press("Escape");
