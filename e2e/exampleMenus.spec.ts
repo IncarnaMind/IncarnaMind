@@ -16,6 +16,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Where the examples are found and put away, now that the example Note holds no card or banner
@@ -35,8 +36,9 @@ test("the example's Documents stay reachable when its Mind is deleted after the 
   const sources = await createDataFolder();
   const notes = join(sources, "Harbour notes.md");
   await writeFile(notes, "# Harbour notes\n\nThe harbour master publishes the tide tables.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   try {
+    await assertNoBuiltInChatModel(window);
     await openExample(window);
     await setWindowSize(app, window, 1440, 900);
     await window.getByTestId("add-documents-input").setInputFiles([notes]);
@@ -77,6 +79,7 @@ const WORDS = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`an example Mind's page ⋯ offers the other examples and removing them, after an own Mind has been made, with Undo (${language}) (#1195)`, async () => {
     const { app, window } = await launchApp(dataDir, { examples: true });
+    await assertNoBuiltInChatModel(window);
     await openExample(window);
     await setWindowSize(app, window, 900, 900);
     await setLanguage(window, language);
