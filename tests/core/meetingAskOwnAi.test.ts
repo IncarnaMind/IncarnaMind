@@ -386,8 +386,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
     }
   });
 
-  // protects=a request on a stopped meeting's Note names its Transcript's documentId and gives the fidelity and multi-line citation rules for Write notes (#3156), while leaving plain Notes untouched; fails_when=a stopped meeting's ask gets no Transcript id or citation guidance, or a plain Note gets meeting rules
-  test("a request on a stopped meeting's Note names its Transcript and grounding rules", async () => {
+  // protects=a Write notes request (purpose: meeting-notes) on a stopped meeting's Note names its Transcript's documentId and gives the fidelity and multi-line citation rules (#3156, #4267), while the same words typed by hand without purpose or an unrelated request carry none of them; fails_when=a stopped meeting's Write notes ask gets no Transcript id or citation guidance, or hand-typed words / unrelated requests receive meeting rules
+  test("Write notes purpose on a stopped meeting's Note names its Transcript and grounding rules, while hand-typed words and unrelated requests do not", async () => {
     const runner = ownAi(answered);
     const started = await startLiveAgentMeeting(
       vi.fn<Summarize>(),
@@ -409,6 +409,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       await started.core.askInNote({
         mindId: started.meeting.mindId,
         words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
       });
       await ended();
       const prompt = runner.runs[0]?.prompt ?? "";
@@ -419,6 +420,20 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(prompt).not.toContain("meeting being recorded");
       expect(prompt).not.toContain("never cite them");
 
+      // Typing the exact same words by hand without purpose carries none of the meeting lines (#4267).
+      const { ended: handTypedEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+      });
+      await handTypedEnded();
+      const handTypedPrompt = runner.runs[1]?.prompt ?? "";
+      expect(handTypedPrompt).not.toContain("This note is for a recorded meeting.");
+      expect(handTypedPrompt).not.toContain("every transcript line it draws on");
+      expect(handTypedPrompt).not.toContain(
+        "keep offers, suggestions, plans, wishes and conditions",
+      );
+
       // A later unrelated request in the same stopped meeting Note carries none of those lines (#4267).
       const { ended: followEnded } = turnsOf(started.core);
       await started.core.askInNote({
@@ -426,18 +441,43 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         words: "Fix the typo in the heading",
       });
       await followEnded();
-      const unrelatedPrompt = runner.runs[1]?.prompt ?? "";
+      const unrelatedPrompt = runner.runs[2]?.prompt ?? "";
       expect(unrelatedPrompt).not.toContain("This note is for a recorded meeting.");
       expect(unrelatedPrompt).not.toContain("every transcript line it draws on");
       expect(unrelatedPrompt).not.toContain(
         "keep offers, suggestions, plans, wishes and conditions",
       );
+
+      // Purpose persists on the Write notes turn and is absent on hand-typed turns.
+      const storedTurns = await started.core.noteTurnsForMind(started.meeting.mindId);
+      expect(storedTurns.map((turn) => turn.purpose)).toEqual([
+        { kind: "meeting-notes" },
+        undefined,
+        undefined,
+      ]);
+
+      // Template id rides on the same purpose object for #4270.
+      const { ended: templatedEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Custom template wording",
+        purpose: { kind: "meeting-notes", templateId: "tpl-standup" },
+      });
+      await templatedEnded();
+      expect(runner.runs[3]?.prompt ?? "").toContain(
+        "This note is for a recorded meeting. Its Transcript is",
+      );
+      const afterTemplate = await started.core.noteTurnsForMind(started.meeting.mindId);
+      expect(afterTemplate.at(-1)?.purpose).toEqual({
+        kind: "meeting-notes",
+        templateId: "tpl-standup",
+      });
     } finally {
       started.core.close();
     }
   });
 
-  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing only on Write notes", async () => {
+  test("a voice memo with the User's own AI connected enters own-ai state, works by link, and uses memo framing only on Write notes purpose", async () => {
     const runner = ownAi(answered);
     const started = await startLiveAgentMeeting(
       vi.fn<Summarize>(),
@@ -476,6 +516,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       await started.core.askInNote({
         mindId: memo.mindId,
         words: translate("en", "meetings.memo.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
       });
       await ended();
       const prompt = runner.runs[0]?.prompt ?? "";
@@ -484,6 +525,18 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(prompt).toContain("in the User's own words");
       expect(prompt).not.toContain("This note is for a recorded meeting.");
 
+      // Typing the exact same memo words by hand without purpose carries none of the memo lines (#4267).
+      const { ended: handTypedEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: memo.mindId,
+        words: translate("en", "meetings.memo.writeNotesRequest"),
+      });
+      await handTypedEnded();
+      const handTypedPrompt = runner.runs[1]?.prompt ?? "";
+      expect(handTypedPrompt).not.toContain("This note is for a voice memo.");
+      expect(handTypedPrompt).not.toContain("in the User's own words");
+      expect(handTypedPrompt).not.toContain("every transcript line it draws on");
+
       // An unrelated request in the same stopped voice memo Note carries none of the memo lines (#4267).
       const { ended: followEnded } = turnsOf(started.core);
       await started.core.askInNote({
@@ -491,7 +544,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         words: "Fix the typo in the heading",
       });
       await followEnded();
-      const unrelatedPrompt = runner.runs[1]?.prompt ?? "";
+      const unrelatedPrompt = runner.runs[2]?.prompt ?? "";
       expect(unrelatedPrompt).not.toContain("This note is for a voice memo.");
       expect(unrelatedPrompt).not.toContain("in the User's own words");
       expect(unrelatedPrompt).not.toContain("every transcript line it draws on");
@@ -529,6 +582,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         mindId: started.meeting.mindId,
         words: translate("en", "meetings.foot.writeNotesRequest"),
         pairingId: codex.id,
+        purpose: { kind: "meeting-notes" },
       });
       expect(outsideStart).toEqual({ kind: "link" });
       expect(runner.runs).toHaveLength(0);
@@ -540,6 +594,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         mindId: started.meeting.mindId,
         words: translate("en", "meetings.foot.writeNotesRequest"),
         pairingId: codex.id,
+        purpose: { kind: "meeting-notes" },
       });
       expect(hostedStart).toMatchObject({ kind: "started" });
       await ended();

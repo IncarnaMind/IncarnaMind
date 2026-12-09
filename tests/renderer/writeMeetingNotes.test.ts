@@ -114,12 +114,16 @@ describe("Write notes", () => {
   // protects=Write notes asks the Note's own AI as its input does, with nothing selected, waits for the request to land, and runs the Check once when it landed with changes, however often the core tells of it after; an earlier request's end doesn't count (#3762); fails_when=the Check runs before the notes are written, twice, or never, or the request goes elsewhere
   test("a request that lands with changes runs the Check once", async () => {
     const { press } = await pressed();
-    expect(ask).toHaveBeenCalledWith(meeting.mindId, {
-      words: WORDS,
-      quote: "",
-      selection: null,
-      caret: "",
-    });
+    expect(ask).toHaveBeenCalledWith(
+      meeting.mindId,
+      {
+        words: WORDS,
+        quote: "",
+        selection: null,
+        caret: "",
+      },
+      { purpose: { kind: "meeting-notes" } },
+    );
     // An earlier request's end, and this one still working, end nothing.
     told("earlier", "landed", 3);
     told("turn", "working");
@@ -266,7 +270,7 @@ describe("Write notes", () => {
     expect(ask).toHaveBeenCalledWith(
       meeting.mindId,
       { words: WORDS, quote: "", selection: null, caret: "" },
-      { pairingId: codex.id },
+      { pairingId: codex.id, purpose: { kind: "meeting-notes" } },
     );
     expect(selectPairing).toHaveBeenCalledWith(meeting.mindId, codex.id);
     expect(check).toHaveBeenCalledTimes(1);

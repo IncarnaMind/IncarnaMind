@@ -48,9 +48,14 @@ export async function writeMeetingNotes(
   setWriting(meeting, true);
   let byLink = false;
   try {
-    const went = await (agentId
-      ? askInNote(mindId, { words, quote: "", selection: null, caret: "" }, { pairingId: agentId })
-      : askInNote(mindId, { words, quote: "", selection: null, caret: "" }));
+    const went = await askInNote(
+      mindId,
+      { words, quote: "", selection: null, caret: "" },
+      {
+        ...(agentId ? { pairingId: agentId } : {}),
+        purpose: { kind: "meeting-notes" },
+      },
+    );
     if (agentId && (went === "started" || went === "sent")) {
       setSelectedPairingForMind(mindId, agentId);
     }

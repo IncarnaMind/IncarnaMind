@@ -185,7 +185,15 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const writeNotes = () => {
     if (conversationBusy) return;
     setSheet(tabId, mindId, false);
-    writeMeetingNotes(meeting, t("meetings.foot.writeNotesRequest"), notesAgentId)
+    writeMeetingNotes(
+      meeting,
+      t(
+        meeting.kind === "memo"
+          ? "meetings.memo.writeNotesRequest"
+          : "meetings.foot.writeNotesRequest",
+      ),
+      notesAgentId,
+    )
       .then((went) => setUnsent(!went))
       .catch(useAppStore.getState().reportError);
   };

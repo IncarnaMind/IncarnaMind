@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import type { Meeting, NoteTurn } from "../../core/api";
-import { isMeetingWriteNotesRequest } from "../../shared/meetingWriteNotes";
+import type { Meeting, NoteRequestPurpose, NoteTurn } from "../../core/api";
 import { core } from "./core";
 import { useNoteAsks } from "./ownAiInNote";
 import { useAppStore } from "./store";
@@ -28,13 +27,13 @@ export function setWriting(meeting: CallStop, asked: boolean): void {
 const sinceStop = (at: string | null, meeting: CallStop) =>
   meeting.stoppedAt === null || (at !== null && Date.parse(at) >= Date.parse(meeting.stoppedAt));
 
-const asksForNotes = (words: string, state: NoteTurn["outcome"]) =>
-  isMeetingWriteNotesRequest(words) && (state === "working" || state === "landed");
+const asksForNotes = (purpose: NoteRequestPurpose | undefined, state: NoteTurn["outcome"]) =>
+  purpose?.kind === "meeting-notes" && (state === "working" || state === "landed");
 
 /**
  * Whether Write notes was asked for the call since its last Stop, read from the Note's turns, so
- * a Note opened again knows: a request of its words working or done, or one asked in this window
- * that hasn't settled or went by the link. Null until read; nothing is read while `readable` is false.
+ * a Note opened again knows: a Write notes turn working or done, or one asked in this window that
+ * hasn't settled or went by the link. Null until read; nothing is read while `readable` is false.
  */
 export function useNotesAsked(meeting: CallStop, readable: boolean): boolean | null {
   const writing = useWriting(
@@ -63,10 +62,10 @@ export function useNotesAsked(meeting: CallStop, readable: boolean): boolean | n
     };
   }, [meeting.mindId, readable, changed]);
   if (writing) return true;
-  if (ask && asksForNotes(ask.asked.words, ask.state) && sinceStop(ask.startedAt, meeting))
+  if (ask && asksForNotes(ask.asked.purpose, ask.state) && sinceStop(ask.startedAt, meeting))
     return true;
   if (read?.mindId !== meeting.mindId) return null;
   return read.turns.some(
-    (turn) => asksForNotes(turn.request, turn.outcome) && sinceStop(turn.at, meeting),
+    (turn) => asksForNotes(turn.purpose, turn.outcome) && sinceStop(turn.at, meeting),
   );
 }

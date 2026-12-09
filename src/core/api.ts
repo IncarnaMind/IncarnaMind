@@ -13857,6 +13857,13 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
+/** Why a specialized Note request was sent, carried on the turn as data (#4267). */
+export type NoteRequestPurpose = {
+  kind: "meeting-notes";
+  /** Optional meeting template id when filling notes with a template (#4270). */
+  templateId?: string | null;
+};
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13869,6 +13876,8 @@ export interface NoteRequestInput {
   caret?: string;
   /** The agent to ask; absent: the first that can run in the background. */
   pairingId?: string;
+  /** Explicit purpose carried from the control that sent the request (#4267). */
+  purpose?: NoteRequestPurpose;
   /** One of the values `noteModels` gave, or the request is refused; absent: the agent's own default. */
   model?: string;
   /**
@@ -14114,6 +14123,8 @@ export interface NoteTurn {
   agent?: string;
   limit?: NoteTurnLimit;
   versions?: { found: string; lowest: string };
+  /** Explicit purpose recorded when the request was sent (#4267). */
+  purpose?: NoteRequestPurpose;
   seenAt?: string | null;
 }
 

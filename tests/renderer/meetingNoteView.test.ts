@@ -822,7 +822,12 @@ function pressEscape(target: EventTarget): Event {
 
 const STOPPED_AT = "2026-11-25T10:00:00.000Z";
 
-const turnOf = (request: string, at: string, outcome: NoteTurn["outcome"] = "landed"): NoteTurn =>
+const turnOf = (
+  request: string,
+  at: string,
+  outcome: NoteTurn["outcome"] = "landed",
+  purpose?: NoteTurn["purpose"],
+): NoteTurn =>
   ({
     id: `turn-${at}`,
     mindId: "note",
@@ -840,6 +845,7 @@ const turnOf = (request: string, at: string, outcome: NoteTurn["outcome"] = "lan
     closed: [],
     mode: null,
     changedCount: 0,
+    ...(purpose && { purpose }),
   }) as NoteTurn;
 
 /** A stopped call whose notes the User's own AI writes, as Stop leaves it. */
@@ -880,21 +886,17 @@ describe("the meeting's control and sheet after #3762's review", () => {
       expect(write.className).toContain("bg-ink");
       expect(write.className).toContain("h-8");
 
-      // Asked before Stop, or asked and failed, it is still to do.
+      // Asked before Stop, asked and failed, or typed by hand without purpose: Write notes is still to do.
       turns = [
-        turnOf(asked, "2026-11-25T09:59:00.000Z"),
-        turnOf(asked, "2026-11-25T10:01:00.000Z", "failed"),
+        turnOf(asked, "2026-11-25T09:59:00.000Z", "landed", { kind: "meeting-notes" }),
+        turnOf(asked, "2026-11-25T10:01:00.000Z", "failed", { kind: "meeting-notes" }),
+        turnOf(asked, "2026-11-25T10:01:30.000Z", "landed"),
       ];
       await reopen();
       expect(container.querySelector('[data-testid="meeting-write-notes"]')).not.toBeNull();
 
-      // Asked since Stop, in either language, it stays gone when the Note opens again.
-      turns = [turnOf(translate("en", "meetings.foot.writeNotesRequest"), "2026-11-25T10:02:00Z")];
-      await reopen();
-      expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
-      turns = [
-        turnOf(translate("zh-CN", "meetings.foot.writeNotesRequest"), "2026-11-25T10:02:00Z"),
-      ];
+      // Asked since Stop with the meeting-notes purpose (regardless of wording), it stays gone when the Note opens again.
+      turns = [turnOf("Any phrasing", "2026-11-25T10:02:00Z", "landed", { kind: "meeting-notes" })];
       await reopen();
       expect(container.querySelector('[data-testid="meeting-write-notes"]')).toBeNull();
 

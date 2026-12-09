@@ -17,7 +17,6 @@ import type * as Y from "yjs";
 import { fixRequestWords } from "../../shared/fixRequest";
 import { translate } from "../../shared/i18n";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
-import { isMeetingWriteNotesRequest } from "../../shared/meetingWriteNotes";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
@@ -73,6 +72,7 @@ import {
   type NoteQuestion,
   type NoteReadBatch,
   type NoteRequestInput,
+  type NoteRequestPurpose,
   type NoteRequestStart,
   type NoteReviseProposal,
   type NoteStep,
@@ -107,6 +107,7 @@ import {
   trimIncompleteCitationTail,
 } from "./inlineCitations";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
+import * as noteAskPurpose from "./noteAskPurpose";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import {
   instructionsOf,
@@ -465,6 +466,7 @@ interface TurnRow {
   result_meta: string | null;
   seen_at: string | null;
   mode: string | null;
+  purpose: string | null;
   changed_count: number;
   note_changes: string;
   ended_at_ask: number;
@@ -1447,6 +1449,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     ]);
   };
 
+  const insertTurn = (
+    id: string,
+    conversationId: string,
+    mindId: string,
+    mindTitle: string,
+    request: string,
+    selection: string,
+    purposeJson: string | null,
+    outcome: "waiting" | "working",
+    at: string,
+  ) =>
+    db.transaction(() => {
+      db.run(
+        `INSERT INTO own_ai_turns
+           (id, conversation_id, mind_id, mind_title, request, selection, purpose, outcome, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, conversationId, mindId, mindTitle, request, selection, purposeJson, outcome, at, at],
+      );
+      touchNote(conversationId, mindId, mindTitle, at);
+    });
+
   /** Whether the conversation had a request before this one: its agent then holds it to resume. */
   const hasEarlierTurns = (conversationId: string, turnId: string) =>
     db.get<{ found: number }>(
@@ -1982,6 +2005,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
     const fixAsk = input.fixAsk === true;
     const reviseProposal = parseReviseProposal(input.reviseProposal);
+    const purpose = noteAskPurpose.parseNoteRequestPurpose(input.purpose);
+    const purposeJson = noteAskPurpose.serializeNoteRequestPurpose(purpose);
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -2014,24 +2039,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const checkAtSend = options.checkInProgress?.(targetMindId);
       const noteTitle = options.titleOf(targetMindId);
       const turnRequest = requestFor(pairing, targetMindId);
-      db.transaction(() => {
-        db.run(
-          `INSERT INTO own_ai_turns
-             (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
-          [
-            turnId,
-            conversationId,
-            targetMindId,
-            noteTitle,
-            turnRequest,
-            reviseProposal ? quote : "",
-            at,
-            at,
-          ],
-        );
-        touchNote(conversationId, targetMindId, noteTitle, at);
-      });
+      insertTurn(
+        turnId,
+        conversationId,
+        targetMindId,
+        noteTitle,
+        turnRequest,
+        reviseProposal ? quote : "",
+        purposeJson,
+        "waiting",
+        at,
+      );
       held.set(conversationId, [
         ...(held.get(conversationId) ?? []),
         {
@@ -2045,6 +2063,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(fixAsk && { fixAsk: true as const }),
           ...(fixInput !== null && { fix: fixInput }),
           ...(reviseProposal && { reviseProposal }),
+          ...(purpose && { purpose }),
           ...(checkAtSend && { checkAtSend }),
           editors: new Set(),
         },
@@ -2168,15 +2187,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(mindId);
-      db.transaction(() => {
-        db.run(
-          `INSERT INTO own_ai_turns
-             (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'working', ?, ?)`,
-          [turnId, conversation.id, mindId, noteTitle, request, quote, at, at],
-        );
-        touchNote(conversation.id, mindId, noteTitle, at);
-      });
+      insertTurn(
+        turnId,
+        conversation.id,
+        mindId,
+        noteTitle,
+        request,
+        quote,
+        purposeJson,
+        "working",
+        at,
+      );
       const asker = askedIn();
       if (asker !== null) askers.set(turnId, asker);
       endTurn(
@@ -2332,15 +2353,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const at = options.now();
     const noteTitle = options.titleOf(mindId);
     const turnRequest = requestFor(pairing, mindId);
-    db.transaction(() => {
-      db.run(
-        `INSERT INTO own_ai_turns
-           (id, conversation_id, mind_id, mind_title, request, selection, outcome, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'working', ?, ?)`,
-        [turnId, conversation.id, mindId, noteTitle, turnRequest, quote, at, at],
-      );
-      touchNote(conversation.id, mindId, noteTitle, at);
-    });
+    insertTurn(
+      turnId,
+      conversation.id,
+      mindId,
+      noteTitle,
+      turnRequest,
+      quote,
+      purposeJson,
+      "working",
+      at,
+    );
     const initialAsker = askedIn();
     if (initialAsker !== null) askers.set(turnId, initialAsker);
     if (!checkKeys.has(conversation.id)) registerCheckKey(conversation.id);
@@ -2726,6 +2749,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(fixAsk && { fixAsk: true as const }),
         ...(fixInput !== null && { fix: fixInput }),
         ...(reviseProposal && { reviseProposal }),
+        ...(purpose && { purpose }),
       });
       if (stopped.signal.aborted) run.stop.abort();
       options.changed?.(conversation.id);
@@ -2762,6 +2786,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     fixAsk?: true;
     fix?: NoteFixRequest;
     reviseProposal?: NoteReviseProposal;
+    purpose?: NoteRequestPurpose;
     aborted?: true;
     checkAtSend?: OwnAiNoteCheck;
   }): Running {
@@ -2920,6 +2945,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       ...(message.fixAsk && { fixAsk: true as const }),
       ...(message.fix !== undefined && { fix: message.fix }),
       ...(message.reviseProposal && { reviseProposal: message.reviseProposal }),
+      ...(message.purpose && { purpose: message.purpose }),
       ...(message.checkAtSend && { checkAtSend: message.checkAtSend }),
     });
     return true;
@@ -2951,6 +2977,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     fixAsk?: true;
     fix?: NoteFixRequest;
     reviseProposal?: NoteReviseProposal;
+    purpose?: NoteRequestPurpose;
     checkAtSend: OwnAiNoteCheck | undefined;
     stop: AbortController;
     live: Live;
@@ -2981,15 +3008,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
-    const sent: {
-      turnId: string;
-      words: string;
-      scope?: SearchScope;
-      fixAsk?: true;
-      fix?: NoteFixRequest;
-      reviseProposal?: NoteReviseProposal;
-      checkAtSend?: OwnAiNoteCheck;
-    }[] = [];
+    const sent: ({ turnId: string; words: string } & SentMeta)[] = [];
     let send: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
     const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
       const wordsNow = entry.fix ? fixWordsFor(pairing.id, mindId, entry.fix) : entry.words;
@@ -3006,7 +3025,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       // About the whole Note, as the record keeps it: the selection was the first request's.
-      const meeting = options.liveMeeting?.(mindId, isMeetingWriteNotesRequest(wordsNow)) ?? null;
+      const meeting =
+        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(entry.purpose)) ?? null;
       notePromptDisclosures(conversation.id, meeting);
       return promptOf(
         options.titleOf(mindId),
@@ -3730,19 +3750,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(first.fixAsk && { fixAsk: true as const }),
           ...(first.fix !== undefined && { fix: first.fix }),
           ...(first.reviseProposal && { reviseProposal: first.reviseProposal }),
+          ...(first.purpose && { purpose: first.purpose }),
           ...(first.checkAtSend && { checkAtSend: first.checkAtSend }),
         });
       }
-      for (const each of going ? next : rest)
-        carrying.live.send(
-          each.turnId,
-          each.words,
-          each.fixAsk,
-          each.scope,
-          each.fix,
-          each.checkAtSend,
-          each.reviseProposal,
-        );
+      for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words, each);
     };
     const progress = (step: OwnAiProgress) => {
       if (step.kind === "said" && step.text.trim()) trace?.current()?.firstText();
@@ -4193,22 +4205,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       waiting.give(answer);
     };
-    turn.live.send = (
-      id,
-      sentWords,
-      fixAsk,
-      scope,
-      fix,
-      checkAtSend = options.checkInProgress?.(mindId),
-      reviseProposal,
-    ) => {
+    turn.live.send = (id, sentWords, meta = {}) => {
+      const checkAtSend = meta.checkAtSend ?? options.checkInProgress?.(mindId);
       const entry: (typeof sent)[number] = {
         turnId: id,
         words: sentWords,
-        ...(scope && { scope }),
-        ...(fixAsk && { fixAsk: true as const }),
-        ...(fix !== undefined && { fix }),
-        ...(reviseProposal && { reviseProposal }),
+        ...(meta.scope && { scope: meta.scope }),
+        ...(meta.fixAsk && { fixAsk: true as const }),
+        ...(meta.fix !== undefined && { fix: meta.fix }),
+        ...(meta.reviseProposal && { reviseProposal: meta.reviseProposal }),
+        ...(meta.purpose && { purpose: meta.purpose }),
         ...(checkAtSend && { checkAtSend }),
       };
       sent.push(entry);
@@ -4814,7 +4820,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Delivery still uses the freshly gated request text.
         }
       }
-      const meeting = options.liveMeeting?.(mindId, isMeetingWriteNotesRequest(wordsNow)) ?? null;
+      const meeting =
+        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) ?? null;
       const folderParts =
         options.noteFolderParts?.(
           pairing.id,
@@ -5324,6 +5331,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       const detail = parseProblemDetail(row.problem_detail, options.log);
+      const storedPurpose = noteAskPurpose.parseStoredNoteRequestPurpose(row.purpose);
       const client = detail.client ?? options.agentClient?.(pairingId) ?? undefined;
       const agent = detail.agent ?? (pairingId ? options.agentName(pairingId) : undefined);
       return {
@@ -5385,6 +5393,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(agent && { agent }),
         ...(detail.limit && { limit: detail.limit }),
         ...(detail.versions && { versions: detail.versions }),
+        ...(storedPurpose && { purpose: storedPurpose }),
         seenAt: row.seen_at,
       };
     });
@@ -5659,15 +5668,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
         unhold(conversationId, turnId);
-        run.live.send(
-          message.turnId,
-          wordsNow,
-          message.fixAsk,
-          message.scope,
-          message.fix,
-          message.checkAtSend,
-          message.reviseProposal,
-        );
+        run.live.send(message.turnId, wordsNow, message);
       } else if (!startHeld(conversationId, message))
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
     },
@@ -5762,7 +5763,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const rows = db.all<TurnRow>(
         `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply,
                 reply_citations, check_doc, outcome, problem, problem_detail, result_meta,
-                seen_at, mode, changed_count, note_changes, ended_at_ask, steps, worked_ms,
+                seen_at, mode, purpose, changed_count, note_changes, ended_at_ask, steps, worked_ms,
                 reading, created_at, updated_at
          FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL
          ORDER BY created_at, rowid`,
@@ -5776,7 +5777,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const rows = db.all<TurnRow & { pairing_id: string }>(
         `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
                 t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
-                t.result_meta, t.seen_at, t.mode, t.changed_count, t.note_changes,
+                t.result_meta, t.seen_at, t.mode, t.purpose, t.changed_count, t.note_changes,
                 t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at, t.updated_at,
                 c.pairing_id
          FROM own_ai_turns t
@@ -6403,20 +6404,21 @@ interface TurnRunRecord {
   compacted: boolean;
 }
 
+interface SentMeta {
+  scope?: SearchScope;
+  fixAsk?: true;
+  fix?: NoteFixRequest;
+  reviseProposal?: NoteReviseProposal;
+  purpose?: NoteRequestPurpose;
+  checkAtSend?: OwnAiNoteCheck;
+}
+
 interface Live {
   turnId(): string | null;
   questions(): NoteQuestion[];
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
-  send(
-    turnId: string,
-    words: string,
-    fixAsk?: true,
-    scope?: SearchScope,
-    fix?: NoteFixRequest,
-    checkAtSend?: OwnAiNoteCheck,
-    reviseProposal?: NoteReviseProposal,
-  ): void;
+  send(turnId: string, words: string, meta?: SentMeta): void;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
@@ -6450,18 +6452,13 @@ interface Live {
  * A message the User sent while a request of the conversation ran, held by IncarnaMind rather
  * than handed to its AI until that reply ends (#3765), with the agent, Note and model it was sent on.
  */
-interface Held {
+interface Held extends SentMeta {
   turnId: string;
   conversationId: string;
   mindId: string;
   words: string;
   pairing: AgentPairing;
   model: string | undefined;
-  scope?: SearchScope;
-  fixAsk?: true;
-  fix?: NoteFixRequest;
-  reviseProposal?: NoteReviseProposal;
-  checkAtSend?: OwnAiNoteCheck;
   /** The windows its editor is open in, by their own id: it isn't sent until each closes. */
   editors: Set<string>;
   /** It couldn't be kept as never sent: it goes only when the User sends it. */

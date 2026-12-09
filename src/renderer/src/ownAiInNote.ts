@@ -19,6 +19,7 @@ import type {
   NoteHeldEdit,
   NoteMode,
   NoteQuestion,
+  NoteRequestPurpose,
   NoteReviseProposal,
   NoteSelectionBlock,
   NoteStep,
@@ -108,6 +109,8 @@ export interface NoteAsked {
   fix?: NoteFixRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
+  /** Explicit purpose carried from the control that sent the request (#4267). */
+  purpose?: NoteRequestPurpose;
 }
 
 /** A conversation's latest request, as the input line and conversation body show it. */
@@ -848,6 +851,8 @@ export interface AskInNoteOptions {
   /** Explicit conversation to continue; null starts a fresh one; absent uses the active one. */
   conversationId?: string | null;
   pairingId?: string;
+  /** Explicit purpose carried from the control that sent the request (#4267). */
+  purpose?: NoteRequestPurpose;
   mode?: NoteMode;
   /** True when the User explicitly typed into a running conversation from another Note (#3731). */
   intoRunning?: boolean;
@@ -876,6 +881,9 @@ export async function askInNote(
   const opts: AskInNoteOptions =
     typeof optionsOrTab === "string" ? { tabId: optionsOrTab } : (optionsOrTab ?? {});
   const { tabId } = opts;
+  const purpose = opts.purpose ?? asked.purpose;
+  const recordedAsked: NoteAsked =
+    purpose !== undefined && asked.purpose === undefined ? { ...asked, purpose } : asked;
   const agent = backgroundAgentNow(mindId);
   const cols = useNoteColumns.getState();
   const pairingId = opts.pairingId ?? agent?.id;
@@ -895,7 +903,7 @@ export async function askInNote(
     : sendingAsk(
         mindId,
         typeof targetConversationId === "string" ? targetConversationId : null,
-        asked,
+        recordedAsked,
       );
   if (sending) {
     if (typeof targetConversationId === "string") putConversation(targetConversationId, sending);
@@ -936,6 +944,7 @@ export async function askInNote(
       words: asked.words,
       clientId,
       ...(opts.pairingId !== undefined && { pairingId: opts.pairingId }),
+      ...(purpose !== undefined && { purpose }),
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
       ...(opts.mode !== undefined && { mode: opts.mode }),
@@ -969,7 +978,7 @@ export async function askInNote(
     }
     askedHere.add(start.turnId);
     if (tabId) askedTab.set(start.turnId, tabId);
-    sentHere.set(start.turnId, asked);
+    sentHere.set(start.turnId, recordedAsked);
     const running = useNoteAsks.getState().byConversation[start.conversationId];
     if (running && running.turnId !== start.turnId && !running.held.includes(start.turnId)) {
       putConversation(start.conversationId, {
@@ -1011,14 +1020,14 @@ export async function askInNote(
     mode: null,
     queued: [],
     held: [],
-    asked,
+    asked: recordedAsked,
   };
   if (conversationId !== null) {
     const current = useNoteAsks.getState().byConversation[conversationId];
     if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
     } else {
-      putConversation(conversationId, { ...current, asked });
+      putConversation(conversationId, { ...current, asked: recordedAsked });
     }
     if (useNoteAsks.getState().pendingByPairing[pendingKey]?.turnId === null) {
       putPending(pendingKey, null);
@@ -1051,7 +1060,7 @@ export async function askInNote(
   }
   selectConversation(start.pairing.id, start.conversationId);
   askedHere.add(start.turnId);
-  sentHere.set(start.turnId, asked);
+  sentHere.set(start.turnId, recordedAsked);
   if (!writingNow.has(start.turnId) && !useNoteAsks.getState().endedByTurn[start.turnId]) {
     writingNow.set(start.turnId, {
       mindId,
@@ -1199,7 +1208,13 @@ export async function editHeldInNote(
   else {
     editingHere.delete(turnId);
     if (edit.kind === "save" && held) {
-      sentHere.set(turnId, { words: edit.words, quote: "", selection: null });
+      const prior = sentHere.get(turnId);
+      sentHere.set(turnId, {
+        words: edit.words,
+        quote: "",
+        selection: null,
+        ...(prior?.purpose && { purpose: prior.purpose }),
+      });
     }
     readAgain();
   }
@@ -1318,8 +1333,18 @@ export function askFromStoredTurn(
     ...(turn.endedAtAsk && { endedAtAsk: true }),
     asked:
       turn.quote === ""
-        ? { words: turn.request, quote: "", selection: null }
-        : { words: "", quote: "", selection: null },
+        ? {
+            words: turn.request,
+            quote: "",
+            selection: null,
+            ...(turn.purpose && { purpose: turn.purpose }),
+          }
+        : {
+            words: "",
+            quote: "",
+            selection: null,
+            ...(turn.purpose && { purpose: turn.purpose }),
+          },
   };
 }
 
