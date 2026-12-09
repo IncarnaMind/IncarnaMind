@@ -13,11 +13,15 @@ import type { OwnAiRunner } from "../../src/core/adapters";
 import { promptOf } from "../../src/core/agents/noteRequestPrompt";
 import {
   ALL_SHARED_ID,
+  MIND_CONTENT_FIELD,
   type NoteTurnEvent,
   type OwnAiCheckEnd,
   type SearchScope,
 } from "../../src/core/api";
+import { readNoteState } from "../../src/renderer/src/noteState";
+import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
+import { decideProposals } from "../../src/shared/proposals";
 import { NO_SCOPE } from "../../src/shared/searchScope";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -387,6 +391,173 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       }
     } finally {
       await partial.stop();
+    }
+  });
+
+  // protects=after report_check ends a conversation check on a Note with a chosen Search scope within the AI's reach, the counts returned to the AI match the marks on the page rather than masking every chosen-scope mark as notChecked/unseen, while a mark whose chosen scope reaches beyond the AI still stays masked (#4275); fails_when=report_check returns supported: 0 and notChecked: 2 with countedUnseen on a scoped Note the AI itself just checked
+  it("returns page-matching counts from report_check on a scoped Note within reach, and masks chosen scopes beyond reach", async () => {
+    const CLAIM_1 = "The beacon flashes every six seconds at the north pier.";
+    const CLAIM_2 = "The beacon lantern runs on solar batteries in winter.";
+    const reportedResults: {
+      counts?: {
+        supported: number;
+        needLook: number;
+        notChecked: number;
+        canBeCited: number;
+        ownViews: number;
+      };
+      next?: string;
+    }[] = [];
+
+    let handlerError: unknown = null;
+    const env = await setupScopedCore(async (agent, request) => {
+      try {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        if (request.prompt.includes("Write both beacon claims")) {
+          const { passages: p1 } = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({
+              name: "search",
+              arguments: { query: "beacon flashes six seconds" },
+            }),
+          );
+          const { passages: p2 } = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({
+              name: "search",
+              arguments: { query: "beacon lantern solar batteries" },
+            }),
+          );
+          const { citations: c1 } = structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: p1.map(({ passageId }) => ({ passageId, quote: CLAIM_1 })) },
+            }),
+          );
+          const { citations: c2 } = structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: p2.map(({ passageId }) => ({ passageId, quote: CLAIM_2 })) },
+            }),
+          );
+          const cite1 = c1.find((each) => each.cite !== null)?.cite ?? "";
+          const cite2 = c2.find((each) => each.cite !== null)?.cite ?? "";
+          structured(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId,
+                changes: [
+                  {
+                    paragraph: "¶0+",
+                    text: `${CLAIM_1.slice(0, -1)} ${cite1}.\n\n${CLAIM_2.slice(0, -1)} ${cite2}.`,
+                  },
+                ],
+              },
+            }),
+          );
+          return { kind: "finished", reply: "Wrote both claims." };
+        }
+        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        const results = [];
+        for (const s of given.sentences) {
+          const isPier = s.text.includes("north pier");
+          const query = isPier ? "beacon flashes six seconds" : "beacon lantern solar batteries";
+          const quote = isPier ? CLAIM_1 : CLAIM_2;
+          const { passages } = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({ name: "search", arguments: { query } }),
+          );
+          const { citations } = structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: passages.map(({ passageId }) => ({ passageId, quote })) },
+            }),
+          );
+          const cite = citations.find((each) => each.cite !== null)?.cite ?? "";
+          results.push(
+            cite
+              ? { n: s.n, verdict: "supported", cites: [cite] }
+              : { n: s.n, verdict: "not found", explanation: "Not in shared Documents." },
+          );
+        }
+        reportedResults.push(
+          structured(
+            await agent.callTool({
+              name: "report_check",
+              arguments: { mindId, task: given.task, results },
+            }),
+          ),
+        );
+        return { kind: "finished", reply: "Checked." };
+      } catch (err) {
+        handlerError = err;
+        throw err;
+      }
+    });
+
+    try {
+      const mind = await env.core.createMind({
+        title: "Scoped Conversation Check Counts",
+        folderId: env.desert.id,
+        scope: { folderIds: [], tagIds: [], documentIds: [env.docA.id, env.docB.id] },
+      });
+
+      const writeStart = await env.core.askInNote({
+        mindId: mind.id,
+        words: "Write both beacon claims into this Note with Citations.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(writeStart.kind).toBe("started");
+      await env.waitForTurn(1);
+      expect(handlerError).toBeNull();
+      expect(env.turns[0]?.state, env.turns[0]?.problem ?? "").toBe("landed");
+
+      const client = await connectToMind(env.core, mind.id);
+      client.doc.transact(() => {
+        decideProposals(client.doc.getXmlFragment(MIND_CONTENT_FIELD), () => true, "accept");
+      });
+      await client.settled();
+
+      const conversationId = writeStart.kind === "started" ? writeStart.conversationId : null;
+      const checkStart = await env.core.askInNote({
+        mindId: mind.id,
+        words: "Check this Note.",
+        pairingId: env.pairing.id,
+        conversationId,
+      });
+      expect(checkStart.kind).toBe("started");
+      await env.waitForTurn(2);
+      expect(handlerError).toBeNull();
+      expect(env.turns[1]?.state, env.turns[1]?.problem ?? "").toBe("landed");
+
+      expect(reportedResults[0]).toMatchObject({
+        counts: { supported: 2, needLook: 0, notChecked: 0, canBeCited: 0, ownViews: 0 },
+        next: translate("en", "agents.check.counted"),
+      });
+
+      // Confirm the marks actually on the Note page equal the counts handed back to the AI.
+      const snapshots = await env.core.readMindContents([mind.id]);
+      const snap = snapshots[0];
+      expect(snap).toBeDefined();
+      const { health } = readNoteState({
+        doc: client.doc,
+        cellFigures: snap?.cellFigures ?? [],
+        footing: snap?.footing ?? [],
+        judged: snap?.judged ?? undefined,
+        documents: await env.core.listDocuments(),
+        keptCitationTexts: [],
+        folderId: env.desert.id,
+      });
+      expect(reportedResults[0]?.counts).toEqual({
+        supported: health.supported,
+        needLook: health.lookClaims.length,
+        notChecked: health.toCheck.length,
+        canBeCited: health.notYetCited.length,
+        ownViews: health.ownViews.length,
+      });
+    } finally {
+      await env.stop();
     }
   });
 

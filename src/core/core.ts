@@ -134,6 +134,7 @@ import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
 import { createCheckItems } from "./answers/checks/checkItems";
+import { isChosenScopeWithinReach } from "./answers/checks/chosenScopeReach";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
 import {
   checkedVersionOf,
@@ -7701,6 +7702,8 @@ export function createCore(adapters: CoreAdapters): Core {
         const chosen = content.readSettings(mindId, mindScopeIn);
         return chosen && hasSearchScope(chosen) ? (resolveScope(chosen, mindId) ?? []) : null;
       },
+      chosenScopeWithin: (mindId, chosen, reach) =>
+        isChosenScopeWithinReach(chosen, resolveScope(chosen, mindId), reach),
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
         answers.answerOutside(question, documentIds, signal),

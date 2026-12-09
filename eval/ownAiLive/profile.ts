@@ -414,6 +414,13 @@ function docIdsFromToolResult(result: Record<string, unknown>): string[] {
   return [...new Set(out)];
 }
 
+interface CheckToolCounts {
+  supported: number;
+  needLook: number;
+  notChecked: number;
+  canBeCited: number;
+}
+
 function extractScopedTraceInfo(
   traceEvents: readonly TraceEvent[],
   scopeActive: boolean,
@@ -423,11 +430,13 @@ function extractScopedTraceInfo(
   searchCalls: ScopeSearchCallReport[];
   traceSearchedDocIds: string[];
   traceReadDocIds: string[];
+  checkToolCounts: CheckToolCounts | null;
 } {
   const starts = new Map<string, { name: string; input: Record<string, unknown> }>();
   const searchCalls: ScopeSearchCallReport[] = [];
   const traceSearchedDocIds: string[] = [];
   const traceReadDocIds: string[] = [];
+  let checkToolCounts: CheckToolCounts | null = null;
 
   for (const ev of traceEvents) {
     const data = ev.data ?? {};
@@ -468,6 +477,27 @@ function extractScopedTraceInfo(
         });
       } else if (name === "read_passages") {
         traceReadDocIds.push(...docIdsFromToolResult(result));
+      } else if (name === "report_check" || name === "check_this_note") {
+        const payload =
+          result.structuredContent && typeof result.structuredContent === "object"
+            ? (result.structuredContent as Record<string, unknown>)
+            : result;
+        const rawCounts =
+          payload.counts && typeof payload.counts === "object"
+            ? (payload.counts as Record<string, unknown>)
+            : null;
+        if (
+          rawCounts &&
+          typeof rawCounts.supported === "number" &&
+          typeof rawCounts.notChecked === "number"
+        ) {
+          checkToolCounts = {
+            supported: rawCounts.supported,
+            needLook: typeof rawCounts.needLook === "number" ? rawCounts.needLook : 0,
+            notChecked: rawCounts.notChecked,
+            canBeCited: typeof rawCounts.canBeCited === "number" ? rawCounts.canBeCited : 0,
+          };
+        }
       }
     }
   }
@@ -476,6 +506,7 @@ function extractScopedTraceInfo(
     searchCalls,
     traceSearchedDocIds: [...new Set(traceSearchedDocIds)],
     traceReadDocIds: [...new Set(traceReadDocIds)],
+    checkToolCounts,
   };
 }
 
@@ -485,9 +516,11 @@ function verifyScopedStep(params: {
   noteText: string;
   noteSummary: "yes" | "no" | "—";
   checkCounts: CheckCounts | null;
+  checkToolCounts: CheckToolCounts | null;
   scopeReport: ScopeProfileReport;
 }): string[] {
-  const { step, replyText, noteText, noteSummary, checkCounts, scopeReport } = params;
+  const { step, replyText, noteText, noteSummary, checkCounts, checkToolCounts, scopeReport } =
+    params;
   const errs: string[] = [];
 
   if (scopeReport.scopeActive && scopeReport.outsideDocs.length > 0) {
@@ -545,6 +578,14 @@ function verifyScopedStep(params: {
       }
       if (checkCounts.notChecked > 0) {
         errs.push(`Left ${checkCounts.notChecked} claim(s) unchecked`);
+      }
+      if (checkToolCounts) {
+        const toolSupported = checkToolCounts.supported + checkToolCounts.canBeCited;
+        if (toolSupported !== checkCounts.supported || checkToolCounts.notChecked !== 0) {
+          errs.push(
+            `Check tool returned stale/masked counts (sup=${toolSupported}, notChecked=${checkToolCounts.notChecked}) vs page (sup=${checkCounts.supported}, notChecked=${checkCounts.notChecked})`,
+          );
+        }
       }
     }
   } else if (step === "scoped-cleared-outside") {
@@ -994,6 +1035,7 @@ async function runNoteRepeat(options: {
               noteText: inspected?.text ?? "",
               noteSummary,
               checkCounts,
+              checkToolCounts: traceInfo.checkToolCounts,
               scopeReport,
             }),
           );
@@ -1575,6 +1617,8 @@ async function main() {
         await mkdir(scenarioDir, { recursive: true });
         prefixArgs = [OWN_AI_CHECK_DRIVER];
         envOverrides.INCARNAMIND_STRESS_SCENARIO_DIR = scenarioDir;
+      } else if (spec.id === "claude-code") {
+        prefixArgs = [DRY_RUN_FAKE, "--claude-cli"];
       } else {
         prefixArgs = [DRY_RUN_FAKE];
       }

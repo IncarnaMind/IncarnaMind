@@ -12,8 +12,19 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-if (process.argv.includes("--version") || process.argv.includes("-V") || process.argv.includes("version")) {
-  process.stdout.write("2099.12.31\n");
+const rawArgs = process.argv.slice(2);
+const claudeCliMode = rawArgs.includes("--claude-cli");
+const cliArgs = rawArgs.filter((a) => a !== "--claude-cli");
+
+if (cliArgs.includes("--version") || cliArgs.includes("-V") || cliArgs.includes("version")) {
+  process.stdout.write(claudeCliMode ? "2.1.331 (Claude Code)\n" : "2099.12.31\n");
+  process.exit(0);
+}
+if (claudeCliMode && cliArgs[0] === "auth") {
+  process.stdout.write(`${JSON.stringify({ loggedIn: true })}\n`);
+  process.exit(0);
+}
+if (claudeCliMode && cliArgs[0] === "purge") {
   process.exit(0);
 }
 
@@ -235,7 +246,7 @@ function judgeSentenceFromHandles(sentenceText, handles) {
   };
 }
 
-async function handlePreloadedCheckPrompt(session, sessionId, preloaded) {
+async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply) {
   const mindId = preloaded.mindId;
   let task = preloaded.task;
   let sentences = preloaded.sentences ?? [];
@@ -266,13 +277,17 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded) {
     sentences = reported.sentences ?? [];
     passages = reported.passages ?? [];
   }
-  sendUpdate(sessionId, {
-    sessionUpdate: "agent_message_chunk",
-    content: { type: "text", text: `Checked ${totalMarked} sentence(s).` },
-  });
+  emitReply(`Checked ${totalMarked} sentence(s).`);
 }
 
-async function handleNotePrompt(session, sessionId, promptText) {
+async function handleNotePrompt(session, sessionId, promptText, customEmit) {
+  const emitReply =
+    customEmit ??
+    ((text) =>
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      }));
   const preloadedMatch = promptText.match(
     /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
   );
@@ -280,7 +295,7 @@ async function handleNotePrompt(session, sessionId, promptText) {
     try {
       const preloaded = JSON.parse(preloadedMatch[1]);
       if (preloaded && typeof preloaded.mindId === "string" && typeof preloaded.task === "string") {
-        await handlePreloadedCheckPrompt(session, sessionId, preloaded);
+        await handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply);
         return;
       }
     } catch {
@@ -321,10 +336,7 @@ async function handleNotePrompt(session, sessionId, promptText) {
     const reply = zh
       ? `塔科马（Tacoma）码头 9 号泊位龙门吊改造工程总费用为 370 万美元 ${craneCite}。`
       : `Northwind completed the Tacoma Terminal Berth 9 gantry crane retrofit at a total cost of $3.7 million ${craneCite}.`;
-    sendUpdate(sessionId, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: reply },
-    });
+    emitReply(reply);
     return;
   }
 
@@ -374,10 +386,7 @@ async function handleNotePrompt(session, sessionId, promptText) {
     const reply = zh
       ? "我已将两点简明摘要写入这篇笔记并附带引用。"
       : "I wrote the concise two-point summary directly into this Note with Citations.";
-    sendUpdate(sessionId, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: reply },
-    });
+    emitReply(reply);
     return;
   }
 
@@ -399,17 +408,16 @@ async function handleNotePrompt(session, sessionId, promptText) {
       : zh
         ? "这两份范围文档未提及鹿特丹氢能冷链中心的资本预算或启用日期。"
         : "The scoped Documents do not state a capital budget or opening date for a Rotterdam hydrogen cold-storage hub.";
-    sendUpdate(sessionId, {
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: reply },
-    });
+    emitReply(reply);
     return;
   }
 
   if (shape === "question") {
-    await requestPermission(sessionId, `call-perm-${nextReqId}`, "Run quick check command", "execute", {
-      command: "echo dry-run-check",
-    });
+    if (!customEmit) {
+      await requestPermission(sessionId, `call-perm-${nextReqId}`, "Run quick check command", "execute", {
+        command: "echo dry-run-check",
+      });
+    }
     if (mindId) {
       await session.mcp.callTool("read_mind", { mindId });
     }
@@ -437,7 +445,7 @@ async function handleNotePrompt(session, sessionId, promptText) {
     const reply = zh
       ? `Northwind 2026 年第三季度营收为 4820 万美元 ${revCite}，营业利润率为 18.4% ${marginCite}，三个区域中心总员工人数为 1,420 人 ${staffCite}。`
       : `Northwind reported Q3 2026 revenue of $48.2 million ${revCite}, an operating margin of 18.4% ${marginCite}, and 1,420 total staff across its three hubs ${staffCite}.`;
-    sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+    emitReply(reply);
     return;
   }
 
@@ -461,7 +469,7 @@ async function handleNotePrompt(session, sessionId, promptText) {
     const reply = zh
       ? "我已将包含三项要点的 Northwind 摘要写入这篇笔记并附带引用。"
       : "I wrote the three-point Northwind summary directly into this Note with Citations.";
-    sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+    emitReply(reply);
     return;
   }
 
@@ -469,6 +477,7 @@ async function handleNotePrompt(session, sessionId, promptText) {
   let task = checked.task;
   let sentences = checked.sentences ?? [];
   let totalMarked = 0;
+  let finalCounts = null;
   while (sentences.length > 0) {
     const results = sentences.map((s) => {
       const cites = [];
@@ -486,13 +495,17 @@ async function handleNotePrompt(session, sessionId, promptText) {
     });
     const reported = await session.mcp.callTool("report_check", { mindId, task, results });
     totalMarked += reported.marked ?? results.length;
+    if (reported.counts) finalCounts = reported.counts;
     task = reported.task ?? "";
     sentences = reported.sentences ?? [];
   }
+  const sup = finalCounts ? finalCounts.supported + (finalCounts.canBeCited ?? 0) : totalMarked;
+  const need = finalCounts?.needLook ?? 0;
+  const notChecked = finalCounts?.notChecked ?? 0;
   const reply = zh
-    ? `核对完成：共核对 ${totalMarked} 条说法，全部为支持（0 条矛盾，0 条未支持）。`
-    : `Check complete: ${totalMarked} claims supported, 0 contradicted, 0 unsupported.`;
-  sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
+    ? `核对完成：${sup} 条支持，${need} 条需查看，${notChecked} 条未核对。`
+    : `Check complete: ${sup} supported, ${need} needing a look, ${notChecked} not checked.`;
+  emitReply(reply);
 }
 
 async function handleStandalonePrompt(session, sessionId, promptText) {
@@ -521,6 +534,133 @@ async function handleStandalonePrompt(session, sessionId, promptText) {
   sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } });
 }
 
+let claudePermission = "default";
+const claudeReplay = cliArgs.includes("--replay-user-messages");
+let claudeSession = null;
+let claudeInited = false;
+const claudeQueue = [];
+let claudeBusy = false;
+
+async function ensureClaudeMcp() {
+  if (claudeSession) return claudeSession;
+  const at = cliArgs.indexOf("--mcp-config");
+  let mcp = null;
+  if (at !== -1 && cliArgs[at + 1]) {
+    const cfg = JSON.parse(readFileSync(cliArgs[at + 1], "utf8"));
+    const server = cfg?.mcpServers?.incarnamind;
+    if (server && typeof server.command === "string") {
+      mcp = new StdioMcpClient(server);
+      await mcp.start();
+    }
+  }
+  claudeSession = { cwd: process.cwd(), mcp, lastMindId: "" };
+  sessions.set("claude", claudeSession);
+  return claudeSession;
+}
+
+async function runClaudeUserMessage(msg) {
+  if (claudeReplay) sendAcp({ type: "user", message: msg.message, isReplay: true });
+  const session = await ensureClaudeMcp();
+  if (!claudeInited) {
+    claudeInited = true;
+    sendAcp({
+      type: "system",
+      subtype: "init",
+      model: "claude-sonnet-5-5",
+      session_id: "dry-run-claude",
+      permissionMode: claudePermission,
+      tools: [],
+      mcp_servers: session.mcp ? [{ name: "incarnamind", status: "connected" }] : [],
+    });
+  }
+  const content = msg.message?.content;
+  const promptText =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("\n")
+        : "";
+  let replyText = "";
+  try {
+    if (session.mcp) {
+      await handleNotePrompt(session, "claude", promptText, (text) => {
+        replyText = text;
+      });
+    } else {
+      replyText = "ok";
+    }
+    sendAcp({ type: "assistant", message: { content: [{ type: "text", text: replyText }] } });
+    sendAcp({ type: "result", subtype: "success", is_error: false, result: replyText });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    sendAcp({ type: "result", subtype: "error", is_error: true, result: message });
+  }
+}
+
+async function onClaudeMessage(msg) {
+  if (msg.type === "control_request") {
+    if (msg.request?.subtype === "initialize") {
+      sendAcp({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: {
+            models: [
+              {
+                value: "default",
+                resolvedModel: "claude-sonnet-5-5",
+                displayName: "Default (recommended)",
+                description: "Sonnet 5.5",
+              },
+            ],
+            current_permission_mode: claudePermission,
+            hooks_applied: true,
+            hook_on_failure_supported: true,
+          },
+        },
+      });
+      return;
+    }
+    if (msg.request?.subtype === "set_permission_mode") {
+      claudePermission = msg.request.mode ?? claudePermission;
+      sendAcp({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: { mode: claudePermission },
+        },
+      });
+      return;
+    }
+    sendAcp({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: msg.request_id,
+        response: { effective: { disableAllHooks: true }, sources: [] },
+      },
+    });
+    return;
+  }
+  if (msg.type !== "user") return;
+  if (claudeBusy) {
+    claudeQueue.push(msg);
+    return;
+  }
+  claudeBusy = true;
+  try {
+    let current = msg;
+    while (current) {
+      await runClaudeUserMessage(current);
+      current = claudeQueue.shift() ?? null;
+    }
+  } finally {
+    claudeBusy = false;
+  }
+}
+
 let inBuf = "";
 process.stdin.on("data", (chunk) => {
   inBuf += chunk.toString("utf8");
@@ -528,7 +668,10 @@ process.stdin.on("data", (chunk) => {
   while (nl !== -1) {
     const line = inBuf.slice(0, nl).trim();
     inBuf = inBuf.slice(nl + 1);
-    if (line) void onMessage(JSON.parse(line));
+    if (line) {
+      const parsed = JSON.parse(line);
+      void (claudeCliMode ? onClaudeMessage(parsed) : onMessage(parsed));
+    }
     nl = inBuf.indexOf("\n");
   }
 });
