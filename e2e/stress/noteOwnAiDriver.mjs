@@ -993,6 +993,10 @@ async function runTurn(message) {
       finish("Released after gate.");
       return;
     }
+    if (updateMode === "gate-recite-only") {
+      markStage(key, "update-waiting");
+      await waitGate(key, 1);
+    }
     const zhPrompt = /我笔记里这句话引用的文档已更新。/.test(prompt);
     const docMatch = prompt.match(/new version of [“"]([^”"]+)[”"]|新版《([^》]+)》/);
     const docName = (docMatch?.[1] ?? docMatch?.[2] ?? "").trim();
@@ -1117,7 +1121,11 @@ async function runTurn(message) {
     const sentenceWithCites = new RegExp(sentencePattern);
 
     let updatedBody;
-    if (effectiveUpdateMode === "recite-only") {
+    if (effectiveUpdateMode === "gate-recite-only") {
+      updatedBody = handle
+        ? matchedBody.replace(/\[(?:kept|cite):[^\]]*\]/, () => handle)
+        : matchedBody;
+    } else if (effectiveUpdateMode === "recite-only") {
       const recited = handle
         ? oldSentence.endsWith(".")
           ? `${oldSentence.slice(0, -1)}${handle}.`

@@ -673,4 +673,173 @@ describe("Update the sentence core guard (#4285)", () => {
       ).toBe(true);
     }
   });
+
+  test("refuses re-cite only after the person edits the cited sentence during the wait, while honest rewrites still land (#4285 B1 race)", () => {
+    // Person inserts "calendar " inside the cited sentence while Update is running:
+    // press-time target still has "Notice period is sixty days.", live Note now has
+    // "Notice period is sixty calendar days."
+    const editedDoc = (sentence: string): JSONContent[] => [
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          { type: "text", text: "Governing law is England and Wales " },
+          citeNode("c-keep", "docB", OTHER_DOC_HASH, "England and Wales"),
+          { type: "text", text: `. ${sentence}` },
+          citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+          { type: "text", text: "." },
+        ],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "p2" },
+        content: [{ type: "text", text: "Other paragraph stays untouched." }],
+      },
+    ];
+
+    // Re-cite only on the edited sentence (word added or comma added): refused.
+    for (const [edited, echoed] of [
+      ["Notice period is sixty calendar days", "Notice period is sixty calendar days[cite:v2tok]."],
+      ["Notice period is sixty, days", "Notice period is sixty, days[cite:v2tok]."],
+    ] as const) {
+      const { doc, blocks } = makeNote(editedDoc(edited));
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: `Governing law is England and Wales [kept:1]. ${echoed}`,
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+
+    // Honest rewrite after the person edited inside the cited sentence: lands.
+    {
+      const { doc, blocks } = makeNote(editedDoc("Notice period is sixty calendar days"));
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+
+    // Honest rewrite after the person edited another paragraph while Update waited: lands.
+    {
+      const content = twoSentenceDoc();
+      content[1] = {
+        type: "paragraph",
+        attrs: { id: "p2" },
+        content: [{ type: "text", text: "Person edited the other paragraph meanwhile." }],
+      };
+      const { doc, blocks } = makeNote(content);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        twoSentenceTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+  });
+
+  test("accepts honest rewrites when literal [digits] appear outside the cited sentence", () => {
+    for (const [prefix, suffix] of [
+      ["See [2019] UKSC 1. ", ""],
+      ["", " See para [12] below."],
+      ["Under Section [4] ", " and [2019] UKSC 1."],
+    ] as const) {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-legal" },
+          content: [
+            ...(prefix ? [{ type: "text", text: prefix }] : []),
+            { type: "text", text: "Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: `.${suffix}` },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-legal",
+        before: prefix,
+        sentence: "Notice period is sixty days.",
+        after: suffix,
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: `${prefix}Notice period is forty-five days[cite:v2tok].${suffix}`,
+          },
+        ],
+        target,
+      );
+      expect(res.ok).toBe(true);
+    }
+
+    // Also when a kept Citation sits right after literal [2019] UKSC 1 in the prefix.
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-legal-cite" },
+          content: [
+            { type: "text", text: "In [2019] UKSC 1 " },
+            citeNode("c-keep", "docB", OTHER_DOC_HASH, "UKSC 1"),
+            { type: "text", text: ". Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: ". See para [12] and Section [4]." },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-legal-cite",
+        before: "In [2019] UKSC 1 . ",
+        sentence: "Notice period is sixty days.",
+        after: " See para [12] and Section [4].",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "In [2019] UKSC 1 [kept:1]. Notice period is forty-five days[cite:v2tok]. See para [12] and Section [4].",
+          },
+        ],
+        target,
+      );
+      expect(res.ok).toBe(true);
+    }
+  });
 });

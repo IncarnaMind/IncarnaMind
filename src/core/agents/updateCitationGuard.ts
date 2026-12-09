@@ -37,13 +37,20 @@ interface DeltaRun {
 
 const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
 
+// Core's proposal echo inserts U+2060 after "[" before digits (inertBeforeNumbers, proposals.ts)
+// so literal "[2019]" or "[12]" isn't parsed as a marker; strip it on both sides so prefix/suffix
+// equality and offsets stay stable across echoed rewrites.
+function stripWordJoiners(text: string): string {
+  return text.replaceAll("\u2060", "");
+}
+
 function stringAttr(element: Y.XmlElement, key: string): string | null {
   const value: unknown = element.getAttribute(key);
   return typeof value === "string" && value !== "" ? value : null;
 }
 
 function normalizeWords(text: string): string {
-  return text
+  return stripWordJoiners(text)
     .replace(/\s+/g, " ")
     .replace(/ ([.,;:!?。，；：！？])/gu, "$1")
     .trim();
@@ -63,7 +70,7 @@ function inlineSignature(element: Y.XmlElement): string {
   return JSON.stringify([
     element.nodeName,
     stringAttr(element, BLOCK_ID_ATTRIBUTE) ?? stringAttr(element, "id"),
-    targetText(element),
+    stripWordJoiners(targetText(element)),
   ]);
 }
 
@@ -83,7 +90,7 @@ function readBlock(element: Y.XmlElement, request: string, side: "before" | "aft
         }
         if (side === "before" && added?.request === request) continue;
         if (side === "after" && removed?.request === request) continue;
-        if (typeof run.insert === "string") prose += run.insert;
+        if (typeof run.insert === "string") prose += stripWordJoiners(run.insert);
       }
       continue;
     }
@@ -247,8 +254,10 @@ export function acceptsUpdateCitation(
     return false;
   }
 
-  // (b) Exact prefix and suffix byte-equality on the cited Block.
-  const { before: expectedBefore, sentence: expectedSentence, after: expectedAfter } = guard;
+  // (b) Exact prefix and suffix byte-equality on the cited Block (ignoring inert U+2060 joiners).
+  const expectedBefore = stripWordJoiners(guard.before);
+  const expectedSentence = stripWordJoiners(guard.sentence);
+  const expectedAfter = stripWordJoiners(guard.after);
   if (
     !beforeState.prose.startsWith(expectedBefore) ||
     !beforeState.prose.endsWith(expectedAfter) ||
@@ -283,11 +292,18 @@ export function acceptsUpdateCitation(
     return false;
   }
 
-  // (a) Cited sentence words changed to non-empty prose (no sentence splitting of new text).
+  // (a) Cited sentence words changed to non-empty prose relative to both press time and now
+  // (no sentence splitting of new text).
   const newSentence = afterState.prose.slice(start, afterEnd);
   const normNew = normalizeWords(newSentence);
   const normOld = normalizeWords(expectedSentence);
-  if (normNew === "" || !HAS_WORD_CHAR.test(normNew) || normNew === normOld) {
+  const normCurrent = normalizeWords(beforeState.prose.slice(start, beforeEnd));
+  if (
+    normNew === "" ||
+    !HAS_WORD_CHAR.test(normNew) ||
+    normNew === normOld ||
+    normNew === normCurrent
+  ) {
     return false;
   }
 

@@ -882,10 +882,51 @@ for (const language of ["en", "zh-CN"] as const) {
       });
       await expect(notice).toContainText(words.notUpdated);
 
+      // 4d. Person edits inside the cited sentence while Update waits, then AI re-cites only:
+      // refused by core so the Citation never settles on the new version over the old number (#4285 B1).
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "update-citation",
+        updateMode: "gate-recite-only",
+        key: "race-recite",
+      });
+      turnsBefore = await noteTurnCount(window);
+      card = await showCitationCard(window, chip);
+      await pointAndClick(window, card.getByTestId("citation-update"));
+      await expect
+        .poll(
+          async () => {
+            try {
+              return (await readFile(join(scenarioDir, "stage.race-recite"), "utf8")).trim();
+            } catch {
+              return "";
+            }
+          },
+          { timeout: 15_000 },
+        )
+        .toBe("update-waiting");
+      await focusSettled(window, editor);
+      await editor.evaluate((dom) => {
+        const ed = (dom as unknown as { editor: Editor }).editor;
+        const text = ed.state.doc.textBetween(0, ed.state.doc.content.size, "\n", "\uFFFC");
+        const idx = text.indexOf("days");
+        if (idx >= 0) ed.commands.insertContentAt(idx + 1, "calendar ");
+      });
+      await expect(editor).toContainText("sixty (60) calendar days");
+      await writeFile(join(scenarioDir, "step.race-recite"), "1");
+      expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
+      await expect(chip).toHaveAttribute("data-recheck", "true");
+      await expect(editor).toContainText("sixty (60) calendar days");
+      expect(await storedCitation(editor)).toEqual({
+        contentHash: cited,
+        quote: OLD,
+        keptOver: null,
+      });
+      await expect(notice).toContainText(words.notUpdated);
+
       // 5. Clause removed from the new version: Update the sentence is NOT offered (never deletes
       // the sentence, zero AI requests); the sentence stays as written, the Citation stays on the
       // old version saying the quote is no longer in the new version, and the Note counts it as
-      // needing a look — and keeps counting it after typing and deleting above the Citation (#4285 B2).
+      // needing a look.
       const prevHash = await contentHashOf(window, file);
       await writeFile(file, amendmentWithoutNotice());
       await utimes(file, CHANGED, CHANGED);
@@ -906,15 +947,61 @@ for (const language of ["en", "zh-CN"] as const) {
       const badge = window.getByTestId("note-head-badge").getByTestId("note-check");
       await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
 
-      // Dismiss card, type above the Citation, then delete it: needs-a-look count holds live.
+      // Put a second healthy Citation in a paragraph ABOVE the stale Citation and type/split
+      // there: typing above shifts the stale Citation's position without re-rendering its own
+      // paragraph, so a render-time position bug loses the count (#4285 B2).
       await window.keyboard.press("Escape");
+      const feesFile = join(library, "Fees.md");
+      const feesQuote = "The Supplier pays a 5% early-termination fee.";
+      await writeFile(feesFile, `# Fees\n\n${feesQuote}\n`);
+      await expectReadyDocuments(window, 2);
+      await untilRead(window, feesFile);
+      const feesDocId = await documentIdOf(window, feesFile);
+      if (!feesDocId) throw new Error("Fees.md isn't indexed.");
+      await editor.evaluate(
+        async (dom, payload) => {
+          const ed = (dom as unknown as { editor: Editor }).editor;
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const passages = await bridge.findPassages({
+            text: payload.quote,
+            mindId: null,
+            scope: null,
+          });
+          const passage = passages.find((p) => p.documentId === payload.docId);
+          if (!passage) throw new Error("Missing Fees passage.");
+          const citedAttrs = await bridge.citePassage({
+            passageId: passage.passageId,
+            text: payload.quote,
+          });
+          if (!citedAttrs) throw new Error("Could not cite Fees passage.");
+          ed.commands.insertContentAt(0, {
+            type: "paragraph",
+            content: [
+              { type: "text", text: payload.quote },
+              { type: "citation", attrs: { ...citedAttrs } },
+            ],
+          });
+        },
+        { docId: feesDocId, quote: feesQuote },
+      );
+      await expect(editor.getByTestId("citation-chip")).toHaveCount(2);
+      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+
       await focusSettled(window, editor);
       await editor.evaluate((dom) => {
         (dom as unknown as { editor: Editor }).editor.commands.setTextSelection(1);
       });
       await window.keyboard.type("Lead ");
+      await expect(editor).toContainText("Lead ");
+      // Wait past COUNT_IDLE_MS (300ms) so NoteHealth recounts at the shifted Citation position.
+      await window.waitForTimeout(800);
       await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+      await window.keyboard.press("Enter");
+      await window.waitForTimeout(800);
+      await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
+      await window.keyboard.press("Backspace");
       for (let i = 0; i < 5; i++) await window.keyboard.press("Backspace");
+      await window.waitForTimeout(800);
       await expect(badge).toHaveAttribute("title", new RegExp(words.needsLook));
     } finally {
       await app.close();
