@@ -174,6 +174,7 @@ const {
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
+const { decideNoneNotice } = await import("../../src/renderer/src/askYourAiStore");
 const { comparisonCommands } = await import("../../src/renderer/src/commands/comparisons");
 const { composerKey } = await import("../../src/renderer/src/composer");
 const { useFoldForOwnAi, useHiddenForOwnAi, useOwnAiPillAt } = await import(
@@ -1403,6 +1404,182 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
       ).toBe("设置 › AI");
       await errors[0]?.action?.run();
       expect(openSettings, name).toHaveBeenCalledWith("ai");
+    }
+  });
+
+  test("decideNoneNotice table: six profiles across Folder, two Documents, one Document, Search the web and Home next step (#4255, #4275)", () => {
+    const claude = pairing("Claude", "claude-desktop");
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const entries: Record<
+      "folder" | "twoDocs" | "oneDoc" | "web" | "home",
+      { documentId?: string; scope?: SearchScope }
+    > = {
+      folder: { scope: { folderIds: ["folder-b"], documentIds: [], tagIds: [] } },
+      twoDocs: { scope: { folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] } },
+      oneDoc: { documentId: "doc-1" },
+      web: {},
+      home: {},
+    };
+
+    const profiles: readonly [
+      string,
+      Parameters<typeof decideNoneNotice>[0],
+      Record<keyof typeof entries, string>,
+    ][] = [
+      [
+        "1. no pairing of any kind",
+        { pairings: [], askable: [], enabled: false, paused: null, tickedOnly: [] },
+        {
+          folder: "connect",
+          twoDocs: "connect",
+          oneDoc: "connect",
+          web: "connect",
+          home: "connect",
+        },
+      ],
+      [
+        "2. outside AI askable now, not given item",
+        { pairings: [claude], askable: [claude], enabled: true, paused: null, tickedOnly: [] },
+        {
+          folder: "cant-read:noteAsk.cantReadFolder.one:Claude",
+          twoDocs: "cant-read:noteAsk.cantReadDocuments.one:Claude",
+          oneDoc: "cant-read:noteAsk.cantReadDocument.one:Claude",
+          web: "cant-read:noteAsk.cantRead.one:Claude",
+          home: "cant-read:noteAsk.cantRead.one:Claude",
+        },
+      ],
+      [
+        "3. ticked-only Claude Code",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          enabled: false,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+        },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "4. outside Claude, outside access switched off",
+        { pairings: [claude], askable: [], enabled: false, paused: null, tickedOnly: [] },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "5. outside Claude, Local mode on",
+        { pairings: [claude], askable: [], enabled: true, paused: "local-mode", tickedOnly: [] },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "6. outside Claude, consent revoked",
+        { pairings: [claude], askable: [], enabled: true, paused: null, tickedOnly: [] },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "7. ticked Claude Code + outside Claude given A only (asked about B)",
+        {
+          pairings: [claudeCode, claude],
+          askable: [claude],
+          enabled: true,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+        },
+        {
+          folder: "cant-read:noteAsk.cantReadFolder.one:Claude",
+          twoDocs: "cant-read:noteAsk.cantReadDocuments.one:Claude",
+          oneDoc: "cant-read:noteAsk.cantReadDocument.one:Claude",
+          web: "cant-read:noteAsk.cantRead.one:Claude",
+          home: "cant-read:noteAsk.cantRead.one:Claude",
+        },
+      ],
+    ];
+
+    for (const [profile, state, expected] of profiles) {
+      for (const [entry, target] of Object.entries(entries) as [
+        keyof typeof entries,
+        (typeof entries)[keyof typeof entries],
+      ][]) {
+        const result = decideNoneNotice(state, target);
+        const actual =
+          result.kind === "cant-read"
+            ? `cant-read:${result.wording.key}:${String(result.wording.values?.agent ?? "")}`
+            : result.kind;
+        expect(actual, `${profile} / ${entry}`).toBe(expected[entry]);
+      }
+    }
+  });
+
+  test("askFirstAgent keeps main's behaviour for a ticked-only AI across all four entries and Home next step (#4275)", async () => {
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const realGetAgents = bridge.getAgents;
+    user(MODEL, [claudeCode]);
+    bridge.canRead = () => false;
+    bridge.getAgents = async () =>
+      ({
+        enabled: false,
+        paused: null,
+        pairings: [claudeCode],
+        tickedOnly: [claudeCode.id],
+      }) as never;
+    try {
+      const silentCases: readonly [string, () => Promise<unknown>][] = [
+        ["Folder", () => askOwnAiAbout({ folderIds: ["folder-1"], documentIds: [], tagIds: [] })],
+        [
+          "two Documents",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+        ],
+        [
+          "Search the web",
+          () =>
+            askFirstAgent(
+              MIND,
+              { kind: "question", text: "Search the web for this claim." },
+              { reportNone: true },
+            ),
+        ],
+        [
+          "Home next step",
+          () =>
+            askFirstAgent(null, { kind: "question", text: "" }, { onScreen: [], reportNone: true }),
+        ],
+      ];
+      for (const [name, run] of silentCases) {
+        useNotices.setState({ errors: [], confirmation: null });
+        await run();
+        expect(useNotices.getState().errors, name).toEqual([]);
+      }
+
+      useNotices.setState({ errors: [], confirmation: null });
+      await askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] });
+      const errors = useNotices.getState().errors;
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.wording).toEqual({ key: "error.agent.cantAskDocument" });
+      expect(errors[0]?.action).toBeNull();
+    } finally {
+      bridge.getAgents = realGetAgents;
     }
   });
 
