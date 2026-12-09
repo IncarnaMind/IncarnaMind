@@ -998,6 +998,7 @@ export function CitationView({
         createPortal(
           <Popover
             anchor={cardAnchor}
+            trigger={marker.current}
             placement="bottom"
             middleware={() => claimCardPlace(cardAnchor)}
             follows={() => badgeCorner(cardAnchor)}
