@@ -17,10 +17,12 @@ import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
+import { readMindHandle } from "../../commands/handles";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
 import { core } from "../../core";
 import { redoInNote, undoInNote } from "../../editor/noteUndoKeys";
 import { useT } from "../../i18n";
+import { meetingNoteViewFor } from "../../meetingViews";
 import {
   askFromStoredTurn,
   askInNote,
@@ -375,8 +377,11 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       }
     }
     if (event.key === "Escape") {
+      if (event.nativeEvent.isComposing) return;
       if (canStop && stopKey !== null) void stopInNote(stopKey);
       else if (open) setColumnOpen(false);
+      else if (meetingNoteViewFor(tabId, mindId) !== "transcript")
+        readMindHandle.current?.returnToNote();
       else return;
       event.preventDefault();
       return;

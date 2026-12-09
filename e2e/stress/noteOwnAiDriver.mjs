@@ -755,17 +755,28 @@ async function runTurn(message) {
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
     let version = read?.version;
     const handles = scenario.docIds?.length ? await collectHandles(scenario.docIds, 5) : [];
-    const changes = (scenario.changes ?? []).map((c, idx) => ({
-      ...c,
-      ...(typeof c.text === "string"
-        ? {
-            text: c.text.replaceAll(
-              "{{H}}",
-              handles[idx % Math.max(1, handles.length)]?.handle ?? "",
-            ),
-          }
-        : {}),
-    }));
+    const resolveParagraph = (c) => {
+      if (c.paragraph || !c.matchText) return c.paragraph;
+      const line = String(read?.markdown ?? "")
+        .split("\n")
+        .find((l) => l.includes(c.matchText));
+      return line?.match(/^(¶\d+)/)?.[1] ?? "¶1";
+    };
+    const changes = (scenario.changes ?? []).map((c, idx) => {
+      const { matchText: _matchText, ...rest } = c;
+      return {
+        ...rest,
+        paragraph: resolveParagraph(c),
+        ...(typeof c.text === "string"
+          ? {
+              text: c.text.replaceAll(
+                "{{H}}",
+                handles[idx % Math.max(1, handles.length)]?.handle ?? "",
+              ),
+            }
+          : {}),
+      };
+    });
     const handleMap = new Map(handles.map((h) => [h.handle, h]));
     writeExpectedManifest({
       changes: changes.map((c) => ({
@@ -986,6 +997,12 @@ async function runTurn(message) {
       }
       return out;
     };
+    const needsMind = entries.some(
+      (entry) => typeof entry.text === "string" && entry.text.includes("{{MIND}}"),
+    );
+    const mindMarkdown = needsMind
+      ? String((await callTool("read_mind", { mindId: targetMindId }))?.markdown ?? "")
+      : "";
     const parts = [];
     for (const entry of entries) {
       let token = "";
@@ -1031,7 +1048,7 @@ async function runTurn(message) {
         }
       }
       if (typeof entry.text === "string") {
-        parts.push(entry.text.replaceAll("{{H}}", token));
+        parts.push(entry.text.replaceAll("{{H}}", token).replaceAll("{{MIND}}", mindMarkdown));
       } else {
         parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
       }
