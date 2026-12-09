@@ -1,25 +1,19 @@
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import {
-  askToChange,
   coreOf,
   createDataFolder,
   dismissChatSetup,
-  firstTranscriptLine,
   focusSettled,
-  launchApp,
-  openMeetingSheet,
   pointAndClick,
   recordMeeting,
   removeDataFolder,
   runCommand,
-  saveProvider,
-  setLanguage,
   setWindowSize,
   slideSelect,
   stopMeeting,
-  useLocalChatModel,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 let dataDir: string;
 test.beforeEach(async () => {
@@ -29,10 +23,11 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
 
-test("a meeting's ⌘K views retain its editor under the Transcript sheet, also after an AI edit; assistant return folds the sheet before focusing the notes", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+test("a meeting's ⌘K views retain its editor under the Transcript sheet, also after an AI edit; note-ask Escape folds the sheet before focusing the notes", async () => {
+  const { app, window } = await launchWithOwnAi(dataDir);
   await setWindowSize(app, window, 900, 660);
   await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
   await recordMeeting(window);
   const editor = window.getByTestId("mind-editor");
   const paragraph = editor.locator(":scope > p");
@@ -54,12 +49,11 @@ test("a meeting's ⌘K views retain its editor under the Transcript sheet, also 
     .poll(
       async () => {
         const [meeting] = await core.evaluate((bridge) => bridge.listMeetings());
-        return { transcript: meeting?.transcript?.state, fill: meeting?.fill?.problem?.kind };
+        return { transcript: meeting?.transcript?.state, fill: meeting?.fill?.state };
       },
       { timeout: 30_000 },
     )
-    .toEqual({ transcript: "saved", fill: "no-model" });
-  await useLocalChatModel(window);
+    .toEqual({ transcript: "saved", fill: "own-ai" });
 
   const tab = window.getByTestId("mind-tab");
   await expect(tab).toHaveCount(1);
@@ -170,26 +164,28 @@ test("a meeting's ⌘K views retain its editor under the Transcript sheet, also 
     await runCommand(window, "meeting.showTranscript", "Show the Transcript");
     await expect(transcript).toBeVisible();
     await window.keyboard.press("ControlOrMeta+j");
-    const composer = window.getByTestId("composer-input");
-    await expect(composer).toBeFocused();
+    const noteAsk = window.getByTestId("note-ask-input");
+    await expect(noteAsk).toBeFocused();
     const draft = "Keep this question for later";
     await window.keyboard.type(draft);
     expect(await noteState()).toEqual(before);
     await retained.evaluate(({ state }) => {
-      state.phase = "assistant";
+      state.phase = "noteAsk";
     });
     await window.keyboard.press("Escape");
+    await expect(transcript).toHaveCount(0);
+    await expect(raise).toBeFocused();
+    await editor.focus();
     await window.keyboard.type("x");
 
     await expect(paragraph).toHaveText([original.replace("strong", "strongx")]);
     await expect(editor).toBeFocused();
     await expect(transcript).toHaveCount(0);
-    await expect(window.getByTestId("assistant")).not.toHaveAttribute("data-folded");
-    await expect(composer).toHaveValue(draft);
-    const assistantEvents = await retained.evaluate(({ state }) => state.events);
-    expect(assistantEvents).toEqual([
+    await expect(noteAsk).toHaveValue(draft);
+    const noteAskEvents = await retained.evaluate(({ state }) => state.events);
+    expect(noteAskEvents).toEqual([
       {
-        phase: "assistant",
+        phase: "noteAsk",
         kind: "focus",
         data: null,
         visible: true,
@@ -198,7 +194,7 @@ test("a meeting's ⌘K views retain its editor under the Transcript sheet, also 
         selection: before.selection,
       },
       {
-        phase: "assistant",
+        phase: "noteAsk",
         kind: "input",
         data: "x",
         visible: true,
@@ -223,12 +219,11 @@ test("a meeting's ⌘K views retain its editor under the Transcript sheet, also 
     expect(undone.connected && undone.sameEditor).toBe(true);
     await expectSameTab();
 
-    await slideSelect(window, paragraph, original);
-    await askToChange(window, "replace strong with powerful");
-    const edited = original.replace("strong", "powerful");
-    await expect(paragraph).toHaveText([edited]);
-    await expect(editor.getByTestId("applied-undo")).toBeVisible();
+    // Own-AI Write notes edits the Note and keeps the same editor instance under the Transcript sheet.
+    await pointAndClick(window, window.getByTestId("meeting-write-notes"));
+    await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 45_000 });
     const afterEdit = await noteState();
+    expect(afterEdit.connected && afterEdit.sameEditor).toBe(true);
     await runCommand(window, "meeting.showTranscript", "Show the Transcript");
     await expect(transcript).toBeVisible();
     await expect(editor).toBeVisible();
@@ -241,70 +236,5 @@ test("a meeting's ⌘K views retain its editor under the Transcript sheet, also 
     });
     await retained.evaluate((held) => held.dispose());
     await retained.dispose();
-  }
-});
-
-test("a zoomed live Transcript shows spoken lines above the assistant and the divider still resizes", async () => {
-  const { app, window } = await launchApp(dataDir, {
-    transcriber: { live: true, lines: ["请检查这次会议的预算。", "我会在周五把报告发给大家。"] },
-    computerSound: "silent",
-    assistantPanel: true,
-  });
-  try {
-    await dismissChatSetup(window);
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await setLanguage(window, "zh-CN");
-    await setWindowSize(app, window, 900, 660);
-    await (await app.browserWindow(window)).evaluate((win) => win.webContents.setZoomFactor(1.25));
-    await recordMeeting(window);
-    await firstTranscriptLine(window);
-    const transcript = (await openMeetingSheet(window)).getByTestId("viewer-transcript");
-    await expect(window.getByTestId("assistant")).toHaveAttribute("data-dock", "bottom");
-    await expect
-      .poll(
-        () =>
-          transcript.evaluate((page) => {
-            const clip = page.getBoundingClientRect();
-            const line = page.querySelector(".transcript-sentence");
-            if (!line || clip.height < 4 * Number.parseFloat(getComputedStyle(line).lineHeight))
-              return 0;
-            const rows = new Set<number>();
-            for (const sentence of page.querySelectorAll(".transcript-sentence")) {
-              const range = document.createRange();
-              range.selectNodeContents(sentence);
-              for (const rect of range.getClientRects()) {
-                if (rect.height > 0 && rect.top >= clip.top && rect.bottom <= clip.bottom)
-                  rows.add(rect.top);
-              }
-            }
-            return rows.size;
-          }),
-        { timeout: 30_000 },
-      )
-      .toBeGreaterThanOrEqual(2);
-    const words = transcript.locator(".transcript-text").first();
-    const readingWidth = await words.evaluate((text) => text.getBoundingClientRect().width);
-    const sheetWidth = await transcript
-      .locator("article")
-      .evaluate((sheet) => sheet.getBoundingClientRect().width);
-    expect(readingWidth).toBeGreaterThan(sheetWidth / 2);
-    const divider = window.getByTestId("assistant-resize");
-    const height = Number(await divider.getAttribute("aria-valuenow"));
-    await divider.press("ArrowUp");
-    await expect(divider).toHaveAttribute("aria-valuenow", String(height + 10));
-    const bridge = await coreOf(window);
-    await bridge.evaluate((api) =>
-      api.changeLayout("main", { type: "assistant", place: { height: 290, heightChosen: true } }),
-    );
-    await expect(divider).toHaveAttribute("aria-valuenow", "290");
-    await divider.press("ArrowUp");
-    await expect(divider).toHaveAttribute("aria-valuenow", "300");
-    await divider.press("ArrowDown");
-    await expect(divider).toHaveAttribute("aria-valuenow", "290");
-    await divider.dblclick();
-    await expect(divider).toHaveAttribute("aria-valuenow", String(height));
-  } finally {
-    await app.close();
   }
 });

@@ -86,10 +86,76 @@ function answerMeetingBrief(payload) {
   );
 }
 
-function answerCallHelp(payload) {
+const SUMMARY_FIXTURES = [
+  {
+    opening: "The release has a new schedule and owners for the remaining work.",
+    updated: "The partner briefing stays on schedule. The launch and payment review have moved.",
+    rows: [
+      { kind: "decision", text: "Keep the partner briefing on 26 November." },
+      {
+        kind: "decision",
+        text: "The launch moves to 18 November.",
+        revision: { status: "active", text: "The launch moves to 20 November instead." },
+      },
+      {
+        kind: "action",
+        text: "Dana will confirm the payment provider’s review on Friday.",
+        revision: {
+          status: "active",
+          text: "Alex will confirm the payment provider’s review on Monday.",
+        },
+      },
+      {
+        kind: "action",
+        text: "Dana will send the preview invitations.",
+        revision: { status: "cancelled", text: "Dana’s preview invitations are canceled." },
+      },
+      {
+        kind: "action",
+        text: "Riley will publish the release checklist.",
+        revision: { status: "done", text: "Riley has published the release checklist." },
+      },
+    ],
+  },
+  {
+    opening: "会上调整了上线安排，明确了余下工作的负责人。",
+    updated: "合作伙伴说明会如期举行。上线和审核日期已调整。",
+    rows: [
+      { kind: "decision", text: "合作伙伴说明会仍在11月26日举行。" },
+      {
+        kind: "decision",
+        text: "上线改到11月18日。",
+        revision: { status: "active", text: "上线改到11月20日。" },
+      },
+      {
+        kind: "action",
+        text: "Dana 周五确认支付服务方的审核进度。",
+        revision: { status: "active", text: "由 Alex 周一确认支付服务方的审核进度。" },
+      },
+      {
+        kind: "action",
+        text: "Dana 负责发送预览邀请。",
+        revision: { status: "cancelled", text: "取消 Dana 发送预览邀请的安排。" },
+      },
+      {
+        kind: "action",
+        text: "Riley 负责发布上线清单。",
+        revision: { status: "done", text: "Riley 已发布上线清单。" },
+      },
+    ],
+  },
+];
+
+function answerCallHelp(payload, control) {
+  if (control?.callHelpEmpty) return JSON.stringify({ lines: [] });
   const speech = Array.isArray(payload.speech) ? payload.speech : [];
   const question = String(payload.question ?? "").toLowerCase();
-  const terms = [...new Set(question.match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
+  const latin = question.match(/[\p{Script=Latin}\p{N}]{2,}/gu) ?? [];
+  const han = Array.from(
+    question.matchAll(/(?=([\p{Script=Han}]{2}))/gu),
+    (m) => m[1] ?? "",
+  ).filter(Boolean);
+  const terms = [...new Set([...latin, ...han])];
   const scored = speech
     .filter((row) => typeof row?.text === "string" && row.text.trim().length > 0)
     .map((row, idx) => {
@@ -110,11 +176,63 @@ function answerCallHelp(payload) {
   });
 }
 
+function answerCandidateReview(payload) {
+  const utterances = Array.isArray(payload.utterances) ? payload.utterances : [];
+  const candidate = [
+    [
+      "Could each department report how many packing crates it needs?",
+      "We would have to count them first.",
+    ],
+    ["各部门能报一下需要多少个周转箱吗？", "这个要先回去统计一下。"],
+  ].find((exchange) => exchange.every((text) => utterances.some((cue) => cue?.text === text)));
+  return JSON.stringify(candidate ? [candidate] : []);
+}
+
 function answerMeetingSummary(payload) {
   const utterances = Array.isArray(payload.utterances)
     ? payload.utterances.filter((u) => typeof u?.text === "string" && u.text.trim().length > 0)
     : [];
   const items = Array.isArray(payload.items) ? payload.items : [];
+  const sourceOf = (text) => utterances.find((entry) => entry.text.includes(text))?.line;
+  const said = (text) => sourceOf(text) !== undefined;
+  const known = (text) => said(text) || items.some((item) => item.text === text);
+  const fixture = SUMMARY_FIXTURES.find((sample) =>
+    sample.rows.some(({ text, revision }) => known(text) || (revision && known(revision.text))),
+  );
+  if (fixture) {
+    const accountForActive = items.some((item) => item.status === "active");
+    const changes = fixture.rows.flatMap(({ kind, text, revision }) => {
+      const prior = items.find((item) => item.text === text || item.text === revision?.text);
+      const revisedSource = revision ? sourceOf(revision.text) : undefined;
+      if (revision && revisedSource !== undefined && prior?.text !== revision.text) {
+        return [
+          {
+            id: prior?.id ?? null,
+            kind,
+            ...revision,
+            quotes: [{ source: revisedSource, quote: revision.text }],
+          },
+        ];
+      }
+      const source = sourceOf(text);
+      if (prior || source === undefined) return [];
+      return [{ id: null, kind, status: "active", text, quotes: [{ source, quote: text }] }];
+    });
+    return JSON.stringify({
+      summary: fixture.rows.some(({ revision }) => revision && known(revision.text))
+        ? fixture.updated
+        : (payload.previous ?? fixture.opening),
+      changes,
+      ...(accountForActive && {
+        unchanged: items
+          .filter(
+            (item) => item.status === "active" && !changes.some((change) => change.id === item.id),
+          )
+          .map((item) => item.id),
+      }),
+    });
+  }
+
   const activeIds = items.filter((i) => i.status === "active").map((i) => Number(i.id));
   const zh =
     String(payload.language ?? "").startsWith("zh") ||
@@ -163,7 +281,7 @@ function answerMeetingSummary(payload) {
 }
 
 /** Handles tool-free --safe-mode turns from summarizeWithMeetingAgent. */
-export function answerToolFreeMeetingPrompt(prompt) {
+export function answerToolFreeMeetingPrompt(prompt, control = {}) {
   const payload = extractTrailingJson(prompt);
   if (!payload || typeof payload !== "object") {
     return JSON.stringify({ lines: [] });
@@ -172,12 +290,14 @@ export function answerToolFreeMeetingPrompt(prompt) {
     return answerMeetingBrief(payload);
   }
   if (Array.isArray(payload.speech) && typeof payload.question === "string") {
-    return answerCallHelp(payload);
+    if (control?.callHelpFail) return null;
+    return answerCallHelp(payload, control);
   }
   if (Array.isArray(payload.finalItems) && Array.isArray(payload.utterances)) {
-    return "[]";
+    return answerCandidateReview(payload);
   }
   if (Array.isArray(payload.utterances) && "previous" in payload) {
+    if (control?.summaryFail) return null;
     return answerMeetingSummary(payload);
   }
   return JSON.stringify({ lines: [] });

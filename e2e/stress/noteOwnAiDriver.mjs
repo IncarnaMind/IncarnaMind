@@ -208,7 +208,12 @@ async function runTurn(message) {
   // Sealed tool-free meeting turns (--safe-mode) from summarizeWithMeetingAgent
   // (meeting-brief, call-help, meeting-summary, candidate-review).
   if (args.includes("--safe-mode")) {
-    finish(answerToolFreeMeetingPrompt(prompt));
+    const reply = answerToolFreeMeetingPrompt(prompt, globalControl());
+    if (reply === null) {
+      finish("Meeting agent stand-in simulated failure.", true);
+      return;
+    }
+    finish(reply);
     return;
   }
 
