@@ -132,6 +132,7 @@ import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
+import { dispatchNarrowOwnAiCheck } from "./answers/checks/checkAnywayPolicy";
 import { createCheckItems } from "./answers/checks/checkItems";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
 import {
@@ -3724,11 +3725,8 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.othersHoldTerms(text, except, documentIds, leftOut),
     },
     engine: answerEngine,
-    ownAiCheckSentences: async (input) => {
-      const sealed = await ownAiChecks.checkNarrowed(input);
-      if (sealed.kind !== "no-own-ai") return sealed;
-      return acpNarrowChecks ? acpNarrowChecks.checkNarrowed(input) : sealed;
-    },
+    ownAiCheckSentences: (input) =>
+      dispatchNarrowOwnAiCheck(input, ownAiChecks, acpNarrowChecks, (id) => agents.askable(id)),
     ownAiCheckRunning: (mindId) =>
       ownAiChecks.isRunning(mindId) || (acpNarrowChecks?.isRunning(mindId) ?? false),
     retention,

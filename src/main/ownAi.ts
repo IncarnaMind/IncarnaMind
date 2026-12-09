@@ -113,7 +113,7 @@ import {
   runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "./opencodeAcp";
-import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
+import { endedFailureOf, extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import { modelsIn } from "./ownAiModels";
 import {
   createCustomAcpController,
@@ -288,8 +288,8 @@ const FAILURE_OF: Record<string, OwnAiFailure> = {
 const failureOf = (category: unknown): OwnAiFailure | null =>
   typeof category === "string" ? (FAILURE_OF[category] ?? null) : null;
 
-const endedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
-  result.terminal_reason === "prompt_too_long" ? "too-long" : null;
+const endedOf = (result: Record<string, unknown>, limitInfo?: OwnAiLimit): OwnAiFailure | null =>
+  endedFailureOf(result, replyOf(result), limitInfo);
 
 /**
  * The run showed something no check run should: a flag didn't hold. The flags are what hold the
@@ -1999,7 +1999,7 @@ export function createOwnAi({
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
-          : failedEnd(endedOf(result) ?? failure ?? "other", result);
+          : failedEnd(endedOf(result, limitInfo) ?? failure ?? "other", result);
       // Ended early after its words (#3955): no reply came after them, and they aren't its answer.
       const early = (end: Extract<OwnAiEnd, { kind: "finished" }>, endedBy: OwnAiFailure) => {
         const { backgroundNoReply: _, ...rest } = end;

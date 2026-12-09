@@ -39,7 +39,7 @@ if (args[0] === "--version") {
     process.stderr.write("binary broken\n");
     process.exit(1);
   }
-  console.log("2.1.331 (Claude Code)");
+  console.log(`${ctrl.version ?? "2.1.331"} (Claude Code)`);
   process.exit(0);
 }
 if (args[0] === "auth") {

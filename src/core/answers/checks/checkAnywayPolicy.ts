@@ -2,15 +2,37 @@ import type * as Y from "yjs";
 import { translate } from "../../../shared/i18n";
 import { readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import type { RunGrant, SingleSentenceCheckScope } from "../../agents/askedChecks";
-import type { ClaimCheckFailure, OwnAiCheckProblem } from "../../api";
+import type { AgentPairing, ClaimCheckFailure, OwnAiCheckProblem } from "../../api";
 import type { Language } from "../../language";
-import { narrowOf, narrowRulesNote } from "./narrowCheck";
+import {
+  narrowOf,
+  narrowRulesNote,
+  type OwnAiNarrowOutcome,
+  type OwnAiNarrowRunner,
+} from "./narrowCheck";
+
+/** Runs a narrowed single-sentence check on sealed CLI, else ACP conversation, else hands off askable AI (#4278). */
+export async function dispatchNarrowOwnAiCheck(
+  input: Parameters<OwnAiNarrowRunner>[0],
+  sealedRunner: { checkNarrowed: OwnAiNarrowRunner },
+  acpRunner: { checkNarrowed: OwnAiNarrowRunner } | null | undefined,
+  askable: (mindId: string) => readonly AgentPairing[],
+): Promise<OwnAiNarrowOutcome> {
+  const sealed = await sealedRunner.checkNarrowed(input);
+  if (sealed.kind !== "no-own-ai") return sealed;
+  if (acpRunner) {
+    const acp = await acpRunner.checkNarrowed(input);
+    if (acp.kind !== "no-own-ai") return acp;
+  }
+  const fallback = askable(input.mindId)[0];
+  return fallback ? { kind: "problem", pairing: fallback, problem: "check-unsupported" } : sealed;
+}
 
 export function failureForOwnAiProblem(
   problem: OwnAiCheckProblem | null,
   agentName: string | null,
 ): { reason: ClaimCheckFailure; detail: string | null } {
-  if (problem === "plan-limit") return { reason: "plan-limit", detail: null };
+  if (problem === "plan-limit") return { reason: "plan-limit", detail: agentName };
   if (problem === "billing") return { reason: "out-of-credit", detail: null };
   if (problem === "signed-out") return { reason: "signed-out", detail: agentName };
   if (problem === "timeout") return { reason: "timed-out", detail: "900" };

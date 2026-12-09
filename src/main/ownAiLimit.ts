@@ -1,8 +1,25 @@
-import type { OwnAiLimit } from "../core/adapters";
+import type { OwnAiFailure, OwnAiLimit } from "../core/adapters";
 
 const KEY_HINT = /\bapi[\s-]?key\b|credit balance|insufficient_quota|billing/i;
 const PLAN_HINT = /\b(plan|subscription|session|weekly|5-?hour|five-?hour|pro|max|plus)\b/i;
+const PLAN_LIMIT_TEXT =
+  /\b(?:hit your limit|usage[\s-]?limit|rate[\s-]?limit|limit reached|too many requests|429)\b/i;
 const ISO_IN_TEXT = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})\b/;
+
+/** Classifies a Claude Code error result when no structured `api_retry` / `assistant.error` preceded it (#4278). */
+export function endedFailureOf(
+  result: Record<string, unknown>,
+  replyText: string,
+  limitInfo?: OwnAiLimit,
+): OwnAiFailure | null {
+  if (result.terminal_reason === "prompt_too_long") return "too-long";
+  if (result.is_error === true) {
+    if (limitInfo !== undefined) return "plan-limit";
+    const text = `${replyText} ${typeof result.error === "string" ? result.error : ""}`;
+    if (PLAN_LIMIT_TEXT.test(text)) return "plan-limit";
+  }
+  return null;
+}
 
 function parseResetValue(
   value: unknown,
