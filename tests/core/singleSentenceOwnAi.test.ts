@@ -153,6 +153,8 @@ async function setup({
       detail: span.check.detail,
       unsupportedWord: span.check.unsupported?.word ?? null,
       unsupportedReason: span.check.unsupported?.reason ?? null,
+      citedCaseUnchecked: span.check.citedCaseUnchecked,
+      citedCaseFound: span.check.citedCaseFound,
       state: claimCheckShown(span.check, {
         footing: "not-yet-known",
         text: span.sentence.text,
@@ -162,7 +164,7 @@ async function setup({
       }).state,
     }));
   };
-  return { ...started, core, mindId: mind.id, client, ids, ownEnds, spans, modelCalls };
+  return { ...started, core, mindId: mind.id, coast, client, ids, ownEnds, spans, modelCalls };
 }
 
 async function citeIn(agent: Agent, query: string, quote: string): Promise<string> {
@@ -1308,5 +1310,149 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
         reason: "local-mode",
       }),
     ]);
+  });
+
+  // protects=own-AI checks set citedCaseUnchecked when a cited court decision is missing from Documents and citedCaseFound when the opinion is held and cited (#4256); fails_when=outside-agent verdicts drop court-decision flags
+  it("stamps citedCaseUnchecked and citedCaseFound on own-AI checks of court-decision sentences (#4256)", async () => {
+    const missingCase = "See Hallmark Builders v. Rio Grande Supply, 512 S.W.3d 101 (Tex. 2017).";
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{
+        task: string;
+        sentences: { n: number; text: string }[];
+        passages: { ref: string; text: string }[];
+      }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+      const sentence = given.sentences[0];
+      if (!sentence) return { kind: "finished", reply: "" };
+      if (sentence.text.includes("A supplier lien attaches")) {
+        const handle = given.passages
+          .map((p) => p.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0])
+          .find(Boolean);
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: [
+              {
+                n: sentence.n,
+                verdict: "supported",
+                ...(handle ? { cites: [handle] } : {}),
+                explanation: "Opinion states this.",
+              },
+            ],
+          },
+        });
+      } else {
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: [{ n: sentence.n, verdict: "not found", explanation: "Not in Documents." }],
+          },
+        });
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const missing = await setup({ ownAi: run.adapter, sentences: [missingCase] });
+    const missingBlock = missing.ids[0];
+    if (!missingBlock) throw new Error("Missing block id.");
+    await missing.core.checkSentences({
+      requestId: "req-case-missing",
+      mindId: missing.mindId,
+      from: { blockId: missingBlock, offset: 0 },
+      to: { blockId: missingBlock, offset: missingCase.length },
+      action: "check-against-documents",
+    });
+    expect(await missing.spans()).toEqual([
+      expect.objectContaining({
+        state: "unsupported",
+        citedCaseUnchecked: true,
+        citedCaseFound: false,
+      }),
+    ]);
+
+    const heldCase =
+      "A supplier lien attaches when the materials are delivered to the job site, see Hallmark Builders v. Rio Grande Supply, 512 S.W.3d 101 (Tex. 2017).";
+    const held = await setup({ ownAi: run.adapter, sentences: [heldCase] });
+    const opinionSources = await createSourceFolder();
+    const opinionPath = await writeSourceFile(
+      opinionSources,
+      "Hallmark Builders v Rio Grande Supply.md",
+      "# Hallmark Builders, Inc. v. Rio Grande Supply Co.\n\n512 S.W.3d 101 (Tex. 2017)\n\nA supplier lien attaches when the materials are delivered to the job site.\n",
+    );
+    const [opinionDoc] = await addAndProcess(held.core, [opinionPath]);
+    if (opinionDoc) await held.core.assignDocumentGroup(opinionDoc.id, held.coast.id);
+    const heldBlock = held.ids[0];
+    if (!heldBlock) throw new Error("Missing block id.");
+    await held.core.checkSentences({
+      requestId: "req-case-held",
+      mindId: held.mindId,
+      from: { blockId: heldBlock, offset: 0 },
+      to: { blockId: heldBlock, offset: heldCase.length },
+      action: "check-against-documents",
+    });
+    expect(await held.spans()).toEqual([
+      expect.objectContaining({
+        state: "supported",
+        citedCaseUnchecked: false,
+        citedCaseFound: true,
+      }),
+    ]);
+  });
+
+  // protects=Check every sentence again (checkItem with again: true) re-checks already-checked sentences on the User's own AI instead of ending with 0 sentences; fails_when=again: true is dropped before check_mind_yourself's shared draw
+  it("re-checks already-checked sentences on own AI when checkItem passes again: true", async () => {
+    const drawnCounts: number[] = [];
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{
+        task?: string;
+        sentences?: Array<{ n: number; text: string }>;
+      }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+      const sentences = given.sentences ?? [];
+      drawnCounts.push(sentences.length);
+      if (given.task && sentences.length > 0) {
+        const cite = await citeIn(agent, "spring tides", "Spring tides happen twice a month");
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: sentences.map((s) => ({
+              n: s.n,
+              verdict: "supported",
+              cites: [cite],
+              explanation: "Supported.",
+            })),
+          },
+        });
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId } = await setup({ ownAi: run.adapter, sentences: [SPRING] });
+    const runOnce = async (again?: boolean) => {
+      let resolveEnd!: () => void;
+      const done = new Promise<void>((resolve) => {
+        resolveEnd = resolve;
+      });
+      const off = core.on("agents.ownCheck", (event) => {
+        if (event.mindId === mindId) resolveEnd();
+      });
+      try {
+        await core.checkItem({ item: { kind: "note", mindId }, ...(again && { again: true }) });
+        await done;
+      } finally {
+        off();
+      }
+    };
+
+    await runOnce();
+    await runOnce();
+    await runOnce(true);
+    expect(drawnCounts).toEqual([1, 0, 1]);
   });
 });

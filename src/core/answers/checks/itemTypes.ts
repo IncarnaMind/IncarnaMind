@@ -42,6 +42,8 @@ export interface CheckItemInput {
   model?: ChatModelChoice | null;
   /** The User's own AI to run it on, in place of the first that can. */
   pairingId?: string;
+  /** Check every sentence again, even those that already hold a result. */
+  again?: boolean;
 }
 
 /** What making a file's check document did (#4170). */

@@ -4,13 +4,14 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   createDataFolder,
   dismissChatSetup,
+  fromConversationMenu,
   launchApp,
   motionSettled,
   newMind,
-  pointAndClick,
   removeDataFolder,
   setGroupBeside,
   setLanguage,
@@ -18,8 +19,9 @@ import {
   showEveryCheckResult,
   sizeMind,
   slideSelect,
-  useLocalChatModel,
+  toggleConversationFromPageMenu,
 } from "./app";
+import { checkSelectionOnOwnAi, connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /*
  * Sentences that start on one line (#2277): their check marks stand side by side
@@ -49,13 +51,19 @@ const SHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 async function box(locator: Locator) {
@@ -97,22 +105,24 @@ const marksDone = (window: Page) =>
     timeout: 60_000,
   });
 
-/** Checks a paragraph's sentences as one selection, through the selection menu, as a person would. */
-async function check(window: Page, editor: Locator, text: string) {
+/** Checks a paragraph's sentences as one selection, through the Command Palette, as on own-AI. */
+async function check(window: Page, editor: Locator, text: string, language: "en" | "zh-CN" = "en") {
   await slideSelect(window, paragraphOf(editor), text);
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
+  await checkSelectionOnOwnAi(window, language);
 }
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`three Chinese sentences on one line put their marks side by side, level with it, and all move into the text under 760px (${language})`, async () => {
     test.setTimeout(180_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const claude = await installOwnAiDriverShim(ownBin);
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1400, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -125,7 +135,7 @@ for (const language of ["en", "zh-CN"] as const) {
       },
       [{ type: "paragraph", content: [{ type: "text", text: PARAGRAPH }] }],
     );
-    await check(window, editor, PARAGRAPH);
+    await check(window, editor, PARAGRAPH, language);
     const marks = window.getByTestId("margin-checks").getByTestId("claim-mark");
     await expect(marks).toHaveCount(3, { timeout: 60_000 });
     await marksDone(window);
@@ -267,17 +277,26 @@ for (const language of ["en", "zh-CN"] as const) {
         .toBeLessThanOrEqual(folded.x + folded.width + 1);
     }
 
-    // A Note split beside another group, then a 1,100px window with the assistant open: wherever
-    // the marks stand, each stays after the text edge and inside its pane.
+    // A Note split beside another group, then a 1,280px window with the conversation column open:
+    // wherever the marks stand, each stays after the text edge and inside its pane.
     await sizeMind(app, window, 900);
     await setGroupBeside(window, true);
-    for (const step of ["split", "assistant"] as const) {
-      if (step === "assistant") {
+    for (const step of ["split", "column"] as const) {
+      if (step === "column") {
         await setGroupBeside(window, false);
-        await setWindowSize(app, window, 1100, 900);
+        await setWindowSize(app, window, 1280, 900);
+        await toggleConversationFromPageMenu(window);
+        const column = window.getByTestId("note-column");
+        if ((await column.count()) === 0) {
+          await fromConversationMenu(
+            window,
+            window.getByTestId("note-ask-panel"),
+            "conversation-move-left",
+          );
+        }
+        await expect(column).toBeVisible();
       }
       await settle(window);
-      await expect(window.getByTestId("assistant")).toBeVisible();
       const edge = await textColumn(editor);
       const view = await box(window.getByTestId("mind-scroller"));
       for (const mark of await marks.all()) {
@@ -298,9 +317,14 @@ for (const language of ["en", "zh-CN"] as const) {
 test("a wider ✓+ starts its row by its own width, its neighbour 4px after it and on its line", async () => {
   test.setTimeout(180_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1400, 900);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await newMind(window);
