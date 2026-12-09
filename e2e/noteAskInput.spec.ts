@@ -16,7 +16,6 @@ import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -30,6 +29,7 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
 
@@ -147,6 +147,7 @@ for (const lang of LANGUAGES) {
     await acceptPlainTextKeys(window);
     try {
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, lang);
       await setWindowSize(app, window, 1440, 900);
       const { folderId } = await setupOwnAi(window);
@@ -324,16 +325,18 @@ for (const lang of LANGUAGES) {
 
   test(`a check card near the bottom stays clear of the Note input and a click on the input focuses it (${lang})`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, {
+    const scenarioDir = await createDataFolder();
+    await writeOwnAiCheckConfig(scenarioDir, {
+      truth: [{ match: "Harbour observation paragraph", verdict: "not found" }],
+    });
+    const { app, window } = await launchWithOwnAi(dataDir, {
       home,
-      ownAi: join(bin, "claude"),
-      fakeChat: true,
-      extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     await acceptPlainTextKeys(window);
     try {
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, lang);
       await setWindowSize(app, window, 1440, 900);
 
@@ -370,17 +373,11 @@ for (const lang of LANGUAGES) {
       );
       await openNote(window, mindId);
 
-      // Run check so unsupported marks land, then switch to own-AI-only so NoteAsk floats at foot.
+      // Run sealed Check on the own-AI stand-in so unsupported marks land while NoteAsk floats at foot.
       await checkNote(window);
       const marks = window.locator('[data-testid="claim-mark"][data-check="unsupported"]');
       await expect(marks.nth(14)).toBeVisible({ timeout: 30_000 });
       const mark = marks.nth(14);
-      await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        for (const provider of await bridge.listChatProviders()) {
-          await bridge.deleteChatProvider(provider.id);
-        }
-      });
       await expect(window.getByTestId("note-ask-box")).toBeVisible();
       await motionSettled(window);
 
@@ -449,6 +446,7 @@ for (const lang of LANGUAGES) {
       }
     } finally {
       await app.close();
+      await removeDataFolder(scenarioDir);
     }
   });
 }

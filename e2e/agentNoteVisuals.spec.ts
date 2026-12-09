@@ -20,6 +20,7 @@ import {
   setWindowSize,
 } from "./app";
 import { callTool } from "./canvases";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -58,6 +59,7 @@ test("an agent's picture swap and corrected chart wait in the User's Note, old s
   const { app, window } = await launchApp(dataDir, { home });
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, "en");
     await setWindowSize(app, window, 1280, 900);
     const costs = join(sources, "Fuel.md");

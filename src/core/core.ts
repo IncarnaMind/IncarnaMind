@@ -49,7 +49,7 @@ import {
   setCitationStyle,
 } from "../shared/mindCitationStyle";
 import { mindModelOf, sameModel, setMindModel } from "../shared/mindModel";
-import { mindScopeIn, mindScopeOf } from "../shared/mindScope";
+import { mindScopeIn, mindScopeOf, setMindScope } from "../shared/mindScope";
 import { fingerprintOfBlocks } from "../shared/mindState";
 import {
   DEFAULT_MIND_STYLE,
@@ -107,6 +107,8 @@ import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
+import { noteDefaultSearchDocuments } from "./agents/noteScopeReach";
+import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
   addOwnAiReplyCitedUnits,
   addOwnAiReplyCitedVersions,
@@ -134,6 +136,7 @@ import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
 import { dispatchNarrowOwnAiCheck } from "./answers/checks/checkAnywayPolicy";
 import { createCheckItems } from "./answers/checks/checkItems";
+import { isChosenScopeWithinReach } from "./answers/checks/chosenScopeReach";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
 import {
   checkedVersionOf,
@@ -3344,7 +3347,11 @@ export function createCore(adapters: CoreAdapters): Core {
    */
   const makeMind = (
     input: NewMind,
-    { headed = false, model = null }: { headed?: boolean; model?: ChatModelChoice | null } = {},
+    {
+      headed = false,
+      model = null,
+      scope = null,
+    }: { headed?: boolean; model?: ChatModelChoice | null; scope?: SearchScope | null } = {},
   ): Mind => {
     if (input.folderId !== null) library.folder(input.folderId);
     const mind = minds.create(input);
@@ -3369,14 +3376,16 @@ export function createCore(adapters: CoreAdapters): Core {
     if (style !== null) {
       content.editSettings(mind.id, (mindSettings) => setCitationStyle(mindSettings, style));
     }
-    // A Note the assistant makes from a conversation goes on with its model (#2836).
-    if (
+    const keepModel =
       model !== null &&
       chat.exists(model.providerId) &&
-      !sameModel(model, settings.get().user.chatModel)
-    ) {
+      !sameModel(model, settings.get().user.chatModel);
+    const keepScope = scope !== null && hasSearchScope(scope);
+    if (keepModel || keepScope) {
       content.editSettings(mind.id, (mindSettings) => {
-        if (mindSettings.doc) setMindModel(mindSettings.doc, model);
+        if (!mindSettings.doc) return;
+        if (keepModel) setMindModel(mindSettings.doc, model);
+        if (keepScope) setMindScope(mindSettings.doc, scope);
       });
     }
     startInWritingStyle(mind.id);
@@ -7639,6 +7648,7 @@ export function createCore(adapters: CoreAdapters): Core {
       citedFiles: () => documents.citedFiles(),
       notCited: (passageId) => documents.citationSource(passageId)?.notCited ?? false,
       recheck: (input) => recheckCitation(documents, input),
+      keptCitationTexts: () => documents.keptCitationTexts(),
       citationsMade: (citations) => citedPages.citationsMade(citations),
       minds: () =>
         listedMinds()
@@ -7693,6 +7703,15 @@ export function createCore(adapters: CoreAdapters): Core {
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       ...(adapters.agents?.beforeCall && { beforeCall: adapters.agents.beforeCall }),
       mindMarkdown: agentMarkdown,
+      noteSearchScope: (mindId) =>
+        noteDefaultSearchDocuments(
+          db,
+          mindId,
+          content.readSettings(mindId, mindScopeIn),
+          resolveScope,
+        ),
+      chosenScopeWithin: (mindId, chosen, reach) =>
+        isChosenScopeWithinReach(chosen, resolveScope(chosen, mindId), reach),
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
         answers.answerOutside(question, documentIds, signal),
@@ -8249,7 +8268,7 @@ export function createCore(adapters: CoreAdapters): Core {
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
-      check: (targetId, pairingId) => ownAiChecks.check(targetId, pairingId),
+      check: (targetId, pairingId, again) => ownAiChecks.check(targetId, pairingId, again),
       checkReply: async (turnId, pairingId) => {
         const turn = ownAiConversations.turnForCheck(turnId);
         if (!turn || turn.citations.length === 0) {
@@ -8412,7 +8431,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const mind = minds.list().find((each) => each.id === mindId);
       if (mind && mind.folderId !== null) {
         const inFolder = excludeOtherTranscripts(
-          agents.folderDocuments(pairingId, [mind.folderId], mindId),
+          agents.folderDocuments(pairingId, [mind.folderId], mindId, { hosted: true }),
         );
         if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
       }
@@ -8423,38 +8442,17 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocumentIds: (pairingId, mindId, folderIds) => {
       const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
       return agents
-        .folderDocuments(pairingId, folderIds, mindId)
+        .folderDocuments(pairingId, folderIds, mindId, { hosted: true })
         .filter((id) => !transcriptIds.has(id));
     },
-    liveDocuments: (pairingId, mindId, documentIds) => {
-      const readable = new Map<string, { id: string; name: string; contentHash: string }>();
-      const unreadable = new Map<
-        string,
-        { documentId: string; name: string; reason: "processing" | "failed" | "no-text" }
-      >();
-      if (documentIds.length === 0) return { readable, unreadable };
-      const reachable = agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
-      if (reachable.length === 0) return { readable, unreadable };
-      for (const doc of documents.getMany(reachable)) {
-        const isReadable =
-          doc.fileStatus !== "missing" &&
-          (doc.status === "ready" ||
-            doc.status === "embedding" ||
-            doc.status === "waiting-for-model");
-        if (isReadable) {
-          readable.set(doc.id, { id: doc.id, name: doc.name, contentHash: doc.contentHash });
-        } else {
-          const reason =
-            doc.status === "no-text"
-              ? "no-text"
-              : doc.status === "queued" || doc.status === "extracting"
-                ? "processing"
-                : "failed";
-          unreadable.set(doc.id, { documentId: doc.id, name: doc.name, reason });
-        }
-      }
-      return { readable, unreadable };
-    },
+    ...createNoteScopeCallbacks({
+      db,
+      readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      agents,
+      library,
+      tags: () => tags.list(),
+      documents: (ids) => documents.getMany(ids),
+    }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
     draftTarget: (pairingId, mindId, front, version) =>
@@ -8808,6 +8806,7 @@ export function createCore(adapters: CoreAdapters): Core {
       makeMind(parseCreateMindInput(input), {
         headed: isRecord(input) && input.headed === true,
         model: isRecord(input) ? parseMindModel(input.model) : null,
+        scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
       }),
     duplicateMind: async (mindId) => {
       const source = minds.get(mindId);

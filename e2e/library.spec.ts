@@ -2,7 +2,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { buildPdf } from "../tests/helpers/pdf";
 import {
   allPage,
   documentInAll,
@@ -15,7 +14,6 @@ import {
   showAllAs,
 } from "./all";
 import {
-  acceptPlainTextKeys,
   addDocuments,
   coreOf,
   createDataFolder,
@@ -23,9 +21,8 @@ import {
   launchApp,
   pointAndClick,
   removeDataFolder,
-  setLanguage,
-  setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 let dataDir: string;
 let sources: string;
@@ -68,6 +65,7 @@ test("Folders, search, edits and removal in All update the index while originals
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     const path = join(sources, "Quarterly report.txt");
     const text = "Quarterly financial report. Revenue increased this year.";
     await writeFile(path, text);
@@ -128,6 +126,7 @@ test("a Document waiting for Ollama says why in the interface language, in its i
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await makeFolders(window, [{ name: "Papers", description: "Scientific papers" }]);
     // A port nothing listens on: Auto finds no Ollama, and the Document waits.
     await (await coreOf(window)).evaluate((core) =>
@@ -151,63 +150,6 @@ test("a Document waiting for Ollama says why in the interface language, in its i
     const organized = info.getByTestId("info-organize");
     await expect(organized).toContainText("启动 Ollama 后，才能使用本地自动分类。");
     await expect(organized).not.toContainText("Start Ollama");
-  } finally {
-    await app.close();
-  }
-});
-
-test("a scan with no text waits for its page images to be allowed with a cloud model, and the Info panel's button allows them", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    await acceptPlainTextKeys(window);
-    await (await coreOf(window)).evaluate(async (core) => {
-      const provider = await core.saveChatProvider({
-        kind: "anthropic",
-        apiKey: "sk-ant-not-a-real-key",
-        modelId: "claude-sonnet-5-5",
-      });
-      await core.createLibraryGroup({ name: "Receipts", description: "Receipts and invoices" });
-      await core.saveLibrarySettings({
-        classifier: {
-          kind: "chat",
-          choice: { providerId: provider.id, modelId: "claude-sonnet-5-5" },
-        },
-        automatic: true,
-        turnOn: true,
-      });
-    });
-    const scan = join(sources, "Scanned receipt.pdf");
-    await writeFile(scan, buildPdf([{ image: true }]));
-    await window.getByTestId("add-documents-input").setInputFiles([scan]);
-    await expect
-      .poll(() =>
-        window.evaluate(async () => {
-          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          return (await core.listDocuments()).find((each) => each.name === "Scanned receipt")
-            ?.status;
-        }),
-      )
-      .toBe("no-text");
-    await (await coreOf(window)).evaluate((core) => core.classifyDocuments());
-    await openAll(window);
-    const info = await infoOf(window, documentInAll(window, "Scanned receipt"));
-    const organize = info.getByTestId("info-organize");
-    await expect(organize).toContainText("its page images aren’t sent to Anthropic");
-    const allow = info.getByTestId("info-allow-page-images");
-    await expect(allow).toHaveText("Allow page images");
-    await setLanguage(window, "zh-CN");
-    await expect(allow).toHaveText("允许发送页面图片");
-    await setLanguage(window, "en");
-    await allow.click();
-    await expect(allow).toHaveCount(0);
-    await expect(organize).toBeFocused();
-    await expect(organize).not.toContainText("aren’t sent");
-    expect(
-      await (await coreOf(window)).evaluate(async (core) => {
-        return (await core.listDataFlows()).find((each) => each.flow.id === "scan-images")?.consent;
-      }),
-    ).toBe("accepted");
   } finally {
     await app.close();
   }

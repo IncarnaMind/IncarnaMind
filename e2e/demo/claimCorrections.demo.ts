@@ -1,7 +1,7 @@
 /**
  * Records #1481 in the built app and the interactive prototype. Build the test
- * app first, then run with e2e/demo/playwright.demo.config.ts. Test data and
- * the scripted model only; CORRECTION_OUT names the artifact folder.
+ * app first, then run with e2e/demo/playwright.demo.config.ts. Test data with
+ * no built-in chat model set up; CORRECTION_OUT names the artifact folder.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -9,19 +9,25 @@ import { chromium, expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CitationAttributes, CoreBridge } from "../../src/core/api";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
-  useLocalChatModel as chooseScriptedModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   motionSettled,
   newMind,
   noteCheck,
+  openCardMenu,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "../app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "../ownAiStandIn";
 import { encodeGif, encodeMp4, FILMED, Film, Hand, installOverlay, renderPills } from "./film";
 
 const OUT = process.env.CORRECTION_OUT ?? resolve(__dirname, "claimCorrections-out");
@@ -41,13 +47,19 @@ const CAPTIONS = {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 async function built(language: "en" | "zh-CN", width: number) {
@@ -55,9 +67,15 @@ async function built(language: "en" | "zh-CN", width: number) {
     join(sources, "Q3 results.txt"),
     "Gross margin fell to 38.6% in Q3, mostly in online.\n",
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await chooseScriptedModel(window);
+  await assertNoBuiltInChatModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, width, FILMED.height);
   await addDocuments(window, [join(sources, "Q3 results.txt")]);
@@ -147,16 +165,22 @@ test("captures the built card, Checks card and corrected sentence", async () => 
   const { app, window, editor } = await built(language, width);
   try {
     await window.getByTestId("claim-mark").click();
-    await expect(window.getByTestId("claim-card")).toBeVisible();
+    const card = window.getByTestId("claim-card");
+    await expect(card).toBeVisible();
     await captureCard(window, `${prefix}-card-${language}-${width}`);
     if (!baseline) {
-      await window.getByTestId("claim-correct").click();
-      await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported");
+      const menu = await openCardMenu(window, card);
+      await menu.getByTestId("claim-correct").click();
+      await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported", {
+        timeout: 30_000,
+      });
       await captureCard(window, `${prefix}-applied-${language}-${width}`);
       await window.getByTestId("undo-action").click();
       await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted");
     } else {
-      await expect(window.getByTestId("claim-correct")).toHaveCount(0);
+      const menu = await openCardMenu(window, card);
+      await expect(menu.getByTestId("claim-correct")).toHaveCount(0);
+      await window.keyboard.press("Escape");
       await window.keyboard.press("Escape");
     }
     const checks = await checkCard(window);
@@ -184,8 +208,11 @@ test("records the built correction flow", async () => {
     await hand.click(window.getByTestId("claim-mark"));
     hand.caption(CAPTIONS.card);
     await hand.hold(1300);
+    await hand.click(window.getByTestId("claim-card").getByTestId("check-menu"));
     await hand.click(window.getByTestId("claim-correct"));
-    await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported");
+    await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported", {
+      timeout: 30_000,
+    });
     hand.caption(CAPTIONS.applied);
     await hand.hold(1600);
     await hand.click(window.getByTestId("undo-action"));
@@ -194,7 +221,9 @@ test("records the built correction flow", async () => {
     hand.caption(CAPTIONS.checks);
     await hand.hold(1000);
     await hand.click(window.getByTestId("badge-correct-contradictions"));
-    await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported");
+    await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "supported", {
+      timeout: 30_000,
+    });
     await hand.hold(1500);
     await film.stop();
     const master = join(OUT, "app-master.mp4");

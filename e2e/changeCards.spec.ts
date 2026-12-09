@@ -13,17 +13,21 @@
  */
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import { type AgentLaunch, ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { translate } from "../src/shared/i18n";
 import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
-  askToChange,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  frontMind,
   launchApp,
   newMind,
   pointAndClick,
@@ -31,9 +35,9 @@ import {
   setLanguage,
   setWindowSize,
   slideSelect,
-  useLocalChatModel,
   writeNote,
 } from "./app";
+import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
@@ -129,6 +133,7 @@ async function rectsOf(locator: Locator): Promise<Box[]> {
 
 async function setupClaudeNote(window: Page, title: string, paragraphs: string[]) {
   await acceptPlainTextKeys(window);
+  await assertNoBuiltInChatModel(window);
   const report = join(sources, "Harbour report.md");
   await writeFile(
     report,
@@ -171,7 +176,6 @@ test("side Change Card explains itself, takes a queued follow-up (waiting -> wor
     home,
     ownAi: join(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
-    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -280,7 +284,7 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
   const P1 = "Tides rise twice a day along the pier.";
   const P2 = "Harbour staff post the weekly schedule.";
 
-  const first = await launchApp(dataDir, { ...launchOpts, assistantPanel: true });
+  const first = await launchApp(dataDir, launchOpts);
   try {
     await setWindowSize(first.app, first.window, 1440, 900);
     await dismissChatSetup(first.window);
@@ -326,7 +330,7 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
   }
 
   // Reopen the app: the applied change STILL stays marked with Undo until undone or kept.
-  const second = await launchApp(dataDir, { ...launchOpts, assistantPanel: true });
+  const second = await launchApp(dataDir, launchOpts);
   try {
     await setWindowSize(second.app, second.window, 1440, 900);
     const editor = second.window.getByTestId("mind-editor");
@@ -360,18 +364,84 @@ const TIDES_MD = [
   "Harbour staff inspect the north quay wall after every storm surge.",
 ].join("\n");
 
+async function connectMcp(window: Page): Promise<AgentLaunch> {
+  return window.evaluate(async (allShared) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.setAgentsEnabled(true);
+    const connected = await bridge.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [allShared],
+      propose: true,
+    });
+    return connected.launch;
+  }, ALL_SHARED_ID);
+}
+
+async function proposeRewrite(
+  launch: AgentLaunch,
+  mindId: string,
+  changes: ReadonlyArray<{ paragraph: string; text: string }>,
+): Promise<void> {
+  const agent = new Client({ name: "change-cards-test", version: "1.0.0" });
+  await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+  try {
+    const read = (await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }))
+      .structuredContent as { version: string };
+    const proposed = (
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId, version: read.version, changes: [...changes] },
+      })
+    ).structuredContent as { status: string };
+    expect(proposed.status).toBe("waiting");
+  } finally {
+    await agent.close();
+  }
+}
+
 test("Change Cards coexist with Check marks and result card in one margin (no overlap) and fold cleanly at 900px, EN & ZH, light & dark (#3655)", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.md"), TIDES_MD);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const scenarioDir = await createDataFolder();
+  await writeOwnAiCheckConfig(scenarioDir, {
+    truth: [
+      {
+        match: "Spring tides reach their peak",
+        verdict: "supported",
+        sourceQuote: "Spring tides reach their peak at full moon and new moon.",
+      },
+      {
+        match: "Neap tides arrive seven days later",
+        verdict: "supported",
+        sourceQuote: "Neap tides arrive seven days later at first and third quarter.",
+      },
+      {
+        match: "The estuary narrows past the outer breakwater",
+        verdict: "supported",
+        sourceQuote: "The estuary narrows past the outer breakwater and amplifies the swell.",
+      },
+      {
+        match: "At low water the inner channel drops",
+        verdict: "supported",
+        sourceQuote: "At low water the inner channel drops below three metres.",
+      },
+    ],
+  });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.md")]);
+    const launch = await connectMcp(window);
 
     await newMind(window);
-    // Collapse the sidebar so the Note column has room for side Change Cards alongside the Assistant.
+    // Collapse the sidebar so the Note column has room for side Change Cards alongside Check marks.
     await pointAndClick(window, window.getByTestId("sidebar-toggle"));
     const editor = window.getByTestId("mind-editor");
     const sentences = [
@@ -379,37 +449,19 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
       "Neap tides arrive seven days later at first and third quarter.",
       "The estuary narrows past the outer breakwater and amplifies the swell.",
       "At low water the inner channel drops below three metres.",
-      "Harbour staff inspect the north quay wall after every storm surge.",
+      "Appendix",
     ];
-    const mindId = await window.evaluate(() => {
-      const active = document.querySelector<HTMLElement>("[data-mind-id].tab-item--active");
-      return active?.dataset.mindId ?? "";
-    });
-    if (mindId) {
-      await writeNote(
-        window,
-        mindId,
-        sentences.map((text) => ({ text })),
-      );
-    } else {
-      await pointAndClick(window, editor);
-      for (let i = 0; i < sentences.length; i++) {
-        if (i > 0) await window.keyboard.press("Enter");
-        await window.keyboard.type(sentences[i] ?? "");
-      }
+    const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+    await pointAndClick(window, editor);
+    for (let i = 0; i < sentences.length; i++) {
+      if (i > 0) await window.keyboard.press("Enter");
+      await window.keyboard.type(sentences[i] ?? "");
     }
     const paragraphs = editor.locator(":scope > p");
     await expect(paragraphs).toHaveCount(5);
 
-    // Run a Check across the first 4 paragraphs so check marks stand in `.margin-checks`.
-    await slideSelect(window, paragraphs.first(), "Spring tides", {
-      line: paragraphs.nth(3),
-      words: "three metres.",
-    });
-    await pointAndClick(
-      window,
-      window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-    );
+    // Run sealed Check on the own-AI stand-in so 4 check marks stand in `.margin-checks`.
+    await checkNote(window);
     const marks = window.getByTestId("margin-checks").getByTestId("claim-mark");
     await expect(marks).toHaveCount(4, { timeout: 60_000 });
     await expect(window.locator('[data-testid="claim-mark"][data-check="checking"]')).toHaveCount(
@@ -417,12 +469,13 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
       { timeout: 60_000 },
     );
 
-    // Now propose a 4-paragraph rewrite so 4 Change Cards stand in the SAME margin beside the marks.
-    await slideSelect(window, paragraphs.first(), "Spring tides", {
-      line: paragraphs.nth(3),
-      words: "three metres.",
-    });
-    await askToChange(window, "rewrite it to be clearer");
+    // Propose a 4-paragraph rewrite (>50% of the Note) via MCP so 4 Change Cards stand in the SAME margin.
+    await proposeRewrite(launch, mindId, [
+      { paragraph: "¶1", text: "Highest tides occur during full moon and new moon phases." },
+      { paragraph: "¶2", text: "Moderate neap tides follow a week later at quarter moons." },
+      { paragraph: "¶3", text: "Incoming swells grow larger as the outer estuary narrows." },
+      { paragraph: "¶4", text: "Channel depth falls under three metres at low tide." },
+    ]);
 
     const cards = window.getByTestId("change-card");
     await expect(cards).toHaveCount(4, { timeout: 60_000 });
@@ -477,11 +530,13 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
     }
 
     // Focus change 1: only the focused card's Accept and the foot bar's Accept all are filled;
-    // every other card's Accept and Reject stay quiet transparent buttons. Replacement cards
-    // omit the "Takes text out of your selection" held note.
+    // every other card's Accept and Reject stay quiet transparent buttons. A >50% own-AI rewrite
+    // explains why it waited on `change-bar-held`.
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await settle(window);
-    await expect(window.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(window.getByTestId("change-bar-held").first()).toHaveText(
+      translate("en", "proposal.held.mostText"),
+    );
     const buttonFills = await window.evaluate(() => {
       const bg = (el: Element | null) => (el ? getComputedStyle(el).backgroundColor : "");
       const cardsList = [...document.querySelectorAll('[data-testid="change-card"]')];
@@ -562,17 +617,20 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
     await shotAllModes(window, "change-cards-narrow", "900");
   } finally {
     await app.close();
+    await removeDataFolder(scenarioDir);
   }
 });
 
 test("narrow review bar stepper owns Accept/Reject after typing & hover, restores undone change, works by keyboard, and stays put when refused (#4226)", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  const { app, window } = await launchApp(dataDir, { home });
   try {
-    // 1100px with sidebar open -> narrow mode (side cards fold into the narrow foot review bar).
-    await setWindowSize(app, window, 1100, 860);
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    const launch = await connectMcp(window);
+    // 900px with sidebar open -> narrow mode (side cards fold into the narrow foot review bar).
+    await setWindowSize(app, window, 900, 860);
     const sentences = [
       "Spring tides reach their peak at full moon and new moon.",
       "Neap tides arrive seven days later at first and third quarter.",
@@ -591,11 +649,13 @@ test("narrow review bar stepper owns Accept/Reject after typing & hover, restore
     const paragraphs = editor.locator(":scope > p");
     await expect(paragraphs).toHaveCount(6);
 
-    await slideSelect(window, paragraphs.nth(0), "Spring tides", {
-      line: paragraphs.nth(4),
-      words: "storm surge.",
-    });
-    await askToChange(window, "rewrite it to be clearer");
+    await proposeRewrite(launch, mindId, [
+      { paragraph: "¶1", text: "Highest tides occur during full moon and new moon phases." },
+      { paragraph: "¶2", text: "Moderate neap tides follow a week later at quarter moons." },
+      { paragraph: "¶3", text: "Incoming swells grow larger as the outer estuary narrows." },
+      { paragraph: "¶4", text: "Channel depth falls under three metres at low tide." },
+      { paragraph: "¶5", text: "Crews check the north quay wall following storm surges." },
+    ]);
 
     const footBar = window.getByTestId("changes-foot-bar");
     await expect(footBar).toBeVisible({ timeout: 60_000 });

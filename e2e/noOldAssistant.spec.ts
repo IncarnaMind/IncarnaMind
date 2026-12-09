@@ -474,7 +474,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       expectedText: string,
       expectedAction: string,
       forbiddenText: string,
-      openAndCloseSettings = false,
+      openSettingsPage: "ai" | "privacy" | null = null,
     ) => {
       const notice = window.getByTestId("error-notice").last();
       await expect(notice).toBeVisible();
@@ -482,9 +482,9 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       await expect(notice.getByTestId("error-notice-message")).not.toContainText(forbiddenText);
       const action = notice.getByTestId("error-notice-action");
       await expect(action).toHaveText(expectedAction);
-      if (openAndCloseSettings) {
+      if (openSettingsPage) {
         await pointAndClick(window, action);
-        await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
+        await expect(window.getByTestId("settings")).toHaveAttribute("data-page", openSettingsPage);
         await window.keyboard.press("Escape");
         await expect(window.getByTestId("settings")).toBeHidden();
       } else {
@@ -495,6 +495,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
 
     const runFourAsks = async (
       check: (entry: "folder" | "documents" | "document" | "web") => Promise<void>,
+      options: { navigatesToHome?: boolean } = {},
     ) => {
       // 1. Folder: Ask about this Folder.
       await openAll(window);
@@ -524,7 +525,13 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       await check("documents");
 
       // 3. One Document: Ask about this Document.
-      await pointAndClick(window, window.getByRole("button", { name: "Clear selection" }));
+      if (options.navigatesToHome) {
+        await openAll(window);
+        await openFolderInAll(window, "Harbour pack");
+      }
+      const clearSel = window.getByRole("button", { name: "Clear selection" });
+      await expect(clearSel).toBeVisible();
+      await pointAndClick(window, clearSel);
       await pointAndClick(window, allItem(window, "Harbour").getByTestId("all-open"), {
         button: "right",
       });
@@ -553,7 +560,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
         "Asking needs your AI",
         "Connect your AI",
         "That agent can’t read this Document now.",
-        entry === "folder" || entry === "web",
+        entry === "folder" || entry === "web" ? "ai" : null,
       ),
     );
 
@@ -608,38 +615,94 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
         notGivenText[entry],
         "Settings › AI",
         "Asking needs your AI",
-        entry === "folder" || entry === "web",
+        entry === "folder" || entry === "web" ? "ai" : null,
       ),
     );
 
-    // Profile 4 (ticked-only Claude Code, no outside connection): keeps main's behaviour (#4275) —
-    // never Connect your AI, never wasn't-given / can't-read; silence for Folder, 2 Docs and Search
-    // the web, and main's one-Document sentence for 1 Doc.
-    await window.evaluate(async (id) => {
+    // Profile 3b (Outside AI connected with "Connect AI agents" switched off): every entry names the off pause and opens Settings › AI.
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.setAgentsEnabled(false);
+    });
+    await runFourAsks((entry) =>
+      expectNotice(
+        "Your AI is paused: “Connect AI agents” is off.",
+        "Settings › AI",
+        "Asking needs your AI",
+        entry === "folder" || entry === "web" ? "ai" : null,
+      ),
+    );
+
+    // Profile 4 (ticked-only Claude Code, no outside connection): Folder, 2 Documents and 1 Document
+    // open Home with the scope chips shown before sending; Claim card Search the web sends into
+    // the Note's own conversation (#4275).
+    const tickedId = await window.evaluate(async (id) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.disconnectAgent(id);
       await bridge.setAgentsEnabled(false);
-      await bridge.setOwnAiProgram("claude-code", true);
+      const after = await bridge.setOwnAiProgram("claude-code", true);
+      return after.pairings.find((each) => each.client === "claude-code")?.id ?? "";
     }, pairingId);
-    await runFourAsks(async (entry) => {
-      if (entry === "document") {
-        const notice = window.getByTestId("error-notice").last();
-        await expect(notice).toBeVisible();
-        await expect(notice.getByTestId("error-notice-message")).toContainText(
-          "That agent can’t read this Document now.",
-        );
-        await expect(notice.getByTestId("error-notice-message")).not.toContainText(
-          "Asking needs your AI",
-        );
-        await expect(notice.getByTestId("error-notice-message")).not.toContainText("wasn’t given");
-        await expect(notice.getByTestId("error-notice-action")).toHaveCount(0);
-        await pointAndClick(window, notice.getByTestId("error-notice-dismiss"));
+    expect(tickedId).not.toBe("");
+    await runFourAsks(
+      async (entry) => {
         await expect(window.getByTestId("error-notice")).toHaveCount(0);
-        return;
-      }
-      await window.waitForTimeout(300);
-      await expect(window.getByTestId("error-notice")).toHaveCount(0);
+        if (entry === "folder") {
+          await expect(window.getByTestId("home")).toBeVisible();
+          await expect(window.getByTestId("home-ask-input")).toBeFocused();
+          await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(1);
+          await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText(
+            "Harbour pack",
+          );
+        } else if (entry === "documents") {
+          await expect(window.getByTestId("home")).toBeVisible();
+          await expect(window.getByTestId("home-ask-input")).toBeFocused();
+          await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(2);
+        } else if (entry === "document") {
+          await expect(window.getByTestId("home")).toBeVisible();
+          await expect(window.getByTestId("home-ask-input")).toBeFocused();
+          await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(1);
+          await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText("Harbour");
+        } else {
+          const panel = window.getByTestId("note-column").or(window.getByTestId("note-ask-panel"));
+          await expect(panel).toBeVisible({ timeout: 15_000 });
+          await expect(panel.getByTestId("note-column-turn").last()).toContainText(
+            "Penguins nest on the Moon every autumn.",
+            { timeout: 20_000 },
+          );
+        }
+      },
+      { navigatesToHome: true },
+    );
+
+    // Profile 5 (Local mode paused with ticked-only Claude Code): every entry names Local mode and opens Settings › Privacy.
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.setLocalOnly(true);
     });
+    await runFourAsks((entry) =>
+      expectNotice(
+        "Keep everything on this computer",
+        "Settings › Privacy",
+        "Asking needs your AI",
+        entry === "folder" || entry === "web" ? "privacy" : null,
+      ),
+    );
+
+    // Profile 6 (Consent taken back in Privacy): every entry names Claude Code and opens Settings › Privacy.
+    await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.setLocalOnly(false);
+      await bridge.revokeConsent("hosted-agents", `agent:${id}`);
+    }, tickedId);
+    await runFourAsks((entry) =>
+      expectNotice(
+        "Claude Code is paused: its permission was turned off in Privacy.",
+        "Settings › Privacy",
+        "Asking needs your AI",
+        entry === "folder" || entry === "web" ? "privacy" : null,
+      ),
+    );
   } finally {
     await rm(sources, { recursive: true, force: true });
     await removeDataFolder(bin);

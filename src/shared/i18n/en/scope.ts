@@ -1,5 +1,7 @@
 export const messages = {
   "scope.answer.empty": "The Search scope has no Documents. Remove it to search every Document.",
+  "scope.chip.clear": "Clear Search scope",
+  "scope.chip.count.documents": "{count} Documents",
   "scope.chip.count.files": "{count} files",
   "scope.chip.count.files.one": "1 file",
   "scope.chip.count.items": "{count} selected",
