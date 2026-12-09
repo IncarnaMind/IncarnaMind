@@ -259,6 +259,36 @@ export function createCiting(documents: CitingDocuments): Citing {
       : null;
   };
 
+  const citeUnit: Citing["citeUnit"] = (passageId, given, page, at) => {
+    const source = documents.citationSource(passageId);
+    if (!source) return null;
+    const own: PageRange = { pageFrom: source.pageFrom, pageTo: source.pageTo };
+    if (own.pageFrom === null || own.pageTo === null) return null;
+    if (page < own.pageFrom || page > own.pageTo) return null;
+    const quote = cleanQuote(given);
+    const matching = matchingFor(source);
+    const pages = documents.pageTexts(source.documentId, source.contentHash, page, page);
+    const unit = pages[0];
+    if (!unit || at.start < 0 || at.end < at.start || at.end > unit.text.length) return null;
+    const holds =
+      quoteInUnits([{ ...unit, text: unit.text.slice(at.start, at.end) }], quote, {
+        lostLigatures: matching.lostLigatures ?? false,
+      }) !== null;
+    const result = checkCitation({
+      quote,
+      range: { pageFrom: page, pageTo: page },
+      passage: own,
+      documentDeleted: source.documentDeleted,
+      pages,
+      ...matching,
+    });
+    const checked = holds
+      ? result
+      : { check: "not-found" as const, checkReason: "quote-not-on-pages" as const };
+    const location = checked.check === "found" ? locationOf(pages, [at]) : null;
+    return citationObject(source, { pageFrom: page, pageTo: page }, quote, checked, location);
+  };
+
   return {
     async findPassages(text, documentIds, signal, background = false) {
       const found = await documents.search(text, documentIds, signal, background);
@@ -296,7 +326,7 @@ export function createCiting(documents: CitingDocuments): Citing {
       if (!range && hasUnits && quote !== "" && at) {
         const placed = spanInUnits(units, source.text, at);
         if (placed && "page" in placed) {
-          const single = this.citeUnit(passageId, given, placed.page, placed.at);
+          const single = citeUnit(passageId, given, placed.page, placed.at);
           if (single?.check === "found") return single;
           range = { pageFrom: placed.page, pageTo: placed.page };
         } else if (placed) {
@@ -314,35 +344,7 @@ export function createCiting(documents: CitingDocuments): Citing {
         : null;
     },
 
-    citeUnit(passageId, given, page, at) {
-      const source = documents.citationSource(passageId);
-      if (!source) return null;
-      const own: PageRange = { pageFrom: source.pageFrom, pageTo: source.pageTo };
-      if (own.pageFrom === null || own.pageTo === null) return null;
-      if (page < own.pageFrom || page > own.pageTo) return null;
-      const quote = cleanQuote(given);
-      const matching = matchingFor(source);
-      const pages = documents.pageTexts(source.documentId, source.contentHash, page, page);
-      const unit = pages[0];
-      if (!unit || at.start < 0 || at.end < at.start || at.end > unit.text.length) return null;
-      const holds =
-        quoteInUnits([{ ...unit, text: unit.text.slice(at.start, at.end) }], quote, {
-          lostLigatures: matching.lostLigatures ?? false,
-        }) !== null;
-      const result = checkCitation({
-        quote,
-        range: { pageFrom: page, pageTo: page },
-        passage: own,
-        documentDeleted: source.documentDeleted,
-        pages,
-        ...matching,
-      });
-      const checked = holds
-        ? result
-        : { check: "not-found" as const, checkReason: "quote-not-on-pages" as const };
-      const location = checked.check === "found" ? locationOf(pages, [at]) : null;
-      return citationObject(source, { pageFrom: page, pageTo: page }, quote, checked, location);
-    },
+    citeUnit,
 
     locate: passageLocation,
   };

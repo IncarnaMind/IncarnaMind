@@ -103,14 +103,27 @@ export async function seedSpeechModels(dataDir: string): Promise<void> {
   }
 }
 
+/** Asserts that no built-in chat provider is set up in the app (#4256). */
+export async function assertNoBuiltInChatModel(window: Page): Promise<void> {
+  const count = await window.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await core.listChatProviders()).length;
+  });
+  if (count !== 0) {
+    throw new Error(`Expected no built-in chat provider in the app, found ${count}`);
+  }
+}
+
 export async function launchMeetingApp(
   dataDir: string,
   options: LaunchOptions = {},
 ): Promise<RunningApp> {
-  return launchApp(dataDir, {
+  const running = await launchApp(dataDir, {
     real: ["transcriber"],
     ...options,
   });
+  await assertNoBuiltInChatModel(running.window);
+  return running;
 }
 
 export async function closeMeetingApp(app: ElectronApplication | undefined, dataDir: string) {
@@ -120,6 +133,7 @@ export async function closeMeetingApp(app: ElectronApplication | undefined, data
 
 /** Forces local transcription only, no cloud route, notice accepted, no floating panel stealing focus. */
 export async function configureLocalMeetings(window: Page): Promise<void> {
+  await assertNoBuiltInChatModel(window);
   await window.evaluate(
     async ({ keys }) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;

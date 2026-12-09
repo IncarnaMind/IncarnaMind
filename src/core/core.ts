@@ -423,7 +423,7 @@ import {
   transcriptsApart,
   undoMeetingJoin,
 } from "./meetings/oneItem";
-import { briefAgentPairing, createBriefPreparation } from "./meetings/prepareBrief";
+import { BRIEF_SENDS, briefAgentPairing, createBriefPreparation } from "./meetings/prepareBrief";
 import { createSharedScreens } from "./meetings/screens";
 import { createSpeakerPass } from "./meetings/speakerPass";
 import { createMeetingSpeakerReview } from "./meetings/speakerReview";
@@ -6952,9 +6952,8 @@ export function createCore(adapters: CoreAdapters): Core {
       .list()
       .find(
         (each) =>
-          each.kind === "meeting" &&
           each.mindId === mindId &&
-          (each.status === "recording" || each.status === "paused" || each.status === "stopped"),
+          (each.status === "stopped" || (each.kind === "meeting" && isLive(each))),
       );
     if (!meeting) return null;
     const documentId = meeting.transcript?.documentId ?? null;
@@ -7973,6 +7972,9 @@ export function createCore(adapters: CoreAdapters): Core {
     });
   }
 
+  const ownBriefAgentAllowed = (pairing: AgentPairing) =>
+    consent.covers("hosted-agents", serviceOf(pairing), BRIEF_SENDS);
+
   const briefPreparation = createBriefPreparation({
     events,
     lifetime: lifetime.signal,
@@ -7990,7 +7992,7 @@ export function createCore(adapters: CoreAdapters): Core {
           : null;
       const pairing =
         !side && !embedding.localOnly() && adapters.summarizeWithMeetingAgent
-          ? briefAgentPairing(agents.askable(mindId), chosen, choice !== null)
+          ? briefAgentPairing(agents.askable(mindId), chosen, choice !== null, ownBriefAgentAllowed)
           : null;
       const route = pairing
         ? { id: pairing.id, label: pairing.name, external: true, client: true as const }
@@ -8060,7 +8062,13 @@ export function createCore(adapters: CoreAdapters): Core {
       const chosen = settings.get().device.meetingNotesAgentId;
       const choice = ownModelIn(mindId) ?? settings.get().user.chatModel;
       if (chosen || (!choice && route.client)) {
-        const agent = briefAgentPairing(agents.askable(mindId), chosen, choice !== null, route.id);
+        const agent = briefAgentPairing(
+          agents.askable(mindId),
+          chosen,
+          choice !== null,
+          ownBriefAgentAllowed,
+          route.id,
+        );
         if (!adapters.summarizeWithMeetingAgent || !agent)
           throw new InvalidInputError({ key: "error.meeting.briefChanged" });
         check();

@@ -441,3 +441,107 @@ test("with no built-in model and default meetingNotesAgentId (null), an upcoming
     core.close();
   }
 });
+
+test("upcoming brief fallback enforces hosted-agents consent, prefers the first covered pairing, and respects an explicit choice", async () => {
+  const source = invitation("Harbour renewal review", 90);
+  const calendar = createFakeSystemCalendar({
+    access: "allowed",
+    calendars: [{ id: "work", title: "Local", source: "Local", kind: "local" }],
+    events: [source],
+  });
+  const calls: { client: string }[] = [];
+  const clock = manualClock();
+  const core = startCore(await createTempDataFolder(), {
+    now: clock.now,
+    systemCalendar: calendar,
+    summarizeWithMeetingAgent: async (request) => {
+      calls.push({ client: request.client });
+      return JSON.stringify([
+        { question: "What is the annual rate?", source: 1, quote: "The annual rate is $540." },
+        { question: "When is payment due?", source: null, quote: null },
+        { question: "Any rebates?", source: null, quote: null },
+      ]);
+    },
+  });
+  try {
+    await core.connectCalendar("mac");
+    const [event] = await core.listCalendarEvents({ from: source.start, to: source.end });
+    if (!event) throw new Error("Missing invitation");
+    const { mindId } = await core.takeEventNotes(event.id);
+    const group = await core.createLibraryGroup({ name: "Shared", description: "" });
+    await core.moveToFolder({ mindIds: [mindId], folderId: group.id });
+    const dir = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(dir, "Harbour contract.txt", "The annual rate is $540."),
+    ]);
+    if (!doc) throw new Error("Missing fixture Document");
+    await core.assignDocumentGroup(doc.id, group.id);
+    await core.setAgentsEnabled(true);
+
+    // 1. Codex connected the outside way has Check-only consent -> no fallback route, nothing sent.
+    const { pairing: codexOnly } = await core.connectAgent({
+      name: "Codex",
+      client: "codex",
+      folderIds: [group.id],
+    });
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toBeNull();
+    const withoutRoute = await core.prepareMeetingBrief(mindId, null);
+    expect(withoutRoute.questions).toEqual([]);
+    expect(calls).toHaveLength(0);
+
+    // 2. Explicitly choosing Codex for meeting notes behaves as on main (runs even with Check-only consent).
+    await core.updateSettings({ device: { meetingNotesAgentId: codexOnly.id } });
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toMatchObject({
+      id: codexOnly.id,
+      client: true,
+      label: "Codex",
+    });
+    const chosenResult = await core.prepareMeetingBrief(mindId, codexOnly.id);
+    expect(calls).toEqual([{ client: "codex" }]);
+    expect(chosenResult.questions).toHaveLength(3);
+    await core.updateSettings({ device: { meetingNotesAgentId: null } });
+    await core.disconnectAgent(codexOnly.id);
+
+    // 3. Covered Claude Code connected first is chosen over a newer uncovered Codex AND a newer covered Codex.
+    clock.advance(10_000);
+    const { pairing: claude } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [group.id],
+    });
+    clock.advance(10_000);
+    const { pairing: newerCodex } = await core.connectAgent({
+      name: "Codex Newer",
+      client: "codex",
+      folderIds: [group.id],
+    });
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toMatchObject({
+      id: claude.id,
+      client: true,
+      label: "Claude Code",
+    });
+
+    // Even once the newer Codex is also granted full hosted-agents consent, the first covered pairing (Claude Code) stays picked.
+    await core.allowDataFlow("hosted-agents", `agent:${newerCodex.id}`);
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toMatchObject({
+      id: claude.id,
+      client: true,
+      label: "Claude Code",
+    });
+
+    // 4. Taking Claude Code's hosted consent back removes it from fallback (and falls through only to the still-covered Codex).
+    await core.revokeConsent("hosted-agents", `agent:${claude.id}`);
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toMatchObject({
+      id: newerCodex.id,
+      client: true,
+      label: "Codex Newer",
+    });
+    await core.revokeConsent("hosted-agents", `agent:${newerCodex.id}`);
+    expect((await core.getMeetingBriefPreparation(mindId))?.route).toBeNull();
+    await expect(core.prepareMeetingBrief(mindId, claude.id)).rejects.toMatchObject({
+      wording: { key: "error.meeting.briefChanged" },
+    });
+  } finally {
+    core.close();
+  }
+});

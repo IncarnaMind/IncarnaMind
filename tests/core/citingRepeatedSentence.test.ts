@@ -5,7 +5,7 @@ import { transcriptUnits } from "../../src/core/documents/formats/vtt";
 import { buildPassages } from "../../src/core/documents/passages";
 
 describe("sentence-handle citations across multi-Unit Passages", () => {
-  test("resolves a repeated sentence inside a 3-Unit Transcript Passage to its exact Unit and time", () => {
+  test("resolves every repeated sentence inside a 3-Unit Transcript Passage to its exact cue timestamp, including when citeQuote is detached", () => {
     const cues = Array.from({ length: 180 }, (_, index) => ({
       startMs: index * 10_000,
       endMs: index * 10_000 + 8_000,
@@ -23,6 +23,36 @@ describe("sentence-handle citations across multi-Unit Passages", () => {
     expect(threeUnitIndex).toBeGreaterThanOrEqual(0);
     const passage = passages[threeUnitIndex];
     if (!passage) throw new Error("Expected a 3-Unit Passage");
+
+    // Compute the exact cue startMs for every character offset in the passage's units.
+    const coveredUnits = units.filter(
+      (unit) =>
+        passage.pageFrom !== null &&
+        passage.pageTo !== null &&
+        unit.page >= passage.pageFrom &&
+        unit.page <= passage.pageTo,
+    );
+    let laid = "";
+    const anchorRanges: { start: number; end: number; startMs: number }[] = [];
+    for (const unit of coveredUnits) {
+      const trimmed = unit.text.trim();
+      if (!trimmed) continue;
+      if (laid.length > 0) laid += "\n\n";
+      const base = laid.length;
+      const lead = unit.text.length - unit.text.trimStart().length;
+      laid += trimmed;
+      for (const anchor of unit.anchors ?? []) {
+        const match = /^t(\d+)-(\d+)$/.exec(anchor.target);
+        if (!match) continue;
+        anchorRanges.push({
+          start: base + (anchor.start - lead),
+          end: base + (anchor.end - lead),
+          startMs: Number(match[1]),
+        });
+      }
+    }
+    const passageBase = laid.indexOf(passage.text);
+    expect(passageBase).toBeGreaterThanOrEqual(0);
 
     const citing = createCiting({
       search: async () => [],
@@ -48,6 +78,8 @@ describe("sentence-handle citations across multi-Unit Passages", () => {
           (unit) => (from === null || unit.page >= from) && (to === null || unit.page <= to),
         ),
     });
+    // Detach citeQuote from its receiver to verify it does not rely on `this`.
+    const { citeQuote } = citing;
 
     const store = createPassageCiteRegistry();
     const entry = store.indexPassage("pair-1", "p-three", "hash-1", passage.text);
@@ -55,7 +87,6 @@ describe("sentence-handle citations across multi-Unit Passages", () => {
     expect(spans.length).toBeGreaterThan(20);
     expect(entry.number).not.toBeNull();
 
-    const times = new Set<number>();
     for (const span of spans) {
       const resolved = store.resolveShort(
         "pair-1",
@@ -67,14 +98,18 @@ describe("sentence-handle citations across multi-Unit Passages", () => {
       if (resolved.status !== "ok") continue;
       expect(resolved.span).toEqual({ start: span.start, end: span.end });
 
-      const citation = citing.citeQuote("p-three", resolved.quote, resolved.span);
+      const absStart = passageBase + span.start;
+      const expectedAnchor = anchorRanges.find(
+        (range) => absStart >= range.start && absStart < range.end,
+      );
+      expect(expectedAnchor).toBeDefined();
+
+      const citation = citeQuote("p-three", resolved.quote, resolved.span);
       expect(citation?.check).toBe("found");
       expect(citation?.location?.kind).toBe("time");
       if (citation?.location?.kind === "time") {
-        times.add(citation.location.from);
+        expect(citation.location.from).toBe(expectedAnchor?.startMs);
       }
     }
-    // Repeated phrases resolve to their distinct cue timestamps rather than colliding on one cue.
-    expect(times.size).toBeGreaterThan(10);
   });
 });

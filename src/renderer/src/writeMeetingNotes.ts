@@ -10,9 +10,10 @@ import { useAppStore } from "./store";
 
 /** The words Write notes asks with, in either language: the Note's conversation keeps them. */
 const REQUESTS: ReadonlySet<string> = new Set(
-  (["en", "zh-CN"] as const).map((language) =>
+  (["en", "zh-CN"] as const).flatMap((language) => [
     translate(language, "meetings.foot.writeNotesRequest"),
-  ),
+    translate(language, "meetings.memo.writeNotesRequest"),
+  ]),
 );
 
 type CallStop = Pick<Meeting, "id" | "mindId" | "stoppedAt">;

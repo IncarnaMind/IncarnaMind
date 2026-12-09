@@ -748,6 +748,75 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
       await removeStressFolder(home);
     }
   }
+
+  // Voice memo with only the User's own AI connected: shows Prepare notes with Claude Code (not "connect your AI first"), writes cited notes, and auto-checks.
+  {
+    const dir = await createStressFolder("m7-memo-own-ai");
+    const home = await realpath(await createStressFolder("m7-memo-own-ai-home"));
+    const bin = await realpath(await createStressFolder("m7-memo-own-ai-bin"));
+    const shim = await installOwnAiClaudeShim(bin);
+    const { app: a3, window: w3 } = await launchApp(dir, {
+      home,
+      ownAi: shim,
+      transcriber: {
+        live: true,
+        lines: ["Rotterdam solar roof cut warehouse electricity use by twenty-two percent."],
+      },
+      extraEnv: { STRESS_TARGET_CITATIONS: "4" },
+    });
+    try {
+      await setWindowSize(a3, w3, 1100, 760);
+      await acceptPlainTextKeys(w3);
+      await dismissChatSetup(w3);
+      await configureLocalMeetings(w3);
+      await connectOwnAiClaude(w3);
+
+      await pointAndClick(w3, w3.getByTestId("plus-menu"));
+      await pointAndClick(w3, w3.getByTestId("plus-record-memo"));
+      await expect
+        .poll(
+          async () =>
+            w3.evaluate(async () => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (
+                (await core.listMeetings()).find((m) => m.kind === "memo")?.transcript?.lines ?? 0
+              );
+            }),
+          { timeout: 30_000 },
+        )
+        .toBeGreaterThanOrEqual(1);
+      await pointAndClick(w3, w3.getByTestId("meeting-bar").getByTestId("meeting-stop"));
+      const agentLine = w3.getByTestId("meeting-agent-notes");
+      await expect(agentLine).toBeVisible({ timeout: 30_000 });
+      await expect(w3.getByTestId("meeting-fill-line")).toHaveCount(0);
+      await expect(agentLine).toContainText(
+        translate("en", "meetings.notesAgent.open", { agent: "Claude Code" }),
+      );
+      await w3.screenshot({
+        path: join(OWN_AI_STILLS_DIR, "stopped-memo-own-ai-en-1100.png"),
+        animations: "disabled",
+      });
+
+      await pointAndClick(
+        w3,
+        agentLine.getByRole("button", {
+          name: translate("en", "meetings.notesAgent.open", { agent: "Claude Code" }),
+        }),
+      );
+      await expect(w3.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+        timeout: 60_000,
+      });
+      await expect(agentLine).toHaveCount(0);
+      await expect(noteCheck(w3)).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+      expect(await w3.getByTestId("mind-editor").getByTestId("citation").count()).toBeGreaterThan(
+        0,
+      );
+    } finally {
+      await closeMeetingApp(a3, dir);
+      await removeStressFolder(bin);
+      await removeStressFolder(home);
+    }
+  }
 });
 
 test("M8: prepare next meeting from an earlier meeting and Folder Documents on User's own AI (en & zh-CN)", async () => {

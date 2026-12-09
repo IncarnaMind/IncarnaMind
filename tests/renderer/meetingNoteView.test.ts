@@ -17,6 +17,7 @@ const actions = vi.hoisted(() => ({
   unmounts: vi.fn(),
   focus: vi.fn(),
   retryDocument: vi.fn(),
+  openSettings: vi.fn(),
   reportError: vi.fn(),
   language: "en" as "en" | "zh-CN",
   /** The core's answers a test sets, by method; any other method answers an empty list. */
@@ -39,6 +40,7 @@ vi.mock("../../src/renderer/src/store", async () => {
           settings: null,
           changeLayout: actions.changeLayout,
           retryDocument: actions.retryDocument,
+          openSettings: actions.openSettings,
           reportError: actions.reportError,
         }) as unknown as AppState,
     ),
@@ -1521,6 +1523,55 @@ describe("the meeting's control and sheet after #3762's review", () => {
         translate(language, "meetings.fill.problem.agentUnreached", { agent: "Claude Code" }),
       );
       expect(line.textContent).not.toContain(translate(language, "meetings.fill.problem.noModel"));
+    },
+  );
+
+  test.each(["en", "zh-CN"] as const)(
+    "MeetingBrief says to choose an AI for meetings in Settings when an AI is connected but no route covers the brief (%s)",
+    async (language) => {
+      const { MeetingBrief } = await import(
+        "../../src/renderer/src/components/meetings/MeetingBrief"
+      );
+      actions.language = language;
+      actions.openSettings.mockClear();
+      actions.core.getMeetingBriefHistory = () =>
+        Promise.resolve([
+          {
+            meetingId: "earlier-1",
+            itemId: "item-1",
+            text: "Confirm the renewal price.",
+            title: "Earlier call",
+            citation: {
+              passageId: "p-1",
+              documentId: "d-1",
+              documentName: "Earlier call",
+              contentHash: "h-1",
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: "Confirm the renewal price.",
+              check: "found",
+              checkReason: null,
+            },
+          },
+        ]);
+      actions.core.getMeetingBriefPreparation = () =>
+        Promise.resolve({
+          route: null,
+          invitation: [],
+          questions: [],
+          prepared: true,
+        });
+      await act(async () => root?.render(createElement(MeetingBrief, { mindId: "mind-brief" })));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const note = find("meeting-brief-needs-ai");
+      expect(note.textContent).toContain(translate(language, "meetings.brief.chooseAi"));
+      const button = find("meeting-brief-choose-ai");
+      expect(button.textContent).toBe(translate(language, "meetings.brief.settingsMeetings"));
+      await act(async () => button.click());
+      expect(actions.openSettings).toHaveBeenCalledWith("meetings");
     },
   );
 });

@@ -288,12 +288,14 @@ export async function runMeetingFill({
   let documentId = scenario.docId || prompt.match(/documentId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
 
   if (!mindId || !documentId) {
-    const listed = await callTool("list_workspace", {});
-    if (!mindId) mindId = listed?.minds?.[0]?.id ?? "";
+    const listed = await callTool("list_minds", {});
+    const allMinds = Array.isArray(listed?.folders)
+      ? listed.folders.flatMap((f) => (Array.isArray(f.minds) ? f.minds : []))
+      : [];
+    const target = (mindId ? allMinds.find((m) => m.id === mindId) : allMinds[0]) ?? allMinds[0];
+    if (!mindId) mindId = target?.id ?? "";
     if (!documentId) {
-      const docs = Array.isArray(listed?.documents) ? listed.documents : [];
-      const transcript = docs.find((d) => d.kind === "transcript");
-      documentId = transcript?.id ?? docs[0]?.id ?? "";
+      documentId = target?.meeting?.transcript ?? target?.voiceMemo?.transcript ?? "";
     }
   }
 

@@ -15,6 +15,7 @@ import { useNoAiForNote } from "../ownAiPanel";
 import { answerProblem } from "../problems";
 import { speechModelDownload } from "../speechModelDownload";
 import { useAppStore } from "../store";
+import { useNotesAsked } from "../writeMeetingNotes";
 import { CheckLineIcon } from "./icons";
 import { MeetingAgentNotes } from "./meetings/MeetingAgentNotes";
 import { type ProblemAction, ProblemLine } from "./ProblemLine";
@@ -123,6 +124,10 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
   const problem = useMeetings((state) => state.problems[meeting.id]);
   const provider = useProviderProblem(meeting.fill?.problem);
   const noAi = useNoAiForNote(meeting.mindId);
+  const memoNotesAsked = useNotesAsked(
+    meeting,
+    meeting.kind === "memo" && meeting.fill?.state === "own-ai",
+  );
   if (!meeting.fill) return null;
   // The editor holding the fill on its own Undo is ahead of the core, which follows it.
   const fill =
@@ -132,8 +137,8 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
         ? { ...meeting.fill, state: "filled" as const }
         : meeting.fill;
   // Write notes at the Note's foot asks the User's own AI there (#3762).
-  if (fill.state === "own-ai" && fill.agentId && meeting.kind === "meeting") return null;
   if (fill.state === "own-ai" && fill.agentId) {
+    if (meeting.kind === "meeting" || memoNotesAsked !== false) return null;
     return <MeetingAgentNotes meeting={meeting} agentId={fill.agentId} />;
   }
   const words = WORDS[meeting.kind];

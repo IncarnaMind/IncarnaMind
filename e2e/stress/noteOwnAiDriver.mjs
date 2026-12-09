@@ -967,7 +967,9 @@ async function runTurn(message) {
   if (
     scenario.mode === "meeting-fill" ||
     (!existsSync(scenarioPath) &&
-      /write the notes from the call|根据通话整理笔记|meeting Transcript|转写稿/i.test(prompt))
+      /write the notes from the (?:call|recording)|根据(?:通话|录音)整理笔记|meeting Transcript|转写稿/i.test(
+        prompt,
+      ))
   ) {
     await runMeetingFill({ prompt, scenario, targetMindId, callTool, streamAndPropose, finish });
     await agent.close();

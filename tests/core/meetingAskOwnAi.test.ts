@@ -421,4 +421,31 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       started.core.close();
     }
   });
+
+  test("a voice memo with the User's own AI connected enters own-ai state instead of dumping raw transcript", async () => {
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      [monday, friday],
+      "claude-code",
+      { ownAi: ownAi(answered).adapter },
+    );
+    try {
+      await started.core.updateSettings({ device: { meetingNotesAgentId: null } });
+      await started.core.stopMeeting(started.meeting.id);
+      const [folderId] = started.pairing.folderIds;
+      const memo = await started.core.recordMemo(folderId ? { folderId } : undefined);
+      expect(memo.kind).toBe("memo");
+      started.push(2500, "microphone");
+      await until(started.core, memo.id, (state) => state.lines >= 1);
+      const fill = await stoppedFill({ ...started, meeting: memo });
+      expect(fill).toMatchObject({
+        state: "own-ai",
+        agentId: started.pairing.id,
+        problem: null,
+      });
+    } finally {
+      started.core.close();
+    }
+  });
 });

@@ -21,6 +21,7 @@ import {
   stopMeeting,
 } from "../../app";
 import {
+  assertNoBuiltInChatModel,
   connectOwnAiClaude,
   createStressFolder,
   installOwnAiClaudeShim,
@@ -116,6 +117,7 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             transcriber: { live: true, lines: LONG_TRANSCRIPT_LINES[language] },
           });
           try {
+            await assertNoBuiltInChatModel(window);
             await setWindowSize(app, window, width, height);
             await dismissChatSetup(window);
             await setLanguage(window, language);
@@ -154,6 +156,7 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             },
           });
           try {
+            await assertNoBuiltInChatModel(window);
             await setWindowSize(app, window, width, height);
             await acceptPlainTextKeys(window);
             await dismissChatSetup(window);
@@ -314,6 +317,7 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             transcriber: { failToLoad: "Speech engine failed to initialize on this device." },
           });
           try {
+            await assertNoBuiltInChatModel(window);
             await setWindowSize(app, window, width, height);
             await dismissChatSetup(window);
             await setLanguage(window, language);
@@ -398,6 +402,7 @@ test("Capture Meetings UI/UX matrix (1100 & 1600 wide, en & zh-CN, light & dark,
             },
           });
           try {
+            await assertNoBuiltInChatModel(window);
             await setWindowSize(app, window, width, height);
             await acceptPlainTextKeys(window);
             await dismissChatSetup(window);
