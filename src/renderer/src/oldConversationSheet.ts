@@ -62,6 +62,13 @@ export function closeOldConversation(): void {
   }
 }
 
+/** Closes the read-only sheet only if `openId` is still the conversation it shows. */
+export function closeOldConversationIf(openId: string | null): void {
+  if (openId !== null && useOldConversationSheet.getState().openId === openId) {
+    closeOldConversation();
+  }
+}
+
 /** Clears the flashed Answer once its highlight has finished. */
 export function clearSoughtOldConversation(answerId: string): void {
   if (useOldConversationSheet.getState().sought === answerId) {

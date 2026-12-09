@@ -168,9 +168,12 @@ Object.assign(globalThis, {
 });
 
 const { openConversation, useConversations } = await import("../../src/renderer/src/conversations");
-const { closeOldConversation, openOldConversation, useOldConversationSheet } = await import(
-  "../../src/renderer/src/oldConversationSheet"
-);
+const {
+  closeOldConversation,
+  closeOldConversationIf,
+  openOldConversation,
+  useOldConversationSheet,
+} = await import("../../src/renderer/src/oldConversationSheet");
 const { openOrigin } = await import("../../src/renderer/src/editor/originActions");
 await import("../../src/renderer/src/findingKinds");
 const { askGroup, findings } = await import("../../src/renderer/src/palette");
@@ -277,5 +280,13 @@ describe("read-only sheet for old assistant conversations (#4273)", () => {
     await vi.waitFor(() => {
       expect(useOldConversationSheet.getState().openId).toBeNull();
     });
+  });
+
+  test("closeOldConversationIf closes only when the same conversation is still open", async () => {
+    await openConversation("conv-1");
+    closeOldConversationIf("conv-2");
+    expect(useOldConversationSheet.getState().openId).toBe("conv-1");
+    closeOldConversationIf("conv-1");
+    expect(useOldConversationSheet.getState().openId).toBeNull();
   });
 });

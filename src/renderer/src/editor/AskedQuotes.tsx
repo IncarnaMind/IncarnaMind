@@ -15,7 +15,7 @@ import { areaCheck, areaLabel } from "../editor/areaWords";
 import { QuoteChip } from "../editor/QuoteChip";
 import { useT } from "../i18n";
 import { useModelInUse } from "../modelInUse";
-import { closeOldConversation } from "../oldConversationSheet";
+import { closeOldConversationIf, useOldConversationSheet } from "../oldConversationSheet";
 import { useAppStore } from "../store";
 
 const whereOf = (quote: AskedQuote, t: Translate, documents: readonly LiveDocument[]): string => {
@@ -30,13 +30,16 @@ const whereOf = (quote: AskedQuote, t: Translate, documents: readonly LiveDocume
 
 export function showQuote(quote: AskedQuote): void {
   const area = citationLocation(quote)?.area;
-  closeOldConversation();
-  useAppStore.getState().openDocument({
+  const openSheetId = useOldConversationSheet.getState().openId;
+  const opened = useAppStore.getState().openDocument({
     documentId: quote.documentId,
     ...(quote.pageFrom !== null && { pageFrom: quote.pageFrom }),
     ...(quote.pageTo !== null && { pageTo: quote.pageTo }),
     quote: quote.quote,
     ...(area && { area }),
+  });
+  void Promise.resolve(opened).then((layout) => {
+    if (layout) closeOldConversationIf(openSheetId);
   });
 }
 
