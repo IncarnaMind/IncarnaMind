@@ -6,10 +6,13 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import type { SearchScope } from "../../../../core/api";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
+import { hasSearchScope } from "../../../../shared/searchScope";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
 import { useLanguage, useT } from "../../i18n";
 import { useBackgroundAgent } from "../../ownAiInNote";
+import { NoteScopeChip } from "../AskScopeChips";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
@@ -48,6 +51,9 @@ export function NoteAskInput({
   onWords,
   quote,
   onWholeNote,
+  scope = null,
+  onScopeChange,
+  walledFolderId = null,
   working,
   canStop = working,
   onSend,
@@ -69,6 +75,9 @@ export function NoteAskInput({
   onWords(words: string): void;
   quote: string;
   onWholeNote(): void;
+  scope?: SearchScope | null;
+  onScopeChange?(next: SearchScope | null): void;
+  walledFolderId?: string | null;
   working: boolean;
   canStop?: boolean;
   onSend(): void;
@@ -263,6 +272,13 @@ export function NoteAskInput({
               <MindLineIcon className="note-ask-chip-icon" aria-hidden="true" />
               <span className="truncate">{noteTitle}</span>
             </span>
+          )}
+          {!workingElsewhere && scope && hasSearchScope(scope) && onScopeChange && (
+            <NoteScopeChip
+              scope={scope}
+              onClear={() => onScopeChange(null)}
+              walledFolderId={walledFolderId}
+            />
           )}
         </div>
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />

@@ -3462,6 +3462,14 @@
     min-width: 0;
     padding: 8px var(--note-ask-end) 0 var(--note-ask-start);
   }
+  /* Scope chips inside Home's ask box (#4275). */
+  .ask-scope-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   /*
    * Under the words, one line that never wraps: what the request is about at its start, the model
    * and the mode at its end (#3900). The chip's fill stands 4px out from the words' edge.
@@ -3505,6 +3513,7 @@
     display: flex;
     flex: 1 1 0;
     align-items: center;
+    gap: 6px;
     min-width: 4.5rem;
     min-height: 28px;
     max-width: max-content;
@@ -3540,6 +3549,48 @@
     font-size: var(--text-ui);
     line-height: 18px;
     color: var(--color-ink-secondary);
+  }
+  .ask-scope-chip {
+    flex: 0 1 auto;
+    max-width: min(200px, 100%);
+    gap: 5px;
+    color: var(--color-ink);
+    &[data-walled] {
+      padding-right: 10px;
+    }
+  }
+  /* With 3 chips (+ optional count), let each chip share one line before wrapping at narrow widths. */
+  .ask-scope-chips[data-many] .ask-scope-chip {
+    max-width: min(176px, 100%);
+  }
+  .note-ask-scope-chip {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(180px, 50%);
+    gap: 5px;
+    color: var(--color-ink);
+    &[data-walled] {
+      padding-right: 10px;
+    }
+  }
+  .ask-scope-chip--deleted {
+    color: var(--color-ink-placeholder);
+    text-decoration: line-through;
+  }
+  .ask-scope-more {
+    flex: none;
+    padding: 0 9px;
+    border: 0;
+    color: var(--color-ink-secondary);
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
   }
   .note-ask-input-chip {
     padding: 0 10px 0 9px;

@@ -65,7 +65,10 @@ async function recheckAddedOnOwnAi(mindId: string): Promise<boolean> {
 export async function askToCheck(mindId: string, mode?: CheckMindMode): Promise<boolean> {
   try {
     if (mode === "added" && (await recheckAddedOnOwnAi(mindId))) return true;
-    const start = await core.checkItem({ item: { kind: "note", mindId } });
+    const start = await core.checkItem({
+      item: { kind: "note", mindId },
+      ...(mode === "all" && { again: true }),
+    });
     if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start)) return true;
   } catch (error) {
     useAppStore.getState().reportError(error);

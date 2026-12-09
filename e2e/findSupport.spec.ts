@@ -1,10 +1,12 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, ReferencePatch } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { paragraph, run, tracked, wordFile } from "../tests/helpers/word";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
   createDataFolder,
@@ -24,18 +26,22 @@ import {
   setWindowSize,
   showEveryCheckResult,
   slideSelect,
-  useLocalChatModel,
 } from "./app";
+import {
+  checkSelectionOnOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+} from "./ownAiStandIn";
 
 /*
  * Checking the User's own sentences (#96): select sentences, then Check
  * against Documents in the selection menu. Each sentence
  * gets a mark in the margin, its card says what was found, and the check
- * badge's card counts them. The scripted model (see
- * src/main/fakeChat/checks.ts) finds a sentence supported when it shares three
- * words with a line of a Document, contradicted when it also has a number the
- * line doesn't, and otherwise unsupported. Set INCARNAMIND_SCREENSHOTS to a
- * folder to also save screenshots.
+ * badge's card counts them. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs)
+ * finds a sentence supported when it shares three words with a line of a Document,
+ * contradicted when it also has a number the line doesn't, and otherwise unsupported.
+ * Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -57,20 +63,32 @@ const LIGHTHOUSES = "Lighthouses guide ships past rocks at night.";
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
-/** Launches with the scripted model and the Tides PDF to check against. */
+/** Launches with the own-AI stand-in and the Tides PDF to check against. */
 async function launchWithTides() {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const running = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const running = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(running.window);
   await dismissChatSetup(running.window);
+  await connectOwnAiStandIn(running.window);
   return running;
 }
 
@@ -86,12 +104,17 @@ async function mindWithSentences(window: Page, sentences: readonly string[]) {
   return { editor, line };
 }
 
-/** Selects from the line's first words to its last, with the mouse, and chooses an action in the menu. */
-async function checkAll(window: Page, line: Locator, first: string, last: string, action: string) {
+/** Selects from the line's first words to its last, with the mouse, and runs Check against Documents. */
+async function checkAll(
+  window: Page,
+  line: Locator,
+  first: string,
+  last: string,
+  _action: string,
+  language: "en" | "zh-CN" = "en",
+) {
   await slideSelect(window, line, first, { line, words: last });
-  const menu = window.getByTestId("selection-menu");
-  await expect(menu.getByTestId(`selection-action-${action}`)).toBeVisible();
-  await pointAndClick(window, menu.getByTestId(`selection-action-${action}`));
+  await checkSelectionOnOwnAi(window, language);
 }
 
 const marks = (window: Page) => window.getByTestId("claim-mark");
@@ -118,7 +141,6 @@ const setRecord = (window: Page, documentId: string, patch: ReferencePatch) =>
 
 test("Check against Documents on two sentences with no Citation: one is supported and its Citation is added, the other is marked unsupported", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { editor, line } = await mindWithSentences(window, [SUPPORTED, UNSUPPORTED]);
   await setWindowSize(app, window, 1440, 900);
   // Before any check the card's line under its head counts them (#3840).
@@ -128,12 +150,12 @@ test("Check against Documents on two sentences with no Citation: one is supporte
 
   await checkAll(window, line, "Spring tides", "harbour cliffs.", "check-against-documents");
 
-  await expect(marks(window)).toHaveCount(2);
+  await expect(marks(window)).toHaveCount(2, { timeout: 30_000 });
   // This test is about where both marks stand: the ✓ shows with every result (#3358).
   await showEveryCheckResult(window);
   const supported = marks(window).and(window.locator('[data-check="supported"]'));
   const unsupported = marks(window).and(window.locator('[data-check="unsupported"]'));
-  await expect(supported).toHaveAttribute("data-addable", "true");
+  await expect(supported).toHaveAttribute("data-addable", "true", { timeout: 30_000 });
   await expect(supported).toHaveAccessibleName("Sentence check: Supported");
   await expect(unsupported).toHaveAccessibleName("Sentence check: Needs a look · Not found");
   // Each mark sits in the margin, right of the text. The two sentences start on one line, so
@@ -218,7 +240,7 @@ test("Check against Documents on two sentences with no Citation: one is supporte
     "The sentence has changed since it was checked.",
   );
   await pointAndClick(window, card.getByTestId("claim-check-again"));
-  await expect(marks(window)).toHaveAttribute("data-check", "unsupported");
+  await expect(marks(window)).toHaveAttribute("data-check", "unsupported", { timeout: 30_000 });
   await expect((await checkCard(window)).getByTestId("health-look")).toContainText(
     "1 needs a look",
   );
@@ -227,7 +249,6 @@ test("Check against Documents on two sentences with no Citation: one is supporte
 
 test("a mark draws a result only as its margin shows it: a Supported one never shows while every result is hidden, and one that needs a look comes in with its entrance", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithSentences(window, [SUPPORTED, UNSUPPORTED]);
   await setWindowSize(app, window, 1440, 900);
   await expect(window.locator("html")).toHaveAttribute("data-motion", "on");
@@ -255,6 +276,7 @@ test("a mark draws a result only as its margin shows it: a Supported one never s
   await expect(marks(window).and(window.locator('[data-check="supported"]'))).toHaveAttribute(
     "data-quiet",
     "true",
+    { timeout: 30_000 },
   );
   await expect(
     marks(window).and(window.locator('[data-check="unsupported"]')),
@@ -277,7 +299,6 @@ test("a mark draws a result only as its margin shows it: a Supported one never s
 
 test("Find sources… waits in the card's one ⋯, once, whether or not the Mind cites a paper or book", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithSentences(window, [SUPPORTED, UNSUPPORTED]);
   await setRecord(window, await documentIdOf(window, "Tides"), PAPER_RECORD);
   await setWindowSize(app, window, 1440, 900);
@@ -309,41 +330,53 @@ test("Find sources… waits in the card's one ⋯, once, whether or not the Mind
   await app.close();
 });
 
-test("The selection menu has one check, Check against Documents, and no Find support", async () => {
+test("On the own-AI path, the selection menu formats and comments only, and ⌘K has Check against Documents and no Find support", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithSentences(window, [SUPPORTED, UNSUPPORTED]);
   await setWindowSize(app, window, 1440, 900);
 
   await slideSelect(window, line, "Spring tides", { line, words: "harbour cliffs." });
 
   const menu = window.getByTestId("selection-menu");
-  await expect(menu.getByTestId("selection-action-check-against-documents")).toHaveText(
+  await expect(menu).toBeVisible();
+  await expect(menu.getByTestId("selection-action-find-support")).toHaveCount(0);
+  await expect(menu.getByTestId("selection-action-check-against-documents")).toHaveCount(0);
+
+  await window.getByTestId("sidebar-search").click();
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type("Check against Documents");
+  const palette = window.getByTestId("palette");
+  await expect(palette.locator('[data-key="command:check.againstDocuments"]')).toContainText(
     "Check against Documents",
   );
-  await expect(menu.getByTestId("selection-action-find-support")).toHaveCount(0);
+  await expect(palette.getByText("Find support", { exact: true })).toHaveCount(0);
+  await window.keyboard.press("Escape");
   await app.close();
 });
 
 test("a card opened while its sentence is still checking stays open when the result arrives, until Esc, and a click after it opens it again", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
-  // "slowly" makes the scripted check report slowly, so the card is opened while it checks.
-  const { line } = await mindWithSentences(window, [`${UNSUPPORTED.slice(0, -1)} slowly.`]);
+  const { line } = await mindWithSentences(window, [UNSUPPORTED]);
   await setWindowSize(app, window, 1440, 900);
-  await checkAll(window, line, "Penguins", "slowly.", "check-against-documents");
+  const holdFile = join(scenarioDir, "hold-checking-card");
+  const readyFile = join(scenarioDir, "ready-checking-card");
+  await writeFile(holdFile, "hold");
+  await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
+  await checkAll(window, line, "Penguins", "harbour cliffs.", "check-against-documents");
 
   // Clicked while it checks, its card opens.
+  await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
   const checking = marks(window).and(window.locator('[data-check="checking"]'));
   await expect(checking).toHaveCount(1);
   await pointAndClick(window, checking);
   const card = window.getByTestId("claim-card");
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("data-check", "checking");
+  await rm(holdFile, { force: true });
 
   // The result arriving keeps the card open, showing it.
   const unsupported = marks(window).and(window.locator('[data-check="unsupported"]'));
-  await expect(unsupported).toHaveCount(1);
+  await expect(unsupported).toHaveCount(1, { timeout: 30_000 });
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("data-check", "unsupported");
   await expect(card.getByTestId("claim-badge")).toHaveText("Needs a look · Not found");
@@ -362,26 +395,27 @@ test("a card opened while its sentence is still checking stays open when the res
 
 test("In Chinese and a narrow window: Check against Documents marks a contradiction and a sentence it couldn't check", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithSentences(window, [CONTRADICTED, BLANK]);
   await setLanguage(window, "zh-CN");
   await setWindowSize(app, window, 900, 720);
   await expect((await checkCard(window)).getByTestId("check-card-line")).toContainText("共 2 句");
 
-  await slideSelect(window, line, "Harbours publish", { line, words: "blank reply." });
-  const menu = window.getByTestId("selection-menu");
-  await expect(menu.getByTestId("selection-action-check-against-documents")).toHaveText(
-    "对照文档核对",
-  );
-  await expect(menu.getByTestId("selection-action-find-support")).toHaveCount(0);
+  // Check the contradicted sentence first so it lands as Contradicted, then check BLANK under an
+  // own-AI failure so the second sentence lands as Not checked (couldn't complete the check).
+  await slideSelect(window, line, "Harbours publish", { line, words: "6 months." });
   await screenshot(window, "check-menu-zh-narrow");
-  await pointAndClick(window, menu.getByTestId("selection-action-check-against-documents"));
+  await checkSelectionOnOwnAi(window, "zh-CN");
 
   const contradicted = marks(window).and(window.locator('[data-check="contradicted"]'));
+  await expect(contradicted).toBeVisible({ timeout: 30_000 });
+
+  await writeOwnAiCheckConfig(scenarioDir, { mode: "error" });
+  await slideSelect(window, line, "This line", { line, words: "blank reply." });
+  await checkSelectionOnOwnAi(window, "zh-CN");
+
   const notChecked = marks(window).and(window.locator('[data-check="not-checked"]'));
-  await expect(contradicted).toBeVisible();
   // A sentence not checked keeps its quiet grey ring (#3358).
-  await expect(notChecked).toBeVisible();
+  await expect(notChecked).toBeVisible({ timeout: 30_000 });
   // In a narrow Mind the mark moves into the text, at its sentence's end.
   const lineBox = await line.boundingBox();
   const markBox = await contradicted.boundingBox();
@@ -412,7 +446,7 @@ test("In Chinese and a narrow window: Check against Documents marks a contradict
   await window.keyboard.press("Escape");
 
   await pointAndClick(window, (await checkCard(window)).getByTestId("health-toCheck"));
-  await expect(card.getByTestId("claim-reason")).toHaveText("模型的回复是空的。");
+  await expect(card.getByTestId("claim-reason")).toHaveText("无法完成核对，请稍后重新核对。");
   await expect(card.getByTestId("claim-check-again")).toHaveText("重新核对");
 
   // Each row of the badge's card moves to its sentence.
@@ -423,11 +457,11 @@ test("In Chinese and a narrow window: Check against Documents marks a contradict
 
 test("A supported sentence's card names the Document as it is named now, after a rename in IncarnaMind", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithSentences(window, [SUPPORTED]);
   await setWindowSize(app, window, 1440, 900);
   await checkAll(window, line, "Spring tides", "full moon.", "check-against-documents");
   const supported = marks(window).and(window.locator('[data-check="supported"]'));
+  await expect(supported).toHaveCount(1, { timeout: 30_000 });
   const card = window.getByTestId("claim-card");
   await markShownFor(window, supported);
   await pointAt(window, supported);
@@ -483,7 +517,6 @@ async function mindWithTheirChanges(
 
 test("A check reads the text as it stands and guides the User to decide waiting changes first, with no Accept all and check, in English and Chinese", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithTheirChanges(app, window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
   await setWindowSize(app, window, 1440, 900);
 
@@ -539,7 +572,6 @@ for (const [language, width] of [
 ] as const) {
   test(`Go to first change stays where it first showed while the counts fill in after the check (${language}, ${width}px)`, async () => {
     const { app, window } = await launchWithTides();
-    await useLocalChatModel(window);
     if (language === "zh-CN") await setLanguage(window, language);
     const { line } = await mindWithTheirChanges(app, window, [
       SUPPORTED,
@@ -550,7 +582,7 @@ for (const [language, width] of [
     await setWindowSize(app, window, width, 900);
     const places = await notePlaces(window, "checks-go-to-waiting");
 
-    await checkAll(window, line, "Spring tides", "at night.", "check-against-documents");
+    await checkAll(window, line, "Spring tides", "at night.", "check-against-documents", language);
     await expect(window.getByTestId("checks-go-to-waiting")).toBeVisible();
     await expect(window.getByTestId("check-card").getByTestId("health-look")).toBeVisible();
     await motionSettled(window);
@@ -563,7 +595,6 @@ for (const [language, width] of [
 
 test("Check against Documents on sentences that all have changes waiting sends nothing and guides to the first change; deciding them in the Note lets the check run", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithTheirChanges(app, window, [UNSUPPORTED, CONTRADICTED]);
   await setWindowSize(app, window, 1440, 900);
 
@@ -584,14 +615,17 @@ test("Check against Documents on sentences that all have changes waiting sends n
   await expect(line).toHaveText(`${PENGUINS_A} ${HARBOURS_A}`);
 
   await checkAll(window, line, "Penguins", "6 months.", "check-against-documents");
-  await expect(marks(window)).toHaveCount(2);
-  await expect(marks(window).and(window.locator('[data-check="contradicted"]'))).toBeVisible();
-  await expect(marks(window).and(window.locator('[data-check="unsupported"]'))).toBeVisible();
+  await expect(marks(window)).toHaveCount(2, { timeout: 30_000 });
+  await expect(marks(window).and(window.locator('[data-check="contradicted"]'))).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(marks(window).and(window.locator('[data-check="unsupported"]'))).toBeVisible({
+    timeout: 30_000,
+  });
 });
 
 test("After the User accepts one change by hand and goes to another tab and back, Go to first change moves to the remaining waiting change", async () => {
   const { app, window } = await launchWithTides();
-  await useLocalChatModel(window);
   const { line } = await mindWithTheirChanges(app, window, [SUPPORTED, UNSUPPORTED, CONTRADICTED]);
   await setWindowSize(app, window, 1440, 900);
   await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
@@ -621,6 +655,6 @@ test("After the User accepts one change by hand and goes to another tab and back
   await pointAndClick(window, window.getByTestId("change-bar").getByTestId("change-accept"));
   await expect(line).toHaveText(`${SUPPORTED} ${PENGUINS_A} ${HARBOURS_A}`);
   await checkAll(window, line, "Spring tides", "6 months.", "check-against-documents");
-  await expect(marks(window)).toHaveCount(3);
+  await expect(marks(window)).toHaveCount(3, { timeout: 30_000 });
   await expect(waiting).toHaveCount(0);
 });

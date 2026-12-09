@@ -2,12 +2,13 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import type { CoreBridge } from "../src/core/api";
 import { type MessageKey, type MessageParams, translate } from "../src/shared/i18n";
 import { openDocumentFromAll } from "./all";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   capture,
-  useLocalChatModel as chooseScriptedModel,
   createDataFolder,
   dismissChatSetup,
   film,
@@ -17,17 +18,19 @@ import {
   openCardMenu,
   pointAndClick,
   removeDataFolder,
+  runCommand,
   setLanguage,
   setWindowSize,
   slideSelect,
   wordsBox,
 } from "./app";
+import { checkSelectionOnOwnAi, connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /**
  * A sentence the check didn't find (#1554): Choose the Citation… opens a Document beside the
- * Note, where the words selected become its Citation and the check judges it on them; the
- * assistant runs it through the command list. The scripted model finds a sentence that shares
- * three words with a line.
+ * Note, where the words selected become its Citation and the check judges it on them; ⌘K runs it
+ * through the command list. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) finds a sentence
+ * that shares three words with a line.
  */
 
 const OWN = "Harbours publish the times of high water every 12 months.";
@@ -37,13 +40,19 @@ const DIFFERENT = "Harbours forecast tides for 6 months.";
 
 let dataDirs: string[];
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDirs = [];
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   for (const dataDir of dataDirs) await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const FILES = [
@@ -51,7 +60,7 @@ const FILES = [
   { name: "Seabirds.txt", contents: ELSEWHERE },
 ];
 
-/** The app in `language`, the Documents added, and a new Note: its scope `scope` when given. */
+/** The app in `language`, the Documents added, and a new Note: scoped to `scope` Folder when given. */
 async function launchNote(
   language: "en" | "zh-CN",
   width = 1440,
@@ -61,13 +70,15 @@ async function launchNote(
   for (const file of files) await writeFile(join(sources, file.name), file.contents);
   const dataDir = await createDataFolder();
   dataDirs.push(dataDir);
+  const claude = await installOwnAiDriverShim(ownBin);
   const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
     home: sources,
-    assistantPanel: true,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await chooseScriptedModel(window, "fake-model");
+  await connectOwnAiStandIn(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, width, 900);
   await addDocuments(
@@ -77,10 +88,16 @@ async function launchNote(
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   if (scope) {
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type(`@${scope}`);
-    await expect(window.getByTestId("scope-picker")).toBeVisible();
-    await window.keyboard.press("Enter");
+    await window.evaluate(async (docName) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await core.createLibraryGroup({ name: docName, description: "" });
+      const doc = (await core.listDocuments()).find((each) => each.name === docName);
+      const minds = await core.listMinds();
+      if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+      if (minds[0]) {
+        await core.moveToFolder({ documentIds: [], mindIds: [minds[0].id], folderId: folder.id });
+      }
+    }, scope);
   }
   return { app, window, editor };
 }
@@ -89,7 +106,12 @@ async function launchNote(
  * Types `claim` as a new last paragraph of the Note and checks it, then opens its card from the
  * keyboard with the caret in it: a mark's place among the others is no guide to its sentence.
  */
-async function checkSentence(window: Page, editor: Locator, claim: string): Promise<Locator> {
+async function checkSentence(
+  window: Page,
+  editor: Locator,
+  claim: string,
+  language: "en" | "zh-CN" = "en",
+): Promise<Locator> {
   const written = (await noteText(editor)) !== "";
   const marks = window.getByTestId("claim-mark");
   const before = await marks.count();
@@ -115,12 +137,11 @@ async function checkSentence(window: Page, editor: Locator, claim: string): Prom
     line,
     words: words.slice(-2).join(" "),
   });
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
-  await expect(marks).toHaveCount(before + 1);
-  await expect(marks.and(window.locator('[data-check="checking"]'))).toHaveCount(0);
+  await checkSelectionOnOwnAi(window, language);
+  await expect(marks).toHaveCount(before + 1, { timeout: 30_000 });
+  await expect(marks.and(window.locator('[data-check="checking"]'))).toHaveCount(0, {
+    timeout: 30_000,
+  });
   await motionSettled(window);
   await pointAndClick(window, line.getByText(words.slice(0, 2).join(" ")));
   await window.keyboard.press("ControlOrMeta+Shift+K");
@@ -173,7 +194,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`Choose the Citation… cites words selected in the Document, and the check judges the sentence on them (${language})`, async () => {
     test.setTimeout(300_000);
     const { app, window, editor } = await launchNote(language, 1440, "Seabirds");
-    const card = await checkSentence(window, editor, OWN);
+    const card = await checkSentence(window, editor, OWN, language);
     // Under the card's ⋯, after its two buttons (#2869).
     const choose = (await openCardMenu(window, card)).getByTestId("claim-choose-citation");
     await expect(choose).toHaveText(t("claim.chooseCitation"));
@@ -217,6 +238,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("claim-mark").last()).toHaveAttribute(
         "data-check",
         "supported",
+        { timeout: 30_000 },
       );
     });
     expect(await noteText(editor)).toBe(`${OWN.slice(0, -1)}￼.`);
@@ -232,7 +254,7 @@ for (const language of ["en", "zh-CN"] as const) {
     );
 
     // Words that don't back the sentence give it the card of a cited sentence nothing backs.
-    const absent = await checkSentence(window, editor, ABSENT);
+    const absent = await checkSentence(window, editor, ABSENT, language);
     await pointAndClick(
       window,
       (await openCardMenu(window, absent)).getByTestId("claim-choose-citation"),
@@ -248,7 +270,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect.poll(() => noteText(editor)).toBe(`${OWN}\n${ABSENT.slice(0, -1)}￼.`);
     await expect(
       window.getByTestId("claim-mark").and(window.locator('[data-check="checking"]')),
-    ).toHaveCount(0);
+    ).toHaveCount(0, { timeout: 30_000 });
     await pointAndClick(window, editor.getByText("Whales sing"));
     await window.keyboard.press("ControlOrMeta+Shift+K");
     // The words don't back it: the card of a cited sentence nothing backs, with its Citation.
@@ -264,7 +286,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.press("Escape");
 
     // Cancel stops the wait.
-    const third = await checkSentence(window, editor, "Gulls sleep on the old pier.");
+    const third = await checkSentence(window, editor, "Gulls sleep on the old pier.", language);
     await pointAndClick(
       window,
       (await openCardMenu(window, third)).getByTestId("claim-choose-citation"),
@@ -309,7 +331,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`at 900 px the words become the Citation with ⌘/ and Enter, and the Note comes back to the front (${language})`, async () => {
     test.setTimeout(240_000);
     const { app, window, editor } = await launchNote(language, 900, "Seabirds");
-    const card = await checkSentence(window, editor, OWN);
+    const card = await checkSentence(window, editor, OWN, language);
     await chooseIn(window, card, "Harbour times");
     // One group at this width: the Document is in front of the Note.
     await expect(editor).toBeHidden();
@@ -389,7 +411,7 @@ for (const [language, cells] of [
       ...FILES,
       { name: "Ports.csv", contents: PORT_ROWS },
     ]);
-    const card = await checkSentence(window, editor, OWN);
+    const card = await checkSentence(window, editor, OWN, language);
     await chooseIn(window, card, "Ports");
     const line = window.getByTestId("citation-pick-line");
     await expect(line.getByRole("status")).toHaveText(cells);
@@ -456,9 +478,11 @@ test("a Document filed behind a Folder wall the Note is outside is never cited o
   test.setTimeout(240_000);
   const { app, window, editor } = await launchNote("en");
   const card = await checkSentence(window, editor, DIFFERENT);
-  // Looked for in every Document: Choose the Citation… is the card's first button.
-  const choose = card.getByTestId("claim-choose-citation");
-  await pointAndClick(window, choose);
+  // On the own-AI path Ask {agent} to fix it leads the card, so Choose the Citation… sits under ⋯.
+  await pointAndClick(
+    window,
+    (await openCardMenu(window, card)).getByTestId("claim-choose-citation"),
+  );
   await pickDocument(window, "Harbour times");
   const line = window.getByTestId("citation-pick-line");
   // The chosen Document goes behind a wall while the sentence waits in it.
@@ -478,7 +502,10 @@ test("a Document filed behind a Folder wall the Note is outside is never cited o
   // Asked again, Choose the Citation… opens the picker, where that Document can't be chosen.
   await pointAndClick(window, editor.getByText("forecast tides"));
   await window.keyboard.press("ControlOrMeta+Shift+K");
-  await pointAndClick(window, choose);
+  await pointAndClick(
+    window,
+    (await openCardMenu(window, card)).getByTestId("claim-choose-citation"),
+  );
   const picker = window.getByTestId("citation-document-picker");
   await expect(picker).toBeVisible();
   await expect(picker.locator('[role="option"][aria-disabled="true"]')).toContainText(
@@ -488,15 +515,14 @@ test("a Document filed behind a Folder wall the Note is outside is never cited o
   await app.close();
 });
 
-test("the assistant opens a Document it names for the sentence's Citation", async () => {
+test("⌘K Choose the Citation… opens the Document for the sentence's Citation, and Esc closes the menu then ends the wait", async () => {
   test.setTimeout(300_000);
   const { app, window, editor } = await launchNote("en", 1440, "Seabirds");
   await checkSentence(window, editor, ABSENT);
   await window.keyboard.press("Escape");
   await pointAndClick(window, editor.getByText("deep bay"));
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("The source is the Harbour times");
-  await window.keyboard.press("Enter");
+  await runCommand(window, "check.chooseCitation", "Choose the Citation");
+  await pickDocument(window, "Harbour times");
   const viewer = window.getByTestId("viewer");
   await expect(viewer).toBeVisible();
   await selectOwn(window);

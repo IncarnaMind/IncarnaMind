@@ -4,10 +4,10 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor, JSONContent } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkChanged,
   checkNote,
-  useLocalChatModel as chooseScriptedModel,
   createDataFolder,
   dismissChatSetup,
   focusSettled,
@@ -21,15 +21,16 @@ import {
   setWindowSize,
   showEveryCheckResult,
 } from "./app";
+import { connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /*
  * A check's mark and card stay with their sentence when typing somewhere else moves it (#3943).
  * Enter inside a checked sentence leaves its check on both halves: each half keeps a card of its
  * own, which acts on that half after a key typed in another Block. A table's columns take the width
  * their words need, so typing in one cell can rewrap the cell beside it while the table keeps its
- * height: the marks of that cell follow their sentences. The scripted model
- * (src/main/fakeChat/checks.ts) backs a sentence with the line of a Document that shares the most
- * words with it.
+ * height: the marks of that cell follow their sentences. The own-AI stand-in
+ * (e2e/stress/noteOwnAiDriver.mjs) backs a sentence with the line of a Document that shares the
+ * most words with it.
  */
 
 const SPRING = "Spring tides happen at new moon and at full moon.";
@@ -42,24 +43,35 @@ const LOG =
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const marks = (window: Page) => window.getByTestId("claim-mark");
 const editorOf = (window: Page) => window.getByTestId("mind-editor");
 
-/** The window with Tides added and the scripted model chosen, and a new Note open. */
+/** The window with Tides added and the own-AI stand-in connected, and a new Note open. */
 async function aNewNote() {
   await writeFile(join(sources, "Tides.md"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await chooseScriptedModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1440, 900);
   await addDocuments(window, [join(sources, "Tides.md")]);
   await newMind(window);
@@ -486,11 +498,11 @@ test("every mark stays level with its sentence after a paste above, an undo, a t
   await expect.poll(() => level(window), { message: "after the row is undone" }).toEqual(drawn);
 
   // A zoom changes no text, only how large the window draws it: the margin hears it from its
-  // observers. At 1.25 the pane narrows past where the margin folds into the text.
+  // observers. At 1.5 the pane narrows past where the margin folds into the text.
   const browserWindow = await app.browserWindow(window);
   const width = await window.evaluate(() => innerWidth);
   try {
-    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1.25));
+    await browserWindow.evaluate((win) => win.webContents.setZoomFactor(1.5));
     await expect.poll(() => window.evaluate(() => innerWidth)).toBeLessThan(width);
     await expect(marks(window).first()).toHaveClass(/claim-mark--inline/);
     await expect.poll(() => level(window), { message: "zoomed in" }).toEqual(drawn);

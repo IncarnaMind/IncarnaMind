@@ -146,6 +146,31 @@ export async function writeOwnAiControl(
   await writeFile(target, JSON.stringify(control));
 }
 
+/** Runs Check against Documents on the current Note selection via the Command Palette (#4256). */
+export async function checkSelectionOnOwnAi(
+  window: Page,
+  language: "en" | "zh-CN" = "en",
+): Promise<void> {
+  const label = language === "zh-CN" ? "对照文档核对" : "Check against Documents";
+  const search = window.getByTestId("sidebar-search");
+  const box = await search.boundingBox();
+  const openedSidebar = !box || box.x < 0;
+  if (openedSidebar) {
+    await window.keyboard.press("ControlOrMeta+\\");
+    await expect.poll(async () => (await search.boundingBox())?.x ?? -1).toBeGreaterThanOrEqual(0);
+  }
+  await search.click();
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(label);
+  const item = window.getByTestId("palette").locator('[data-key="command:check.againstDocuments"]');
+  await expect(item).toContainText(label);
+  await item.click();
+  await expect(window.getByTestId("palette")).toHaveCount(0);
+  if (openedSidebar) {
+    await window.keyboard.press("ControlOrMeta+\\");
+  }
+}
+
 export interface CiteScriptEntry {
   docId?: string;
   quoteMatch?: string;
