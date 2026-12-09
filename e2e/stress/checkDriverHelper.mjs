@@ -7,7 +7,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
-const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe)\b|我们认为|我认为/i;
+const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe|recommend)\b|我们认为|我认为|建议/i;
 const ABOUT_THE_NOTE = /^This note\b|^这份笔记/;
 const SAYS_MORE_THAN_ITS_LINE = /\bscaling constraint\b/;
 
@@ -102,9 +102,10 @@ function bestMatchFor(sentenceText, entries) {
   return best;
 }
 
-function judgeWithEntries(sentence, entries, rule) {
+function judgeWithEntries(sentence, entries, rule, frameText = "") {
   const text = String(sentence.text ?? "");
-  const zh = isChinese(text);
+  const matchText = frameText ? `${frameText} ${text}` : text;
+  const zh = isChinese(matchText);
   const existingCites = Array.isArray(sentence.cited) ? sentence.cited.filter(Boolean) : [];
 
   if (rule) {
@@ -130,7 +131,10 @@ function judgeWithEntries(sentence, entries, rule) {
     return out;
   }
 
-  if (/[?？]$|thank|谢/i.test(text) || ABOUT_THE_NOTE.test(text) || statesNothing(text)) {
+  if (
+    !sentence.cell &&
+    (/[?？]$|thank|谢/i.test(text) || ABOUT_THE_NOTE.test(text) || statesNothing(text))
+  ) {
     return { n: sentence.n, verdict: "nothing to check" };
   }
 
@@ -142,15 +146,18 @@ function judgeWithEntries(sentence, entries, rule) {
     };
   }
 
-  const best = bestMatchFor(text, entries);
+  const best = bestMatchFor(matchText, entries);
   const enough =
-    best !== null && (best.sharedWords >= 3 || (zh && best.sharedHan >= 2) || best.score >= 3);
+    best !== null &&
+    (best.sharedWords >= 3 ||
+      (Boolean(sentence.cell) && best.sharedWords >= 2) ||
+      (zh && best.sharedHan >= 2) ||
+      best.score >= 3);
   if (!enough) {
     if (SAYS_A_VIEW.test(text)) {
       return {
         n: sentence.n,
         verdict: "own view",
-        explanation: zh ? "这是作者自己的看法。" : "This is the writer's own view.",
       };
     }
     return {
@@ -161,8 +168,9 @@ function judgeWithEntries(sentence, entries, rule) {
   }
 
   const cite = best.handle || existingCites[0];
-  const lineNumbers = numbersOf(best.line);
-  const sentNumbers = numbersOf(text);
+  const normNum = (s) => s.replace(/,/g, "");
+  const lineNumbers = numbersOf(best.line).map(normNum);
+  const sentNumbers = numbersOf(text).map(normNum);
   const from = sentNumbers.find((num) => !lineNumbers.includes(num));
   const to = lineNumbers[0];
   if (from && to) {
@@ -275,12 +283,17 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     }
 
     const truth = Array.isArray(cfg.truth) ? cfg.truth : [];
+    const framesById = new Map(
+      (Array.isArray(batch?.frames) ? batch.frames : []).map((f) => [f.id, f.text ?? ""]),
+    );
     const results = [];
     for (const sentence of sentences) {
       const text = String(sentence.text ?? "");
+      const frameText =
+        typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
       const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
       let entries = linesWithHandles(batch.passages, sentence.passages);
-      let result = judgeWithEntries(sentence, entries, rule);
+      let result = judgeWithEntries(sentence, entries, rule, frameText);
 
       // If batch passages didn't match, try one real MCP search (cited: true) for the sentence.
       if (
@@ -289,11 +302,12 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         !/\bno reason\b/i.test(text) &&
         !SAYS_MORE_THAN_ITS_LINE.test(text)
       ) {
-        const searched = await callTool("search", { query: text.slice(0, 120), cited: true });
+        const query = frameText ? `${frameText} ${text}`.slice(0, 120) : text.slice(0, 120);
+        const searched = await callTool("search", { query, cited: true });
         const foundEntries = linesWithHandles(searched?.passages ?? [], []);
         if (foundEntries.length > 0) {
           entries = [...entries, ...foundEntries];
-          result = judgeWithEntries(sentence, entries, rule);
+          result = judgeWithEntries(sentence, entries, rule, frameText);
         }
       }
       results.push(result);
