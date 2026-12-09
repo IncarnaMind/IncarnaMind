@@ -1,7 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { offeredSettingsPages } from "../src/renderer/src/settingsPages";
+import { pagesOffered } from "../src/renderer/src/settingsPages";
 import {
-  askInAssistant,
   createDataFolder,
   expectHomeInFront,
   launchApp,
@@ -11,15 +10,24 @@ import {
   setLanguage,
   setWindowSize,
   showSettingsPage,
-  useLocalChatModel,
 } from "./app";
+import { askNoteOwnAi, connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 let dataDir: string;
+let binDir: string;
+let homeDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  binDir = await createDataFolder();
+  homeDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(binDir);
+  await removeDataFolder(homeDir);
+  await removeDataFolder(scenarioDir);
 });
 
 /*
@@ -69,11 +77,13 @@ const expectNamed = async (window: Page, where: string) => {
 };
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`every control on the first screens, an Answer and each Settings page has a name (${language})`, async () => {
+  test(`every control on the first screens, an own-AI reply and each Settings page has a name (${language})`, async () => {
+    const shim = await installOwnAiDriverShim(binDir);
     const { app, window } = await launchApp(dataDir, {
       examples: true,
-      fakeChat: true,
-      assistantPanel: true,
+      home: homeDir,
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     });
     await setWindowSize(app, window, 1440, 900);
     await expectHomeInFront(window);
@@ -83,9 +93,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(window.getByTestId("example-line")).toBeVisible();
     await expectNamed(window, "the first open");
 
-    await useLocalChatModel(window);
-    await askInAssistant(window, "Which figure is wrong?");
-    await expectNamed(window, "an Answer");
+    await connectOwnAiStandIn(window);
+    await askNoteOwnAi(window, "Which figure is wrong?", { openReply: true });
+    await expectNamed(window, "an own-AI reply");
 
     await window.keyboard.press("ControlOrMeta+k");
     await expect(window.getByTestId("palette")).toBeVisible();
@@ -95,7 +105,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, "en");
     await openSettings(window, "general");
     await setLanguage(window, language);
-    for (const page of offeredSettingsPages) {
+    for (const page of pagesOffered({ noModel: true, connectorsOn: false })) {
       await showSettingsPage(window, page);
       await expectNamed(window, `Settings, ${page}`);
     }

@@ -1,4 +1,3 @@
-import type { Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import {
   type CSSProperties,
@@ -69,6 +68,7 @@ import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import { findThisNoteRunningAsk, resolveNoteAskStopTarget } from "./noteAskStop";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
+import { useNoteSelectionQuote } from "./useNoteSelectionQuote";
 
 /**
  * The window's column, where it is drawn while it fits beside the tab groups, and whether it follows
@@ -116,8 +116,6 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const runsOn = useNoteAgentName(mindId);
   const words = useNoteColumns((state) => state.draftByMind[mindId] ?? "");
   const carry = useRef<InputCarry | null>(null);
-  const [quote, setQuote] = useState(() => selectedForRequest(editor.state)?.quote ?? "");
-  const [whole, setWhole] = useState(false);
   const open = useConversationOpen();
   const columnOpenWindow = useColumnOpen();
   const tabId = useTabPlace()?.tabId;
@@ -262,18 +260,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     turns?.find((each) => each.mindId === ask?.mindId)?.mindTitle ||
     t("mind.untitled");
 
-  useEffect(() => {
-    const follow = ({ transaction }: { transaction: Transaction }) => {
-      setQuote(selectedForRequest(editor.state)?.quote ?? "");
-      // Only the User's own selecting brings a quote back: the selection a change to the text moves
-      // is still the one sent or put away.
-      if (!transaction.docChanged) setWhole(false);
-    };
-    editor.on("selectionUpdate", follow);
-    return () => {
-      editor.off("selectionUpdate", follow);
-    };
-  }, [editor]);
+  const { activeQuote, whole, setWhole } = useNoteSelectionQuote(editor, going);
 
   // A sent request's Edit: its words come back to change, about the whole Note, for the words it
   // was about may be gone; the keyboard is at their end. Words the User is typing stay: the
@@ -297,7 +284,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       if (field instanceof HTMLTextAreaElement)
         field.setSelectionRange(field.value.length, field.value.length);
     });
-  }, [edited, mindId]);
+  }, [edited, mindId, setWhole]);
 
   const send = async (now = false) => {
     const typed = words.trim();
@@ -542,7 +529,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
         setNoteDraft(mindId, typed);
         clearNoteAsk(conversationId, mindId, pairingId);
       }}
-      quote={whole || going ? "" : quote}
+      quote={activeQuote}
       onWholeNote={() => setWhole(true)}
       {...noteScope}
       working={going}

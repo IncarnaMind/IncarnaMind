@@ -2,8 +2,6 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import {
-  askInAssistant,
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   enterContent,
@@ -13,14 +11,14 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { askNoteOwnAi, connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /*
  * A part of the window that fails while it draws leaves the rest on screen, and says so with one
  * line and Reload, never a white window (#1500). Reload draws the panel again with what the User
- * had typed; for the whole window it loads the page again, and the conversation and the draft in
- * the assistant come back. The error is in the log with its stack. Set INCARNAMIND_SCREENSHOTS to
+ * had typed; for the whole window it loads the page again, and the Note and its own-AI
+ * conversation come back. The error is in the log with its stack. Set INCARNAMIND_SCREENSHOTS to
  * a folder to also save screenshots.
  */
 
@@ -29,7 +27,7 @@ const screenshot = async (window: Page, name: string) => {
   if (SCREENSHOTS) await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 };
 
-type Panel = "window" | "sidebar" | "card" | "assistant" | "overlays";
+type Panel = "window" | "sidebar" | "card" | "overlays";
 const fail = (window: Page, panel: Panel) =>
   window.evaluate((name) => {
     (
@@ -43,11 +41,20 @@ const failed = (window: Page, panel: Panel) =>
   window.locator(`[data-testid="panel-failed"][data-panel="${panel}"]`);
 
 let dataDir: string;
+let binDir: string;
+let homeDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  binDir = await createDataFolder();
+  homeDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(binDir);
+  await removeDataFolder(homeDir);
+  await removeDataFolder(scenarioDir);
 });
 
 const NOTE = "The harbour master logs the spring tides.";
@@ -64,16 +71,18 @@ for (const [width, language, line, reload] of [
   [1440, "en", "This panel stopped working", "Reload"],
   [900, "zh-CN", "此面板出错了", "重新加载"],
 ] as const) {
-  test(`a card that fails shows one line with Reload and the sidebar and assistant stay, in ${language} at ${width} px`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  test(`a card that fails shows one line with Reload and the sidebar stays, in ${language} at ${width} px`, async () => {
+    const shim = await installOwnAiDriverShim(binDir);
+    const { app, window } = await launchApp(dataDir, {
+      home: homeDir,
+      ownAi: shim,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, width, 860);
     await writeNote(window);
-    await window.keyboard.press("ControlOrMeta+j");
-    await expect(window.getByTestId("composer-input")).toBeFocused();
-    await window.keyboard.type("A draft not asked yet");
 
     await fail(window, "card");
 
@@ -83,7 +92,6 @@ for (const [width, language, line, reload] of [
     await expect(card.getByTestId("panel-failed")).toContainText(line);
     await expect(card.getByTestId("panel-reload")).toHaveText(reload);
     await expect(window.getByTestId("sidebar")).toBeVisible();
-    await expect(window.getByTestId("assistant")).toBeVisible();
     await screenshot(window, `card-failed-${language}-${width}`);
     // The error is in the log with its stack, as one nothing caught is.
     const readLog = () =>
@@ -99,20 +107,23 @@ for (const [width, language, line, reload] of [
 
     await expect(notice).toHaveCount(0);
     await expect(window.getByTestId("mind-editor").locator("p")).toHaveText([NOTE]);
-    await expect(window.getByTestId("composer-input")).toHaveValue("A draft not asked yet");
     await app.close();
   });
 }
 
-test("the sidebar, the overlays and the assistant fail alone; the assistant's conversation and draft stay through Reload", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+test("the sidebar and the overlays fail alone; the Note's own-AI conversation stays through Reload", async () => {
+  const shim = await installOwnAiDriverShim(binDir);
+  const { app, window } = await launchApp(dataDir, {
+    home: homeDir,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1440, 900);
   await writeNote(window);
-  await askInAssistant(window, "Which tide is the highest?");
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("A draft for the next Question");
+  await askNoteOwnAi(window, "Which tide is the highest?", { openReply: true });
+  await expect(window.getByTestId("note-column-reply")).toHaveCount(1);
 
   // The dialogs and ⌘K are drawn apart from the panels: their failure is a line beside the card.
   await fail(window, "overlays");
@@ -120,16 +131,16 @@ test("the sidebar, the overlays and the assistant fail alone; the assistant's co
   await expect(window.getByTestId("card")).toBeVisible();
   await expect(window.getByTestId("sidebar")).toBeVisible();
   // Its line stands where ⌘K's palette would, below the tabs, and covers none of the sidebar, the
-  // composer or the tab strip.
+  // Note's own-AI input or the tab strip.
   const line = await failed(window, "overlays").boundingBox();
   const tabs = await window.getByTestId("tab-strip").first().boundingBox();
   const footer = await window.getByTestId("sidebar-footer").boundingBox();
-  const composer = await window.getByTestId("composer-input").boundingBox();
-  if (!line || !tabs || !footer || !composer) throw new Error("Something isn't visible.");
+  const askInput = await window.getByTestId("note-ask-input").boundingBox();
+  if (!line || !tabs || !footer || !askInput) throw new Error("Something isn't visible.");
   const apart = (a: typeof line, b: typeof line) =>
     a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
   expect(apart(line, footer)).toBe(true);
-  expect(apart(line, composer)).toBe(true);
+  expect(apart(line, askInput)).toBe(true);
   expect(apart(line, tabs)).toBe(true);
   await screenshot(window, "overlays-failed");
   await failed(window, "overlays").getByTestId("panel-reload").click();
@@ -141,32 +152,28 @@ test("the sidebar, the overlays and the assistant fail alone; the assistant's co
   await fail(window, "sidebar");
   await expect(failed(window, "sidebar")).toBeVisible();
   await expect(window.getByTestId("card")).toBeVisible();
-  await expect(assistantAnswers(window)).toHaveCount(1);
+  await expect(window.getByTestId("note-ask-handle-toggle")).toBeVisible();
+  await window.getByTestId("note-ask-handle-toggle").click();
+  await expect(window.getByTestId("note-column-reply")).toHaveCount(1);
   await screenshot(window, "sidebar-failed");
   await failed(window, "sidebar").getByTestId("panel-reload").click();
   await expect(window.getByTestId("sidebar-all")).toBeVisible();
-
-  await fail(window, "assistant");
-  const notice = failed(window, "assistant");
-  await expect(notice).toBeVisible();
-  await expect(window.getByTestId("mind-editor").locator("p")).toHaveText([NOTE]);
-  await screenshot(window, "assistant-failed");
-  await notice.getByTestId("panel-reload").click();
-  await expect(notice).toHaveCount(0);
-  await expect(assistantAnswers(window)).toHaveCount(1);
-  await expect(window.getByTestId("composer-input")).toHaveValue("A draft for the next Question");
   await app.close();
 });
 
-test("a window that can't draw shows the line and Reload, and the page loads again with the conversation and the draft back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+test("a window that can't draw shows the line and Reload, and the page loads again with the Note and its own-AI conversation back", async () => {
+  const shim = await installOwnAiDriverShim(binDir);
+  const { app, window } = await launchApp(dataDir, {
+    home: homeDir,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1440, 900);
   await writeNote(window);
-  await askInAssistant(window, "Which tide is the highest?");
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("A draft for the next Question");
+  await askNoteOwnAi(window, "Which tide is the highest?", { openReply: true });
+  await expect(window.getByTestId("note-column-reply")).toHaveCount(1);
 
   await fail(window, "window");
 
@@ -180,7 +187,8 @@ test("a window that can't draw shows the line and Reload, and the page loads aga
 
   await expect(window.getByTestId("sidebar")).toBeVisible();
   await expect(window.getByTestId("mind-editor").locator("p")).toHaveText([NOTE]);
-  await expect(assistantAnswers(window)).toHaveCount(1);
-  await expect(window.getByTestId("composer-input")).toHaveValue("A draft for the next Question");
+  await expect(window.getByTestId("note-ask-handle-toggle")).toBeVisible();
+  await window.getByTestId("note-ask-handle-toggle").click();
+  await expect(window.getByTestId("note-column-reply")).toHaveCount(1);
   await app.close();
 });

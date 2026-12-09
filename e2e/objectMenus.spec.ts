@@ -7,8 +7,6 @@ import { contractFile } from "../tests/helpers/wordLookFiles";
 import { allItems, allPage, openAll, openFolderInAll, openFromAll, showAllAs } from "./all";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -30,8 +28,14 @@ import {
   setLanguage,
   setWindowSize,
   showSourceLocations,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Every object has one menu, in one order (#223): a right-click opens the
@@ -49,13 +53,22 @@ const TIDES = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
 async function screenshot(window: Page, name: string): Promise<void> {
@@ -179,8 +192,9 @@ async function documentInAll(window: Page) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Mind's menu shows every row in a window 800 px tall, Delete last after its rule (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1280, 800);
     await newMind(window);
@@ -201,7 +215,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("a menu the window can't hold scrolls and says so: its cut edge shows, the wheel and End reach the rest", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1280, 800);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -238,9 +252,14 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   await mkdir(library, { recursive: true });
   await writeFile(join(library, "Reading notes.md"), "# Notes\n\nAttention lets a model focus.\n");
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const claudeBin = await installOwnAiDriverShim(bin);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await setWindowSize(app, window, 1600, 800);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await (await coreOf(window)).evaluate(async (core) => {
@@ -251,15 +270,31 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   });
 
   // A Mind written before Questions went to the assistant (#201), with a Question and its Answer;
-  // and a Mind holding an Answer added from the assistant, with its Citation of a page.
+  // and a Mind holding a Citation of a page written by the User's own AI stand-in.
   await mindWrittenBefore(window, "Tide questions", [
     { question: "When do spring tides happen?", answer: "At new moon and at full moon." },
   ]);
+  const tidesDocId = await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listDocuments()).find((each) => each.name === "Tides")?.id;
+  });
+  expect(tidesDocId).toBeTruthy();
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId: tidesDocId,
+        quoteMatch: "Spring tides happen at new moon and at full moon.",
+        citeQuote: "Spring tides happen at new moon and at full moon.",
+        text: "Spring tides happen at new moon and at full moon {{H}}.",
+      },
+    ],
+  });
   await newMind(window);
   await nameMind(window, "Cited notes");
   const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+  await askNoteOwnAi(window, "When do spring tides happen?");
   await expect(editor.getByTestId("citation")).toHaveCount(1);
   await newMind(window);
 
@@ -502,7 +537,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
 });
 
 test("the context-menu key and Shift+F10 open the focused row's menu; arrows move, Enter runs, Esc closes and returns the focus to the row", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);
   const { hit: row, menu } = await noteInAll(window);
@@ -549,7 +584,7 @@ test("the context-menu key and Shift+F10 open the focused row's menu; arrows mov
 });
 
 test("each item shows its shortcut as the system writes it, and the labels are in Chinese too", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 700);
   await newMind(window);
@@ -608,7 +643,7 @@ test("each item shows its shortcut as the system writes it, and the labels are i
 });
 
 test("a right-click opens the menu at the pointer, the ⋯ at its button, and the keyboard at the row", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await newMind(window);
@@ -660,7 +695,7 @@ async function boxOf(
 
 test("the context-menu key opens a row's menu in All and a tab's menu beside it, with the first item focused, and Esc returns to it", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await newMind(window);
@@ -740,7 +775,7 @@ async function expectBesideRow(
 
 test("at the default window height and the smallest, the context-menu key opens a row's menu in All beside the row, scrolling when the room is short", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   const sizes = [
@@ -770,7 +805,7 @@ test("at the default window height and the smallest, the context-menu key opens 
 
 test("a Folder's Edit description starts the flow the app already has", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await (await coreOf(window)).evaluate(async (core) => {
@@ -787,7 +822,7 @@ test("a Folder's Edit description starts the flow the app already has", async ()
 });
 
 test("a menu opens at once while another is closing, and a right-click on another row replaces the open menu", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await newMind(window);
@@ -829,9 +864,9 @@ test("a menu opens at once while another is closing, and a right-click on anothe
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`All's, the tab's and the page's Mind menus have one Export… and no format rows, fit at 900px tall without scrolling and end with Delete; Export… opens the Export button's menu (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1440, 900);
     await newMind(window);
@@ -943,7 +978,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("the page menu keeps the place it opened in when its counts come in", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await importWordFile(app, window, sources, "Supply agreement.docx", contractFile());

@@ -21,6 +21,7 @@ import {
   setWindowSize,
   urlsOpened,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -34,7 +35,7 @@ test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
-const STAND_INS = { fakeChat: true, ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
+const STAND_INS = { ollama: "http://127.0.0.1:9", decisions: "http://127.0.0.1:9" };
 const CODEX_BEFORE = 'model = "gpt-6-luna"\n';
 const CLAUDE_BEFORE = '{\n  "theme": "light"\n}\n';
 const VSCODE_BEFORE =
@@ -91,6 +92,7 @@ for (const language of ["en", "zh-CN"] as const) {
     });
     app = launched.app;
     const { window } = launched;
+    await assertNoBuiltInChatModel(window);
     await interceptOpenPath(app);
     await interceptOpenExternal(app);
     await setWindowSize(app, window, 1440, 900);
@@ -187,6 +189,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const launched = await launchApp(dataDir, { ...STAND_INS, home, agentApps: [apps] });
     app = launched.app;
     const { window } = launched;
+    await assertNoBuiltInChatModel(window);
     await interceptOpenPath(app);
     await interceptOpenExternal(app);
     await setWindowSize(app, window, 1440, 900);
@@ -260,6 +263,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const launched = await launchApp(dataDir, { ...STAND_INS, home, agentApps: [apps] });
     app = launched.app;
     const { window } = launched;
+    await assertNoBuiltInChatModel(window);
     await interceptOpenPath(app);
     await interceptOpenExternal(app);
     await setWindowSize(app, window, 1440, 900);

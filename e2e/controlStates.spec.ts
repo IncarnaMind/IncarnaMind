@@ -8,26 +8,36 @@ import {
   paintOf,
   pointAt,
   removeDataFolder,
-  saveProvider,
   scaleOf,
   setWindowSize,
   tabTo,
   tokenColor,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * Every control answers hover, press and keyboard focus (#2731): a sidebar row or a tab steps its
- * surface on hover and once more on press, the Ask button scales to 98% on press (and only then),
- * and the sidebar's and the assistant's resize handles show the focus ring when a key reaches them.
+ * surface on hover and once more on press, the Send button scales to 98% on press (and only then),
+ * and the sidebar's resize handle shows the focus ring when a key reaches it.
  * Motion is the stylesheet's instant state, with no transition of its own.
  */
 
 let dataDir: string;
+let binDir: string;
+let homeDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  binDir = await createDataFolder();
+  homeDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(binDir);
+  await removeDataFolder(homeDir);
 });
 
 const lightness = (colour: string) => {
@@ -43,8 +53,9 @@ async function twoNotes(window: Page): Promise<void> {
 }
 
 test("a sidebar row steps its surface on hover and once more on press", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await twoNotes(window);
     const row = window.getByTestId("sidebar-all").locator("..");
@@ -72,8 +83,9 @@ test("a sidebar row steps its surface on hover and once more on press", async ()
 });
 
 test("a tab steps its surface on hover and once more on press", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await twoNotes(window);
     const inner = window.getByRole("tab", { selected: false }).first().locator(".tab-inner");
@@ -101,28 +113,29 @@ test("a tab steps its surface on hover and once more on press", async () => {
   }
 });
 
-test("the Ask button darkens on hover and scales to 98% only while it is pressed", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+test("the Note's own-AI Send button darkens on hover and scales to 98% only while it is pressed", async () => {
+  const shim = await installOwnAiDriverShim(binDir);
+  const { app, window } = await launchApp(dataDir, { home: homeDir, ownAi: shim });
   try {
     await setWindowSize(app, window, 1440, 900);
-    // A model, so the assistant column is there: with no model and no AI it isn't (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await connectOwnAiStandIn(window);
     await newMind(window);
-    await window.keyboard.press("ControlOrMeta+j");
-    await expect(window.getByTestId("composer-input")).toBeFocused();
+    const input = window.getByTestId("note-ask-input");
+    await input.click();
+    await expect(input).toBeFocused();
     await window.keyboard.type("Is anyone there?");
-    const ask = window.getByTestId("composer-ask");
-    await expect(ask).toBeEnabled();
-    const transform = () => ask.evaluate((element) => getComputedStyle(element).transform);
+    const send = window.getByTestId("note-ask-send");
+    await expect(send).toBeEnabled();
+    const transform = () => send.evaluate((element) => getComputedStyle(element).transform);
     await window.mouse.move(0, 0);
-    const resting = (await paintOf(ask)).background;
+    const resting = (await paintOf(send)).background;
     expect(await transform()).toBe("none");
 
-    await pointAt(window, ask);
+    await pointAt(window, send);
     await expect
-      .poll(async () => (await paintOf(ask)).background)
+      .poll(async () => (await paintOf(send)).background)
       .toBe(await tokenColor(window, "--color-ink-strong"));
-    expect((await paintOf(ask)).background).not.toBe(resting);
+    expect((await paintOf(send)).background).not.toBe(resting);
     expect(await transform(), "hover alone doesn't scale it").toBe("none");
 
     await window.mouse.down();
@@ -136,23 +149,19 @@ test("the Ask button darkens on hover and scales to 98% only while it is pressed
   }
 });
 
-test("the sidebar's and the assistant's resize handles show the focus ring when a key reaches them", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+test("the sidebar's resize handle shows the focus ring when a key reaches it", async () => {
+  const { app, window } = await launchApp(dataDir);
   try {
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
-    // A model, so the assistant column is there: with no model and no AI it isn't (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await newMind(window);
-    for (const id of ["sidebar-resize", "assistant-resize"]) {
-      const handle = window.getByTestId(id);
-      await expect(handle).toBeVisible();
-      await tabTo(window, handle, 120);
-      expect(await focusRingShows(window), `${id} shows the ring`).toBe(true);
-    }
+    const handle = window.getByTestId("sidebar-resize");
+    await expect(handle).toBeVisible();
+    await tabTo(window, handle, 120);
+    expect(await focusRingShows(window), "sidebar-resize shows the ring").toBe(true);
     // The ring is the handle's own: a 2px accent outline, as every control's, not only a hairline.
-    const sidebar = window.getByTestId("sidebar-resize");
-    await sidebar.focus();
-    const outline = await sidebar.evaluate((element) => {
+    await handle.focus();
+    const outline = await handle.evaluate((element) => {
       const style = getComputedStyle(element);
       return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) };
     });

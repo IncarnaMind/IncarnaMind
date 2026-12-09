@@ -1323,10 +1323,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading")
       return { ok: false as const, reason: "reading" as const };
-    if (empty || (!allDocuments && check.marked.widened))
-      return { ok: false as const, reason: "no-documents" as const };
+    if (empty) return { ok: false as const, reason: "no-documents" as const };
     // A chosen scope is checkable by the agent when every Document it names is within `reach` (#4275).
     const read = readsWithin(check.scope, reach, options.searched, Boolean(check.marked.chosen));
+    if (!allDocuments && check.marked.widened && read === null)
+      return { ok: false as const, reason: "no-documents" as const };
     if (read === null) return { ok: false as const, reason: "beyond-reach" as const };
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),

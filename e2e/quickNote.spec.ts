@@ -1,11 +1,9 @@
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import {
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   firstTranscriptLine,
   focusSettled,
-  launchApp,
   openMeetingSheet,
   panelOf,
   pointAndClick,
@@ -17,6 +15,7 @@ import {
   setWindowSize,
   stopMeeting,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * The call-help panel's field, for quick notes (#2925). The panel takes the keyboard only while
@@ -55,14 +54,14 @@ const meetingAppFocused = (app: ElectronApplication, id: number) =>
   app.evaluate(({ BrowserWindow }, standId) => !!BrowserWindow.fromId(standId)?.isFocused(), id);
 
 async function recording() {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
+  const { app, window } = await launchWithOwnAi(dataDir, {
     transcriber: { theirLines: BUYER },
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await setMeetingKeys(window);
-  await connectLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   const control = await recordMeeting(window);
   await firstTranscriptLine(window);
   const panel = await panelOf(app);
@@ -322,7 +321,12 @@ test("quick note: with the Note open and typed in, a quick note lands at the end
     .toEqual(["Quick from the panel"]);
 
   await stopMeeting(window);
-  await expect(window.getByTestId("meeting-fill-line")).toBeVisible({ timeout: 30_000 });
+  const writeBtn = window.getByTestId("meeting-write-notes");
+  await expect(writeBtn).toBeVisible({ timeout: 30_000 });
+  await pointAndClick(window, writeBtn);
+  await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+    timeout: 60_000,
+  });
   await runCommand(window, "meeting.showMyNotes", "Show my notes");
   // The empty line the cursor stays in shows too, as My notes keeps the cursor's line.
   await expect(editor.locator(":is(p, h1, h2, h3):visible").filter({ hasText: /\S/ })).toHaveText([

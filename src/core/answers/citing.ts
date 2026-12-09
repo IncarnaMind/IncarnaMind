@@ -241,6 +241,7 @@ export function createCiting(documents: CitingDocuments): Citing {
     pageTo: range.pageTo,
     location,
     quote,
+    ...(source.yourNoteAt && { yourNoteAt: source.yourNoteAt }),
     ...result,
   });
 
