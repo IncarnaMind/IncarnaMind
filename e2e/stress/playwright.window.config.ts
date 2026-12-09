@@ -10,6 +10,7 @@ export default defineConfig({
   testDir: ".",
   testMatch: "window.stress.ts",
   timeout: 300_000,
+  expect: { timeout: process.env.CI === "true" ? 15_000 : 5_000 },
   workers: 1,
   outputDir: "../../test-results/stress-window/artifacts",
   reporter: "list",
