@@ -1,6 +1,5 @@
 import { autoUpdate } from "@floating-ui/dom";
 import { type Editor, isMacOS } from "@tiptap/core";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -23,9 +22,26 @@ import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
-import { setSelectedCardIds, setSteppedCardIds } from "./changeCardDecorations";
+import {
+  setSelectedCardIds,
+  setShortcutTargetIds,
+  setSteppedCardIds,
+  shortcutProposalIdsIn,
+} from "./changeCardDecorations";
 import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
+import {
+  type CardSnapshot,
+  clearResolvedAdvanceTarget,
+  focusProposal,
+  resolveCardsAndAdvance,
+  resolvedAdvanceTargetOf,
+  resolveSteppedCard,
+} from "./changeStepper";
+import { undoStackOf } from "./editorUndo";
+
+export { focusProposal };
+
 import {
   clearHovered,
   editorDoc,
@@ -44,67 +60,6 @@ const spokenText = (text: string) => {
   const flat = text.replace(/￼/g, " ").replace(/\s+/g, " ").trim();
   return flat.length > SPOKEN_CHARACTERS ? `${flat.slice(0, SPOKEN_CHARACTERS - 1)}…` : flat;
 };
-
-function visibleProposalTarget(
-  editor: Editor,
-  proposal: Pick<PendingProposal, "from" | "to" | "ranges">,
-): {
-  range: PendingProposal["ranges"][number] | Pick<PendingProposal, "from" | "to">;
-  pos: number;
-} {
-  const { doc } = editor.state;
-  const ranges = proposal.ranges.length > 0 ? proposal.ranges : [proposal];
-  for (const range of ranges) {
-    if ("node" in range && range.node) {
-      return { range, pos: Math.max(0, Math.min(range.from, doc.content.size)) };
-    }
-    let found: number | null = null;
-    doc.nodesBetween(range.from, range.to, (node, nodePos) => {
-      if (found !== null) return false;
-      if (!node.isText) return true;
-      const start = Math.max(nodePos, range.from);
-      const end = Math.min(nodePos + node.nodeSize, range.to);
-      const probe = start < end ? start + 1 : start;
-      const dom = editor.view.domAtPos(probe).node;
-      const element = dom instanceof Element ? dom : dom.parentElement;
-      if (element && element.getClientRects().length > 0) {
-        found = start;
-        return false;
-      }
-      return true;
-    });
-    if (found !== null) return { range, pos: found };
-  }
-  const first = ranges[0] ?? proposal;
-  return { range: first, pos: Math.max(0, Math.min(first.from, doc.content.size)) };
-}
-
-/** Places the cursor in `proposal`, scrolls it into view, and optionally focuses the editor. */
-export function focusProposal(
-  editor: Editor,
-  proposal: Pick<PendingProposal, "from" | "to" | "ranges">,
-  { focusEditor = true }: { focusEditor?: boolean } = {},
-): void {
-  if (editor.isDestroyed) return;
-  const { doc } = editor.state;
-  const { range: first, pos } = visibleProposalTarget(editor, proposal);
-  const node = doc.nodeAt(pos);
-  const selection =
-    "node" in first && first.node && node
-      ? node.isAtom || !node.isTextblock
-        ? NodeSelection.create(doc, pos)
-        : TextSelection.near(doc.resolve(Math.min(pos + 1, doc.content.size)))
-      : TextSelection.near(doc.resolve(pos));
-  if (focusEditor) editor.view.focus();
-  editor.view.dispatch(editor.state.tr.setSelection(selection));
-  const scroller = editor.view.dom.closest<HTMLElement>(".mind-scroller");
-  if (scroller) {
-    const coords = editor.view.coordsAtPos(selection.from);
-    const view = scroller.getBoundingClientRect();
-    const targetY = view.top + view.height * 0.35;
-    scroller.scrollTop += coords.top - targetY;
-  }
-}
 
 export function ProposalBars({
   editor,
@@ -455,18 +410,39 @@ function WaitingChangesFootBar({
   const bar = useRef<HTMLDivElement>(null);
   const [steppedId, setSteppedId] = useState<string | null>(null);
   const prevSelectedId = useRef<string | null>(null);
-  const prevCardIds = useRef<readonly string[]>([]);
+  const prevCards = useRef<readonly CardSnapshot[]>([]);
+  const seenIds = useRef<Set<string>>(new Set());
+  const undoPopped = useRef(false);
   const beside = useChangeCardsLayout((state) => state.byMind[mindId]?.beside ?? false);
   const appliedRecord = useAppliedChangeRecord(doc);
+
+  useEffect(() => {
+    prevCards.current = [];
+    seenIds.current = new Set();
+    undoPopped.current = false;
+    const stack = undoStackOf(editor);
+    if (!stack) return;
+    const onPopped = (event: { type: "undo" | "redo" }) => {
+      if (event.type === "undo") {
+        undoPopped.current = true;
+        queueMicrotask(() => {
+          undoPopped.current = false;
+        });
+      }
+    };
+    stack.on("stack-item-popped", onPopped);
+    return () => stack.off("stack-item-popped", onPopped);
+  }, [editor]);
 
   const state = useEditorState({
     editor,
     selector: ({ editor: current }): FootState => {
+      const all = pendingIn(current.state);
       const waiting: PendingProposal[] = [];
       const agentNames: string[] = [];
       let allAgents = true;
       let stale = false;
-      for (const each of pendingIn(current.state)) {
+      for (const each of all) {
         if (each.theirs) continue;
         waiting.push(each);
         stale ||= each.outOfDate;
@@ -474,9 +450,14 @@ function WaitingChangesFootBar({
         if (agent === null) allAgents = false;
         else if (!agentNames.includes(agent)) agentNames.push(agent);
       }
-      const cards = groupChangeCards(current.state.doc, waiting);
+      const cards = groupChangeCards(current.state.doc, all).filter((card) => !card.theirs);
       // Only the caret entering a waiting change moves the stepper, never pointer hover (#4226).
-      const selected = pendingAtSelection(current.state).find((each) => !each.theirs) ?? null;
+      const atSel = pendingAtSelection(current.state);
+      const shortcutIds = shortcutProposalIdsIn(current.state);
+      const selected =
+        atSel.find((each) => !each.theirs && shortcutIds.includes(each.id)) ??
+        atSel.find((each) => !each.theirs) ??
+        null;
       const activeCard =
         selected && !selected.theirs ? cards.find((card) => card.ids.includes(selected.id)) : null;
       return {
@@ -490,33 +471,42 @@ function WaitingChangesFootBar({
     },
   });
 
-  // Compute the current stepped card synchronously during render so n/N, `.proposal-current`,
-  // and Accept/Reject always agree: newly restored cards (Undo) reclaim focus, else caret entry
-  // into a change updates the stepper, else the explicit stepper selection holds.
-  let currentId = steppedId;
-  const restoredCard =
-    prevCardIds.current.length > 0
-      ? state.cards.find((card) => !prevCardIds.current.includes(card.id))
-      : undefined;
-  if (restoredCard) {
-    currentId = restoredCard.id;
-  } else if (state.activeId !== null && state.activeId !== prevSelectedId.current) {
-    currentId = state.activeId;
-  }
-  const foundIndex = currentId ? state.cards.findIndex((each) => each.id === currentId) : -1;
-  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
-  const resolvedCurrentId = state.cards[activeIndex]?.id ?? null;
-
-  useEffect(() => {
-    prevSelectedId.current = state.activeId;
-    prevCardIds.current = state.cards.map((card) => card.id);
-    if (resolvedCurrentId !== steppedId) setSteppedId(resolvedCurrentId);
-  }, [resolvedCurrentId, state.activeId, state.cards, steppedId]);
+  const {
+    currentId: resolvedCurrentId,
+    activeIndex,
+    restoredCard,
+  } = resolveSteppedCard({
+    cards: state.cards,
+    prevCards: prevCards.current,
+    seenIds: seenIds.current,
+    steppedId,
+    activeId: state.activeId,
+    prevActiveId: prevSelectedId.current,
+    undoPopped: undoPopped.current,
+    advancedId: resolvedAdvanceTargetOf(editor),
+  });
 
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
   // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
   const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
   const narrow = !beside;
+
+  useEffect(() => {
+    prevSelectedId.current = state.activeId;
+    prevCards.current = state.cards.map((card) => ({ id: card.id, ids: card.ids }));
+    for (const card of state.cards) {
+      for (const id of card.ids) seenIds.current.add(id);
+    }
+    undoPopped.current = false;
+    clearResolvedAdvanceTarget(editor);
+    if (resolvedCurrentId !== steppedId) setSteppedId(resolvedCurrentId);
+    if (restoredCard && !editor.isDestroyed) {
+      clearHovered(editor);
+      focusProposal(editor, restoredCard);
+      setShortcutTargetIds(editor, restoredCard.ids);
+      if (!narrow) setSelectedCardIds(editor, restoredCard.ids);
+    }
+  }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
   const steppedIdsKey = visible && narrow ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
   useEffect(() => {
     setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
@@ -547,31 +537,12 @@ function WaitingChangesFootBar({
     if (repeated(event.nativeEvent)) return;
     const target = state.cards[activeIndex];
     if (!target) return;
-    const nextCard = state.cards[activeIndex + 1] ?? state.cards[activeIndex - 1] ?? null;
-    resolveProposalsIn(editor, mindId, target.ids, outcome);
-    if (!editor.isDestroyed) {
-      const remaining = groupChangeCards(
-        editor.state.doc,
-        pendingIn(editor.state).filter((each) => !each.theirs),
-      );
-      // If the change was refused or could not resolve, stay on it instead of advancing (#4226).
-      if (remaining.some((each) => each.id === target.id)) {
-        setSteppedId(target.id);
-        return;
-      }
-      if (nextCard) {
-        const next = remaining.find((each) => each.id === nextCard.id) ?? remaining[0] ?? null;
-        if (next) {
-          setSteppedId(next.id);
-          clearHovered(editor);
-          focusProposal(editor, next);
-          if (!narrow) setSelectedCardIds(editor, next.ids);
-          return;
-        }
-      }
-      setSteppedId(remaining[0]?.id ?? null);
-      editor.commands.focus();
+    const { resolved, nextCard } = resolveCardsAndAdvance(editor, mindId, target.ids, outcome);
+    if (!resolved) {
+      setSteppedId(target.id);
+      return;
     }
+    setSteppedId(nextCard?.id ?? null);
   };
 
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {

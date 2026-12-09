@@ -64,6 +64,7 @@ import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, OtherNoteActivityLine, unaskingModeOf } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
+import { findThisNoteRunningAsk, resolveNoteAskStopTarget } from "./noteAskStop";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 
@@ -145,19 +146,19 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
 
   const working = ask?.state === "working";
   const going = isGoing(ask);
+  // While the conversation column is open (including its narrow upward fallback), Stop belongs to
+  // the conversation shown; in a Note's folded foot or upward mode, Stop targets only this Note (#4230, #4243).
   const followsColumn = place === "column" && columnOpenWindow;
-  // In a Note's foot, Stop targets only a run belonging to this Note, never another Note's run (#4226).
-  const thisNoteRunningAsk = useNoteAsks((state) => {
-    for (const entry of Object.values(state.byConversation)) {
-      if (entry.mindId === mindId && isGoing(entry)) return entry;
-    }
-    const pending =
-      (pairingId ? state.pendingByPairing[pairingId] : undefined) ?? state.pendingByPairing[mindId];
-    return pending !== undefined && pending.mindId === mindId && isGoing(pending)
-      ? pending
-      : undefined;
+  const thisNoteRunningAsk = useNoteAsks((state) =>
+    findThisNoteRunningAsk(state, mindId, pairingId, ask),
+  );
+  const { canStop, stopKey } = resolveNoteAskStopTarget({
+    inColumn: followsColumn,
+    mindId,
+    conversationId,
+    shownAsk: ask,
+    thisNoteRunningAsk,
   });
-  const canStop = followsColumn ? going : thisNoteRunningAsk !== undefined;
   // Read again as a conversation changes in ways no request's state shows.
   const changed = useNoteColumns((state) => state.changed);
   const turnsCache = useNoteColumns((state) => state.turnsCache);
@@ -345,10 +346,6 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       useAppStore.getState().reportError(error);
     }
   };
-
-  const stopKey = followsColumn
-    ? (conversationId ?? mindId)
-    : (thisNoteRunningAsk?.conversationId ?? (thisNoteRunningAsk ? mindId : null));
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (

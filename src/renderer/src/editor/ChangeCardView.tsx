@@ -23,6 +23,7 @@ import {
   describeChangeCard,
   removesWithoutReplacing,
 } from "./changeCards";
+import { resolveCardsAndAdvance } from "./changeStepper";
 import { editorDoc } from "./proposalReview";
 import { madeByLine } from "./theirChanges";
 import type { SentenceRange } from "./uncitedSentences";
@@ -90,8 +91,12 @@ export function ChangeCardView({
   const resolve = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
     event.stopPropagation();
     if (repeated(event.nativeEvent)) return;
-    resolveProposalsIn(editor, mindId, card.ids, outcome);
-    if (!editor.isDestroyed) editor.commands.focus();
+    if (card.theirs) {
+      resolveProposalsIn(editor, mindId, card.ids, outcome);
+      if (!editor.isDestroyed) editor.commands.focus();
+      return;
+    }
+    resolveCardsAndAdvance(editor, mindId, card.ids, outcome);
   };
 
   const regenerate = (event: ReactMouseEvent) => {

@@ -16,7 +16,12 @@ import { useAppStore } from "../store";
 import { AppliedChangeCardView } from "./AppliedChangeCardView";
 import { appliedLineIn } from "./appliedEditLine";
 import { ChangeCardView } from "./ChangeCardView";
-import { selectedCardIdsIn, setHoveredCardIds, setSelectedCardIds } from "./changeCardDecorations";
+import {
+  selectedCardIdsIn,
+  setSelectedCardIds,
+  shortcutTargetIdsIn,
+  steppedCardIdsIn,
+} from "./changeCardDecorations";
 import {
   type ChangeCardGroup,
   changeCardMeta,
@@ -31,6 +36,7 @@ import {
   useAppliedChangeRecord,
   useRoomBeside,
 } from "./changeCardsLayout";
+import { activeChangeCardId } from "./changeStepperState";
 import { NarrowAnchoredCard, NarrowAppliedDock } from "./NarrowChangeCard";
 import { focusProposal } from "./ProposalBars";
 import {
@@ -93,12 +99,15 @@ export function ChangeCardsLayer({
       const shown = shownProposal(current.state);
       const atSel = pendingAtSelection(current.state);
       const selectedIds = selectedCardIdsIn(current.state);
+      const steppedIds = steppedCardIdsIn(current.state);
+      const shortcutTargetIds = shortcutTargetIdsIn(current.state);
       const hasAppliedLine = appliedLineIn(current.state)?.kind === "applied";
-      return { cards, shown, atSel, selectedIds, hasAppliedLine };
+      return { cards, shown, atSel, selectedIds, steppedIds, shortcutTargetIds, hasAppliedLine };
     },
   });
 
-  const { cards, shown, atSel, selectedIds, hasAppliedLine } = snapshot;
+  const { cards, shown, atSel, selectedIds, steppedIds, shortcutTargetIds, hasAppliedLine } =
+    snapshot;
   const nonTheirsCount = useMemo(() => cards.filter((card) => !card.theirs).length, [cards]);
   const hasAnyCards = cards.length > 0 || appliedRecord !== null;
   const beside = useRoomBeside(editor, hasAnyCards && !reviewing);
@@ -112,22 +121,18 @@ export function ChangeCardsLayer({
     return () => setChangeCardsLayoutInfo(mindId, null);
   }, [mindId, beside, nonTheirsCount, appliedRecord]);
 
-  const activeCardId = useMemo(() => {
-    if (cards.length === 0) return null;
-    if (selectedIds.size > 0) {
-      const opened = cards.find((card) => card.ids.some((id) => selectedIds.has(id)));
-      if (opened) return opened.id;
-    }
-    if (shown) {
-      const byShown = cards.find((card) => card.ids.includes(shown.id));
-      if (byShown) return byShown.id;
-    }
-    if (atSel.length > 0) {
-      const bySel = cards.find((card) => atSel.some((p) => card.ids.includes(p.id)));
-      if (bySel) return bySel.id;
-    }
-    return null;
-  }, [cards, selectedIds, shown, atSel]);
+  const activeCardId = useMemo(
+    () =>
+      activeChangeCardId({
+        cards,
+        selectedIds,
+        steppedIds,
+        shortcutTargetIds,
+        shownId: shown?.id ?? null,
+        atSelIds: atSel.map((p) => p.id),
+      }),
+    [cards, selectedIds, steppedIds, shortcutTargetIds, shown, atSel],
+  );
 
   const overCard = useRef(false);
   const focusedCard = useRef(false);
@@ -267,7 +272,6 @@ export function ChangeCardsLayer({
   const closeCard = (card: ChangeCardGroup) => {
     focusedCard.current = false;
     setSelectedCardIds(editor, []);
-    setHoveredCardIds(editor, []);
     focusProposal(editor, card, { focusEditor: true });
   };
 
@@ -314,7 +318,6 @@ export function ChangeCardsLayer({
         onClose={() => closeCard(card)}
         onHoverChange={(hovered) => {
           overCard.current = hovered;
-          setHoveredCardIds(editor, hovered ? card.ids : []);
           if (hovered) keepShownChange(editor.view);
           else if (!focusedCard.current) clearHovered(editor);
         }}

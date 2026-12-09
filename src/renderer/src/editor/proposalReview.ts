@@ -47,6 +47,7 @@ import {
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { iconMarkup } from "../components/icons";
+import { hasCardMarksPlugin } from "./changeStepperState";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -753,6 +754,8 @@ function decorationsFor(
 ): DecorationSet {
   const { doc } = state;
   const made = madeAgain(state);
+  // ChangeCardMarks is the single owner of `.proposal-current` when mounted (#4243).
+  const active = hasCardMarksPlugin(state.plugins) ? null : current;
   const decorations: Decoration[] = [];
   for (const range of applied.flatMap((proposal) => proposal.ranges)) {
     decorations.push(
@@ -771,20 +774,18 @@ function decorationsFor(
         const theirs = proposal.theirs ? " proposal-theirs" : "";
         // A picture or chart taken out says so on its frame, not by a line across it (#3429).
         const visual = VISUAL_NODES.has(doc.nodeAt(range.from)?.type.name ?? "");
+        const mark = proposal.id === active ? " proposal-current" : "";
         decorations.push(
           Decoration.node(range.from, range.to, {
-            class: `proposal-node proposal-node--${range.node}${theirs}${stale}${proposal.id === current ? " proposal-current" : ""}`,
+            class: `proposal-node proposal-node--${range.node}${theirs}${stale}${mark}`,
             "data-proposal-id": proposal.id,
             ...(range.node === "delete" &&
               visual && { "data-removed": t("proposal.removedBlock") }),
           }),
         );
-      } else if (proposal.id === current || stale) {
-        decorations.push(
-          Decoration.inline(range.from, range.to, {
-            class: `${proposal.id === current ? "proposal-current" : ""}${stale}`.trim(),
-          }),
-        );
+      } else if (proposal.id === active || stale) {
+        const cls = `${proposal.id === active ? "proposal-current" : ""}${stale}`.trim();
+        decorations.push(Decoration.inline(range.from, range.to, { class: cls }));
       }
     }
     if (proposal.outOfDate) {

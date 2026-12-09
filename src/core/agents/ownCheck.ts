@@ -106,7 +106,7 @@ export const RULES_GIVEN = rulesGivenLine();
 
 /** What a check's rules are written for, so a page can tell whether the rules given cover it. */
 export interface JudgingRules {
-  /** A check IncarnaMind started, whose sentences come with their Passages. */
+  /** A check whose sentences come with their Passages. */
   given: boolean;
   folderId: string | null;
   framed: boolean;
