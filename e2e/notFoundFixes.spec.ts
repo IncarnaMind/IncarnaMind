@@ -61,7 +61,11 @@ async function launchNote(
   for (const file of files) await writeFile(join(sources, file.name), file.contents);
   const dataDir = await createDataFolder();
   dataDirs.push(dataDir);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await chooseScriptedModel(window, "fake-model");
   await setLanguage(window, language);

@@ -98,6 +98,7 @@ import {
 } from "./startupError";
 import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { showMessageBox } from "./systemDialogs";
+import { withTestAssistantPanel } from "./testAssistantPanel";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
@@ -691,7 +692,7 @@ function createWindow(options?: {
   });
 
   // The window's name: the core keeps each window's tabs, groups and sidebar under it.
-  const query: Record<string, string> = { window: id, ...(testHooks && { testHooks: "1" }) };
+  const query = withTestAssistantPanel({ window: id, ...(testHooks && { testHooks: "1" }) });
   if (rendererUrl) {
     const url = new URL(rendererUrl);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);

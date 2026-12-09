@@ -91,7 +91,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.txt"), "Harbours publish the times of high water.\n");
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -224,7 +224,10 @@ for (const language of ["en", "zh-CN"] as const) {
 test("Esc from a single-citation card opened by pressing cited words returns focus to the Note before Undo", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { citationNumbers: false });
+  const { app, window } = await launchApp(dataDir, {
+    citationNumbers: false,
+    assistantPanel: true,
+  });
   try {
     await dismissChatSetup(window);
     await setLanguage(window, "zh-CN");

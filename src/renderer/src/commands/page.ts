@@ -2,6 +2,7 @@ import { allOrigins, conversationOrigin } from "../../../shared/blockOrigins";
 import { everyCheckResultOf, setEveryCheckResult } from "../../../shared/everyCheckResult";
 import { countShownOf, setCountShown } from "../../../shared/mindWordCount";
 import { openOrigin } from "../editor/originActions";
+import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { useShownPages } from "../shownPages";
 import { useAppStore } from "../store";
 import type { Command, CommandContext } from "./registry";
@@ -25,7 +26,7 @@ export const pageCommands: readonly Command[] = [
     group: "open",
     // Opening the conversation changes nothing.
     reversible: true,
-    when: (ctx) => onlyOne(ctx) && chatShown(ctx) !== null,
+    when: (ctx) => !hiddenForOwnAiNow() && onlyOne(ctx) && chatShown(ctx) !== null,
     run: (ctx) => {
       const origin = chatShown(ctx);
       if (origin) void openOrigin(origin);

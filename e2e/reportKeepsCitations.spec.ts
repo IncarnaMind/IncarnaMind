@@ -44,7 +44,7 @@ test.afterEach(async () => {
 });
 
 test("a cited Mind made a report in the Answer keeps its Citations, in a new Mind and its Markdown export", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

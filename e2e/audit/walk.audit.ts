@@ -216,7 +216,7 @@ test("A1 first run: the example Mind and its Citation card", async () => {
   const fixtures = writeFixtures(root, 0);
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { examples: true, fakeChat: true });
+    app = await launch(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
     const { window } = app;
     await sealShell(app.app);
     await step(T, "example mind", async () => {
@@ -294,7 +294,7 @@ test("A2 first run without examples: the line to connect an AI, the empty Mind, 
   const dataDir = tempDir("data");
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir);
+    app = await launch(dataDir, { assistantPanel: true });
     const { window } = app;
     await sealShell(app.app);
     // No chat model is set up in the interface (#3767): a first own Note says asking needs
@@ -374,7 +374,7 @@ test("A3 a working session: a Linked folder, Answers with Citations, the viewer,
   const fixtures = writeFixtures(root, 0);
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { fakeChat: true });
+    app = await launch(dataDir, { fakeChat: true, assistantPanel: true });
     const { window } = app;
     await sealShell(app.app);
     await chooseFakeModel(window);
@@ -755,7 +755,7 @@ test("A4 approvals and consent", async () => {
   const dataDir = tempDir("data");
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { fakeChat: true });
+    app = await launch(dataDir, { fakeChat: true, assistantPanel: true });
     const { window } = app;
     await sealShell(app.app);
     await chooseFakeModel(window);
@@ -828,7 +828,7 @@ test("A6 window sizes, the three steps, the @ and / menus, hover states", async 
   const fixtures = writeFixtures(root, 0);
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { examples: true, fakeChat: true });
+    app = await launch(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
     const { window } = app;
     await sealShell(app.app);
     await step(T, "an empty Mind (Get started showing)", async () => {
@@ -996,7 +996,7 @@ test("A5 offline: the chat model can't be reached", async () => {
   const dataDir = tempDir("data");
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir);
+    app = await launch(dataDir, { assistantPanel: true });
     const { window } = app;
     await sealShell(app.app);
     // An Ollama on a closed local port: nothing leaves the machine.

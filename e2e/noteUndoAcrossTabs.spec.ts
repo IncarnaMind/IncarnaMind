@@ -72,7 +72,7 @@ const shownTabs = (window: Page) =>
   window.locator('[data-testid="tab-group"][data-focused]').getByTestId("mind-tab");
 
 async function launched(language: Language = "en", fakeChat = false) {
-  const { app, window } = await launchApp(dataDir, { fakeChat });
+  const { app, window } = await launchApp(dataDir, { fakeChat, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   if (fakeChat) await selectLocalChatModel(window);
@@ -365,6 +365,7 @@ test("the core fills a call's notes while its tab is hidden: ⌘Z after coming b
       lines: ["We confirmed the launch date"],
       theirLines: ["We discussed the release checklist"],
     },
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1600, 900);
@@ -753,7 +754,7 @@ test("back in a Note by its tab, ⌘J then Esc come back to the cursor where it 
 
 /** A first run with the examples, so Remove the examples is a change of the app's with Undo. */
 async function launchedWithExamples() {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   return { app, window };

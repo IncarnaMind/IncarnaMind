@@ -190,6 +190,7 @@ for (const language of ["en", "zh-CN"] as const) {
             words.closing,
           ],
         },
+        assistantPanel: true,
       });
       const { app, window } = running;
       if (screenshots) await window.emulateMedia({ reducedMotion: "reduce" });
@@ -479,7 +480,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await app.close();
       running = null;
-      const reopened = await launchApp(dir, { fakeChat: true });
+      const reopened = await launchApp(dir, { fakeChat: true, assistantPanel: true });
       running = reopened;
       await setWindowSize(reopened.app, reopened.window, language === "en" ? 1280 : 900, 660);
       const persisted = await (await coreOf(reopened.window)).evaluate(async (core, id) => {
@@ -574,7 +575,7 @@ for (const language of ["en", "zh-CN"] as const) {
 // fails_when=either copy raises its Transcript or a menu at the fill, or My notes in one copy changes the other
 test("the first fill in a split meeting opens nothing, and My notes shows in the focused copy only", async () => {
   const dir = await createDataFolder();
-  const { app, window } = await launchApp(dir, { fakeChat: true });
+  const { app, window } = await launchApp(dir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1600, 660);
     await dismissChatSetup(window);
@@ -615,7 +616,7 @@ test("the first fill in a split meeting opens nothing, and My notes shows in the
 // fails_when=a provider failure produces a blank result or hides the meeting's words
 test("a failed automatic meeting summary shows a problem, and the Transcript still shows", async () => {
   const dir = await createDataFolder();
-  const { app, window } = await launchApp(dir, { fakeChat: true });
+  const { app, window } = await launchApp(dir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     const settings = await openSettings(window, "meetings");
@@ -675,6 +676,7 @@ for (const [language, request, reply] of [
             meetingWords[language].closing,
           ],
         },
+        assistantPanel: true,
       });
       const { app, window } = running;
       await setWindowSize(app, window, language === "en" ? 1280 : 900, 660);
@@ -767,7 +769,7 @@ for (const [language, request, reply] of [
 
       await running.app.close();
       running = null;
-      running = await launchApp(dir, { fakeChat: true });
+      running = await launchApp(dir, { fakeChat: true, assistantPanel: true });
       const snapshot = await (await coreOf(running.window)).evaluate(async (core) => {
         const [meeting] = await core.listMeetings();
         if (!meeting) throw new Error("Missing stopped meeting.");
@@ -814,6 +816,7 @@ for (const language of ["en", "zh-CN"] as const) {
       running = await launchApp(dir, {
         computerSound: "silent",
         transcriber: { live: true, lines: [firstQuote, secondQuote] },
+        assistantPanel: true,
       });
       const { app, window } = running;
       const bridge = await coreOf(window);
@@ -1023,6 +1026,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const app = await launchApp(dir, {
       computerSound: "silent",
       transcriber: { live: true, lines: [text] },
+      assistantPanel: true,
     });
     try {
       const { window } = app;

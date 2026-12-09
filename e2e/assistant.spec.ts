@@ -71,7 +71,7 @@ async function mindWithText(window: Page, title: string) {
 
 /** Starts the app in a window of this size, with a Mind open. */
 async function start(width = 1600, options: { fakeChat?: boolean } = {}) {
-  const session = await launchApp(dataDir, options);
+  const session = await launchApp(dataDir, { ...options, assistantPanel: true });
   await dismissChatSetup(session.window);
   // With no model and no AI there is no assistant (#3767).
   await saveProvider(session.window, { kind: "ollama", modelId: "fake-model" });
@@ -514,7 +514,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await session.app.close();
 
     // After a relaunch, a click on a row opens that conversation and closes History.
-    session = await launchApp(dataDir, { fakeChat: true });
+    session = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     ({ window } = session);
     await setWindowSize(session.app, window, 1600, 660);
     await pointAndClick(window, window.getByTestId("assistant-title"));
@@ -646,7 +646,7 @@ test("under 1,000px a side dock sits at the bottom and goes back when wider; gro
   await app.close();
 
   // After a restart: where it was, as it was.
-  session = await launchApp(dataDir);
+  session = await launchApp(dataDir, { assistantPanel: true });
   ({ app, window } = session);
   await setWindowSize(app, window, 1600, 660);
   assistant = assistantOf(window);
@@ -659,7 +659,7 @@ test("under 1,000px a side dock sits at the bottom and goes back when wider; gro
   await fromMenu(window, "float");
   const floating = await boxOf(assistant);
   await app.close();
-  session = await launchApp(dataDir);
+  session = await launchApp(dataDir, { assistantPanel: true });
   ({ app, window } = session);
   await setWindowSize(app, window, 1600, 660);
   await expect(assistantOf(window)).toHaveAttribute("data-dock", "float");

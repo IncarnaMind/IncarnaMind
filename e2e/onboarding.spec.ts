@@ -102,7 +102,7 @@ async function expectPlainWords(regions: Locator[]): Promise<void> {
 }
 
 test("a first run's example, opened from its row, is the credit paper with no model set up: its Citations are found and open the PDF at the quote, and its wrong figure's card says what the results say", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await setWindowSize(app, window, 1440, 900);
 
@@ -193,7 +193,7 @@ test("a first run's example, opened from its row, is the credit paper with no mo
 });
 
 test("removing the examples deletes the example Mind, its Documents and the copies of their files, and they aren't made again", async () => {
-  const first = await launchApp(dataDir, { examples: true });
+  const first = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(first.window);
   const window = first.window;
   await leaveFirstOpen(window);
@@ -216,7 +216,7 @@ test("removing the examples deletes the example Mind, its Documents and the copi
     .toBe("gone");
   await first.app.close();
 
-  const again = await launchApp(dataDir, { examples: true });
+  const again = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await expect(again.window.getByTestId("home")).toBeVisible();
   await expectNoteCount(again.window, 0);
   await again.window.evaluate(async () => {
@@ -230,7 +230,7 @@ test("removing the examples deletes the example Mind, its Documents and the copi
 test("with no model and no AI connected, the footer never asks for a model to tag, even once a Document of the User's own carries a Tag (#1942, #3767)", async () => {
   const own = join(sources, "Harbour notes.md");
   await writeFile(own, "# Harbour notes\n\nThe harbour master publishes the tide tables.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await leaveFirstOpen(window);
   const notice = window.getByTestId("sidebar-footer").getByTestId("tagging-waiting");
@@ -280,7 +280,11 @@ test("an empty Mind of one's own shows no start guide once the example was seen,
     join(sources, "Harbour notes.md"),
     "# Harbour notes\n\nThe harbour master publishes the tide tables every January.\n",
   );
-  const { window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   await expect(window.getByTestId("example-line")).toBeVisible();
 
@@ -318,7 +322,7 @@ test("an empty Mind of one's own shows no start guide once the example was seen,
 });
 
 test("the first screens and the example's line speak plainly, and an empty note of one's own shows no start guide, in English and Chinese (#766)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await setWindowSize(app, window, 1440, 900);
   const pane = window.getByTestId("mind-pane");
@@ -365,7 +369,7 @@ test("Remove the examples or a deleted example ends the first open, after a rest
     await expect(window.getByTestId("sidebar").getByTestId("sidebar-status")).toHaveCount(1);
   };
   const removing = await createDataFolder();
-  const second = await launchApp(removing, { examples: true });
+  const second = await launchApp(removing, { examples: true, assistantPanel: true });
   await pointAndClick(
     second.window,
     (await examplesMenu(second.window)).getByTestId("examples-remove"),
@@ -374,14 +378,14 @@ test("Remove the examples or a deleted example ends the first open, after a rest
   await dismissChatSetup(second.window);
   await shellIsBack(second.window);
   await second.app.close();
-  const afterRemoving = await launchApp(removing, { examples: true });
+  const afterRemoving = await launchApp(removing, { examples: true, assistantPanel: true });
   await dismissChatSetup(afterRemoving.window);
   await shellIsBack(afterRemoving.window);
   await afterRemoving.app.close();
   await removeDataFolder(removing);
 
   const deleting = await createDataFolder();
-  const third = await launchApp(deleting, { examples: true });
+  const third = await launchApp(deleting, { examples: true, assistantPanel: true });
   await openExample(third.window);
   await expect(third.window.getByTestId("example-line")).toBeVisible();
   await third.window.evaluate(async () => {
@@ -390,7 +394,7 @@ test("Remove the examples or a deleted example ends the first open, after a rest
     if (mindId) await bridge.deleteMind(mindId);
   });
   await third.app.close();
-  const afterDeleting = await launchApp(deleting, { examples: true });
+  const afterDeleting = await launchApp(deleting, { examples: true, assistantPanel: true });
   await dismissChatSetup(afterDeleting.window);
   await shellIsBack(afterDeleting.window);
   await afterDeleting.app.close();
@@ -403,7 +407,11 @@ test("with a model set up, a first checked Citation from the User's own file tak
     notes,
     "# Harbour notes\n\nThe harbour master publishes the tide tables every Monday morning.\n",
   );
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   try {
     await setWindowSize(app, window, 1440, 900);
     await acceptPlainTextKeys(window);
@@ -441,7 +449,11 @@ test("with a model set up, a first checked Citation from the User's own file tak
 });
 
 test("scrolled to the end, the example's last line sits above the Ask pill, and the page fades out above it (#1027)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   // The Ask pill asks IncarnaMind's own model, so it floats where one is set up (#3791).
   await useLocalChatModel(window);
@@ -472,7 +484,11 @@ test("scrolled to the end, the example's last line sits above the Ask pill, and 
 });
 
 test("the example has no hint at its end, and Add to note asks which note instead of filling the example (#1940, #3791)", async () => {
-  const { window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   const editor = window.getByTestId("mind-editor");
   // The example is asked at its foot, as a Note of one's own is: no line at its end says ⌘J.
@@ -502,7 +518,7 @@ test("the example has no hint at its end, and Add to note asks which note instea
 });
 
 test("the Examples row's ⋯ offers the other examples in an order picked once per install; each opens in a new tab and is made once (#123)", async () => {
-  const first = await launchApp(dataDir, { examples: true });
+  const first = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(first.window);
   const { app, window } = first;
   await setWindowSize(app, window, 1100, 720);
@@ -539,7 +555,7 @@ test("the Examples row's ⋯ offers the other examples in an order picked once p
   await app.close();
 
   // The same order after a restart.
-  const again = await launchApp(dataDir, { examples: true });
+  const again = await launchApp(dataDir, { examples: true, assistantPanel: true });
   const credit = again.window.getByTestId("mind-tab").getByTestId("tab-title").first();
   await expect(credit).toHaveText("Draft: credit committee paper");
   const menu = await examplesMenu(again.window);
@@ -552,7 +568,7 @@ test("the Examples row's ⋯ offers the other examples in an order picked once p
 });
 
 test("Remove the examples removes every example Mind made, and Undo brings them back (#123)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   const menu = await examplesMenu(window);
   await pointAndClick(window, menu.locator('[data-group="papers"]'));
@@ -568,7 +584,7 @@ test("Remove the examples removes every example Mind made, and Undo brings them 
 });
 
 test("Undo after Remove the examples brings back the same Minds and Documents, and leaves nothing of them in Recently deleted (#1292)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   const menu = await examplesMenu(window);
   await pointAndClick(window, menu.locator('[data-group="papers"]'));
@@ -632,7 +648,7 @@ const helpItem = (app: ElectronApplication) =>
   });
 
 test("the Examples row's ⋯ removes the examples with Undo, and the commands show only in the right state (#123)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await expect(window.getByTestId("example-line")).toBeVisible();
 

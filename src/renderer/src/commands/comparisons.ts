@@ -1,6 +1,5 @@
 import { COMPARISON_TABLE_NODE } from "../../../core/api";
 import { comparisonCellOf, comparisonQuestionsOf } from "../../../shared/comparisons";
-import { noModel } from "../askYourAi";
 import {
   type ComparisonCellHandle,
   comparisonCellHandles,
@@ -48,6 +47,7 @@ import { comparisonRowCount, comparisonRowHere } from "../editor/comparisonRowCo
 import { shownDocumentIds } from "../editor/comparisonRowCounts";
 import { exportComparison, exportComparisonCsv } from "../exports";
 import { currentMindIdOf } from "../layoutSlice";
+import { ownAiOnlyNow } from "../ownAiPanel";
 import { useAppStore } from "../store";
 import { noteHandle } from "./handles";
 import type { Command, CommandContext } from "./registry";
@@ -228,7 +228,7 @@ export const comparisonCommands: readonly Command[] = [
     label: "command.compareDocuments",
     keywords: ["command.compareDocuments.keywords"],
     group: "main",
-    when: () => !noModel(),
+    when: () => !ownAiOnlyNow(),
     // Opening the sheet changes nothing; the table it makes is a change to accept.
     reversible: true,
     run: () => {

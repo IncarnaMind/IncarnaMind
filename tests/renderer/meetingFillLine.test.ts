@@ -107,6 +107,9 @@ vi.mock("../../src/renderer/src/modelNames", () => ({
     id: modelId,
   }),
 }));
+vi.mock("../../src/renderer/src/askYourAi", () => ({
+  useNoModel: () => actions.noAi.current,
+}));
 vi.mock("../../src/renderer/src/ownAiPanel", () => ({
   useNoAiForNote: () => actions.noAi.current,
 }));

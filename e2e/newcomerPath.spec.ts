@@ -74,6 +74,7 @@ for (const language of ["en", "zh-CN"] as const) {
       examples: true,
       home: sources,
       ollama: "http://127.0.0.1:9",
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 1440, 900);

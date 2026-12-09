@@ -95,7 +95,7 @@ const PROVIDERS = [
 for (const language of ["en", "zh-CN"] as const) {
   for (const provider of PROVIDERS) {
     test(`catalog data use appears in consent and Privacy (${provider.id}, ${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await setWindowSize(app, window, 900, 900);
       await dismissChatSetup(window);
       await acceptPlainTextKeys(window);
@@ -177,7 +177,7 @@ for (const language of ["en", "zh-CN"] as const) {
   }
 
   test(`a non-training provider has no training warning (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);

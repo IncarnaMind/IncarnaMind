@@ -171,6 +171,7 @@ test("side Change Card explains itself, takes a queued follow-up (waiting -> wor
     home,
     ownAi: join(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -279,7 +280,7 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
   const P1 = "Tides rise twice a day along the pier.";
   const P2 = "Harbour staff post the weekly schedule.";
 
-  const first = await launchApp(dataDir, launchOpts);
+  const first = await launchApp(dataDir, { ...launchOpts, assistantPanel: true });
   try {
     await setWindowSize(first.app, first.window, 1440, 900);
     await dismissChatSetup(first.window);
@@ -325,7 +326,7 @@ test("an applied AI change stays marked with Undo across typing elsewhere and ac
   }
 
   // Reopen the app: the applied change STILL stays marked with Undo until undone or kept.
-  const second = await launchApp(dataDir, launchOpts);
+  const second = await launchApp(dataDir, { ...launchOpts, assistantPanel: true });
   try {
     await setWindowSize(second.app, second.window, 1440, 900);
     const editor = second.window.getByTestId("mind-editor");
@@ -362,7 +363,7 @@ const TIDES_MD = [
 test("Change Cards coexist with Check marks and result card in one margin (no overlap) and fold cleanly at 900px, EN & ZH, light & dark (#3655)", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.md"), TIDES_MD);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   try {
@@ -566,7 +567,7 @@ test("Change Cards coexist with Check marks and result card in one margin (no ov
 
 test("narrow review bar stepper owns Accept/Reject after typing & hover, restores undone change, works by keyboard, and stays put when refused (#4226)", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   try {

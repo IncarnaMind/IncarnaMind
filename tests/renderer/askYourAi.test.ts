@@ -89,7 +89,14 @@ const bridge = {
   /** Whether the User's command line is on this computer, as the core finds it (#3627). */
   runsHere: [] as string[],
   ownAiRunsHere: async () => bridge.runsHere,
-  listAgentsToAsk: async () => bridge.agents,
+  /** Optional per-item filter for listAgentsToAsk in tests with a connected AI that can't read everything. */
+  canRead: null as
+    | ((agent: AgentPairing, mindId: string | null, documentId?: string) => boolean)
+    | null,
+  listAgentsToAsk: async (mindId: string | null, documentId?: string) =>
+    bridge.canRead
+      ? bridge.agents.filter((agent) => bridge.canRead?.(agent, mindId, documentId))
+      : bridge.agents,
   // Connecting an agent turns connecting on.
   getAgents: async () => ({ enabled: bridge.agents.length > 0, pairings: bridge.agents }),
   listConversations: async () => [],
@@ -159,14 +166,20 @@ const { askInAssistant } = await import("../../src/renderer/src/conversations");
 const {
   askAgent,
   askedAbout,
+  askFirstAgent,
+  askOwnAiAbout,
   preloadAgentsToAsk,
   useAgentsToAsk,
   useAgentsToAskRead,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
+const { decideNoneNotice } = await import("../../src/renderer/src/askYourAiStore");
+const { comparisonCommands } = await import("../../src/renderer/src/commands/comparisons");
 const { composerKey } = await import("../../src/renderer/src/composer");
-const { useFoldForOwnAi, useOwnAiPillAt } = await import("../../src/renderer/src/ownAiPanel");
+const { useFoldForOwnAi, useHiddenForOwnAi, useOwnAiPillAt } = await import(
+  "../../src/renderer/src/ownAiPanel"
+);
 const { useQuietAssistant } = await import("../../src/renderer/src/quietAssistant");
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
 const noticePath = "../../src/renderer/src/components/providers/ChatReadinessNotice.tsx";
@@ -309,6 +322,7 @@ async function lineAbove(): Promise<HTMLElement> {
 
 beforeEach(() => {
   bridge.asked = [];
+  bridge.canRead = null;
   bridge.background = { kind: "link" };
   bridge.inBackground = [];
   bridge.stopped = [];
@@ -324,6 +338,7 @@ beforeEach(() => {
 afterEach(async () => {
   await unmount?.();
   unmount = null;
+  Object.assign(view, { location: { search: "" } });
 });
 
 describe("the line above a Note", () => {
@@ -348,8 +363,49 @@ describe("the assistant and its pill", () => {
   /** Agents reached only through their own apps: the pill asks them. */
   const desktop = [pairing("Claude", "claude-desktop"), pairing("VS Code", "vscode")];
 
+  // protects=#4255: without the test-only panel switch, even a profile with a model never shows the old assistant panel or mutates saved layout; its own AI pill shows as for a no-model profile; fails_when=the panel shows or saved layout is mutated
+  test("by default (#4255), every profile hides the old panel without mutating saved layout", async () => {
+    const checkHidden = async (
+      readiness: ChatReadiness,
+      list: AgentPairing[],
+      expectedPill: OwnAiPill | null,
+    ) => {
+      user(readiness, list, "en", { ...DEFAULT_ASSISTANT, folded: false, foldedBy: "user" });
+      let hidden = false;
+      const shown = await (async () => {
+        const container = page.createElement("div", {});
+        page.body.append(container);
+        const root = createRoot(container);
+        let pill: OwnAiPill | null = null;
+        let quiet = false;
+        const Probe = () => {
+          useFoldForOwnAi();
+          hidden = useHiddenForOwnAi();
+          pill = useOwnAiPillAt(MIND);
+          quiet = useQuietAssistant();
+          return null;
+        };
+        await act(async () => root.render(createElement(Probe)));
+        await act(async () => undefined);
+        await act(async () => undefined);
+        unmount = async () => {
+          await act(() => root.unmount());
+          container.remove();
+        };
+        return { hidden, quiet, pill };
+      })();
+      expect(shown).toEqual({ hidden: true, quiet: true, pill: expectedPill });
+      expect(useAppStore.getState().layout?.assistant.folded).toBe(false);
+      await unmount?.();
+    };
+    await checkHidden(NO_MODEL, desktop, { mindId: MIND, documentId: null, agents: desktop });
+    await checkHidden(MODEL, desktop, { mindId: MIND, documentId: null, agents: desktop });
+    await checkHidden(MODEL, [], null);
+  });
+
   // protects=a User with only their own AI who never opened or folded the assistant finds it out of sight, no rail, with a pill that asks that AI about the Note; fails_when=it stays open, a rail shows, or no pill offers their AI
   test("with an agent and no model: folded out of sight for them, no rail, and the pill asks it", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user(NO_MODEL, desktop);
     const shown = await windowShown();
     expect(shown).toEqual({
@@ -363,6 +419,7 @@ describe("the assistant and its pill", () => {
 
   // protects=a Note whose agent IncarnaMind runs in the background asks from its own input at its foot, so the pill gives way there; where its command line isn't on this computer, the pill still asks it by its link (#3627); fails_when=the pill and the Note's input both offer to ask, or a Note offers an input that can only open the link
   test("a Note whose agent runs in the background has its own input, not the pill", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     bridge.runsHere = ["claude-code"];
     user(NO_MODEL, agents);
     expect(await windowShown()).toEqual({ folded: true, rail: false, quiet: true, pill: null });
@@ -379,6 +436,7 @@ describe("the assistant and its pill", () => {
 
   // protects=with only their own AI the panel is never shown, even where they opened or folded it themselves before (#3612): no panel, no rail, and the pill asks; one they had open is folded for their AI, so a window opened again shows nothing of it before their AI is known; fails_when=a place they kept brings the panel or its rail back
   test("a place they kept is out of sight too, with the pill", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user(NO_MODEL, desktop, "en", { ...DEFAULT_ASSISTANT, folded: false, foldedBy: "user" });
     expect(await windowShown()).toEqual({
       folded: true,
@@ -397,8 +455,9 @@ describe("the assistant and its pill", () => {
     });
   });
 
-  // protects=a User with a model keeps the assistant as it was: open, or folded to its rail, with no agent's pill; fails_when=it is folded, loses the rail or gets the agent's pill
-  test("with a model: as before", async () => {
+  // protects=under the test-only panel switch, a User with a model keeps the assistant as it was: open, or folded to its rail, with no agent's pill; fails_when=it is folded, loses the rail or gets the agent's pill
+  test("with a model under the test-only switch: as before", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user(MODEL, agents);
     expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
     await unmount?.();
@@ -408,12 +467,14 @@ describe("the assistant and its pill", () => {
 
   // protects=a User with neither a model nor an AI meets no assistant: no column, no rail, no pill (#3767); fails_when=the assistant opens, its rail shows or a pill floats
   test("with neither a model nor an AI: no assistant", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user(NO_MODEL, []);
     expect(await windowShown()).toEqual({ folded: true, rail: false, quiet: true, pill: null });
   });
 
-  // protects=a fold made only for the User's own AI goes once they set up a model; fails_when=it stays folded for a User with a model who never folded it
-  test("set up a model, and the fold made for their AI goes", async () => {
+  // protects=under the test-only panel switch, a fold made only for the User's own AI goes once they set up a model; fails_when=it stays folded for a User with a model who never folded it
+  test("set up a model under the test-only switch, and the fold made for their AI goes", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user(MODEL, agents, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" });
     expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
   });
@@ -614,6 +675,7 @@ describe("a Question in the chat box with no model", () => {
 
   // protects=with the User's own AI connected the chat box offers it, the words kept; with none, the box says what asking needs and no model's setup waits on it (#3767); fails_when=the Question waits for a model, or the box says nothing
   test("offers the User's own AI where one is connected, else says what asking needs", async () => {
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     user(NO_MODEL, [pairing("Claude Code", "claude-code")]);
     await lineAbove();
     expect(await askInAssistant(input)).toBe(false);
@@ -1186,5 +1248,351 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("asks with no connected AI say Asking needs your AI · Connect your AI (#4255)", () => {
+  test.each([
+    ["with a model and no AI", MODEL],
+    ["with neither model nor AI", NO_MODEL],
+  ] as const)(
+    "Folder, two Documents, one Document and Search the web all show the connect-AI notice (%s)",
+    async (_label, readiness) => {
+      user(readiness, []);
+      const openSettings = vi.fn();
+      useAppStore.setState({ openSettings } as never);
+      const cases: readonly [string, () => Promise<unknown>][] = [
+        ["Folder", () => askOwnAiAbout({ folderIds: ["folder-1"], documentIds: [], tagIds: [] })],
+        [
+          "two Documents",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+        ],
+        [
+          "one Document",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] }),
+        ],
+        [
+          "Search the web",
+          () =>
+            askFirstAgent(
+              MIND,
+              { kind: "question", text: "Search the web for this claim." },
+              { reportNone: true },
+            ),
+        ],
+      ];
+      for (const [name, run] of cases) {
+        useNotices.setState({ errors: [], confirmation: null });
+        openSettings.mockClear();
+        await run();
+        const errors = useNotices.getState().errors;
+        expect(errors, name).toHaveLength(1);
+        expect(errors[0]?.wording, name).toEqual({ key: "noteAsk.noAi" });
+        expect(
+          errors[0]?.action?.label((key, params) => translate("en", key, params)),
+          name,
+        ).toBe("Connect your AI");
+        expect(
+          errors[0]?.action?.label((key, params) => translate("zh-CN", key, params)),
+          name,
+        ).toBe("连接你的 AI");
+        await errors[0]?.action?.run();
+        expect(openSettings, name).toHaveBeenCalledWith("ai");
+      }
+    },
+  );
+
+  test("an AI connected and given the item asks it for Folder, two Documents, one Document and Search the web", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(MODEL, [claude]);
+    bridge.canRead = () => true;
+    const cases: readonly [string, () => Promise<unknown>][] = [
+      [
+        "Folder",
+        () => askOwnAiAbout({ folderIds: ["folder-ferries"], documentIds: [], tagIds: [] }),
+      ],
+      [
+        "two Documents",
+        () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+      ],
+      ["one Document", () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] })],
+      [
+        "Search the web",
+        () =>
+          askFirstAgent(
+            MIND,
+            { kind: "question", text: "Search the web for this claim." },
+            { reportNone: true },
+          ),
+      ],
+    ];
+    for (const [name, run] of cases) {
+      useNotices.setState({ errors: [], confirmation: null });
+      bridge.asked.length = 0;
+      await run();
+      expect(bridge.asked, name).toHaveLength(1);
+      expect(useNotices.getState().errors, name).toEqual([]);
+      expect(useNotices.getState().confirmation, name).not.toBeNull();
+    }
+  });
+
+  test("an AI connected and NOT given the item shows the not-given notice naming it (never Connect your AI) for all four entries", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(MODEL, [claude]);
+    const openSettings = vi.fn();
+    useAppStore.setState({ openSettings } as never);
+    // Connected to folder-ferries only; cannot read folder-other, doc-unshared-*, or MIND.
+    bridge.canRead = (_agent, mindId, documentId) => mindId === null && documentId === undefined;
+    const cases: readonly [string, () => Promise<unknown>, string, string, string][] = [
+      [
+        "Folder",
+        () => askOwnAiAbout({ folderIds: ["folder-other"], documentIds: [], tagIds: [] }),
+        "noteAsk.cantReadFolder.one",
+        "Claude Code wasn’t given this Folder",
+        "Claude Code 无权读取这个文件夹",
+      ],
+      [
+        "two Documents",
+        () =>
+          askOwnAiAbout({
+            folderIds: [],
+            documentIds: ["doc-unshared-1", "doc-unshared-2"],
+            tagIds: [],
+          }),
+        "noteAsk.cantReadDocuments.one",
+        "Claude Code wasn’t given these Documents",
+        "Claude Code 无权读取这些文档",
+      ],
+      [
+        "one Document",
+        () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-unshared-1"], tagIds: [] }),
+        "noteAsk.cantReadDocument.one",
+        "Claude Code wasn’t given this Document",
+        "Claude Code 无权读取这个文档",
+      ],
+      [
+        "Search the web",
+        () =>
+          askFirstAgent(
+            MIND,
+            { kind: "question", text: "Search the web for this claim." },
+            { reportNone: true },
+          ),
+        "noteAsk.cantRead.one",
+        "Claude Code can’t read this note",
+        "Claude Code 无法读取这篇笔记",
+      ],
+    ];
+    for (const [name, run, key, enLine, zhLine] of cases) {
+      useNotices.setState({ errors: [], confirmation: null });
+      bridge.asked.length = 0;
+      openSettings.mockClear();
+      await run();
+      expect(bridge.asked, name).toEqual([]);
+      const errors = useNotices.getState().errors;
+      expect(errors, name).toHaveLength(1);
+      expect(errors[0]?.wording, name).toEqual({ key, values: { agent: "Claude Code" } });
+      expect(translate("en", key as never, { agent: "Claude Code" }), name).toBe(enLine);
+      expect(translate("zh-CN", key as never, { agent: "Claude Code" }), name).toBe(zhLine);
+      expect(
+        errors[0]?.action?.label((k, p) => translate("en", k, p)),
+        name,
+      ).toBe("Settings › AI");
+      expect(
+        errors[0]?.action?.label((k, p) => translate("zh-CN", k, p)),
+        name,
+      ).toBe("设置 › AI");
+      await errors[0]?.action?.run();
+      expect(openSettings, name).toHaveBeenCalledWith("ai");
+    }
+  });
+
+  test("decideNoneNotice table: six profiles across Folder, two Documents, one Document, Search the web and Home next step (#4255, #4275)", () => {
+    const claude = pairing("Claude", "claude-desktop");
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const entries: Record<
+      "folder" | "twoDocs" | "oneDoc" | "web" | "home",
+      { documentId?: string; scope?: SearchScope }
+    > = {
+      folder: { scope: { folderIds: ["folder-b"], documentIds: [], tagIds: [] } },
+      twoDocs: { scope: { folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] } },
+      oneDoc: { documentId: "doc-1" },
+      web: {},
+      home: {},
+    };
+
+    const profiles: readonly [
+      string,
+      Parameters<typeof decideNoneNotice>[0],
+      Record<keyof typeof entries, string>,
+    ][] = [
+      [
+        "1. no pairing of any kind",
+        { pairings: [], askable: [], enabled: false, paused: null, tickedOnly: [] },
+        {
+          folder: "connect",
+          twoDocs: "connect",
+          oneDoc: "connect",
+          web: "connect",
+          home: "connect",
+        },
+      ],
+      [
+        "2. outside AI askable now, not given item",
+        { pairings: [claude], askable: [claude], enabled: true, paused: null, tickedOnly: [] },
+        {
+          folder: "cant-read:noteAsk.cantReadFolder.one:Claude",
+          twoDocs: "cant-read:noteAsk.cantReadDocuments.one:Claude",
+          oneDoc: "cant-read:noteAsk.cantReadDocument.one:Claude",
+          web: "cant-read:noteAsk.cantRead.one:Claude",
+          home: "cant-read:noteAsk.cantRead.one:Claude",
+        },
+      ],
+      [
+        "3. ticked-only Claude Code",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          enabled: false,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+        },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "4. outside Claude, outside access switched off",
+        { pairings: [claude], askable: [], enabled: false, paused: null, tickedOnly: [] },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "5. outside Claude, Local mode on",
+        { pairings: [claude], askable: [], enabled: true, paused: "local-mode", tickedOnly: [] },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "6. outside Claude, consent revoked",
+        { pairings: [claude], askable: [], enabled: true, paused: null, tickedOnly: [] },
+        {
+          folder: "silent",
+          twoDocs: "silent",
+          oneDoc: "cant-ask-document",
+          web: "silent",
+          home: "silent",
+        },
+      ],
+      [
+        "7. ticked Claude Code + outside Claude given A only (asked about B)",
+        {
+          pairings: [claudeCode, claude],
+          askable: [claude],
+          enabled: true,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+        },
+        {
+          folder: "cant-read:noteAsk.cantReadFolder.one:Claude",
+          twoDocs: "cant-read:noteAsk.cantReadDocuments.one:Claude",
+          oneDoc: "cant-read:noteAsk.cantReadDocument.one:Claude",
+          web: "cant-read:noteAsk.cantRead.one:Claude",
+          home: "cant-read:noteAsk.cantRead.one:Claude",
+        },
+      ],
+    ];
+
+    for (const [profile, state, expected] of profiles) {
+      for (const [entry, target] of Object.entries(entries) as [
+        keyof typeof entries,
+        (typeof entries)[keyof typeof entries],
+      ][]) {
+        const result = decideNoneNotice(state, target);
+        const actual =
+          result.kind === "cant-read"
+            ? `cant-read:${result.wording.key}:${String(result.wording.values?.agent ?? "")}`
+            : result.kind;
+        expect(actual, `${profile} / ${entry}`).toBe(expected[entry]);
+      }
+    }
+  });
+
+  test("askFirstAgent keeps main's behaviour for a ticked-only AI across all four entries and Home next step (#4275)", async () => {
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const realGetAgents = bridge.getAgents;
+    user(MODEL, [claudeCode]);
+    bridge.canRead = () => false;
+    bridge.getAgents = async () =>
+      ({
+        enabled: false,
+        paused: null,
+        pairings: [claudeCode],
+        tickedOnly: [claudeCode.id],
+      }) as never;
+    try {
+      const silentCases: readonly [string, () => Promise<unknown>][] = [
+        ["Folder", () => askOwnAiAbout({ folderIds: ["folder-1"], documentIds: [], tagIds: [] })],
+        [
+          "two Documents",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+        ],
+        [
+          "Search the web",
+          () =>
+            askFirstAgent(
+              MIND,
+              { kind: "question", text: "Search the web for this claim." },
+              { reportNone: true },
+            ),
+        ],
+        [
+          "Home next step",
+          () =>
+            askFirstAgent(null, { kind: "question", text: "" }, { onScreen: [], reportNone: true }),
+        ],
+      ];
+      for (const [name, run] of silentCases) {
+        useNotices.setState({ errors: [], confirmation: null });
+        await run();
+        expect(useNotices.getState().errors, name).toEqual([]);
+      }
+
+      useNotices.setState({ errors: [], confirmation: null });
+      await askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] });
+      const errors = useNotices.getState().errors;
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.wording).toEqual({ key: "error.agent.cantAskDocument" });
+      expect(errors[0]?.action).toBeNull();
+    } finally {
+      bridge.getAgents = realGetAgents;
+    }
+  });
+
+  test("Compare Documents is not offered in the palette for a profile with a model unless the test panel switch is on", () => {
+    const compare = comparisonCommands.find((each) => each.id === "comparison.start");
+    if (!compare) throw new Error("comparison.start command not found.");
+    user(MODEL, []);
+    Object.assign(view, { location: { search: "" } });
+    expect(compare.when?.({} as never)).toBe(false);
+    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+    expect(compare.when?.({} as never)).toBe(true);
+    user(NO_MODEL, []);
+    expect(compare.when?.({} as never)).toBe(false);
+    Object.assign(view, { location: { search: "" } });
   });
 });

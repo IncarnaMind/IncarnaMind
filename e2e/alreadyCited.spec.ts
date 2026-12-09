@@ -254,7 +254,7 @@ test("Check on a note whose sentences cite their Passages: the ones that already
   test.setTimeout(180_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await writeFile(join(sources, "Almanac.pdf"), ALMANAC);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 900, 900);
@@ -349,7 +349,7 @@ test("In Chinese and a narrow window: a Citation whose quote differs in punctuat
       "",
     ].join("\n"),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -415,7 +415,7 @@ const WORK = buildPdf([{ lines: ["Working from home", HOME_LINE] }]);
 test("a Citation that quotes part of a clause is widened to the whole clause it stands in, in place and with Undo (#1620)", async () => {
   test.setTimeout(180_000);
   await writeFile(join(sources, "Working.pdf"), WORK);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -461,7 +461,7 @@ const NEAP_ZH = "小潮出现在上弦月和下弦月，Neap tides happen at the
 test("a Citation that isn't found is replaced in place by the Passage the check found in that Document, with Undo, in Chinese (#1620)", async () => {
   test.setTimeout(180_000);
   await writeFile(join(sources, "潮汐.md"), ["# 潮汐", "", SPRING_ZH, "", NEAP_ZH, ""].join("\n"));
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");

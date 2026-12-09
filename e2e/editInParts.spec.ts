@@ -92,7 +92,7 @@ test.afterEach(async () => {
 
 /** The app with the scripted model, answered over an Ollama whose window is small. */
 async function start(language: "en" | "zh-CN") {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1_280, 820);
   await dismissChatSetup(window);
   await window.evaluate(
@@ -266,7 +266,7 @@ for (const { language, block, instruction, said, choose } of CAP) {
 }
 
 test("on a cloud model, a run in parts asks first with the estimate of all of them; Cancel leaves the Note as it was", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1_280, 820);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);

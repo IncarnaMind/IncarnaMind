@@ -436,7 +436,11 @@ test("a Citation opens the version it was made from, for every kind of Location,
   }
 
   const port = (server.address() as AddressInfo).port;
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, web: port });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    web: port,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

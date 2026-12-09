@@ -88,7 +88,7 @@ async function expectCitedPage(
 }
 
 test("an English Conversation's Citations open their original pages after the interface language becomes Chinese, and after a restart (#1794)", async () => {
-  const first = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const first = await launchApp(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
   await openExample(first.window);
   await setWindowSize(first.app, first.window, 1440, 900);
   await useLocalChatModel(first.window);
@@ -113,7 +113,7 @@ test("an English Conversation's Citations open their original pages after the in
   await expect(mindTitle(first.window)).toHaveText("Draft: credit committee paper");
   await first.app.close();
 
-  const again = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const again = await launchApp(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
   await setWindowSize(again.app, again.window, 1440, 900);
   const reopened = await openFromPalette(again.window, "net debt");
   await expect(reopened.getByTestId("citation-chip")).toHaveCount(2);
@@ -135,7 +135,7 @@ test("an English Conversation's Citations open their original pages after the in
 });
 
 test("a Chinese Conversation's Citations open their original pages after the interface language becomes English, and after a restart (#1794)", async () => {
-  const first = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const first = await launchApp(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
   await openExample(first.window);
   await setWindowSize(first.app, first.window, 1440, 900);
   await setLanguage(first.window, "zh-CN");
@@ -162,7 +162,7 @@ test("a Chinese Conversation's Citations open their original pages after the int
   await expect(mindTitle(first.window)).toHaveText("授信委员会报告（草稿）");
   await first.app.close();
 
-  const again = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const again = await launchApp(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
   await setWindowSize(again.app, again.window, 1440, 900);
   const reopened = await openFromPalette(again.window, "杠杆率上限");
   await expect(reopened.getByTestId("citation-chip")).toHaveCount(2);
@@ -184,7 +184,11 @@ test("a Chinese Conversation's Citations open their original pages after the int
 });
 
 test("a Citation copied from an Answer about the example into a Mind opens its original page after the interface language becomes Chinese (#1830)", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   await setWindowSize(app, window, 1440, 900);
   await useLocalChatModel(window);

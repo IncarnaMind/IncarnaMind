@@ -435,7 +435,7 @@ const compress = (walk: readonly string[]) =>
 for (const language of LANGUAGES) {
   test(`the strip makes room in three steps, each only while the one before isn't enough, and gives them back as the room returns (${language}) (#2244)`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -548,7 +548,7 @@ for (const language of LANGUAGES) {
 
   test(`Show all tabs lists every tab of the strip, by keyboard too, and choosing one brings it whole into view (${language}) (#2244)`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -667,7 +667,7 @@ for (const language of LANGUAGES) {
 
   test(`typing in the list searches from the row in focus, repeats cycle, and a Space joins a name only when the name goes on with it (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -794,7 +794,7 @@ for (const language of LANGUAGES) {
 
   test(`the fit is the tabs' own extent, so a shown tab's feet past the strip's edge hide nothing (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -845,7 +845,7 @@ for (const language of LANGUAGES) {
 
   test(`the strip rests on whole tabs with 3 to 8 tabs and a PDF beside the Minds, at every window size (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1600, 900);
     await setLanguage(window, language);
@@ -871,7 +871,11 @@ for (const language of LANGUAGES) {
 
   test(`a Citation's page opened beside the Note leaves every tab reachable, a hidden one showing it is there, at 1,600, 1,440 and 900 px (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+    const { app, window } = await launchApp(dataDir, {
+      examples: true,
+      fakeChat: true,
+      assistantPanel: true,
+    });
     await openExample(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -935,7 +939,11 @@ for (const language of LANGUAGES) {
 
   test(`with 3 and 5 tabs and the Note between them, a Citation's page beside it leaves a readable name on each side that hides tabs, at 1,440 and 900 px (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+    const { app, window } = await launchApp(dataDir, {
+      examples: true,
+      fakeChat: true,
+      assistantPanel: true,
+    });
     await openExample(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -985,7 +993,11 @@ for (const language of LANGUAGES) {
 
   test(`in a group narrowed to its least width, the strip comes to rest with the Note between hidden tabs in view, and holds still when the User scrolls away (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+    const { app, window } = await launchApp(dataDir, {
+      examples: true,
+      fakeChat: true,
+      assistantPanel: true,
+    });
     await openExample(window);
     await setWindowSize(app, window, 1440, 900);
     await setLanguage(window, language);
@@ -1105,7 +1117,7 @@ for (const language of LANGUAGES) {
 
   test(`a tab scrolled into view by a script, beside an open Document, comes to rest whole at every width from 1,180 to 1,440 px (${language}) (#2244)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 760);
     await setLanguage(window, language);
@@ -1193,7 +1205,7 @@ for (const language of LANGUAGES) {
 
   test(`two groups side by side each rest on whole tabs with 3 to 8 tabs (${language})`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await setLanguage(window, language);
@@ -1221,7 +1233,7 @@ for (const language of LANGUAGES) {
 
   test(`a tab that becomes active comes whole into view, and stays whole as it changes size or the strip is scrolled (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI no assistant narrows the card, and these tabs all fit (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -1311,7 +1323,7 @@ for (const language of LANGUAGES) {
 
   test(`the strip rests on whole tabs at every window width from 960 to 1,300 px, whichever tab is shown (${language})`, async () => {
     test.setTimeout(300_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await setLanguage(window, language);
@@ -1332,7 +1344,7 @@ for (const language of LANGUAGES) {
 
   test(`a tab partly shown under the fade at the strip's edge is shown by a click, and closed by its ✕, a middle click, its menu and ⌘W (${language})`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await setWindowSize(app, window, 1440, 900);

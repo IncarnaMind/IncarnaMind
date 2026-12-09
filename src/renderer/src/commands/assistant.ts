@@ -5,7 +5,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { addAnswer } from "../addToNote";
 import { copyAnswer, notesToAdd } from "../answerEditors";
 import { useAnswers } from "../answers";
-import { agentsToAsk, askOnPill, noModel } from "../askYourAi";
+import { agentsToAsk, askOnPill } from "../askYourAi";
 import { shownDock } from "../assistantPlace";
 import { useComposer } from "../composer";
 import {
@@ -26,7 +26,7 @@ import { assistantTabOf, groupsMerged } from "../layoutSlice";
 import { removedModelNow } from "../modelInUse";
 import { requestModelMenu } from "../modelMenu";
 import { focusNoteAsk, noteAskShownNow } from "../ownAiInNote";
-import { hiddenForOwnAiNow, ownAiPillNow } from "../ownAiPanel";
+import { hiddenForOwnAiNow, noteConnectOf, ownAiOnlyNow, ownAiPillNow } from "../ownAiPanel";
 import { quietAssistantNow } from "../quietAssistant";
 import { exampleMindIds, useAppStore } from "../store";
 import {
@@ -118,7 +118,7 @@ function askOrEdit(): void {
  * profile that already has a model set up is unchanged.
  */
 function noAiConnect(): (() => void) | null {
-  if (!noModel() || agentsToAsk(null).length > 0) return null;
+  if (!ownAiOnlyNow() || agentsToAsk(null).length > 0) return null;
   if (!quietAssistantNow()) return null;
   const note = noteHandle.current;
   const noteTarget = note && !note.editor.isDestroyed ? noteConnectOf(note.mindId) : null;
@@ -128,6 +128,7 @@ function noAiConnect(): (() => void) | null {
       noteTarget.focus(RING);
     };
   }
+  if (typeof document === "undefined") return () => store().openSettings("ai");
   const homeTarget = document.querySelector<HTMLElement>('[data-testid="home-ask-connect"]');
   if (homeTarget && homeTarget.offsetParent !== null) {
     return () => {
@@ -172,16 +173,6 @@ function ownAiAsk(): (() => void) | null {
 
 /** Chromium's option, not yet in the DOM types. */
 const RING: FocusOptions & { focusVisible: boolean } = { focusVisible: true };
-
-/** The first action at the foot of a Note none of the User's AIs reads (Move to…, Settings or Connect). */
-const noteConnectOf = (mindId: string): HTMLElement | null => {
-  const id = CSS.escape(mindId);
-  const foot = `[data-testid="note-foot-ask"][data-mind-id="${id}"]`;
-  const example = `.example-line[data-mind-id="${id}"]`;
-  return document.querySelector<HTMLElement>(
-    `${foot} [data-testid="note-ask-connect"], ${example} [data-testid="note-ask-connect"], ${foot} [data-testid="note-ask-move"], ${foot} [data-testid="note-ask-settings"]`,
-  );
-};
 
 /** New chat: the assistant shows a new, empty conversation (an empty one is reused), ready to ask. */
 export function newChat(): void {

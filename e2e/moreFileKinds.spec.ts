@@ -84,7 +84,11 @@ for (const [language, width] of [
     await writeFile(old, "an old .doc");
     const pages = join(sources, "Report.pages");
     await writeFile(pages, "a Pages document");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, scans: script });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      scans: script,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, width, 900);
     await dismissChatSetup(window);
     if (language !== "en") await setLanguage(window, language);

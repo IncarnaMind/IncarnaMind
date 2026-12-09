@@ -30,7 +30,7 @@ test.afterEach(async () => {
 });
 
 test("a meeting's ⌘K views retain its editor under the Transcript sheet, also after an AI edit; assistant return folds the sheet before focusing the notes", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 900, 660);
   await dismissChatSetup(window);
   await recordMeeting(window);
@@ -248,6 +248,7 @@ test("a zoomed live Transcript shows spoken lines above the assistant and the di
   const { app, window } = await launchApp(dataDir, {
     transcriber: { live: true, lines: ["请检查这次会议的预算。", "我会在周五把报告发给大家。"] },
     computerSound: "silent",
+    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);

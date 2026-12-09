@@ -67,7 +67,7 @@ test.afterEach(async () => {
 test("the assistant reads someone's changes as changes and cites the contract, and a PDF shows them struck and underlined with who made each, or as if accepted", async () => {
   const path = join(files, "MSA redline.docx");
   await writeFile(path, CONTRACT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

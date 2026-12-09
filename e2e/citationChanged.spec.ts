@@ -201,7 +201,7 @@ test("a Citation's card says its Document changed, and its viewer opens the vers
   const note = join(library, "Versioned note.md");
   await writeFile(note, VERSION_A);
   await utimes(note, MADE_A, MADE_A);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

@@ -409,7 +409,11 @@ for (const language of ["en", "zh-CN"] as const) {
         },
       ]),
     );
-    const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      fakeChat: true,
+      assistantPanel: true,
+    });
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);

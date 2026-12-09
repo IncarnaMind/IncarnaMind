@@ -58,6 +58,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       ollama: "http://127.0.0.1:9",
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 1280, 800);
@@ -188,7 +189,7 @@ const SORTING_MODELS = [
 for (const language of ["en", "zh-CN"] as const) {
   for (const { modelId, model } of SORTING_MODELS) {
     test(`Settings › AI says the same of ${model} saved for sorting when it isn't the chat default (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       try {
         await setWindowSize(app, window, 1280, 800);
         await acceptPlainTextKeys(window);
@@ -238,7 +239,7 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const { modelId, shown, cloud } of OLLAMA_MODELS) {
     for (const chatDefault of ["the same", "another"] as const) {
       test(`Settings › AI: a sorting choice on ${modelId}, ${cloud ? "a cloud model" : "a model on this computer"} of one Ollama server, with ${chatDefault} chat default, says what the core says of where it goes (${language})`, async () => {
-        const { app, window } = await launchApp(dataDir, { fakeChat: true });
+        const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
         try {
           await setWindowSize(app, window, 1280, 800);
           await acceptPlainTextKeys(window);
@@ -307,7 +308,7 @@ const SORTING_READS = [
 for (const language of ["en", "zh-CN"] as const) {
   for (const { channel, name, atFirst } of SORTING_READS) {
     test(`Settings › AI says in place when ${name} can't be read, ${atFirst ? "at first and " : ""}on a read again (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       try {
         await setWindowSize(app, window, 1280, 800);
         await acceptPlainTextKeys(window);
@@ -355,7 +356,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › Meetings says a failed read of the services in place, and keeps the saved cloud route (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -426,7 +427,7 @@ async function closeSettingsDialog(window: Page): Promise<void> {
 }
 
 test("Settings › AI offers a cloud route once a key is saved, says what choosing it sends before the choice, and this computer stays chosen until then", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1100, 900);
     await acceptPlainTextKeys(window);
@@ -492,7 +493,7 @@ const MEETING_ROUTE_LINES = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › AI: Local mode pauses the Meeting transcription line instead of saying where the audio goes, and turning it off brings the line back (${language})`, async () => {
     const said = MEETING_ROUTE_LINES[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1440, 900);
       await acceptPlainTextKeys(window);
@@ -568,7 +569,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Try again keeps the focus as a retry fails again (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -596,7 +597,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a read that fails while the focus is elsewhere leaves it there, and the problem still shows (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -636,7 +637,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a read of the services that was overtaken changes nothing when it fails after a newer one has landed (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -676,7 +677,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a failed read stays with the view that asked: older reads landing with the list change neither its problem nor its Try again (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -714,7 +715,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a view reads once for everything it shows, so its Try again brings back the line, the key rows and the alternatives together (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -774,7 +775,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a key saved while newer reads come back without it shows as saved when the save lands (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -811,7 +812,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a key removed while newer reads still have it shows as removed when the removal lands (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -843,7 +844,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a read the core answered before a removal changes nothing when it arrives after it (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -878,6 +879,7 @@ test("Settings › AI shows the jobs, editable in place, with Quick tasks follow
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1100, 900);
@@ -926,6 +928,7 @@ test("Local mode offers only choices on this computer in Settings › AI, and no
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1100, 900);
@@ -950,6 +953,7 @@ test("call help with no model offers no key field, and the buttons come once a m
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -974,6 +978,7 @@ test("Compare Documents isn't offered with no model, and runs once a model works
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1019,7 +1024,7 @@ test("Compare Documents isn't offered with no model, and runs once a model works
 // sends and to whom, is on screen before the choice (#2308, ADR-0022's amendment).
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › AI' choice for sorting says what goes once tagging is on, and leaves the switch where it was (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);

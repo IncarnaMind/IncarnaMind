@@ -44,7 +44,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`an empty data folder opens on a New chat, and a conversation the assistant showed comes back after a quit (${language}) (#258)`, async () => {
     // Nothing kept yet: the assistant says a New chat, in the app's own words.
     const empty = await createDataFolder();
-    let session = await launchApp(empty, { fakeChat: true });
+    let session = await launchApp(empty, { fakeChat: true, assistantPanel: true });
     await setWindowSize(session.app, session.window, WINDOW_SIZE.width, WINDOW_SIZE.height);
     await dismissChatSetup(session.window);
     await useLocalChatModel(session.window);
@@ -59,7 +59,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await removeDataFolder(empty);
 
     // Two conversations: the second is the newest, and the first is the one shown before quitting.
-    session = await launchApp(dataDir, { fakeChat: true });
+    session = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     let { window } = session;
     await setWindowSize(session.app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
     await dismissChatSetup(window);
@@ -77,7 +77,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await session.app.close();
 
     // Reopened: the conversation it showed, not the newest one and not a New chat.
-    session = await launchApp(dataDir, { fakeChat: true });
+    session = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     ({ window } = session);
     await setWindowSize(session.app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
     await expect(window.getByTestId("assistant-title")).toHaveText(names[0]);

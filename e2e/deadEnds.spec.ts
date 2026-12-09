@@ -57,7 +57,11 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -96,7 +100,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("checks with no Documents offer Add files…, in the menu, in an empty Folder and in Verify", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -121,7 +129,11 @@ test("checks with no Documents offer Add files…, in the menu, in an empty Fold
 test("a Mind in an empty Folder checks against every Document, as its chip says (#1359)", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -151,7 +163,11 @@ test("a Mind in an empty Folder checks against every Document, as its chip says 
 test("most sentences unsupported says so once; an unsupported card offers its three ways on", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -194,7 +210,11 @@ test("most sentences unsupported says so once; an unsupported card offers its th
 test("in Chinese, the card's ⋯ item and the panel it opens share one name, 查找资料, and the AI action that shortens is 精简", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

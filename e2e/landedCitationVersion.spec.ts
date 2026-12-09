@@ -168,7 +168,7 @@ async function noteWithChangedSource(
   const make = files.make ?? amendment;
   await mkdir(files.library, { recursive: true });
   await writeFile(files.file, make(OLD));
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, size[0], size[1]);
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
@@ -209,7 +209,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await mkdir(library, { recursive: true });
     const file = join(library, "Amendment.md");
     await writeFile(file, amendment(OLD));
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
@@ -477,7 +477,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as AddressInfo).port;
     const home = await createDataFolder();
-    const { app, window } = await launchApp(dataDir, { home, web: port, fakeChat: true });
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      web: port,
+      fakeChat: true,
+      assistantPanel: true,
+    });
     try {
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
@@ -541,7 +546,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await mkdir(library, { recursive: true });
     const file = join(library, "Amendment.md");
     await writeFile(file, amendment(OLD));
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 2560, 1440);
     await dismissChatSetup(window);
     await connectLocalChatModel(window);

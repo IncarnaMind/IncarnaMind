@@ -77,7 +77,7 @@ test.afterEach(async () => {
 });
 
 test("a change's card sits in the margin beside it, or at the page's foot, never over the change or the next line, in English and Chinese at 900 and 1440", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await newMind(window);
@@ -140,7 +140,7 @@ test("a change's card sits in the margin beside it, or at the page's foot, never
 test("a docked card scrolls its change above it only while the cursor is in the change", async () => {
   const files = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { home: files });
+    const { app, window } = await launchApp(dataDir, { home: files, assistantPanel: true });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
     // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
@@ -178,7 +178,7 @@ test("a docked card scrolls its change above it only while the cursor is in the 
 test("the card keeps its change while the pointer crosses another change to reach it", async () => {
   const files = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { home: files });
+    const { app, window } = await launchApp(dataDir, { home: files, assistantPanel: true });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
     await importWordFile(app, window, files, "Long redline.docx", longRedline());

@@ -60,7 +60,7 @@ const lastParagraph = (window: Page) =>
 
 test("a pause at the end of a paragraph its Documents support shows grey text with a Citation: Tab accepts it with a found Citation, Esc dismisses it, and typing goes on", async () => {
   await writeFile(join(sources, "Tides.md"), TIDES);
-  const { window } = await launchApp(dataDir, { fakeChat: true });
+  const { window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.md")]);
@@ -175,7 +175,7 @@ test("a pause at the end of a paragraph its Documents support shows grey text wi
 
 test("in Chinese: suggestions turned on in Settings give Chinese grey text from a Chinese Document, accepted with a found Citation", async () => {
   await writeFile(join(sources, "潮汐.md"), CHAOXI);
-  const { window } = await launchApp(dataDir, { fakeChat: true });
+  const { window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -221,7 +221,7 @@ test("in Chinese: suggestions turned on in Settings give Chinese grey text from 
 for (const language of ["en", "zh-CN"] as const) {
   test(`one own note's first export unlocks later offers after restart without Citations (${language})`, async () => {
     await writeFile(join(sources, "Tides.md"), TIDES);
-    let { app, window } = await launchApp(dataDir, { fakeChat: true });
+    let { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await connectLocalChatModel(window);
@@ -232,7 +232,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.type("The harbour survey depends on the tides.");
       await expect(window.getByTestId("suggestion-offer")).toHaveCount(0);
       await app.close();
-      ({ app, window } = await launchApp(dataDir, { fakeChat: true }));
+      ({ app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true }));
       await setWindowSize(app, window, 900, 800);
       await window.getByTestId("mind-tab").first().click();
       expect(
@@ -259,7 +259,7 @@ for (const language of ["en", "zh-CN"] as const) {
         )
         .toBe(true);
       await app.close();
-      ({ app, window } = await launchApp(dataDir, { fakeChat: true }));
+      ({ app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true }));
       await setWindowSize(app, window, 1600, 800);
       await window.getByTestId("mind-tab").first().click();
       expect(

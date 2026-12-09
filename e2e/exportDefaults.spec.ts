@@ -175,7 +175,7 @@ for (const [language, width] of [
 
   test(`a fresh note exports with no question, the Saved line says what was chosen, and Change exports again with Undo (${language}, ${width}px)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -250,7 +250,7 @@ for (const [language, width] of [
 
   test(`the Saved line counts the footnotes the file has, not the Citations it was made from (${language}, ${width}px)`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -275,7 +275,7 @@ for (const [language, width] of [
 
 test("a note is named after its title, in Chinese and with what a file name can't hold taken out", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -303,7 +303,7 @@ test("a note is named after its title, in Chinese and with what a file name can'
 
 test("the assistant's export asks nothing either, and marks the text IncarnaMind wrote", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, out);
@@ -325,7 +325,7 @@ test("the assistant's export asks nothing either, and marks the text IncarnaMind
 
 test("a note with nothing to check says nothing about checks; a sentence it holds makes the line say Not checked (#1915)", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -357,7 +357,7 @@ test("a note with nothing to check says nothing about checks; a sentence it hold
 
 test("Change is on a PDF's Saved line too, even for a note with no Citations, and writes the file again", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -391,7 +391,7 @@ test("Change is on a PDF's Saved line too, even for a note with no Citations, an
 
 test("a non-Office export of a Numbered note has no Change, and ⌘K offers none (en)", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");

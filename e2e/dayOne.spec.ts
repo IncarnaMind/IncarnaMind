@@ -100,7 +100,11 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(180_000);
     const words = WORDS[language];
     const paths = await threePdfs();
-    const { app, window } = await launchApp(dataDir, { examples: true, home: sources });
+    const { app, window } = await launchApp(dataDir, {
+      examples: true,
+      home: sources,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -144,6 +148,7 @@ for (const language of ["en", "zh-CN"] as const) {
       examples: true,
       fakeChat: true,
       home: sources,
+      assistantPanel: true,
     });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
@@ -193,7 +198,11 @@ for (const language of ["en", "zh-CN"] as const) {
 test("Undo takes the add on day one back", async () => {
   test.setTimeout(180_000);
   const paths = await threePdfs();
-  const { app, window } = await launchApp(dataDir, { examples: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 900, 900);
   await dismissChatSetup(window);
   await setLanguage(window, "en");
@@ -221,7 +230,11 @@ test("a Linked folder of the User's own is its Folder only, never the example's,
   const folder = join(sources, "Contracts");
   await mkdir(folder);
   await writeFile(join(folder, "Lease.txt"), "The lease term is five years.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await setLanguage(window, "en");
   await linkFolderFromSidebar(app, window, folder);

@@ -104,7 +104,7 @@ const TWELVE_POINT =
   '<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>';
 
 test("a résumé's tab stops line its columns up at the file's stops, its dates ending at the right margin's stop, and stay so as you type", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "林晓_简历.docx", resumeFile());
@@ -155,7 +155,7 @@ test("a résumé's tab stops line its columns up at the file's stops, its dates 
 });
 
 test("a clause's text after its number starts at the clause's hanging indent", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
@@ -217,7 +217,7 @@ test("a clause's text after its number starts at the clause's hanging indent", a
 });
 
 test("a tab that wraps onto another line when the column narrows reaches that line's next default stop, as far apart as the file sets them", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // One line in a whole window's column; two in half of it, where the tab follows "Leeds" on the second.
@@ -258,7 +258,7 @@ test("a tab that wraps onto another line when the column narrows reaches that li
 });
 
 test("two tabs in a row reach two stops, a decimal stop lines up the point, and a centred stop centres its text", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(
@@ -291,7 +291,7 @@ test("two tabs in a row reach two stops, a decimal stop lines up the point, and 
 });
 
 test("the caret and a selection of a tab fall where the text is drawn", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(
@@ -352,7 +352,7 @@ test("the caret and a selection of a tab fall where the text is drawn", async ()
 });
 
 test("leaders fill their tabs, dots, dashes and underscores alike, and neither they nor a stop past the margin make a line or the page scroll sideways", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(
@@ -393,7 +393,7 @@ test("leaders fill their tabs, dots, dashes and underscores alike, and neither t
 });
 
 test("at 1,100 px a line of tab stops scrolls in its own frame, in English and Chinese, and the page never does", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1100, 720);
   await dismissChatSetup(window);
   // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).

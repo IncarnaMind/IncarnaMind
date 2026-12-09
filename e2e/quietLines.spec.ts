@@ -80,7 +80,7 @@ for (const language of LANGUAGES) {
   test(`a fresh profile with three ready Documents shows none of the lines that report nothing (${language})`, async () => {
     const paths = ["Results", "Costs", "Outlook"].map((name) => join(sources, `${name}.md`));
     for (const path of paths) await writeFile(path, RESULTS);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await setWindowSize(app, window, 1440, 900);
@@ -151,7 +151,7 @@ for (const language of LANGUAGES) {
     const results = join(sources, "Results.md");
     await writeFile(report, "This is not a PDF at all.");
     await writeFile(results, RESULTS);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await setLanguage(window, language);
@@ -173,7 +173,7 @@ for (const language of LANGUAGES) {
     const results = join(sources, "Harbourline results.md");
     await writeFile(results, RESULTS);
     const output = await createDataFolder();
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await connectLocalChatModel(window);

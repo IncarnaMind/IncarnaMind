@@ -142,7 +142,7 @@ for (const width of [1600, 900]) {
       file,
       xlsxPackage({ sheets: [{ name: "Trial balance", xml: trialBalance() }], styles: STYLES }),
     );
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, width, 900);
     await dismissChatSetup(window);
     await connectLocalChatModel(window);

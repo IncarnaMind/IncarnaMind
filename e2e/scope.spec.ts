@@ -40,7 +40,7 @@ test("typing @ in the composer limits the search to a Folder: the Answer cites o
     join(notes, "Kitchen", "Spring menu.txt"),
     "When do spring tides happen? Spring tides happen when the market sells mussels.\n",
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await window.evaluate(async (path) => {
@@ -151,7 +151,7 @@ test("an in-app folder scopes answers and deleting it never broadens the search"
     "Neap tides are the smallest of the month.\nSpring tides happen at new moon and at full moon.\n",
   );
   await writeFile(kitchen, "Spring tides happen when the market sells mussels.");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await connectLocalChatModel(window);
@@ -221,7 +221,7 @@ test("a Mind in a Folder asks within it by default: its chip can be taken out to
     "Neap tides are the smallest of the month.\nSpring tides happen at new moon and at full moon.\n",
   );
   await writeFile(kitchen, "Spring tides happen when the market sells mussels.\n");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await connectLocalChatModel(window);

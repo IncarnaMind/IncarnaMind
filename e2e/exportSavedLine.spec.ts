@@ -109,7 +109,7 @@ for (const beside of [false, true]) {
   }, in English and Chinese`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 760);
     await dismissChatSetup(window);
     await useLocalChatModel(window);

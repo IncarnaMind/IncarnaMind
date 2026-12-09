@@ -62,6 +62,7 @@ for (const language of ["en", "zh-CN"] as const) {
       fakeChat: true,
       home: sources,
       ollama: "http://127.0.0.1:9",
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 900, 700);
@@ -163,6 +164,7 @@ for (const language of ["en", "zh-CN"] as const) {
       fakeChat: true,
       home: sources,
       ollama: "http://127.0.0.1:9",
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 900, 700);
@@ -206,6 +208,7 @@ test("an Answer written into a Note says it is offline, with its own Question's 
     fakeChat: true,
     home: sources,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 900, 700);
@@ -325,6 +328,7 @@ test("offline, a Folder scope narrows the passages to what it holds (#763)", asy
     fakeChat: true,
     home: sources,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 900, 700);
@@ -350,6 +354,7 @@ test("offline, a Note inside a wall reads the work kept inside it, and not the o
     fakeChat: true,
     home: sources,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 900, 700);

@@ -1143,7 +1143,7 @@ function MindEditorView({
 
   // The Mind the assistant reads (it draws this Mind's composer): Add to note puts an Answer
   // here through this editor, and a second Esc in the assistant comes back here.
-  const reads = dock !== null && !readOnly && !slots.suspended;
+  const reads = (slots.front ?? dock !== null) && !readOnly && !slots.suspended;
   useEffect(() => {
     if (!reads) return;
     const handle = {

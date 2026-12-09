@@ -17,6 +17,7 @@ import { checkFromAssistant, showCheckCard } from "../mindCheck";
 import { useMindTools } from "../mindTools";
 import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
 import { useHeldOutlines, useNoteOutlines } from "../noteOutline";
+import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
 import { useWordImport } from "../wordImport";
@@ -456,7 +457,7 @@ const appCommands: readonly Command[] = [
     group: "open",
     // Opening a conversation changes nothing.
     reversible: true,
-    when: (ctx) => originShown(ctx) !== null,
+    when: (ctx) => !hiddenForOwnAiNow() && originShown(ctx) !== null,
     run(ctx) {
       const origin = originShown(ctx);
       if (origin) void openOrigin(origin);

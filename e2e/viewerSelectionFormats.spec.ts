@@ -44,7 +44,7 @@ test.afterEach(async () => {
 
 /** The app with these files added, a new Mind with its cursor in it, and `name` open beside it. */
 async function openBesideMind(files: string[], name: string, { web = "" } = {}) {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, files);

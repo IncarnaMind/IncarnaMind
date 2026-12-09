@@ -50,7 +50,7 @@ test.afterEach(async () => {
 });
 
 test("Meeting templates can be created from Meetings with no built-in model", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const outputs = test.info().outputPath("templates");
   await mkdir(outputs, { recursive: true });
@@ -83,7 +83,7 @@ test("Meeting templates can be created from Meetings with no built-in model", as
 });
 
 test("a fresh data folder has the built-in Skills: labelled in Settings, and offered in a Question's slash menu", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
 

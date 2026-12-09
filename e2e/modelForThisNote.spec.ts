@@ -48,7 +48,7 @@ test.afterEach(async () => {
 
 /** Starts the app on the test's data folder, 1100px wide, and returns its window. */
 async function start(): Promise<Page> {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   running = app;
   await setWindowSize(app, window, 1100, 900);
   await dismissChatSetup(window);

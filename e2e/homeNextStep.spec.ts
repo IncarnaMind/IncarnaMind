@@ -84,7 +84,11 @@ for (const language of ["en", "zh-CN"] as const)
       test.setTimeout(120_000);
       const t = (key: Parameters<typeof translate>[1], values?: Parameters<typeof translate>[2]) =>
         translate(language, key, values);
-      const running = await launchApp(dataDir, { examples: true, fakeChat: true });
+      const running = await launchApp(dataDir, {
+        examples: true,
+        fakeChat: true,
+        assistantPanel: true,
+      });
       await openExample(running.window);
       let { app, window } = running;
       try {
@@ -185,7 +189,11 @@ for (const language of ["en", "zh-CN"] as const)
         await expect(row(window)).toHaveCount(0);
         await app.close();
 
-        ({ app, window } = await launchApp(dataDir, { examples: true, fakeChat: true }));
+        ({ app, window } = await launchApp(dataDir, {
+          examples: true,
+          fakeChat: true,
+          assistantPanel: true,
+        }));
         await setWindowSize(app, window, width, 800);
         await expect(window.getByTestId("home")).toBeVisible();
         await expect.poll(() => milestone(window)).toBe(true);
@@ -247,7 +255,7 @@ for (const language of ["en", "zh-CN"] as const)
       expect(window.getByTestId("mind-editor").filter({ visible: true })).toContainText(
         `scripted Answer to: ${asked}`,
       );
-    let { app, window } = await launchApp(dataDir, { fakeChat: true });
+    let { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await setLanguage(window, language);
@@ -276,7 +284,7 @@ for (const language of ["en", "zh-CN"] as const)
       await shown(window, "ask");
       await app.close();
 
-      ({ app, window } = await launchApp(dataDir, { fakeChat: true }));
+      ({ app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true }));
       await expect(window.getByTestId("home")).toBeVisible();
       await expect(window.getByTestId("assistant-title")).toHaveText(t("conversation.untitled"));
       await expect(assistantAnswers(window)).toHaveCount(0);

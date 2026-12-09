@@ -1,5 +1,13 @@
 import { create } from "zustand";
-import type { AgentPairing } from "../../core/api";
+import {
+  type AgentPairing,
+  ALL_SHARED_ID,
+  type LibraryGroup,
+  type SearchScope,
+} from "../../core/api";
+import type { ErrorWording } from "../../core/errors";
+import type { MessageKey } from "../../shared/i18n";
+import { foldersReached } from "./agentFolders";
 
 export const NO_AGENTS: readonly AgentPairing[] = [];
 const NO_CLIENTS: readonly string[] = [];
@@ -180,3 +188,90 @@ export const nextReadSeq = (key: string): number => {
 };
 
 export const isLatestRead = (key: string, seq: number): boolean => readSeqByKey.get(key) === seq;
+
+/** Whether an agent given `chosen` can read `folderId` (using `foldersReached` when groups are loaded). */
+export const folderReachable = (
+  groups: readonly Pick<LibraryGroup, "id" | "parentId" | "keepInside">[],
+  chosen: readonly string[],
+  folderId: string,
+): boolean =>
+  groups.some((each) => each.id === folderId)
+    ? foldersReached(groups, chosen).includes(folderId)
+    : chosen.includes(ALL_SHARED_ID) || chosen.includes(folderId);
+
+type CantReadTarget = "note" | "document" | "documents" | "folder";
+
+const CANT_READ_KEY: Record<CantReadTarget, { one: MessageKey; many: MessageKey }> = {
+  note: { one: "noteAsk.cantRead.one", many: "noteAsk.cantRead" },
+  document: { one: "noteAsk.cantReadDocument.one", many: "noteAsk.cantReadDocument" },
+  documents: { one: "noteAsk.cantReadDocuments.one", many: "noteAsk.cantReadDocuments" },
+  folder: { one: "noteAsk.cantReadFolder.one", many: "noteAsk.cantReadFolder" },
+};
+
+function cantReadWordingOf(
+  askable: readonly AgentPairing[],
+  target: { documentId?: string; scope?: SearchScope },
+): ErrorWording {
+  const kind: CantReadTarget =
+    target.documentId !== undefined
+      ? "document"
+      : target.scope?.folderIds.length
+        ? "folder"
+        : target.scope?.documentIds.length
+          ? target.scope.documentIds.length === 1
+            ? "document"
+            : "documents"
+          : "note";
+  const [only] = askable;
+  return askable.length === 1 && only
+    ? { key: CANT_READ_KEY[kind].one, values: { agent: only.name } }
+    : { key: CANT_READ_KEY[kind].many };
+}
+
+export type NoneNoticeDecision =
+  | { kind: "connect" }
+  | { kind: "cant-read"; wording: ErrorWording }
+  | { kind: "cant-ask-document" }
+  | { kind: "silent" };
+
+/**
+ * Decides what to show when `askFirstAgent` finds no AI that can read the target:
+ * 1. No pairing of any kind: the connect-AI notice.
+ * 2. At least one AI can be asked from here now, and none of them reaches the target: the not-given notice.
+ * 3. A pairing exists but none can be asked from here now (ticked only, outside access off, Local mode,
+ *    or consent revoked): keep main's behaviour (#4275) — one-Document sentence, nothing elsewhere.
+ */
+export function decideNoneNotice(
+  {
+    pairings,
+    askable,
+    enabled = true,
+    paused = null,
+    tickedOnly = [],
+  }: {
+    pairings: readonly AgentPairing[];
+    askable: readonly AgentPairing[];
+    enabled?: boolean;
+    paused?: "local-mode" | null;
+    tickedOnly?: readonly string[];
+  },
+  target: { documentId?: string; scope?: SearchScope },
+): NoneNoticeDecision {
+  const usable =
+    !enabled || paused !== null
+      ? []
+      : tickedOnly.length > 0
+        ? askable.filter((each) => !tickedOnly.includes(each.id))
+        : askable;
+  if (usable.length > 0) {
+    return { kind: "cant-read", wording: cantReadWordingOf(usable, target) };
+  }
+  if (pairings.length === 0) {
+    return { kind: "connect" };
+  }
+  // #4275: a pairing exists, but none can be asked from here now; keep main's behaviour for each entry.
+  const oneDocument =
+    target.documentId !== undefined ||
+    (target.scope?.folderIds.length === 0 && target.scope?.documentIds.length === 1);
+  return oneDocument ? { kind: "cant-ask-document" } : { kind: "silent" };
+}

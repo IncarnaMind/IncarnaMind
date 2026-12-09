@@ -170,7 +170,7 @@ async function setUp({
     await writeFile(path, file.bytes);
     paths.push(path);
   }
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   if (textOnly) {

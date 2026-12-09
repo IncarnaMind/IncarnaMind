@@ -100,6 +100,7 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     home,
     ownAi: join(bin, "claude"),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);
@@ -599,6 +600,7 @@ test("Check popover single-line heading, single header Check button, applied Und
     home,
     fakeChat: true,
     ...(process.platform !== "win32" ? { ownAi: join(bin, "claude") } : {}),
+    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);
