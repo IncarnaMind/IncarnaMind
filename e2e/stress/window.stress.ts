@@ -1251,23 +1251,33 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
         await expect(navBtn).toBeVisible();
         await showSettingsPage(window, page);
         await motionSettled(window);
-        // Extract every visible paragraph/description/sentence on this page and assert real copy
-        const lines = await settings.getByTestId(`settings-page-${page}`).evaluate((root) => {
-          const out: string[] = [];
-          for (const el of root.querySelectorAll("h2, h3, h4, p, label, legend, li, span")) {
-            const htmlEl = el as HTMLElement;
-            if (htmlEl.offsetParent === null) continue;
-            if (htmlEl.children.length > 0 && htmlEl.tagName !== "P") continue;
-            const txt = htmlEl.innerText.replace(/\s+/g, " ").trim();
-            if (txt.length >= 2 && !out.includes(txt)) out.push(txt);
-          }
-          return out;
-        });
+        // Extract every visible paragraph/description/sentence once the page's async data loads.
+        const readPageLines = () =>
+          settings.getByTestId(`settings-page-${page}`).evaluate((root) => {
+            const out: string[] = [];
+            for (const el of root.querySelectorAll("h2, h3, h4, p, label, legend, li, span")) {
+              const htmlEl = el as HTMLElement;
+              if (htmlEl.getClientRects().length === 0) continue;
+              if (htmlEl.children.length > 0 && htmlEl.tagName !== "P") continue;
+              const txt = htmlEl.innerText.replace(/\s+/g, " ").trim();
+              if (txt.length >= 2 && !out.includes(txt)) out.push(txt);
+            }
+            return out;
+          });
+        let lines: string[] = [];
+        await expect
+          .poll(
+            async () => {
+              lines = await readPageLines();
+              return lines.length;
+            },
+            {
+              timeout: 5_000,
+              message: `Settings › ${page} (${language}) had too few copy lines`,
+            },
+          )
+          .toBeGreaterThanOrEqual(3);
         settingsCopy[language][page] = lines;
-        expect(
-          lines.length,
-          `Settings › ${page} (${language}) had too few copy lines`,
-        ).toBeGreaterThanOrEqual(3);
         for (const line of lines) {
           expect(
             line,
