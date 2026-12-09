@@ -2472,6 +2472,7 @@ export function createOwnAi({
             }
             if (message.type === "rate_limit_event") {
               limitInfo = mergeOwnAiLimit(limitInfo, extractOwnAiLimit([message]));
+              if (object(message.rate_limit_info).status === "rejected") failure = "plan-limit";
               return;
             }
             if (message.type === "system" && message.subtype === "api_retry") {

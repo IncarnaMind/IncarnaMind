@@ -83,6 +83,7 @@ const NO_HEALTH: Health = {
   checkedAt: null,
   unexamined: [],
   unchecked: [],
+  skipped: 0,
 };
 
 /** The Mind's health as drawn, and whether it is counted from the Mind as it is now. */
@@ -387,6 +388,11 @@ export function HealthCard({
   return (
     <>
       <CheckCardHead stage={stage} doc={doc} mindId={mindId} onNext={goToNext} />
+      {state === null && health.skipped > 0 && !problem && !onlyWaiting && (
+        <p data-testid="health-no-claims" className="mind-health-line">
+          {t("checks.problem.no-claims")}
+        </p>
+      )}
       {onlyWaiting && (
         <ProblemLine
           testId="checks-decide-waiting"

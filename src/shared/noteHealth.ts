@@ -87,6 +87,8 @@ export interface NoteHealth {
   unexamined: number[];
   /** Sentences an outside AI wrote or left unreported (#3862) that still wait in `toCheck`. */
   unchecked: number[];
+  /** Sentences a check judged "nothing to check" that still sit in the Note (#4278). */
+  skipped: number;
 }
 
 /** A check that landed a verdict: an edit of its sentence is a re-check, not an upgrade of one that never ran. */
@@ -119,6 +121,8 @@ export interface CountedSentence {
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
+  /** The sentence was judged "nothing to check" by a previous check (#4278). */
+  skippedByCheck?: boolean;
 }
 
 export const emptyHealth = (): NoteHealth => ({
@@ -149,12 +153,23 @@ export const emptyHealth = (): NoteHealth => ({
   checkedAt: null,
   unexamined: [],
   unchecked: [],
+  skipped: 0,
 });
 
 /** Adds a sentence to the health: what its check found and where it counts. */
 export function countSentence(
   health: NoteHealth,
-  { from, text, claim, citations, inTable: table, state, kind, inUncheckedBlock }: CountedSentence,
+  {
+    from,
+    text,
+    claim,
+    citations,
+    inTable: table,
+    state,
+    kind,
+    inUncheckedBlock,
+    skippedByCheck,
+  }: CountedSentence,
   unexamined: ReadonlySet<string> = new Set(),
   unchecked: ReadonlySet<string> = new Set(),
 ): void {
@@ -238,6 +253,7 @@ export function countSentence(
     return;
   }
   if (state.kind !== "covered" || !claim) {
+    if (skippedByCheck) health.skipped++;
     lookFor(false);
     return;
   }
