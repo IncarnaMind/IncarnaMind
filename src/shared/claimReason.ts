@@ -74,18 +74,20 @@ export function reasonText(
   if (reason === "figures-not-read") return figuresNotReadText(t, detail);
   if (reason === "two-readings") return twoReadingsText(t, language, detail);
   if (reason === "sign-word") return signWordText(t, detail);
+  const trimmed = detail?.trim() ?? "";
   if (reason === "outside-scope" || reason === "beyond-reach" || reason === "signed-out") {
-    const trimmed = detail?.trim() ?? "";
     return trimmed === ""
       ? t(`claim.reason.${reason}.unnamed`)
       : t(`claim.reason.${reason}`, { detail: trimmed, ...params });
   }
-  if (reason === "failed") {
-    const trimmed = detail?.trim() ?? "";
-    return trimmed === ""
-      ? t("claim.reason.failed.unknown")
-      : t("claim.reason.failed", { detail: trimmed, ...params });
-  }
+  if (reason === "plan-limit")
+    return trimmed
+      ? t("agents.ownCheck.problem.plan-limit", { agent: trimmed, ...params })
+      : t("claim.reason.plan-limit");
+  if (reason === "failed")
+    return trimmed
+      ? t("claim.reason.failed", { detail: trimmed, ...params })
+      : t("claim.reason.failed.unknown");
   if (reason !== "read-budget")
     return t(`claim.reason.${reason}`, { detail: detail ?? "", ...params });
   const stop = budgetStopOf(detail);
@@ -250,6 +252,17 @@ export function partVerdictWord(part: ClaimCheckPart): PartVerdictWord {
  * stored mark BEFORE walls hide them so a walled own-view sentence never falsely claims the
  * Documents hold nothing on it.
  */
+function unsupportedKindText(t: Translate, u: UnsupportedReason | null | undefined): string | null {
+  if (!u) return null;
+  if (u.kind === "forecast-certainty") return t("claim.forecast");
+  if (u.kind === "unbacked-cause") return t("claim.unbackedCause");
+  if (u.kind === "units" && u.units)
+    return t(
+      u.units === "another" ? "claim.unsupported.unitsDiffer" : "claim.unsupported.unitsNotGiven",
+    );
+  return u.kind === "sign" ? t("claim.unsupported.signDiffers") : null;
+}
+
 export function unsupportedReasonText(
   t: Translate,
   language: Language,
@@ -263,16 +276,8 @@ export function unsupportedReasonText(
     return hasStoredPassages ? null : t("claim.ownView.nothing");
   }
   if (!unsupported) return null;
-  if (unsupported.kind === "forecast-certainty") return t("claim.forecast");
-  if (unsupported.kind === "unbacked-cause") return t("claim.unbackedCause");
-  if (unsupported.kind === "units" && unsupported.units) {
-    return t(
-      unsupported.units === "another"
-        ? "claim.unsupported.unitsDiffer"
-        : "claim.unsupported.unitsNotGiven",
-    );
-  }
-  if (unsupported.kind === "sign") return t("claim.unsupported.signDiffers");
+  const byKind = unsupportedKindText(t, unsupported);
+  if (byKind) return byKind;
   const trimmed = unsupported.reason?.trim() ?? "";
   if (unsupported.unconfirmed) {
     return [t("claim.unsupported.notConfirmed"), trimmed]
@@ -313,16 +318,8 @@ export function partReasonText(
       (partQuotes(part).length === 0 ? t("claim.ownView.nothing") : null)
     );
   }
-  if (part.unsupported?.kind === "forecast-certainty") return t("claim.forecast");
-  if (part.unsupported?.kind === "unbacked-cause") return t("claim.unbackedCause");
-  if (part.unsupported?.kind === "units" && part.unsupported.units) {
-    return t(
-      part.unsupported.units === "another"
-        ? "claim.unsupported.unitsDiffer"
-        : "claim.unsupported.unitsNotGiven",
-    );
-  }
-  if (part.unsupported?.kind === "sign") return t("claim.unsupported.signDiffers");
+  const byKind = unsupportedKindText(t, part.unsupported);
+  if (byKind) return byKind;
   if (part.unsupported?.unconfirmed) {
     return [t("claim.unsupported.notConfirmed"), part.unsupported.reason]
       .filter(Boolean)

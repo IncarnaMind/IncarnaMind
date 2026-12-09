@@ -119,5 +119,6 @@ export function checkOpinion(
   void checkSentences(editor, mindId, doc, "check-against-documents", {
     ranges: [current.range],
     part: { id: current.id, span: current.span },
+    followPlace: place,
   });
 }
