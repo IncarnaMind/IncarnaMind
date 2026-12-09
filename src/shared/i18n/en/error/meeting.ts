@@ -12,7 +12,7 @@ export const messages = {
   "error.meeting.briefTooLong":
     "The meeting sources are too long for this model. Choose a model with a larger context window for this note.",
   "error.meeting.callHelpAgentConsent":
-    "Your AI can’t answer because its agreement was taken back. Allow it in Settings › Privacy, or choose another in Meetings settings.",
+    "Allow your AI in Settings › Privacy, or choose another in Meetings settings.",
   "error.meeting.callHelpAgentDenied":
     "Share the meeting folder with your selected AI or choose another in Meetings settings.",
   "error.meeting.callHelpAgentFailed":
