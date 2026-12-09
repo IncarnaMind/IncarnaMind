@@ -4,9 +4,10 @@
  * checks it, its results fill in as they land, and Stop keeps what is done. Where there is no text
  * to draw marks beside (a deck, a workbook, a Canvas), the card lists what needs a look.
  */
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { core } from "../core";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { cardStageOf } from "../editor/checkCardStage";
@@ -67,6 +68,17 @@ export function ItemCheckButton({
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
+  const autoOpenOnEnd = useRef(false);
+  const targetId = file?.checkDoc.targetId ?? null;
+
+  useEffect(() => {
+    if (!targetId) return;
+    return core.on("agents.ownCheck", (end) => {
+      if (end.mindId !== targetId || !autoOpenOnEnd.current) return;
+      autoOpenOnEnd.current = false;
+      if (end.outcome !== "stopped" && anchor.current) setOpen(true);
+    });
+  }, [targetId]);
 
   const evaluation = file?.evaluation ?? null;
   const backgroundRun = asked?.asked.background === true && asked.asked.state === "working";
@@ -100,12 +112,21 @@ export function ItemCheckButton({
 
   const runCheck = () => {
     setOpen(false);
+    autoOpenOnEnd.current = true;
     void (async () => {
       const page = file === null && readPage ? await readPage() : undefined;
-      if (page === null) return;
-      await pressCheck(item, undefined, page);
+      if (page === null) {
+        autoOpenOnEnd.current = false;
+        return;
+      }
+      const started = await pressCheck(item, undefined, page);
       const nextOutcome = useItemChecks.getState().outcomes[key];
-      if (nextOutcome && nextOutcome.kind !== "nothing" && anchor.current) setOpen(true);
+      if (nextOutcome) {
+        autoOpenOnEnd.current = false;
+        if (nextOutcome.kind !== "nothing" && anchor.current) setOpen(true);
+      } else if (!started) {
+        autoOpenOnEnd.current = false;
+      }
     })();
   };
   const onPress = (from: HTMLElement) => {

@@ -15,8 +15,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A sentence whose cited fact is supported and whose other part says something is missing, on
@@ -72,9 +72,9 @@ for (const language of ["en", "zh-CN"] as const) {
     const words = CASES[language];
     const sentence = `${words.fact}${words.join}${words.absence}${words.stop}`;
     await writeFile(join(sources, "Tides.md"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1100, 760);
     await addDocuments(window, [join(sources, "Tides.md")]);
