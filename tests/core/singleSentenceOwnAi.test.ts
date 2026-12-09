@@ -83,11 +83,13 @@ async function setup({
   ownAi,
   modelSetUp = false,
   connectClaude = true,
+  claudeFolders = "both",
   sentences = [SPRING],
 }: {
   ownAi?: OwnAiRunner;
   modelSetUp?: boolean;
   connectClaude?: boolean;
+  claudeFolders?: "both" | "coast";
   sentences?: readonly string[];
 }) {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
@@ -123,7 +125,7 @@ async function setup({
     await core.connectAgent({
       name: "Claude Code",
       client: "claude-code",
-      folderIds: [coast.id, ice.id],
+      folderIds: claudeFolders === "coast" ? [coast.id] : [coast.id, ice.id],
       propose: false,
     });
   }
@@ -146,7 +148,9 @@ async function setup({
       widened: span.check.scope.widened,
       says: span.check.says,
       reason: span.check.reason,
+      detail: span.check.detail,
       unsupportedWord: span.check.unsupported?.word ?? null,
+      unsupportedReason: span.check.unsupported?.reason ?? null,
       state: claimCheckShown(span.check, {
         footing: "not-yet-known",
         text: span.sentence.text,
@@ -690,6 +694,8 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
         id: "opinion-refuse-2",
         state: "unsupported",
         unsupportedWord: "not-found",
+        unsupportedReason:
+          "Checked against the Documents on request; nothing supporting this was found.",
       }),
     ]);
   });
@@ -1018,5 +1024,253 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
     expect(retried).toMatchObject({ kind: "checked", sentences: 1, checked: 1 });
     expect(attempts).toBe(3);
     expect(await spans()).toEqual([expect.objectContaining({ state: "supported" })]);
+  });
+
+  // protects=a profile with a built-in model set up still runs single-sentence checks on that built-in model even while an own-AI whole-Note check is running on the same Note (B2); fails_when=checkSentences returns cancelled before preparing the built-in model
+  it("runs on the built-in model even while an own-AI whole-Note check is running on the same Note", async () => {
+    const run = makeRunner(untilStopped);
+    const { core, mindId, ids, spans, modelCalls } = await setup({
+      ownAi: run.adapter,
+      modelSetUp: true,
+      sentences: [SPRING],
+    });
+    const blockId = ids[0];
+    if (!blockId) throw new Error("Missing block id.");
+
+    const started = await core.checkWithOwnAi(mindId);
+    expect(started.kind).toBe("started");
+    await expect.poll(() => run.runs.length).toBe(1);
+
+    const result = await core.checkSentences({
+      requestId: "req-builtin-during-own-check",
+      mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: SPRING.length },
+      action: "check-against-documents",
+    });
+    expect(result).toMatchObject({ kind: "checked", checked: 1 });
+    expect(modelCalls.length).toBeGreaterThan(0);
+    expect(await spans()).toEqual([expect.objectContaining({ text: SPRING, state: "supported" })]);
+
+    await core.stopOwnAiCheck(mindId);
+  });
+
+  // protects=pre-start sealed problems (signed-out, too-old, restricted-mode, unknown) and an uninstalled ACP program return own-ai-problem without writing a checking mark (B3a); fails_when=the call returns checked 0 or Connect your AI
+  it("surfaces pre-start sealed problems and missing ACP programs as own-ai-problem without altering marks", async () => {
+    const cases: Array<{
+      status: OwnAiStatus;
+      expected: string;
+      versions?: { found: string; lowest: string };
+    }> = [
+      { status: { kind: "signed-out" }, expected: "signed-out" },
+      {
+        status: { kind: "too-old", found: "1.0.0", lowest: "2.0.0" },
+        expected: "too-old",
+        versions: { found: "1.0.0", lowest: "2.0.0" },
+      },
+      { status: { kind: "restricted-mode" }, expected: "failed" },
+      { status: { kind: "unknown" }, expected: "no-answer" },
+    ];
+    for (const each of cases) {
+      const run = makeRunner(untilStopped, each.status, true);
+      const { core, mindId, ids, spans } = await setup({
+        ownAi: run.adapter,
+        sentences: [SPRING],
+      });
+      const blockId = ids[0];
+      if (!blockId) throw new Error("Missing block id.");
+      const result = await core.checkSentences({
+        requestId: `req-prestart-${each.status.kind}`,
+        mindId,
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: SPRING.length },
+        action: "check-against-documents",
+      });
+      expect(result).toMatchObject({
+        kind: "own-ai-problem",
+        problem: each.expected,
+        ...(each.versions && { versions: each.versions }),
+      });
+      expect(run.runs).toHaveLength(0);
+      expect(await spans()).toEqual([]);
+    }
+
+    // ACP program connected but not installed on this computer -> own-ai-problem (missing).
+    const missingAcp = makeRunner(untilStopped, { kind: "missing" }, false);
+    const acp = await setup({
+      ownAi: missingAcp.adapter,
+      connectClaude: false,
+      sentences: [SPRING],
+    });
+    await acp.core.setAgentsEnabled(false);
+    await acp.core.setOwnAiProgram("antigravity", true);
+    const blockId = acp.ids[0];
+    if (!blockId) throw new Error("Missing block id.");
+    const missingResult = await acp.core.checkSentences({
+      requestId: "req-acp-missing",
+      mindId: acp.mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: SPRING.length },
+      action: "check-against-documents",
+    });
+    expect(missingResult).toMatchObject({
+      kind: "own-ai-problem",
+      problem: "missing",
+      pairing: expect.objectContaining({ client: "antigravity" }),
+    });
+    expect(await acp.spans()).toEqual([]);
+  });
+
+  // protects=mid-run sign-in and limit failures map to specific claim failure reasons instead of generic failed (B3a); fails_when=signed-out, plan-limit, or billing collapse into generic failed
+  it("records specific failure reasons for mid-run signed-out, plan-limit, and billing failures", async () => {
+    const cases: Array<{
+      endReason: "signed-out" | "plan-limit" | "billing";
+      claimReason: string;
+      detail: string | null;
+    }> = [
+      { endReason: "signed-out", claimReason: "signed-out", detail: "Claude Code" },
+      { endReason: "plan-limit", claimReason: "plan-limit", detail: null },
+      { endReason: "billing", claimReason: "out-of-credit", detail: null },
+    ];
+    for (const each of cases) {
+      const run = makeRunner(async () => ({ kind: "failed", reason: each.endReason }));
+      const { core, mindId, ids, spans } = await setup({
+        ownAi: run.adapter,
+        sentences: [SPRING],
+      });
+      const blockId = ids[0];
+      if (!blockId) throw new Error("Missing block id.");
+      const res = await core.checkSentences({
+        requestId: `req-mid-${each.endReason}`,
+        mindId,
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: SPRING.length },
+        action: "check-against-documents",
+      });
+      expect(res).toMatchObject({ kind: "checked", sentences: 1, checked: 0 });
+      expect(await spans()).toEqual([
+        expect.objectContaining({
+          state: "not-checked",
+          reason: each.claimReason,
+          detail: each.detail,
+        }),
+      ]);
+    }
+  });
+
+  // protects=when the AI answers nothing-to-check on a plain narrowed single-sentence check, the skip is persisted for that sentence only and the runner is called once rather than looping 8 times (B3c); fails_when=orphansLeft re-runs the AI or wipes other sentences' mindCheck entries
+  it("persists a narrowed nothing-to-check skip once without re-running the AI or touching other sentences", async () => {
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: [{ n: given.sentences[0]?.n, verdict: "nothing to check" }],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, client, ids, spans } = await setup({
+      ownAi: run.adapter,
+      sentences: [SPRING, "Thank you for reading."],
+    });
+    const blockId = ids[1];
+    if (!blockId) throw new Error("Missing block id.");
+
+    const result = await core.checkSentences({
+      requestId: "req-nothing-to-check",
+      mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: "Thank you for reading.".length },
+      action: "check-against-documents",
+    });
+
+    expect(result).toMatchObject({ kind: "checked", sentences: 1, checked: 0 });
+    expect(run.runs).toHaveLength(1);
+    expect(await spans()).toEqual([]);
+    expect(mindCheckOf(client.doc)?.skipped).toHaveLength(1);
+  });
+
+  // protects=Search all Documents when a Document lies outside the AI's shared Folders marks the sentence beyond-reach with the AI's name rather than outside-scope (Small #1); fails_when=it marks outside-scope or fails generically
+  it("marks beyond-reach with the AI name when Search all Documents reaches an unshared Folder", async () => {
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, ids, spans } = await setup({
+      ownAi: run.adapter,
+      claudeFolders: "coast",
+      sentences: [ALPINE],
+    });
+    const blockId = ids[0];
+    if (!blockId) throw new Error("Missing block id.");
+
+    const result = await core.checkSentences({
+      requestId: "req-beyond-reach",
+      mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: ALPINE.length },
+      action: "check-against-documents",
+      allDocuments: true,
+    });
+
+    expect(result).toMatchObject({ kind: "checked", sentences: 1, checked: 0 });
+    expect(await spans()).toEqual([
+      expect.objectContaining({
+        text: ALPINE,
+        state: "not-checked",
+        reason: "beyond-reach",
+        detail: "Claude Code",
+      }),
+    ]);
+  });
+
+  // protects=switching to Local mode in the middle of a sealed narrowed check fails the pending checking mark to local-mode instead of leaving it stuck checking (Small #4); fails_when=the sentence stays stuck in checking state
+  it("fails the pending checking mark to local-mode when Local mode is switched on mid-run", async () => {
+    let runStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      runStarted = resolve;
+    });
+    const run = makeRunner(async (_agent, request) => {
+      runStarted();
+      return untilStopped(_agent, request);
+    });
+
+    const { core, mindId, ids, spans } = await setup({
+      ownAi: run.adapter,
+      sentences: [SPRING],
+    });
+    const blockId = ids[0];
+    if (!blockId) throw new Error("Missing block id.");
+
+    const pending = core.checkSentences({
+      requestId: "req-local-midrun",
+      mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: SPRING.length },
+      action: "check-against-documents",
+    });
+    await started;
+    await core.setLocalOnly(true);
+    const result = await pending;
+
+    expect(result).toEqual({ kind: "local-mode" });
+    expect(await spans()).toEqual([
+      expect.objectContaining({
+        text: SPRING,
+        state: "not-checked",
+        reason: "local-mode",
+      }),
+    ]);
   });
 });

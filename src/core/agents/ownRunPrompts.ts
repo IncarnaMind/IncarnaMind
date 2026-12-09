@@ -109,7 +109,12 @@ export function narrowOutcomeOf(settled: OwnAiNoteCheckEnd): OwnAiNarrowOutcome 
   if (settled.kind === "stopped") return { kind: "stopped" };
   if (settled.kind === "problem") {
     if (settled.problem === "local-mode") return { kind: "local-mode" };
-    return { kind: "done", landed: false, problem: settled.problem };
+    return {
+      kind: "problem",
+      pairing: settled.pairing,
+      problem: settled.problem,
+      ...(settled.versions && { versions: settled.versions }),
+    };
   }
   if (settled.end.outcome === "stopped") return { kind: "stopped" };
   if (settled.end.problem === "local-mode") return { kind: "local-mode" };
@@ -117,6 +122,7 @@ export function narrowOutcomeOf(settled: OwnAiNoteCheckEnd): OwnAiNarrowOutcome 
     kind: "done",
     landed: settled.end.outcome === "landed",
     problem: settled.end.problem,
+    pairing: settled.pairing,
   };
 }
 

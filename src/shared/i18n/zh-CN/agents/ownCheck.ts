@@ -27,6 +27,8 @@ export const messages = {
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.managed-settings":
     "这台电脑上的设置使 {agent} 只能用于笔记对话。请改在这篇笔记的对话里让它核对。",
+  "agents.ownCheck.problem.missing":
+    "这台电脑上没有安装 {agent}。安装它，或在“设置 › AI”中改用另一个 AI。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
   "agents.ownCheck.problem.no-marks":
     "{agent} 已结束，但没有标记这篇笔记。再试一次，或在 {agent} 中提问。",

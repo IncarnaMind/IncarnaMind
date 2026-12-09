@@ -196,7 +196,9 @@ for (const widened of [false, true]) {
     await expect(
       window.getByTestId("claim-mark").and(window.locator('[data-check="unsupported"]')),
     ).toHaveCount(1, { timeout: 30_000 });
-    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
+    await expect(window.getByTestId("note-check")).not.toHaveAttribute("data-state", "checking", {
+      timeout: 30_000,
+    });
 
     if (widened) {
       if (await window.getByTestId("check-card").isVisible()) {
@@ -208,12 +210,22 @@ for (const widened of [false, true]) {
         .and(window.locator('[data-check="unsupported"]'));
       await pointAndClick(window, unsupported);
       const card = window.getByTestId("claim-card");
+      await expect(card.getByTestId("claim-search-all")).toBeVisible();
       await pointAndClick(window, card.getByTestId("claim-search-all"));
       await expect(card).toBeVisible();
-      await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
-      await expect(unsupported).toHaveCount(1, { timeout: 30_000 });
-      await expect(card).toBeVisible();
-      await expect(card.getByTestId("claim-search-all")).toHaveCount(0);
+      await expect(card.getByTestId("claim-search-all")).toHaveCount(0, { timeout: 30_000 });
+      await expect(card).toHaveAttribute("data-check", "unsupported", { timeout: 30_000 });
+      await window.keyboard.press("Escape");
+    } else {
+      if (await window.getByTestId("check-card").isVisible()) {
+        await window.keyboard.press("Escape");
+        await expect(window.getByTestId("check-card")).toHaveCount(0);
+      }
+      const unsupported = window
+        .getByTestId("claim-mark")
+        .and(window.locator('[data-check="unsupported"]'));
+      await pointAndClick(window, unsupported);
+      await expect(window.getByTestId("claim-card").getByTestId("claim-search-all")).toBeVisible();
       await window.keyboard.press("Escape");
     }
 
@@ -248,7 +260,6 @@ for (const widened of [false, true]) {
         .getByTestId("palette-item")
         .filter({ hasText: "Check again with the Documents added since" }),
     );
-    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
     await expect
       .poll(
         async () => {
@@ -258,9 +269,16 @@ for (const widened of [false, true]) {
         { timeout: 30_000 },
       )
       .toBe(0);
-    await expect(
-      window.getByTestId("claim-mark").and(window.locator('[data-check="unsupported"]')),
-    ).toHaveCount(1);
+    await window.keyboard.press("Escape");
+    const unsupportedAfter = window
+      .getByTestId("claim-mark")
+      .and(window.locator('[data-check="unsupported"]'));
+    await expect(unsupportedAfter).toHaveCount(1);
+    await pointAndClick(window, unsupportedAfter);
+    // Folder scope still offers Search all Documents; widened all-Documents scope does not.
+    await expect(window.getByTestId("claim-card").getByTestId("claim-search-all")).toHaveCount(
+      widened ? 0 : 1,
+    );
     await app.close();
   });
 }

@@ -11,6 +11,10 @@ export const messages = {
   "claim.reason.answer-failed": "The Answer stopped with an error before this was checked.",
   "claim.reason.assistant-conclusion":
     "The assistant’s own conclusion wasn’t checked. The rest of the sentence is supported.",
+  "claim.reason.beyond-reach":
+    "This note checks against Documents {detail} can’t read. Check its Folders in Settings › AI, or move the note.",
+  "claim.reason.beyond-reach.unnamed":
+    "This note checks against Documents your AI can’t read. Check its Folders in Settings › AI, or move the note.",
   "claim.reason.consent-revoked": "Not checked: you turned off sending to this service.",
   "claim.reason.consent-widened": "Checks now send more than when you allowed them",
   "claim.reason.cost-cap": "Checking it could pass your monthly cap.",
@@ -61,6 +65,8 @@ export const messages = {
     "“{amount}” may be negative because of “{word}” nearby, so it wasn’t checked.",
   "claim.reason.sign-word.unknown":
     "A word nearby may make an amount here negative, so it wasn’t checked.",
+  "claim.reason.signed-out": "{detail} isn’t signed in on this computer.",
+  "claim.reason.signed-out.unnamed": "Your AI isn’t signed in on this computer.",
   "claim.reason.stopped": "Stopped before it was checked.",
   "claim.reason.timed-out": "The model didn’t reply within {detail} seconds.",
   "claim.reason.too-long": "Too long to check in one piece.",

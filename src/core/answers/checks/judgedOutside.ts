@@ -2177,6 +2177,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             each,
             sentence.always,
             narrow,
+            language,
           );
           if (decision.kind !== "judge") {
             if (decision.kind === "unmark") planned.push({ kind: "unmark", each, sentence, id });
@@ -2632,23 +2633,24 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           remainingUnmarkedBlockIds: remainingIds,
         };
       });
-      if (!narrow)
-        content.editSettings(mindId, (settings) =>
-          updateOutsideMindCheck(settings, {
-            fileCheck,
-            at,
-            sentences,
-            skipped,
-            keys,
-            pendingUnmarkedKeys,
-            unsettledTaskKeys,
-            taskBlockIds,
-            unsettledTaskBlockIds,
-            uncoveredAiBlockIds,
-            remainingUnmarkedBlockIds,
-            uncoveredAiOwnBlockIds,
-          }),
-        );
+      content.editSettings(mindId, (settings) =>
+        updateOutsideMindCheck(settings, {
+          narrow,
+          ...(narrow && { taskKeys: new Set(drawn.map((each) => each.key)) }),
+          fileCheck,
+          at,
+          sentences,
+          skipped,
+          keys,
+          pendingUnmarkedKeys,
+          unsettledTaskKeys,
+          taskBlockIds,
+          unsettledTaskBlockIds,
+          uncoveredAiBlockIds,
+          remainingUnmarkedBlockIds,
+          uncoveredAiOwnBlockIds,
+        }),
+      );
       // As `task` would read the Note next: with the skips just written, and without what this
       // run ended unkept.
       const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));
@@ -2677,7 +2679,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               }),
             unskipped: () =>
               lines
-                .filter((each) => !isLineSkipped(each, skippedNow, resolvedNow) && notEnded(each))
+                .filter((e) => !isLineSkipped(e, skippedNow, resolvedNow, narrow) && notEnded(e))
                 .map(lineId),
           },
         },

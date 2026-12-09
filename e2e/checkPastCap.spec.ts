@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -163,6 +163,19 @@ test("a sentence past the most one write checks says why, in English and Chinese
   await expect(marks.first()).toHaveAttribute("data-check", "unsupported", { timeout: 30_000 });
   await expect(card).toBeVisible();
   await expect(card).toHaveAttribute("data-check", "unsupported");
+  const cardBox = await card.boundingBox();
+  const nothingBox = await card.getByTestId("claim-nothing").boundingBox();
+  expect(cardBox).not.toBeNull();
+  expect(nothingBox).not.toBeNull();
+  if (cardBox && nothingBox) {
+    expect(cardBox.height).toBeGreaterThan(70);
+    expect(nothingBox.y + nothingBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 2);
+  }
+  const logged = readFileSync(logFile, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { count: number; texts: string[] });
+  expect(logged).toEqual([{ round: 0, count: 1, texts: [UNCITED] }]);
   await expect(marks.last()).toHaveAttribute("data-claim", "past-2");
   await expect(marks.last()).toHaveAttribute("data-check", "not-checked");
   await app.close();

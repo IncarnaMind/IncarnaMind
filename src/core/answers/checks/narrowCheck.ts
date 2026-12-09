@@ -7,6 +7,7 @@ import type {
   SingleSentenceCheckScope,
 } from "../../agents/askedChecks";
 import type {
+  AgentPairing,
   CheckSentencesResult,
   ClaimCheckAction,
   ClaimCheckAttributes,
@@ -17,6 +18,7 @@ import type {
   WaitingSentences,
 } from "../../api";
 import type { MindContent } from "../../mindContent";
+import { failureForOwnAiProblem } from "./checkAnywayPolicy";
 import { markedSentences, markSentence, type SelectedSentence } from "./sentences";
 
 export {
@@ -33,7 +35,13 @@ export type OwnAiNarrowOutcome =
   | { kind: "running" }
   | { kind: "local-mode" }
   | { kind: "stopped" }
-  | { kind: "done"; landed: boolean; problem: OwnAiCheckProblem | null };
+  | {
+      kind: "problem";
+      pairing: AgentPairing;
+      problem: OwnAiCheckProblem;
+      versions?: { found: string; lowest: string };
+    }
+  | { kind: "done"; landed: boolean; problem: OwnAiCheckProblem | null; pairing?: AgentPairing };
 
 export type OwnAiNarrowRunner = (input: {
   mindId: string;
@@ -90,7 +98,9 @@ export function isLineSkipped(
   },
   skipped: ReadonlySet<string>,
   resolvedBasis?: { isSkipped(blockId: string, occurrence: number, text: string): boolean },
+  narrow?: SingleSentenceCheckScope,
 ): boolean {
+  if (!isNarrowLine(sentence, narrow)) return true;
   if (sentence.always) return false;
   if (sentence.inWorkbookCell && resolvedBasis) {
     return resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text);
@@ -129,13 +139,6 @@ export function narrowRulesNote(narrow: SingleSentenceCheckScope | undefined): s
   return lines.join("\n");
 }
 
-function failureForOwnAiProblem(problem: OwnAiCheckProblem | null): ClaimCheckFailure {
-  if (problem === "plan-limit" || problem === "billing") return "plan-limit";
-  if (problem === "timeout") return "timed-out";
-  if (problem === "beyond-reach") return "outside-scope";
-  return "failed";
-}
-
 export interface OwnAiCheckSentencesDeps {
   content: Pick<MindContent, "read" | "edit">;
   input: {
@@ -161,7 +164,13 @@ export interface OwnAiCheckSentencesDeps {
   recordUnread(blocks: Y.XmlFragment, requestId: string, unread: readonly UnreadFile[]): void;
   framingOf(element: Y.XmlElement): string;
   settleChecking(mindId: string, requestId: string): void;
-  failChecking(blocks: Y.XmlFragment, id: string, reason: ClaimCheckFailure, at: string): boolean;
+  failChecking(
+    blocks: Y.XmlFragment,
+    id: string,
+    reason: ClaimCheckFailure,
+    detail: string | null,
+    at: string,
+  ): boolean;
   retainEvidence(mindId: string): void;
   now(): Date;
   run: OwnAiNarrowRunner;
@@ -251,32 +260,51 @@ export async function runNarrowCheckOnOwnAi(
     ...(part && { part }),
   };
 
+  const failPending = (reason: ClaimCheckFailure, detail: string | null) => {
+    const pendingIds = new Set(targets.map((each) => each.pendingId));
+    const at = deps.now().toISOString();
+    let checked = 0;
+    let updated = false;
+    deps.content.edit(mindId, (blocks) => {
+      for (const { check } of markedSentences(blocks)) {
+        if (!pendingIds.has(check.id)) continue;
+        if (check.state === "checking") {
+          if (deps.failChecking(blocks, check.id, reason, detail, at)) updated = true;
+        } else if (check.state !== "not-checked") {
+          checked += 1;
+        }
+      }
+    });
+    if (updated) deps.retainEvidence(mindId);
+    return checked;
+  };
+
   const outcome = await deps.run({ mindId, narrow, signal, onReady: markPending });
   if (emptyOutcome) return emptyOutcome;
-  if (outcome.kind === "no-own-ai") return deps.fallback;
+  if (outcome.kind === "no-own-ai") {
+    if (targets.length > 0) deps.settleChecking(mindId, requestId);
+    return deps.fallback;
+  }
   if (outcome.kind === "running") return { kind: "cancelled" };
-  if (outcome.kind === "local-mode") return { kind: "local-mode" };
+  if (outcome.kind === "local-mode") {
+    if (targets.length > 0) failPending("local-mode", null);
+    return { kind: "local-mode" };
+  }
   if (outcome.kind === "stopped" || signal.aborted) {
     deps.settleChecking(mindId, requestId);
     return { kind: "cancelled" };
   }
+  if (outcome.kind === "problem" && targets.length === 0) {
+    return {
+      kind: "own-ai-problem",
+      pairing: outcome.pairing,
+      problem: outcome.problem,
+      ...(outcome.versions && { versions: outcome.versions }),
+    };
+  }
 
-  const pendingIds = new Set(targets.map((each) => each.pendingId));
-  const at = deps.now().toISOString();
-  const reason = failureForOwnAiProblem(outcome.problem);
-  let checked = 0;
-  let updated = false;
-  deps.content.edit(mindId, (blocks) => {
-    for (const { check } of markedSentences(blocks)) {
-      if (!pendingIds.has(check.id)) continue;
-      if (check.state === "checking") {
-        if (deps.failChecking(blocks, check.id, reason, at)) updated = true;
-      } else if (check.state !== "not-checked") {
-        checked += 1;
-      }
-    }
-  });
-  if (updated) deps.retainEvidence(mindId);
+  const { reason, detail } = failureForOwnAiProblem(outcome.problem, outcome.pairing?.name ?? null);
+  const checked = failPending(reason, detail);
   return {
     kind: "checked",
     sentences: targets.length,

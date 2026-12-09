@@ -1,17 +1,27 @@
 import type { CheckMindMode } from "../../core/api";
 import { heardOwnAiStart, useAgentAsked } from "./askedAgent";
-import { askFirstAgent } from "./askYourAi";
+import { askFirstAgent, noModel } from "./askYourAi";
 import { checkSentences, useChecks } from "./checks";
 import { core } from "./core";
 import { shownClaims } from "./editor/claimChecks";
-import { setBackgroundCheckRunning } from "./editor/followClaimCheck";
+import { setBackgroundCheckRunning, setOwnAiProblemReporter } from "./editor/followClaimCheck";
 import { mindEditor } from "./editor/openEditors";
 import { editorDoc } from "./editor/proposalReview";
 import { useAppStore } from "./store";
 
 setBackgroundCheckRunning((mindId) => {
-  const entry = useAgentAsked.getState().byKey[`check:${mindId}`];
+  if (!noModel()) return false;
+  const entry = useAgentAsked.getState().byKey[`mind:${mindId}`];
   return entry?.background === true && entry.state === "working";
+});
+
+setOwnAiProblemReporter((mindId, problem) => {
+  heardOwnAiStart(mindId, {
+    kind: "problem",
+    pairing: problem.pairing,
+    problem: problem.problem,
+    ...(problem.versions && { versions: problem.versions }),
+  });
 });
 
 async function recheckAddedOnOwnAi(mindId: string): Promise<boolean> {

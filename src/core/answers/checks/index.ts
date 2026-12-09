@@ -1331,7 +1331,6 @@ export function createChecks(given: ChecksOptions) {
       });
     }
 
-    if (options.ownAiCheckRunning?.(mindId)) return { kind: "cancelled" };
     const { empty, check } = scopeOf(mindId, input.allDocuments);
     if (empty) return empty;
     const { scope: evidenceScope, marked: scope } = check;
@@ -1345,6 +1344,7 @@ export function createChecks(given: ChecksOptions) {
         ready.result.readiness.reason === "no-provider" &&
         ownAiCheckSentences
       ) {
+        if (options.ownAiCheckRunning?.(mindId)) return { kind: "cancelled" };
         if (signal.aborted) return { kind: "cancelled" };
         if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
         return runNarrowCheckOnOwnAi({
@@ -1360,9 +1360,9 @@ export function createChecks(given: ChecksOptions) {
           recordUnread,
           framingOf: framingReader(titleOf(mindId)),
           settleChecking,
-          failChecking: (blocks, id, reason, at) =>
+          failChecking: (blocks, id, reason, detail, at) =>
             updateCheck(blocks, id, (e) =>
-              notCheckedMark(e, blocks, { withResult: noteResult, mindId, at }, reason, null),
+              notCheckedMark(e, blocks, { withResult: noteResult, mindId, at }, reason, detail),
             ),
           retainEvidence,
           now: options.now,

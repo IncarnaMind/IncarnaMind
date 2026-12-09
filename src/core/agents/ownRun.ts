@@ -324,8 +324,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // The consent can wait as long as the User does: what it found may no longer hold.
       const held = options.heldBack(pairing, target.scopeMindId);
       if (options.lifetime.aborted || held) {
-        if (target.kind === "note" && target.narrow && held === "local-mode") {
-          return { kind: "problem", pairing, problem: "local-mode" };
+        if (
+          target.kind === "note" &&
+          target.narrow &&
+          (held === "local-mode" || held === "access")
+        ) {
+          return { kind: "problem", pairing, problem: held };
         }
         return { kind: "link" };
       }

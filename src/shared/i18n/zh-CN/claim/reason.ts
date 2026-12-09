@@ -10,6 +10,10 @@ export const messages = {
   "claim.reason.analysis-unnamed": "句中没有写明这个数字是{detail}",
   "claim.reason.answer-failed": "回答出错停止，这句话尚未核对。",
   "claim.reason.assistant-conclusion": "助手自己的结论未核对。句子的其余部分有依据。",
+  "claim.reason.beyond-reach":
+    "这篇笔记要核对的文档超出了 {detail} 的可读范围。请在“设置 › AI”中检查它的文件夹权限，或移动这篇笔记。",
+  "claim.reason.beyond-reach.unnamed":
+    "这篇笔记要核对的文档超出了你的 AI 的可读范围。请在“设置 › AI”中检查它的文件夹权限，或移动这篇笔记。",
   "claim.reason.consent-revoked": "未核对：你关闭了向此服务发送内容。",
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多",
   "claim.reason.cost-cap": "核对这句话可能超出你设置的每月上限。",
@@ -52,6 +56,8 @@ export const messages = {
   "claim.reason.sign-unclear": "文档未说明这一括号金额的正负号，所以未核对。",
   "claim.reason.sign-word": "附近的“{word}”可能表示“{amount}”是负数，所以未核对。",
   "claim.reason.sign-word.unknown": "附近的词可能表示这里的数字是负数，所以未核对。",
+  "claim.reason.signed-out": "{detail} 尚未在这台电脑上登录。",
+  "claim.reason.signed-out.unnamed": "你的 AI 尚未在这台电脑上登录。",
   "claim.reason.stopped": "核对前已停止。",
   "claim.reason.timed-out": "模型在 {detail} 秒内没有回复。",
   "claim.reason.too-long": "这句话太长，无法一次核对。",

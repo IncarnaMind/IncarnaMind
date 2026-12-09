@@ -1,7 +1,23 @@
 import type * as Y from "yjs";
+import { translate } from "../../../shared/i18n";
 import { readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import type { RunGrant, SingleSentenceCheckScope } from "../../agents/askedChecks";
+import type { ClaimCheckFailure, OwnAiCheckProblem } from "../../api";
+import type { Language } from "../../language";
 import { narrowOf, narrowRulesNote } from "./narrowCheck";
+
+export function failureForOwnAiProblem(
+  problem: OwnAiCheckProblem | null,
+  agentName: string | null,
+): { reason: ClaimCheckFailure; detail: string | null } {
+  if (problem === "plan-limit") return { reason: "plan-limit", detail: null };
+  if (problem === "billing") return { reason: "out-of-credit", detail: null };
+  if (problem === "signed-out") return { reason: "signed-out", detail: agentName };
+  if (problem === "timeout") return { reason: "timed-out", detail: "900" };
+  if (problem === "beyond-reach") return { reason: "beyond-reach", detail: agentName };
+  if (problem === "local-mode") return { reason: "local-mode", detail: null };
+  return { reason: "failed", detail: null };
+}
 
 export const CHECK_ANYWAY_REFUSAL_LINE =
   "The User pressed Check anyway on this sentence and asked for a check against the Documents; report one of: supported, contradicted, overstated, partly supported, or not found.";
@@ -21,19 +37,27 @@ export function withNarrowRules(base: string, grant: RunGrant | undefined): stri
 export function createCheckAnywayTracker() {
   const refusedByRun = new Map<string, Set<string>>();
   return {
-    classify<T extends { verdict: string }>(
+    classify<T extends { verdict: string; explanation?: string | null }>(
       runKey: string,
       sentenceId: string,
       entry: T,
       always: boolean,
       narrow: SingleSentenceCheckScope | undefined,
+      language: Language | null = null,
     ): { kind: "refuse"; checkAnyway: boolean } | { kind: "unmark" } | { kind: "judge"; entry: T } {
       if (narrow?.part && (entry.verdict === "nothing-to-check" || entry.verdict === "own-view")) {
         let set = refusedByRun.get(runKey);
         if (set?.has(sentenceId)) {
           set.delete(sentenceId);
           if (set.size === 0) refusedByRun.delete(runKey);
-          return { kind: "judge", entry: { ...entry, verdict: "not-found" } };
+          return {
+            kind: "judge",
+            entry: {
+              ...entry,
+              verdict: "not-found",
+              explanation: translate(language ?? "en", "claim.checkAnyway.notFoundFallback"),
+            },
+          };
         }
         if (!set) {
           if (refusedByRun.size >= 200) {
@@ -58,6 +82,8 @@ export function createCheckAnywayTracker() {
 export function updateOutsideMindCheck(
   settings: Y.Map<unknown>,
   input: {
+    narrow?: SingleSentenceCheckScope;
+    taskKeys?: ReadonlySet<string>;
     fileCheck: boolean;
     at: string;
     sentences: number;
@@ -73,6 +99,31 @@ export function updateOutsideMindCheck(
   },
 ): void {
   const previous = readMindCheck(settings);
+  if (input.narrow) {
+    const nextSkipped = new Set(previous?.skipped ?? []);
+    let changed = false;
+    for (const key of input.taskKeys ?? []) {
+      if (input.skipped.has(key)) {
+        if (!nextSkipped.has(key)) {
+          nextSkipped.add(key);
+          changed = true;
+        }
+      } else if (nextSkipped.delete(key)) {
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    writeMindCheck(settings, {
+      at: previous?.at ?? input.at,
+      sentences: previous?.sentences ?? input.sentences,
+      stop: previous?.stop ?? null,
+      skipped: [...nextSkipped].filter((key) => input.keys.has(key)),
+      unexamined: (previous?.unexamined ?? []).filter((key) => input.keys.has(key)),
+      ...(previous?.unchecked && { unchecked: previous.unchecked }),
+      ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+    });
+    return;
+  }
   const unchecked = input.fileCheck
     ? []
     : [

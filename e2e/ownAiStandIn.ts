@@ -72,6 +72,8 @@ export interface OwnAiCheckConfig {
   truth?: Array<{
     match: string;
     verdict: string;
+    retryVerdict?: string;
+    retryExplanation?: string;
     sourceQuote?: string;
     explanation?: string;
     change?: { replace: string; with: string };

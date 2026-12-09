@@ -351,6 +351,33 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     } else {
       reported = await callTool("report_check", { mindId, task, results });
       totalMarked += Number(reported?.marked ?? results.length);
+      if (
+        typeof reported?.next === "string" &&
+        reported.next.includes("pressed Check anyway") &&
+        Array.isArray(reported?.unconfirmed) &&
+        reported.unconfirmed.length > 0
+      ) {
+        const retries = [];
+        for (const n of reported.unconfirmed) {
+          const sent = sentences.find((s) => s.n === n);
+          const text = String(sent?.text ?? "");
+          const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+          const verdict = rule?.retryVerdict ?? "not found";
+          retries.push({
+            n,
+            verdict,
+            ...(rule?.retryExplanation ? { explanation: rule.retryExplanation } : {}),
+          });
+        }
+        if (retries.length > 0) {
+          reported = await callTool("report_check", {
+            mindId,
+            task: typeof reported.task === "string" ? reported.task : task,
+            results: retries,
+          });
+          totalMarked += Number(reported?.marked ?? retries.length);
+        }
+      }
     }
     if (!reported?.task) break;
     batch = await drawIfWaiting(reported);

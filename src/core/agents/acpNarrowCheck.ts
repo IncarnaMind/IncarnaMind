@@ -39,6 +39,7 @@ function toCheckProblem(problem: NoteTurnProblem | null | undefined): OwnAiCheck
     case "beyond-reach":
     case "isolation":
     case "too-old":
+    case "missing":
       return problem;
     default:
       return "failed";
@@ -109,7 +110,12 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
           break;
         }
       }
-      if (!picked) return { kind: "done", landed: false, problem: "failed" };
+      if (!picked) {
+        const first = candidates[0];
+        return first
+          ? { kind: "problem", pairing: first.pairing, problem: "missing" }
+          : { kind: "no-own-ai" };
+      }
       if (options.isBusy(mindId) || running.has(mindId)) return { kind: "running" };
 
       running.add(mindId);
@@ -161,9 +167,17 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
         }
         if (start.kind === "busy") return { kind: "running" };
         if (start.kind === "problem") {
-          return { kind: "done", landed: false, problem: toCheckProblem(start.problem) };
+          if (start.problem === "local-mode") return { kind: "local-mode" };
+          return {
+            kind: "done",
+            landed: false,
+            problem: toCheckProblem(start.problem),
+            pairing: picked.pairing,
+          };
         }
-        if (start.kind !== "started") return { kind: "done", landed: false, problem: "failed" };
+        if (start.kind !== "started") {
+          return { kind: "done", landed: false, problem: "failed", pairing: picked.pairing };
+        }
 
         activeConversationId = start.conversationId;
         activeTurnId = start.turnId;
@@ -174,8 +188,16 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
 
         const finalEv = await donePromise;
         if (signal.aborted || !finalEv || finalEv.state === "stopped") return { kind: "stopped" };
-        if (finalEv.state === "landed") return { kind: "done", landed: true, problem: null };
-        return { kind: "done", landed: false, problem: toCheckProblem(finalEv.problem) };
+        if (finalEv.state === "landed") {
+          return { kind: "done", landed: true, problem: null, pairing: picked.pairing };
+        }
+        if (finalEv.problem === "local-mode") return { kind: "local-mode" };
+        return {
+          kind: "done",
+          landed: false,
+          problem: toCheckProblem(finalEv.problem),
+          pairing: picked.pairing,
+        };
       } finally {
         signal.removeEventListener("abort", onAbort);
         unsub();
