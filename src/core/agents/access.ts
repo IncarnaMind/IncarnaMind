@@ -8793,7 +8793,7 @@ export function createAgentAccess(
         }
         return unknownHandle(singleKey, raw);
       }
-      const citation = deps.citing.citeQuote(passage.passageId, looked.quote);
+      const citation = deps.citing.citeQuote(passage.passageId, looked.quote, looked.span);
       if (!citation) return unknownHandle(singleKey, raw);
       const replacement = recordPassageCitation(raw, passage, citation);
       byKey.set(singleKey, replacement);
@@ -8980,7 +8980,7 @@ export function createAgentAccess(
     const found = handledPassage(pairing, inScope, looked);
     if (found === "changed") return changedResult(looked.passageId, looked.place);
     if (!found || deps.notCited(found.passageId)) return unknownResult();
-    const citation = deps.citing.citeQuote(found.passageId, looked.quote);
+    const citation = deps.citing.citeQuote(found.passageId, looked.quote, looked.span);
     if (!citation) return unknownResult();
     const status =
       citation.check === "found" || citation.check === "cant-check" ? citation.check : "not-found";
