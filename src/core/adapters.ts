@@ -2010,6 +2010,8 @@ export interface OwnAiRunner {
      * prompt (#3966).
      */
     waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+    /** False when a warm lease's MCP child connection died between turns, forcing a cold restart. */
+    toolsAlive?(): boolean;
     tools: readonly string[] | "all";
     /**
      * The agent works with its own tools too, on the User's own settings for it (#3653): beside

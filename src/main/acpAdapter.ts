@@ -133,6 +133,8 @@ export interface AcpConversationRun {
   server: AgentLaunch;
   /** Resolves once our grant server finishes answering `tools/list` for this spawn. */
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+  /** False when a warm lease's MCP child connection died between turns, forcing a cold restart. */
+  toolsAlive?(): boolean;
   /** Bounded wait for `waitForToolsListed` before failing closed (`TOOLS_READY_MS` by default). */
   toolsReadyMs?: number;
   /** Short post-`tools/list` settle tick (`TOOLS_SETTLE_MS` by default). */
@@ -232,6 +234,8 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   defaultMode?: string;
   /** Conversation-mode confirmation and live-switching mapping for this program (#4049). */
   permissionModes?: AcpPermissionModeConfig;
+  /** True when a warm server lists MCP tools anew per session rather than once per server (#4213). */
+  listsToolsPerSession?: boolean;
   /** Exact names of this program's own tools that read nothing outside the conversation (#4050). */
   conversationOnlyTools?: ReadonlySet<string>;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
@@ -430,22 +434,27 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     const toolsReady = reusingReadySession
       ? null
       : run.waitForToolsListed
-        ? run.waitForToolsListed(lifecycle.signal).then(
-            () => {
-              toolsListedAt = performance.now();
-              if (sessionId !== null) {
-                const loaded = warm?.loadedSessions.get(sessionId);
-                if (loaded) loaded.toolsReady = true;
-              }
-              return true;
-            },
-            (error: unknown) => {
-              if (!lifecycle.signal.aborted) {
-                console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
-              }
-              return false;
-            },
-          )
+        ? run
+            .waitForToolsListed(
+              lifecycle.signal,
+              warm !== undefined && program.listsToolsPerSession === true,
+            )
+            .then(
+              () => {
+                toolsListedAt = performance.now();
+                if (sessionId !== null) {
+                  const loaded = warm?.loadedSessions.get(sessionId);
+                  if (loaded) loaded.toolsReady = true;
+                }
+                return true;
+              },
+              (error: unknown) => {
+                if (!lifecycle.signal.aborted) {
+                  console.warn(`IncarnaMind's tools didn't report ready to ${agent}:`, error);
+                }
+                return false;
+              },
+            )
         : null;
 
     let child: Awaited<ReturnType<typeof processes.spawn>> | null = null;
@@ -1909,13 +1918,14 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     }
   }
   if (relaunchWithoutActsFlag && !run.signal.aborted) {
+    if (warm) await warm.close();
     const modes = run.modes ? { hear: run.modes.hear } : undefined;
     const waitTools = run.waitForToolsListed;
     const waitForToolsListed = waitTools ? (sig: AbortSignal) => waitTools(sig, true) : undefined;
     return runAcpConversation(
       program,
       { ...run, ...(modes && { modes }), ...(waitForToolsListed && { waitForToolsListed }) },
-      warm,
+      undefined,
     );
   }
   return result;

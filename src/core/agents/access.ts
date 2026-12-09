@@ -272,14 +272,19 @@ import {
   readPictures,
 } from "./pictures";
 import {
+  attachPreloadOfferPassages,
+  fitCheckPassages,
+  resolveCitedForTask,
+  searchTextForSentence,
+} from "./preloadCheckPassages";
+import {
   activatePreloadOffer,
-  buildOfferPreloadState,
   commitRulesState,
   giveBackHeldTasks,
-  type PendingPreloadOffer,
   runSilentPreload,
   type SilentPreloadState,
 } from "./preloadCheckTask";
+import { createPreloadOfferState } from "./preloadOfferState";
 import { previewScopeStamp, rememberPreviewResult, syncPreviewCache } from "./previewCitationCache";
 import {
   ChangeRefused,
@@ -1352,6 +1357,8 @@ export interface AgentAccess {
   checkMindYourself(input: AgentCheckYourselfInput): Promise<AgentCheckTask>;
   /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
   preloadCheckTask?(mindId: string): Promise<string | null>;
+  /** Revalidates live reach and records disclosure/activity once when the preloaded check offer is delivered (#4213). */
+  deliverPreloadedCheckTask?(record?: boolean): string | null;
   /** Marks the Note with the agent's results, each on the Citations IncarnaMind can confirm. */
   reportCheck(input: AgentReportInput): Promise<AgentReported>;
   /** Runs code over what the agent may read, in IncarnaMind's sandbox (#3363). */
@@ -3560,9 +3567,20 @@ export function createAgentAccess(
   const rulesGiven = new Map<string, JudgingRules>();
   /** Notes whose last check result to this connection was their rules alone (#3948). */
   const rulesAlone = new Set<string>();
-  let nextSilentPreload: SilentPreloadState<AgentCheckTask> | undefined;
-  let pendingPreloadOffer: PendingPreloadOffer<JudgingRules> | null = null;
-  let preloadOfferSeq = 0;
+  const preloadOffer = createPreloadOfferState<JudgingRules>({
+    pairingId,
+    readDocumentsEffect: READ_DOCUMENTS,
+    clipSummary: (title) => clip(title, SUMMARY_CHARS),
+    liveReach: () => checkReach(deps.admit(pairingId)),
+    recordDisclosure: (documentIds) =>
+      recordToolDisclosure(
+        "check_mind_yourself",
+        { documentIds },
+        { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
+      ),
+    recordActivity: deps.record,
+    reportError: deps.reportError,
+  });
   /**
    * What a page of a check of `mindId` says of the rules (#3948): the rules, as `sent`, but on the
    * page just after they came alone, which says only `RULES_GIVEN` when they cover it. A model
@@ -3575,7 +3593,10 @@ export function createAgentAccess(
     way: RulesWay,
   ): { how: string; sent?: JudgingRules } => {
     const last = rulesGiven.get(mindId);
-    const same = last?.given === need.given && last.folderId === need.folderId;
+    const same =
+      last !== undefined &&
+      last.folderId === need.folderId &&
+      (last.given === need.given || (way === "handed" && !need.given && last.given));
     const covers =
       same &&
       (!need.framed || last.framed) &&
@@ -6234,6 +6255,18 @@ export function createAgentAccess(
     };
   };
 
+  const citedResolverFor = (pairing: AdmittedPairing, inScope: ReadonlySet<string>) => ({
+    findPassage: (passageId: string) => findPassageInScope(pairing, inScope, passageId),
+    formatPassage: (passage: WindowedPassage, quote: string) =>
+      // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
+      asResult(pairing, passage, keywordTerms(quote), true, quote),
+    mintCiteToken: (passage: WindowedPassage, quote: string) => {
+      if (deps.notCited(passage.passageId)) return null;
+      const citation = deps.citing.citeQuote(passage.passageId, quote);
+      return citation?.check === "found" ? citeTag(mint(pairing, citation).token) : null;
+    },
+  });
+
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
    * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
@@ -6252,26 +6285,11 @@ export function createAgentAccess(
   > => {
     const scope = task.drawn?.documentIds ?? [];
     const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
-    const searchLead = (above: string | undefined) =>
-      above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
-    const searchTextOf = (sentence: AgentCheckSentence) => {
-      const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
-      return [
-        frame?.heading,
-        searchLead(frame?.above),
-        frame?.table,
-        sentence.row,
-        sentence.column,
-        sentence.text,
-      ]
-        .filter(Boolean)
-        .join(" ");
-    };
     const found = await Promise.all(
       task.sentences.map((sentence) =>
         scope.length === 0
           ? []
-          : deps.search(searchTextOf(sentence), scope, {
+          : deps.search(searchTextForSentence(sentence, frameById), scope, {
               maxPassages: SEARCHED_PASSAGES,
               maxDocuments: SEARCHED_PASSAGES,
               candidates: 30,
@@ -6283,53 +6301,28 @@ export function createAgentAccess(
     noteToCheck(pairing, mindId);
     const reach = checkReach(pairing);
     const inScope = new Set(scope.filter((id) => reach.has(id)));
-    const ofCitations = task.sentences.map((_, at) => {
-      const quotes = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
-        const passage = quote.passageId
-          ? findPassageInScope(pairing, inScope, quote.passageId)
-          : null;
-        return passage ? [{ quote, passage }] : [];
-      });
-      // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
-      const cited = quotes.map(({ quote, passage }) =>
-        asResult(pairing, passage, keywordTerms(quote.quote), true, quote.quote),
-      );
-      // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
-      const cites = quotes.flatMap(({ quote, passage }, index) => {
-        const shown = cited[index];
-        if (!shown || deps.notCited(passage.passageId)) return [];
-        const citation = deps.citing.citeQuote(passage.passageId, quote.quote);
-        return citation?.check === "found"
-          ? [{ token: citeTag(mint(pairing, citation).token), passage: shown }]
-          : [];
-      });
-      return { cited, cites };
-    });
+    const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
+    const ofCitations = resolveCitedForTask(
+      publicSentences,
+      task.drawn?.cited,
+      citedResolverFor(pairing, inScope),
+    );
     return task.sentences.map((sentence, at) => {
-      const terms = keywordTerms(searchTextOf(sentence));
+      const terms = keywordTerms(searchTextForSentence(sentence, frameById));
       const searched = (found[at] ?? [])
         .filter((passage) => inScope.has(passage.documentId))
         .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
         .slice(0, SEARCHED_PASSAGES)
         .map((passage) => asResult(pairing, passage, terms, true));
-      const { cited, cites } = ofCitations[at] ?? { cited: [], cites: [] };
-      const { id: _id, ...publicSentence } = sentence;
+      const entry = ofCitations[at];
       return {
-        sentence: publicSentence,
-        passages: [...cited, ...searched],
-        cites,
+        sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),
+        passages: [...(entry?.cited ?? []), ...searched],
+        cites: entry?.cites ?? [],
       };
     });
   };
 
-  /**
-   * Names each part of a Passage shown once, as many whole sentences as fit the bound (#3941): a
-   * Passage shown around another sentence's words is another part, as it may not hold this one's.
-   * A sentence that doesn't fit `alone`, on a page of its own with no Passages and no rules, is
-   * never cut: its number is returned in `tooLong` to be marked Not checked, the same in every
-   * draw (#3948). `fits` is narrower than the bound when part of it is kept for a workbook's
-   * sheets (#3974).
-   */
   const fitted = (
     found: Awaited<ReturnType<typeof withPassages>>,
     build: (
@@ -6340,77 +6333,7 @@ export function createAgentAccess(
     frameById: ReadonlyMap<number, AgentCheckFrame>,
     alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
     fits: (value: object) => boolean = resultFits,
-  ) => {
-    const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
-    const refs = new Map<string, string>();
-    const passages: AgentCheckPassage[] = [];
-    const sentences: AgentCheckSentence[] = [];
-    const frames: AgentCheckFrame[] = [];
-    const sentFrames = new Set<number>();
-    const tooLong: number[] = [];
-    let consumed = 0;
-    for (const { sentence, passages: read, cites } of found) {
-      const added: AgentCheckPassage[] = [];
-      const named: string[] = [];
-      const refOf = new Map<AgentPassage, string>();
-      for (const passage of read) {
-        const known =
-          refs.get(shown(passage)) ?? added.find((each) => shown(each) === shown(passage))?.ref;
-        const ref = known ?? `P${refs.size + added.length + 1}`;
-        if (!known) added.push({ ref, ...passage });
-        if (!named.includes(ref)) named.push(ref);
-        refOf.set(passage, ref);
-      }
-      // Each [cite:…] goes with the Passage showing its quote, none with one not sent (#3946).
-      const givenOf = (): AgentCheckSentence => {
-        const cited = [
-          ...new Set(
-            cites
-              .filter(({ passage }) => named.includes(refOf.get(passage) ?? ""))
-              .map(({ token }) => token),
-          ),
-        ];
-        return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
-      };
-      const nextFrame =
-        sentence.frame !== undefined && !sentFrames.has(sentence.frame)
-          ? frameById.get(sentence.frame)
-          : undefined;
-      const withFrame = nextFrame ? [...frames, nextFrame] : frames;
-      let given = givenOf();
-      if (
-        sentences.length > 0 &&
-        !fits(build([...sentences, given], [...passages, ...added], withFrame))
-      ) {
-        break;
-      }
-      if (sentences.length === 0) {
-        if (!alone({ ...sentence, passages: [] }, nextFrame ? [nextFrame] : [])) {
-          tooLong.push(sentence.n);
-          consumed += 1;
-          continue;
-        }
-        // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
-        while (added.length > 0 && !fits(build([given], added, withFrame))) {
-          const dropped = added.pop();
-          if (dropped) named.splice(named.indexOf(dropped.ref), 1);
-          given = givenOf();
-        }
-        if (!fits(build([given], added, withFrame))) break;
-      }
-      sentences.push(given);
-      consumed += 1;
-      if (nextFrame) {
-        sentFrames.add(nextFrame.id);
-        frames.push(nextFrame);
-      }
-      for (const each of added) {
-        refs.set(shown(each), each.ref);
-        passages.push(each);
-      }
-    }
-    return { sentences, passages, tooLong, consumed, ...(frames.length > 0 && { frames }) };
-  };
+  ) => fitCheckPassages(found, build, frameById, alone, fits);
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
@@ -7014,7 +6937,14 @@ export function createAgentAccess(
       afterAlone: boolean;
       redo?: Redo;
       numbering?: CheckNumbering;
-      offer?: { taskSuffix: string };
+      offer?: {
+        taskSuffix: string;
+        givenHow: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => {
+          how: string;
+          commit: () => void;
+        };
+        onPlainFallback: (plainTask: object) => void;
+      };
     },
   ): Promise<Judged<DrawnTask>> => {
     const buildRequiredForOf = (
@@ -7334,13 +7264,51 @@ export function createAgentAccess(
                   : undefined;
               })()
             : undefined;
+        const offer = conversation.offer;
+        const makeOffer = (
+          sentences: AgentCheckSentence[],
+          candidateHow: string,
+          passages?: AgentCheckPassage[],
+        ) =>
+          build({
+            task: claimedTask,
+            ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+            sentences,
+            ...(passages && { passages }),
+            left: share.left,
+            how: candidateHow,
+            ...(finalFacts !== undefined && { facts: finalFacts }),
+            ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
+          });
+        const offerWithPassages =
+          offer && !sentSheets && (!sheets || sheets.length === 0)
+            ? await attachPreloadOfferPassages({
+                loadEntries: () => withPassages(mindId, claimed.value),
+                onLoadError: (error) => {
+                  if (error instanceof AgentRefusedError) throw error;
+                  deps.reportError(error);
+                },
+                givenHow: () =>
+                  offer.givenHow({
+                    framed: peeked.value.framed === true,
+                    sheets: false,
+                    rows: false,
+                  }),
+                makeCandidate: makeOffer,
+                plainSentences: finalSentences,
+                plainHow: how,
+                onPlainFallback: offer.onPlainFallback,
+                resultFits,
+              })
+            : null;
         return {
           ok: true,
           value: {
             task: claimedTask,
             ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
-            sentences: finalSentences,
-            how,
+            sentences: offerWithPassages ? offerWithPassages.sentences : finalSentences,
+            ...(offerWithPassages && { passages: offerWithPassages.passages }),
+            how: offerWithPassages ? offerWithPassages.how : how,
             ...(finalFacts !== undefined && { facts: finalFacts }),
             ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
             ...(tooLongTotal > 0 && { tooLongCount: tooLongTotal }),
@@ -14373,30 +14341,22 @@ export function createAgentAccess(
       });
     },
 
-    async preloadCheckTask(mindId) {
-      const preload = grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined;
-      if (preload?.peekShare?.(mindId)) return null;
-      const state = buildOfferPreloadState<JudgingRules>(
+    preloadCheckTask(mindId) {
+      return preloadOffer.preload(
         mindId,
-        `o${++preloadOfferSeq}`,
-        preload?.checkNumbering?.(mindId),
+        grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined,
+        () => this.checkMindYourself({ mindId }),
       );
-      nextSilentPreload = state;
-      try {
-        const task = await this.checkMindYourself({ mindId });
-        if (!state.accepted) return null;
-        pendingPreloadOffer = state.accepted;
-        return JSON.stringify(task);
-      } finally {
-        nextSilentPreload = undefined;
-      }
+    },
+
+    deliverPreloadedCheckTask(record?: boolean) {
+      return preloadOffer.deliver(record);
     },
 
     checkMindYourself(input) {
-      const silentPreload = nextSilentPreload;
-      nextSilentPreload = undefined;
+      const silentPreload = preloadOffer.takeSilent();
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
-      if (!silentPreload && pendingPreloadOffer?.mindId === mindId) pendingPreloadOffer = null;
+      if (!silentPreload) preloadOffer.clearPendingFor(mindId);
       const known = deps.minds().find((mind) => mind.id === mindId);
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
       return call(
@@ -14664,7 +14624,31 @@ export function createAgentAccess(
                     numbering: silentPreload
                       ? silentPreload.numbering
                       : hears?.checkNumbering?.(mind.id),
-                    ...(silentPreload && { offer: { taskSuffix: silentPreload.taskSuffix } }),
+                    ...(silentPreload && {
+                      offer: {
+                        taskSuffix: silentPreload.taskSuffix,
+                        givenHow: (holds) => {
+                          const rules = howFor(
+                            mind.id,
+                            {
+                              given: true,
+                              folderId: mind.folderId,
+                              ...holds,
+                              notRead: checkNotRead !== null,
+                            },
+                            afterAlone ? "afterAlone" : "call",
+                          );
+                          return {
+                            how: rules.how,
+                            commit: () => {
+                              sent = rules.sent;
+                            },
+                          };
+                        },
+                        onPlainFallback: (plainTask) =>
+                          silentPreload.setPlainFallback?.(plainTask, sent),
+                      },
+                    }),
                   }
                 : undefined,
             );
@@ -14873,13 +14857,14 @@ export function createAgentAccess(
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           let share = shareOf(hears, mind.id, false);
+          const pendingOffer = preloadOffer.pending();
           if (
             grant?.kind === "conversation" &&
-            pendingPreloadOffer?.mindId === mind.id &&
-            pendingPreloadOffer.task === task
+            pendingOffer?.mindId === mind.id &&
+            pendingOffer.task === task
           ) {
-            const offer = pendingPreloadOffer;
-            pendingPreloadOffer = null;
+            const offer = pendingOffer;
+            preloadOffer.clearPending();
             const load = (all: boolean) =>
               sentencesNow(pairing, mind.id, all, scopeMindId, reportRunKey);
             share = activatePreloadOffer({

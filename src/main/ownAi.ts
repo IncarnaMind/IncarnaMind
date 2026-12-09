@@ -37,6 +37,7 @@ import {
 import { traceError } from "../core/agents/requestTrace";
 import { NOTE_MODES, type OwnAiDraftChangeDelta } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
+import { antigravityConversationRunner, isPooledOwnAiClient } from "./acpPoolPrograms";
 import { createAcpSharedServerPool } from "./acpSharedServerPool";
 import {
   endLeftRuns,
@@ -48,7 +49,7 @@ import {
   short,
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
-import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityConversation } from "./antigravityAcp";
+import { ANTIGRAVITY_ACP_PROGRAM } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -491,8 +492,8 @@ export function createOwnAi({
     }
     if (client === undefined) {
       tasks.push(acpPool.close(undefined, conversationKey, closeOptions));
-    } else if (client === "opencode") {
-      tasks.push(acpPool.close("opencode", conversationKey, closeOptions));
+    } else if (isPooledOwnAiClient(client)) {
+      tasks.push(acpPool.close(client, conversationKey, closeOptions));
     }
     await Promise.all(tasks);
   };
@@ -1546,7 +1547,7 @@ export function createOwnAi({
     hasWarm: (client, conversationKey, leaseKey) => {
       if (client === "claude-code") return warmClaude.hasWarm(conversationKey, leaseKey);
       if (client === "codex") return codexPool.hasWarmLease(leaseKey);
-      if (client === "opencode") return acpPool.hasWarmLease("opencode", leaseKey);
+      if (isPooledOwnAiClient(client)) return acpPool.hasWarmLease(client, leaseKey);
       return false;
     },
 
@@ -1847,7 +1848,7 @@ export function createOwnAi({
           ANTIGRAVITY_SESSIONS,
           antigravity,
           antigravityVersion,
-          runAntigravityConversation,
+          antigravityConversationRunner(acpPool, request.leaseKey, request.conversation?.key),
         ],
         "gemini-cli": ["Gemini CLI", GEMINI_SESSIONS, gemini, geminiVersion, runGeminiConversation],
         goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],

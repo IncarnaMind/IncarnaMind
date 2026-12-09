@@ -959,6 +959,7 @@ export function createAgents(options: AgentsOptions) {
         resultBound: (id) => resultBoundFor(findPairing(id)?.client),
         partBound: (id) => partBoundOf(id, true),
         tools: (id) => conversationToolsFor(findPairing(id)?.client),
+        acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
       },
       pairingId,
@@ -1788,6 +1789,7 @@ export function createAgents(options: AgentsOptions) {
       programVersion(): string | null;
       setPartDelivery(verified: boolean): void;
       prepareCheckTask(): Promise<string | null>;
+      deliverPreloadedCheckTask(record?: boolean): string | null;
       end(): Promise<void>;
     } {
       let version: string | null = null;
@@ -1818,6 +1820,8 @@ export function createAgents(options: AgentsOptions) {
           if (task !== null) sharedAccess = candidate;
           return task;
         },
+        deliverPreloadedCheckTask: (record?: boolean) =>
+          sharedAccess?.deliverPreloadedCheckTask?.(record) ?? null,
       };
     },
 
