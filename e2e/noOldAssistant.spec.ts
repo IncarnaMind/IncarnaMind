@@ -567,6 +567,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
     );
 
     // Profile 2 (AI connected and given Harbour pack): every one of the four entries asks Claude.
+    await acceptPlainTextKeys(window);
     const pairingId = await window.evaluate(async (folderId) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.setAgentsEnabled(true);
