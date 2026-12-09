@@ -147,11 +147,16 @@ export async function askNoteOwnAi(
   prompt: string,
   options?: { openReply?: boolean },
 ): Promise<void> {
-  const input = window.getByTestId("note-ask-input");
+  const input = window
+    .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]:visible')
+    .or(window.locator('[data-testid="note-ask-input"]:visible'))
+    .first();
   await expect(input).toBeVisible();
-  const mindId = await window.evaluate(
-    () =>
-      document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ?? null,
+  const mindId = await input.evaluate(
+    (el) =>
+      el.getAttribute("data-mind-id") ??
+      el.closest<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
+      null,
   );
   const countTurns = () =>
     window.evaluate(async (id) => {
