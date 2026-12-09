@@ -20,7 +20,7 @@ export const messages = {
   "meetings.fill.omitted.one": "{count} 项内容未能添加",
   "meetings.fill.partial": "笔记未能全部补全",
   "meetings.fill.problem.agentUnreached":
-    "{agent} 无权读取这篇笔记。在“设置 › AI”中更改它能读取的内容，或选择一个 AI 模型",
+    "{agent} 无权读取这篇笔记。可在“设置 › AI”中更改它能读取的内容",
   "meetings.fill.problem.alone": "{reason}。",
   "meetings.fill.problem.empty": "模型没有找到可补充的内容",
   "meetings.fill.problem.localMode":

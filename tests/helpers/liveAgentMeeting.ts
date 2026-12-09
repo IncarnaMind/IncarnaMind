@@ -52,10 +52,10 @@ export async function startLiveAgentMeeting(
   await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
   await until(core, meeting.id, (m) => m.cloud === "soniox");
   await core.setMeetingMicrophone({ meetingId: meeting.id, paused: true });
-  const push = (millis: number) => {
+  const push = (millis: number, side: "system" | "microphone" = "system") => {
     for (let i = 0; i < millis; i += 500) {
       clock.advance(500);
-      capture.push("system", 500);
+      capture.push(side, 500);
     }
   };
   const summary = async () => (await core.listMeetings()).find((m) => m.id === meeting.id)?.summary;
