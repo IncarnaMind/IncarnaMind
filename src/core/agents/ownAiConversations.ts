@@ -446,6 +446,8 @@ export interface OwnAiConversationsOptions {
   onTurnEnded?(fields: UsageEventFields<"ai_request_ended">): void;
   /** Called when a check run inside a Note conversation finishes, for `check_run` usage data (#4048). */
   onCheckRun?(fields: UsageEventFields<"check_run">): void;
+  /** Called when a `meeting-notes` turn ends with landed or held changes in its Note (#4270). */
+  onMeetingNotesTurnEnd?(info: noteAskPurpose.MeetingNotesTurnEndInfo): void;
   /** Local index of AI-made Notes, Canvases, Word files and handed files. */
   outputs?: Pick<
     AiOutputs,
@@ -1388,7 +1390,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   // one sent meanwhile that its AI hadn't taken never reached it.
   db.transaction(() => {
     db.run(
-      "UPDATE own_ai_turns SET outcome = 'stopped', updated_at = ? WHERE outcome = 'working'",
+      "UPDATE own_ai_turns SET outcome = 'stopped', problem = COALESCE(problem, 'app-closed'), updated_at = ? WHERE outcome = 'working'",
       [options.now()],
     );
     db.run("UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ? WHERE outcome = 'waiting'", [
@@ -1602,6 +1604,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     runRecord?: TurnRunRecord,
     waitingRequests?: ReadonlySet<string>,
     recordLastEnded = true,
+    meetingWrite?: noteAskPurpose.MeetingWriteAccumulator,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -1676,6 +1679,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         problemDetail,
         resultMeta,
         autoSeen,
+      );
+      noteAskPurpose.notifyMeetingNotesTurnEnd(
+        db,
+        options.onMeetingNotesTurnEnd,
+        turn,
+        changedCount,
+        noteChanges,
+        meetingWrite,
       );
       if (options.outputs) {
         const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
@@ -3032,6 +3043,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       words: turn.request,
       folder: null,
       ...(turn.fixAsk && { fixAsk: true as const }),
+      ...(noteAskPurpose.isMeetingNotesPurpose(turn.purpose) && { meetingNotes: true as const }),
       ...(turn.reviseProposal && { reviseProposal: turn.reviseProposal }),
     };
     let lastEnd = null as NoteTurnEvent | null;
@@ -3577,6 +3589,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           : undefined,
         runRecord,
         of.waitingRequests,
+        true,
+        of.meetingWrite,
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
@@ -3635,6 +3649,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         front.words = taken.words;
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
+        if (noteAskPurpose.isMeetingNotesPurpose(taken.purpose)) front.meetingNotes = true;
+        else delete front.meetingNotes;
         if (taken.reviseProposal) front.reviseProposal = taken.reviseProposal;
         else delete front.reviseProposal;
       }
@@ -4693,6 +4709,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           clearDraft: (targetMindId, callId) => {
             drafts.clearForCall(conversation.id, targetMindId, callId);
           },
+          meetingWrite: (info) => noteAskPurpose.appendMeetingWrite(of.meetingWrite, info),
           coverageStatus: () => coverageStatusOf(of),
           called: (call) => heardCall(of, call, started),
           ended: () => {
@@ -5454,7 +5471,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
            AND t.mind_id != ''
            AND (
              t.outcome IN ('landed', 'failed')
-             OR (t.outcome = 'stopped' AND t.changed_count > 0)
+             OR (t.outcome = 'stopped' AND (t.changed_count > 0 OR t.problem = 'app-closed'))
              OR (t.outcome = 'unsent' AND t.problem IS NOT NULL)
            )
          ORDER BY t.updated_at DESC, t.rowid DESC`,
@@ -6523,6 +6540,8 @@ interface Taken extends NoteChangesState {
   landedOnNote: "written" | "checked" | null;
   /** Checks run via `check_mind_yourself` + `report_check` in this turn, keyed by Note id (#4048). */
   checks: Map<string, { startedAt: number; verdicts: CheckVerdictTracker; hadReport: boolean }>;
+  /** Blocks added or rewritten in place by a `meeting-notes` turn (#4270). */
+  meetingWrite: noteAskPurpose.MeetingWriteAccumulator;
 }
 
 const taking = (
@@ -6570,6 +6589,7 @@ const taking = (
   wroteCitations: false,
   landedOnNote: null,
   checks: new Map(),
+  meetingWrite: { addedIds: [], rewrittenBefore: {} },
 });
 
 /**

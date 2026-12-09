@@ -1122,6 +1122,7 @@ export function createCore(adapters: CoreAdapters): Core {
     noteTitle: (mindId) => mindName(minds.get(mindId)),
     canvas: (canvasId) => canvases.get(canvasId),
   });
+  let syncMeetingTemplate: ((mindId: string) => void) | undefined;
   const content = createMindContent(
     db,
     now,
@@ -1134,6 +1135,7 @@ export function createCore(adapters: CoreAdapters): Core {
       comparisons.mindChanged(mindId);
       checks.mindChanged(mindId);
       noteConversations.changed(mindId);
+      syncMeetingTemplate?.(mindId);
       const renamed = minds.setAutoTitle(mindId, content.peek(mindId, firstLineOf));
       if (renamed) {
         const mind = minds.get(mindId);
@@ -6776,6 +6778,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   transcriptSaved = (meetingId) => meetingFill.transcriptSaved(meetingId);
   transcriptWritten = (meetingId) => meetingFill.transcriptWritten(meetingId);
+  syncMeetingTemplate = (mindId) => meetingFill.syncOwnAiTemplate(mindId);
   meetingFill.resume();
   for (const meetingId of writtenAtStart.splice(0)) meetingFill.transcriptWritten(meetingId);
   /**
@@ -8483,6 +8486,7 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
+    onMeetingNotesTurnEnd: (info) => meetingFill.recordOwnAiTurn(info),
     outputs: withNoteCheckpoints(aiOutputs, versions.saveAiCheckpoint),
     noteSnapshot: (mindId) => {
       try {

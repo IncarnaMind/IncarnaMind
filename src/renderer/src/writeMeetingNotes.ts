@@ -30,62 +30,8 @@ export function meetingWriteNotesRequest(
     : t("meetings.foot.writeNotesRequest");
 }
 
-const templateUndoWatchers = new Map<string, () => void>();
-
-function clearTemplateUndo(meetingId: string): void {
-  templateUndoWatchers.get(meetingId)?.();
-  templateUndoWatchers.delete(meetingId);
-}
-
-/** Keeps `writeupTemplateId` in step with editor Undo/Redo of an own-AI template refill (#4270). */
-function followTemplateUndo(meetingId: string, mindId: string, turnId: string): void {
-  clearTemplateUndo(meetingId);
-  let cancelled = false;
-  let unsub: (() => void) | null = null;
-  templateUndoWatchers.set(meetingId, () => {
-    cancelled = true;
-    unsub?.();
-  });
-  void import("./askedChanges")
-    .then(({ followedOf, useAskedChanges }) => {
-      if (cancelled) return;
-      let stopFollowed: (() => void) | null = null;
-      let currentFollowed: ReturnType<typeof followedOf> = null;
-      let lastUndone = false;
-      const sync = () => {
-        const followed = followedOf(turnId, mindId);
-        if (followed !== currentFollowed) {
-          stopFollowed?.();
-          currentFollowed = followed;
-          stopFollowed = followed ? followed.observe(sync) : null;
-        }
-        const outcome = useAskedChanges.getState().outcomes[turnId]?.[mindId];
-        const state = followed?.state();
-        const undone = outcome === "undone" || state === "undone";
-        if (undone === lastUndone) return;
-        if (!undone && outcome !== "applied" && state !== "done") return;
-        lastUndone = undone;
-        void core
-          .followMeetingFillUndo({ meetingId, undone })
-          .catch(useAppStore.getState().reportError);
-      };
-      const stopStore = useAskedChanges.subscribe(sync);
-      unsub = () => {
-        stopStore();
-        stopFollowed?.();
-      };
-      sync();
-    })
-    .catch(useAppStore.getState().reportError);
-}
-
-/**
- * The Meeting turn once it has ended: what it changed, or null when it didn't land. Keyed by
- * turnId (through `endedByTurn`) so a follow-up taking the conversation's visible slot never
- * leaves Write notes hanging (#3731).
- */
-function landed(conversationId: string, turnId: string): Promise<{ changed: number } | null> {
-  return new Promise((resolve) => {
+const landed = (conversationId: string, turnId: string): Promise<{ changed: number } | null> =>
+  new Promise((resolve) => {
     const settled = (state: ReturnType<typeof useNoteAsks.getState>) => {
       const ended = state.endedByTurn?.[turnId];
       if (ended) {
@@ -103,7 +49,6 @@ function landed(conversationId: string, turnId: string): Promise<{ changed: numb
       if (settled(state)) stop();
     });
   });
-}
 
 /**
  * Write notes (#3762): the meeting's Note asks its own AI to write the notes from the call, as
@@ -114,10 +59,9 @@ export async function writeMeetingNotes(
   meeting: CallStop,
   words: string,
   agentId?: string | null,
-  options?: { templateId?: string | null; trackUndo?: boolean },
+  options?: { templateId?: string | null },
 ): Promise<boolean> {
   const { mindId } = meeting;
-  clearTemplateUndo(meeting.id);
   setWriting(meeting, true);
   let byLink = false;
   const templateId =
@@ -161,16 +105,10 @@ export async function writeMeetingNotes(
     if (went !== "started") return false;
     const started = useNoteAsks.getState().lastByMind[mindId];
     if (!started) return true;
-    if (options?.trackUndo) followTemplateUndo(meeting.id, mindId, started.turnId);
     const ask = await landed(started.conversationId, started.turnId);
     if (ask && ask.changed > 0) {
       await turnApplied(started.turnId);
       await checkFromAssistant(mindId).catch(useAppStore.getState().reportError);
-    } else if (options?.trackUndo) {
-      clearTemplateUndo(meeting.id);
-      await core
-        .followMeetingFillUndo({ meetingId: meeting.id, undone: true })
-        .catch(useAppStore.getState().reportError);
     }
     return true;
   } finally {

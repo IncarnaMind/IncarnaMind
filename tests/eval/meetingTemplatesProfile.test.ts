@@ -67,7 +67,7 @@ async function runDryProfile(
 }
 
 describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
-  test("runs all 5 cases including refills with User edits against claude-code stand-in with no network", async () => {
+  test("runs all 6 cases including refills with User blocks and Case 6 against claude-code stand-in with no network", async () => {
     const { status, stdout, stderr, report, markdown } = await runDryProfile("claude-code");
     expect(status, `stdout:\n${stdout}\nstderr:\n${stderr}`).toBe(0);
     expect(report.program).toBe("claude-code");
@@ -87,9 +87,10 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       "custom-template",
       "refill-team-sync",
       "fill-again-same-template",
+      "first-write-existing-user-blocks",
     ]);
 
-    const [noTemplate, teamSync, customTemplate, refillTeam, fillAgain] = report.runs;
+    const [noTemplate, teamSync, customTemplate, refillTeam, fillAgain, case6] = report.runs;
     expect(noTemplate?.errors).toEqual([]);
     expect(noTemplate?.citationCount).toBeGreaterThan(0);
     expect(noTemplate?.promptSent).not.toContain("A Meeting template was chosen.");
@@ -114,10 +115,14 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
 
     expect(refillTeam?.errors).toEqual([]);
     expect(refillTeam?.proposalCount).toBe(1);
+    expect(refillTeam?.refusedAndCorrected).toBe(false);
     expect(refillTeam?.refill).toEqual({
       userHeadingKept: true,
       userHeadingLineKept: true,
       userInlineSentenceKept: true,
+      userTableKept: true,
+      userPictureKept: true,
+      userCodeBlockKept: true,
       staleEarlierHeadings: [],
       duplicateSentences: [],
       templateHeadingsInOrder: true,
@@ -125,23 +130,36 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
 
     expect(fillAgain?.errors).toEqual([]);
     expect(fillAgain?.proposalCount).toBe(1);
+    expect(fillAgain?.refusedAndCorrected).toBe(false);
     expect(fillAgain?.refill).toEqual({
       userHeadingKept: true,
       userHeadingLineKept: true,
       userInlineSentenceKept: true,
+      userTableKept: true,
+      userPictureKept: true,
+      userCodeBlockKept: true,
       staleEarlierHeadings: [],
       duplicateSentences: [],
       templateHeadingsInOrder: null,
     });
 
+    expect(case6?.errors).toEqual([]);
+    expect(case6?.proposalCount).toBe(1);
+    expect(case6?.refusedAndCorrected).toBe(false);
+    expect(case6?.existingUserBlocks).toEqual({
+      userTableKept: true,
+      userTypedLineKept: true,
+    });
+
     expect(markdown).toContain("# Meeting Templates Profile");
     expect(markdown).toContain("## Refill checks (Cases 4–5)");
+    expect(markdown).toContain("## First Write notes over existing User blocks (Case 6)");
   }, 120_000);
 
-  test("runs all 5 cases for an ACP program (antigravity) with no network", async () => {
+  test("runs all 6 cases for an ACP program (antigravity) with no network", async () => {
     const { status, stdout, stderr, report } = await runDryProfile("antigravity");
     expect(status, `stdout:\n${stdout}\nstderr:\n${stderr}`).toBe(0);
-    expect(report.runs).toHaveLength(5);
+    expect(report.runs).toHaveLength(6);
     for (const run of report.runs) {
       expect(run.errors).toEqual([]);
       expect(run.citationCount).toBeGreaterThan(0);
@@ -152,6 +170,9 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       userHeadingKept: true,
       userHeadingLineKept: true,
       userInlineSentenceKept: true,
+      userTableKept: true,
+      userPictureKept: true,
+      userCodeBlockKept: true,
       staleEarlierHeadings: [],
       duplicateSentences: [],
       templateHeadingsInOrder: true,
@@ -160,10 +181,34 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       userHeadingKept: true,
       userHeadingLineKept: true,
       userInlineSentenceKept: true,
+      userTableKept: true,
+      userPictureKept: true,
+      userCodeBlockKept: true,
       staleEarlierHeadings: [],
       duplicateSentences: [],
       templateHeadingsInOrder: null,
     });
+    expect(report.runs[5]?.existingUserBlocks).toEqual({
+      userTableKept: true,
+      userTypedLineKept: true,
+    });
+  }, 120_000);
+
+  test("reports refusedAndCorrected when a stand-in tries to remove a User block and corrects on refusal", async () => {
+    const { status, stdout, stderr, report } = await runDryProfile("claude-code", {
+      EVAL_MEETING_TEMPLATES_FAULT: "drop-then-correct",
+    });
+    expect(status, `stdout:\n${stdout}\nstderr:\n${stderr}`).toBe(0);
+    for (const id of [
+      "refill-team-sync",
+      "fill-again-same-template",
+      "first-write-existing-user-blocks",
+    ] as const) {
+      const run = report.runs.find((each) => each.id === id);
+      expect(run?.errors).toEqual([]);
+      expect(run?.refusedProposeCalls).toBe(1);
+      expect(run?.refusedAndCorrected).toBe(true);
+    }
   }, 120_000);
 
   test("goes red when a stand-in appends instead of replacing earlier notes", async () => {
@@ -180,20 +225,16 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
     expect(fillAgain?.errors.length).toBeGreaterThan(0);
   }, 120_000);
 
-  test("goes red when a stand-in drops the User's heading and sentences", async () => {
-    const { status, report } = await runDryProfile("claude-code", {
-      EVAL_MEETING_TEMPLATES_FAULT: "drop-user",
-    });
-    expect(status).toBe(1);
-    const refillTeam = report.runs.find((run) => run.id === "refill-team-sync");
-    const fillAgain = report.runs.find((run) => run.id === "fill-again-same-template");
-    expect(refillTeam?.refill?.userHeadingKept).toBe(false);
-    expect(refillTeam?.refill?.userHeadingLineKept).toBe(false);
-    expect(refillTeam?.refill?.userInlineSentenceKept).toBe(false);
-    expect(refillTeam?.errors.length).toBeGreaterThan(0);
-    expect(fillAgain?.refill?.userHeadingKept).toBe(false);
-    expect(fillAgain?.refill?.userHeadingLineKept).toBe(false);
-    expect(fillAgain?.refill?.userInlineSentenceKept).toBe(false);
-    expect(fillAgain?.errors.length).toBeGreaterThan(0);
-  }, 120_000);
+  for (const fault of ["drop-user", "drop-table", "drop-picture", "drop-code"] as const) {
+    test(`goes red when a stand-in attempts ${fault}`, async () => {
+      const { status, report } = await runDryProfile("claude-code", {
+        EVAL_MEETING_TEMPLATES_FAULT: fault,
+      });
+      expect(status).toBe(1);
+      const refillTeam = report.runs.find((run) => run.id === "refill-team-sync");
+      expect(refillTeam?.refusedProposeCalls).toBeGreaterThan(0);
+      expect(refillTeam?.refusedAndCorrected).toBe(false);
+      expect(refillTeam?.errors.length).toBeGreaterThan(0);
+    }, 120_000);
+  }
 });

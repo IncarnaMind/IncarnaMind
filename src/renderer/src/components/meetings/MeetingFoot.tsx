@@ -262,7 +262,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
                   />
                 </div>
               )}
-            {!live && templateProblem?.kind === "fill-problem" && (
+            {!live && templateProblem?.kind === "fill-problem" && meeting.fill?.state === "off" && (
               <div className="meeting-foot-card">
                 <ProblemLine
                   role="alert"

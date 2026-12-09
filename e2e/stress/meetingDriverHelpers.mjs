@@ -417,9 +417,10 @@ function earlierAiParagraphs(markdown) {
   const ai = [];
   const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
   for (const rawLine of String(markdown ?? "").split(/\r?\n/)) {
-    const match = /^¶([1-9]\d*)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+    const match = /^¶(\d+)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
     if (!match) continue;
     const [, num, rest] = match;
+    if (num === "0" && !/^##\s/.test(rest)) continue;
     if (userMarker.test(rest)) continue;
     ai.push(`¶${num}`);
   }
@@ -590,30 +591,70 @@ export async function runMeetingFill({
   const markdown = String(read?.markdown ?? "");
   const hasExisting = /¶1\b/.test(markdown);
   const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
-  const allParas = hasExisting
-    ? markdown
-        .split(/\r?\n/)
-        .map((line) => /^¶([1-9]\d*)(?:[✓✗])?\s+/u.exec(line.trim()))
-        .filter(Boolean)
-        .map((match) => `¶${match[1]}`)
-    : [];
+  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
+  const allParas = [];
+  const userParas = [];
+  let tablePara = null;
+  let picturePara = null;
+  let codePara = null;
+  if (hasExisting) {
+    for (const rawLine of markdown.split(/\r?\n/)) {
+      const match = /^¶([1-9]\d*)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+      if (!match) continue;
+      const para = `¶${match[1]}`;
+      const rest = match[2];
+      allParas.push(para);
+      if (userMarker.test(rest)) {
+        userParas.push(para);
+        if (!tablePara && /\(table,\s*\d+\s*rows?\)/i.test(rest)) tablePara = para;
+        if (!picturePara && /!\[[^\]]*\]\(/.test(rest)) picturePara = para;
+        if (!codePara && /```/.test(rest)) codePara = para;
+      }
+    }
+  }
   const aiParas = hasExisting ? earlierAiParagraphs(markdown) : [];
-  const replaceParas = fault === "append-only" ? [] : fault === "drop-user" ? allParas : aiParas;
   const body = lines.join("\n");
-  const changes =
+  const buildChanges = (replaceParas) =>
     replaceParas.length > 0
       ? [
           { paragraph: replaceParas[0], text: body },
           ...replaceParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
         ]
       : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
-  await streamAndPropose({
-    mindId,
-    ...(read?.version ? { version: read.version } : {}),
-    changes,
-    chunkSize: 450,
-    sleepMs: 2,
-  });
+
+  if (fault === "drop-then-correct" && userParas.length > 0) {
+    const target = tablePara ?? picturePara ?? codePara ?? userParas[0];
+    const firstTry = await streamAndPropose({
+      mindId,
+      ...(read?.version ? { version: read.version } : {}),
+      changes: buildChanges([target, ...aiParas]),
+      chunkSize: 450,
+      sleepMs: 2,
+    });
+    if (!firstTry) {
+      await streamAndPropose({
+        mindId,
+        ...(read?.version ? { version: read.version } : {}),
+        changes: buildChanges(aiParas),
+        chunkSize: 450,
+        sleepMs: 2,
+      });
+    }
+  } else {
+    let replaceParas = aiParas;
+    if (fault === "append-only") replaceParas = [];
+    else if (fault === "drop-user") replaceParas = allParas;
+    else if (fault === "drop-table" && tablePara) replaceParas = [tablePara, ...aiParas];
+    else if (fault === "drop-picture" && picturePara) replaceParas = [picturePara, ...aiParas];
+    else if (fault === "drop-code" && codePara) replaceParas = [codePara, ...aiParas];
+    await streamAndPropose({
+      mindId,
+      ...(read?.version ? { version: read.version } : {}),
+      changes: buildChanges(replaceParas),
+      chunkSize: 450,
+      sleepMs: 2,
+    });
+  }
 
   finish(
     zh

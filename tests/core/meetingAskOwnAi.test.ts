@@ -888,13 +888,14 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(readMindOutput).toContain("My own live meeting note.");
       expect(readMindOutput).toContain("(the User wrote this)");
 
-      // 2. Switching to built-in meeting-team on a stopped own-AI meeting updates fill + Undo flips templateId.
+      // 2. Switching to built-in meeting-team on a stopped own-AI meeting keeps writeupTemplateId
+      //    until the turn lands, then core moves it on landing and Undo/Redo.
       const refilled = await started.core.setMeetingWriteupTemplate(
         started.meeting.id,
         builtInTeam.id,
       );
       expect(refilled.fill?.state).toBe("own-ai");
-      expect(refilled.writeupTemplateId).toBe(builtInTeam.id);
+      expect(refilled.writeupTemplateId).toBe(custom.skill.id);
 
       const { ended: secondEnded } = turnsOf(started.core);
       await started.core.askInNote({
@@ -908,17 +909,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(runner.runs[1]?.prompt).toContain(
         '["Progress","Decisions","Blockers","Next steps with owners"]',
       );
-
-      const undone = await started.core.followMeetingFillUndo({
-        meetingId: started.meeting.id,
-        undone: true,
-      });
-      expect(undone.writeupTemplateId).toBe(custom.skill.id);
-      const redone = await started.core.followMeetingFillUndo({
-        meetingId: started.meeting.id,
-        undone: false,
-      });
-      expect(redone.writeupTemplateId).toBe(builtInTeam.id);
+      // Since the stand-in made 0 changes, writeupTemplateId stays on custom.skill.id.
+      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBe(custom.skill.id);
 
       // 3. Explicit templateId: null omits template instructions even when writeupTemplateId is set.
       const { ended: defaultEnded } = turnsOf(started.core);
@@ -952,6 +944,119 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       expect(unreached.fill?.state).toBe("off");
       expect(unreached.fill?.problem?.kind).toBe("no-model");
       expect(unreached.fill?.problem?.agent).toBe(started.pairing.name);
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=pins four prompt/template invariants (#4270): (1) replace-earlier-AI-notes line on stopped meetings, (2) voice memos never get template instructions even if templateId is supplied, (3) queued turns delivered via formatSentAtDelivery carry the template, and (4) a Chinese call under English UI uses Chinese built-in template headings; fails_when=any of these four paths is dropped or uses the wrong language
+  test("pins replace sentence, memo template guard, queued template delivery, and call language overriding UI language", async () => {
+    const delivered: { id: string; prompt: string }[] = [];
+    const holdFirst = Promise.withResolvers<RunEnd>();
+    const firstStarted = Promise.withResolvers<void>();
+    let runIdx = 0;
+    const runner = ownAi(async (_agent, request) => {
+      runIdx += 1;
+      if (runIdx === 1) {
+        request.own?.meanwhile?.((id, prompt) => {
+          delivered.push({ id, prompt: typeof prompt === "function" ? prompt() : prompt });
+        });
+        firstStarted.resolve();
+        return holdFirst.promise;
+      }
+      return { kind: "finished", reply: "Notes written." } as const;
+    });
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["我们决定周五发布新版。", "请王明在周四前完成回归测试。"],
+      "claude-code",
+      {
+        ownAi: runner.adapter,
+        paths: { builtInSkills: "resources/skills" },
+      },
+    );
+    try {
+      await started.core.updateSettings({ user: { language: "en" } });
+      const builtInTeam = (await started.core.listSkills()).find(
+        (each) => each.name === "meeting-team" && each.meetingTemplate,
+      );
+      if (!builtInTeam) throw new Error("Built-in meeting-team template missing");
+
+      // Record Chinese lines in English UI, then stop.
+      started.push(4500);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      await vi.waitFor(async () => {
+        const doc = (await started.core.listDocuments()).find(
+          (each) => each.id === saved.documentId,
+        );
+        expect(doc?.status).toBe("ready");
+      });
+
+      // 1 & 4: Start a Chinese call writeup with English UI; verify replace sentence + Chinese team headings.
+      const { ended: firstEnded } = turnsOf(started.core);
+      const firstStart = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Write the notes from the call using the “Team sync” template",
+        purpose: { kind: "meeting-notes", templateId: builtInTeam.id },
+      });
+      expect(firstStart).toMatchObject({ kind: "started" });
+      await firstStarted.promise;
+
+      const firstPrompt = runner.runs[0]?.prompt ?? "";
+      expect(firstPrompt).toContain("replace any earlier AI-written meeting notes");
+      expect(firstPrompt).toContain(
+        "Keep every block, heading, and line marked as the User's intact",
+      );
+      // Call is in Chinese while UI is English -> built-in meeting-team headings must be Chinese.
+      expect(firstPrompt).toContain('["工作进展","已作决定","遇到的阻碍","下一步及负责人"]');
+      expect(firstPrompt).not.toContain('["Progress","Decisions","Blockers"');
+
+      // 3: Queue a second templated Write notes turn while the first runs -> delivered prompt carries template.
+      if (firstStart.kind !== "started") throw new Error("Expected started turn");
+      const queuedStart = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        conversationId: firstStart.conversationId,
+        intoRunning: true,
+        words: "Write again using Team sync",
+        purpose: { kind: "meeting-notes", templateId: builtInTeam.id },
+      });
+      if (queuedStart.kind !== "sent") throw new Error("Expected queued turn");
+      await started.core.sendNowInNote(firstStart.conversationId, queuedStart.turnId);
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]?.prompt).toContain("A Meeting template was chosen.");
+      expect(delivered[0]?.prompt).toContain(
+        '["工作进展","已作决定","遇到的阻碍","下一步及负责人"]',
+      );
+
+      holdFirst.resolve({ kind: "finished", reply: "Done." });
+      await firstEnded();
+
+      // 2: Voice memo must never carry meeting template instructions even if purpose includes templateId.
+      const [folderId] = started.pairing.folderIds;
+      const memo = await started.core.recordMemo(folderId ? { folderId } : undefined);
+      await until(started.core, memo.id, (state) => state.cloud === "soniox");
+      started.push(2500, "microphone");
+      await until(started.core, memo.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(memo.id);
+      await until(started.core, memo.id, (state) => state.state === "saved" && !!state.documentId);
+      const { ended: memoEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId: memo.mindId,
+        words: translate("en", "meetings.memo.writeNotesRequest"),
+        purpose: { kind: "meeting-notes", templateId: builtInTeam.id },
+      });
+      await memoEnded();
+      const memoPrompt = runner.runs.at(-1)?.prompt ?? "";
+      expect(memoPrompt).toContain("This note is for a voice memo.");
+      expect(memoPrompt).not.toContain("A Meeting template was chosen.");
+      expect(memoPrompt).not.toContain("replace any earlier AI-written meeting notes");
     } finally {
       started.core.close();
     }

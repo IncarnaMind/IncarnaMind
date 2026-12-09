@@ -1,0 +1,239 @@
+import * as Y from "yjs";
+import { INLINE_CODE_MARK } from "../../shared/aiText";
+import type { MessageKey, MessageParams } from "../../shared/i18n";
+import { hasMarkIn } from "../../shared/markKeys";
+import { readProposalAttribute } from "../../shared/proposals";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  CHART_NODE,
+  FOOTNOTE_NODE,
+  GENERATED_MARK,
+  PICTURE_NODE,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_INSERT_MARK,
+} from "../api";
+import { fillFingerprint } from "../meetings/refill";
+import { layout, textBlocksOf } from "../proposals/write";
+import type { CallHears } from "./askedChecks";
+import { type InvalidNoteWrite, invalidNoteWrite } from "./noteWriteRefusal";
+import type { NamedChange, NamedNote, NamedOptions, NamedParagraph } from "./proposals";
+
+type Attributes = Record<string, unknown>;
+
+const PROTECTED_WHOLE_BLOCKS: ReadonlySet<string> = new Set([
+  PICTURE_NODE,
+  CHART_NODE,
+  "codeBlock",
+  "blockMath",
+  "horizontalRule",
+]);
+
+const USER_INLINE_NODES: ReadonlySet<string> = new Set([FOOTNOTE_NODE, "inlineMath"]);
+
+const isInsertedProposal = (element: Y.XmlElement): boolean =>
+  readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert";
+
+/** Counts non-whitespace AI and User characters plus non-AI inline nodes in one text block. */
+function tallyTextBlock(element: Y.XmlElement): {
+  ai: number;
+  user: number;
+  hasUserInline: boolean;
+} {
+  let ai = 0;
+  let user = 0;
+  let hasUserInline = false;
+  for (const { node } of layout(element)) {
+    if (node instanceof Y.XmlText) {
+      for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
+        if (typeof run.insert !== "string") continue;
+        const attrs = run.attributes ?? {};
+        if (hasMarkIn(PROPOSAL_INSERT_MARK, attrs)) continue;
+        const count = run.insert.replace(/\s+/g, "").length;
+        if (count === 0) continue;
+        if (attrs[GENERATED_MARK] != null) ai += count;
+        else user += count;
+      }
+      continue;
+    }
+    if (node instanceof Y.XmlElement && !isInsertedProposal(node)) {
+      if (USER_INLINE_NODES.has(node.nodeName) || PROTECTED_WHOLE_BLOCKS.has(node.nodeName)) {
+        hasUserInline = true;
+      }
+    }
+  }
+  return { ai, user, hasUserInline };
+}
+
+function hasProtectedDescendant(parent: Y.XmlElement): boolean {
+  for (const child of parent.toArray()) {
+    if (!(child instanceof Y.XmlElement) || isInsertedProposal(child)) continue;
+    if (PROTECTED_WHOLE_BLOCKS.has(child.nodeName)) return true;
+    if (hasProtectedDescendant(child)) return true;
+  }
+  return false;
+}
+
+/**
+ * Ownership of a Block in a meeting Note (#4270): null only when the Block is wholly AI-written
+ * and unchanged by the User. Tables, pictures, charts, code blocks, display formulas, horizontal
+ * rules, and paragraphs holding emoji, punctuation, symbols or User inline code are all marked.
+ */
+export function classifyMeetingBlock(element: Y.XmlElement): "wrote" | "changed" | null {
+  if (PROTECTED_WHOLE_BLOCKS.has(element.nodeName)) return "wrote";
+  if (element.nodeName === "table") {
+    let ai = 0;
+    let user = 0;
+    let hasUser = hasProtectedDescendant(element);
+    for (const { element: cell } of textBlocksOf(element)) {
+      if (isInsertedProposal(cell)) continue;
+      const counts = tallyTextBlock(cell);
+      ai += counts.ai;
+      user += counts.user;
+      if (counts.hasUserInline) hasUser = true;
+    }
+    if (user > 0 || hasUser) return ai > 0 ? "changed" : "wrote";
+    return ai > 0 ? null : "wrote";
+  }
+  const { ai, user, hasUserInline } = tallyTextBlock(element);
+  if (user > 0 || hasUserInline) return ai > 0 ? "changed" : "wrote";
+  return ai > 0 ? null : "wrote";
+}
+
+function findElementById(parent: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElement | null {
+  for (const child of parent.toArray()) {
+    if (!(child instanceof Y.XmlElement)) continue;
+    if (child.getAttribute(BLOCK_ID_ATTRIBUTE) === id) return child;
+    const nested = findElementById(child, id);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+/**
+ * Paragraph names targeted for removal or replacement by a meeting-notes `propose_changes` call
+ * that are not wholly AI-written and unchanged by the User (#4270).
+ */
+export function protectedMeetingBlocks(
+  blocks: Y.XmlFragment,
+  note: NamedNote,
+  changes: readonly NamedChange[],
+): string[] {
+  const seen = new Set<string>();
+  const blocked: string[] = [];
+  for (const change of changes) {
+    if (change.kind === "add") continue;
+    const paragraph = note.paragraphs[change.at];
+    if (!paragraph || paragraph.yours === "added" || seen.has(paragraph.name)) continue;
+    const element = findElementById(blocks, paragraph.blockId);
+    if (!element) continue;
+    if (classifyMeetingBlock(element) !== null) {
+      seen.add(paragraph.name);
+      blocked.push(paragraph.name);
+    }
+  }
+  return blocked;
+}
+
+/** Actionable refusal naming every protected paragraph a meeting-notes call tried to remove or replace. */
+export function meetingProtectedError(
+  t: (key: MessageKey, params?: MessageParams) => string,
+  names: readonly string[],
+): InvalidNoteWrite {
+  if (names.length === 1) {
+    return invalidNoteWrite(t, "preserve-text", "agents.propose.meetingKeepUser.one", {
+      name: names[0] ?? "",
+    });
+  }
+  return invalidNoteWrite(t, "preserve-text", "agents.propose.meetingKeepUser.other", {
+    names: names.join(t("agents.propose.namesJoin")),
+  });
+}
+
+/** Captures before-write fingerprints of Blocks targeted for in-place rewrite (#4270). */
+export function rewrittenBlockFingerprints(
+  meetingNotes: boolean | undefined,
+  blocks: Y.XmlFragment,
+  note: NamedNote,
+  changes: readonly NamedChange[],
+): Record<string, string> | undefined {
+  if (!meetingNotes) return undefined;
+  const out: Record<string, string> = {};
+  for (const change of changes) {
+    if (change.kind !== "rewrite") continue;
+    const blockId = note.paragraphs[change.at]?.blockId;
+    if (!blockId || blockId in out) continue;
+    const element = findElementById(blocks, blockId);
+    if (element) out[blockId] = fillFingerprint(element);
+  }
+  return out;
+}
+
+export function whoseRun(attributes: Attributes): "user" | "ai" | null {
+  if (hasMarkIn(PROPOSAL_INSERT_MARK, attributes) || INLINE_CODE_MARK in attributes) return null;
+  return attributes[GENERATED_MARK] != null ? "ai" : "user";
+}
+
+/** Whether a paragraph's words are the User's: every one, some, or none (ordinary Notes). */
+export function usersWordsIn(element: Y.XmlElement): NamedParagraph["users"] {
+  let theirs = 0;
+  let ai = 0;
+  for (const { node } of layout(element)) {
+    if (!(node instanceof Y.XmlText)) continue;
+    for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
+      if (typeof run.insert !== "string") continue;
+      const whose = whoseRun(run.attributes ?? {});
+      const counted = run.insert.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+      if (whose === "ai") ai += counted;
+      else if (whose === "user") theirs += counted;
+    }
+  }
+  if (theirs === 0) return null;
+  return ai === 0 ? "wrote" : "changed";
+}
+
+/** Computes `NamedParagraph["users"]` for prose Blocks, honoring `allBlocks` on meeting Notes. */
+export const blockUsersFor = (
+  element: Y.XmlElement,
+  users: NamedOptions["users"],
+  added: boolean,
+  title: boolean,
+): NamedParagraph["users"] =>
+  users && !title
+    ? users.allBlocks
+      ? added
+        ? null
+        : classifyMeetingBlock(element)
+      : usersWordsIn(element)
+    : null;
+
+/** Enforces B1 protection and returns before-write fingerprints for in-place rewrites (#4270). */
+export function prepareMeetingWrite(
+  meetingNotes: boolean | undefined,
+  blocks: Y.XmlFragment,
+  note: NamedNote,
+  placed: readonly NamedChange[],
+  t: (key: MessageKey, params?: MessageParams) => string,
+): Record<string, string> | undefined {
+  if (!meetingNotes) return undefined;
+  const blocked = protectedMeetingBlocks(blocks, note, placed);
+  if (blocked.length > 0) throw meetingProtectedError(t, blocked);
+  return rewrittenBlockFingerprints(meetingNotes, blocks, note, placed);
+}
+
+/** Reports newly added and rewritten Blocks of a `meeting-notes` `propose_changes` call (#4270). */
+export function reportMeetingWrite(
+  meetingNotes: boolean | undefined,
+  hears: CallHears | null | undefined,
+  written: {
+    kinds: readonly unknown[];
+    beforeIds: ReadonlySet<string>;
+    rewrittenBefore?: Record<string, string>;
+  },
+  writtenBlockIds: ReadonlySet<string>,
+): void {
+  if (!meetingNotes || !hears?.meetingWrite || written.kinds.length === 0) return;
+  hears.meetingWrite({
+    addedBlockIds: [...writtenBlockIds].filter((id) => !written.beforeIds.has(id)),
+    ...(written.rewrittenBefore && { rewrittenBefore: written.rewrittenBefore }),
+  });
+}

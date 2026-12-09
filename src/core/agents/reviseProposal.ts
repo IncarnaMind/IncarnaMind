@@ -109,6 +109,35 @@ export const ownPendingFor = (
 ): OwnProposals =>
   withReviseTarget(base, captured === undefined ? reviseTargetFor(grant, mindId) : captured);
 
+export function removalNeighborsOf(
+  placed: readonly { kind: string; at?: number }[],
+  before: readonly { blockId: string }[],
+  after: readonly { blockId: string; yours?: string; gone?: true }[],
+): string[] {
+  const firstRemovedAt = placed.reduce(
+    (earliest, change) =>
+      change.kind === "remove" && change.at !== undefined
+        ? Math.min(earliest, change.at)
+        : earliest,
+    Number.POSITIVE_INFINITY,
+  );
+  if (!Number.isFinite(firstRemovedAt)) return [];
+  const survivingIds = new Set(
+    after.filter((p) => p.yours !== "removed" && !p.gone).map((p) => p.blockId),
+  );
+  const neighbors: string[] = [];
+  const afterRemoval = before
+    .slice(firstRemovedAt + 1)
+    .find((p) => survivingIds.has(p.blockId))?.blockId;
+  const beforeRemoval = before
+    .slice(0, firstRemovedAt)
+    .reverse()
+    .find((p) => survivingIds.has(p.blockId))?.blockId;
+  if (afterRemoval) neighbors.push(afterRemoval);
+  if (beforeRemoval && beforeRemoval !== afterRemoval) neighbors.push(beforeRemoval);
+  return neighbors;
+}
+
 /** Builds `NamedOptions` for `access.ts` while keeping captured-absence semantics intact. */
 export const namedOptionsFor = (
   own: boolean,
@@ -118,14 +147,21 @@ export const namedOptionsFor = (
   captured: NoteReviseProposal | null | undefined,
   t: (key: "agents.mind.usersWrote" | "agents.mind.usersChanged") => string,
   noteTranscripts?: readonly { mindId: string }[],
-) => ({
-  title: true,
-  ownPending: ownPendingFor(base, grant, mindId, captured),
-  ...((own ||
-    (mindId !== undefined && noteTranscripts?.some((each) => each.mindId === mindId))) && {
-    users: { wrote: t("agents.mind.usersWrote"), changed: t("agents.mind.usersChanged") },
-  }),
-});
+) => {
+  const meetingNote =
+    mindId !== undefined && noteTranscripts?.some((each) => each.mindId === mindId);
+  return {
+    title: true,
+    ownPending: ownPendingFor(base, grant, mindId, captured),
+    ...((own || meetingNote) && {
+      users: {
+        wrote: t("agents.mind.usersWrote"),
+        changed: t("agents.mind.usersChanged"),
+        ...(meetingNote && { allBlocks: true as const }),
+      },
+    }),
+  };
+};
 
 /** Builds the `made` metadata for an outside-agent proposal batch, keeping revisions un-auto-applied. */
 export function outsideAgentMade(

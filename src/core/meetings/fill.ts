@@ -63,6 +63,7 @@ import {
   tidiedNote,
   wordsAdded,
 } from "./memo";
+import { createOwnAiTemplateTracker } from "./ownAiTemplate";
 import {
   fillFingerprint,
   fillFingerprints,
@@ -204,6 +205,7 @@ export interface MeetingFillOptions {
   content: Pick<MindContent, "read" | "edit">;
   meetings: {
     get(meetingId: string): Meeting;
+    list?(): Meeting[];
     storedFill(meetingId: string): StoredFill | null;
     setFill(meetingId: string, fill: StoredFill | null, templateId?: string | null): Meeting;
     unfinishedFills(): { meetingId: string; fill: StoredFill }[];
@@ -1815,6 +1817,8 @@ export function createMeetingFill(options: MeetingFillOptions) {
         ? meetings.setFill(meetingId, next.fill, next.templateId)
         : meetings.setFill(meetingId, next.fill);
     },
+
+    ...createOwnAiTemplateTracker(content, meetings, () => closed),
 
     /** At start, pick up the notes that were still being prepared. */
     resume(): void {

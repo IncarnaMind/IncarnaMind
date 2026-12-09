@@ -204,6 +204,7 @@ import {
   sentenceRefTag,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import * as meetingGuard from "./meetingNotesGuard";
 import {
   type ChangeEnd,
   changeEndOf,
@@ -13572,9 +13573,17 @@ export function createAgentAccess(
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
+          const rewrittenBefore = meetingGuard.prepareMeetingWrite(
+            madeFor?.meetingNotes,
+            blocks,
+            note,
+            placed,
+            t,
+          );
           return {
             note,
             placed,
+            rewrittenBefore,
             read,
             prevKnown,
             prevMovedFrom,
@@ -13636,6 +13645,7 @@ export function createAgentAccess(
           const {
             note,
             placed,
+            rewrittenBefore,
             read,
             prevKnown,
             prevMovedFrom,
@@ -13752,29 +13762,11 @@ export function createAgentAccess(
           }));
           const left = leftAs(blocks);
           const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
-          const firstRemovedAt = placed.reduce(
-            (earliest, change) =>
-              change.kind === "remove" ? Math.min(earliest, change.at) : earliest,
-            Number.POSITIVE_INFINITY,
+          const removalNeighbors = revise.removalNeighborsOf(
+            placed,
+            note.paragraphs,
+            left.now.paragraphs,
           );
-          const survivingIds = new Set(
-            left.now.paragraphs
-              .filter((paragraph) => paragraph.yours !== "removed" && !paragraph.gone)
-              .map((paragraph) => paragraph.blockId),
-          );
-          const removalNeighbors: string[] = [];
-          if (Number.isFinite(firstRemovedAt)) {
-            const afterRemoval = note.paragraphs
-              .slice(firstRemovedAt + 1)
-              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
-            const beforeRemoval = note.paragraphs
-              .slice(0, firstRemovedAt)
-              .reverse()
-              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
-            if (afterRemoval) removalNeighbors.push(afterRemoval);
-            if (beforeRemoval && beforeRemoval !== afterRemoval)
-              removalNeighbors.push(beforeRemoval);
-          }
           return {
             ...proposed,
             kinds,
@@ -13790,6 +13782,7 @@ export function createAgentAccess(
             removalNeighbors,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
+            ...(rewrittenBefore && { rewrittenBefore }),
             rewrittenIds: new Set(
               placed.flatMap((change) =>
                 change.kind === "rewrite" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
@@ -13934,6 +13927,12 @@ export function createAgentAccess(
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
+        meetingGuard.reportMeetingWrite(
+          madeFor?.meetingNotes,
+          hears,
+          written,
+          writtenInfo.blockIds,
+        );
         const blockIds = [
           ...new Set([
             ...(written.summary?.firstBlockId ? [written.summary.firstBlockId] : []),

@@ -27,6 +27,7 @@ import {
   type NoteAnswer,
   type NoteQuestion,
   type NoteTurnEvent,
+  PICTURE_NODE,
 } from "../../src/core/api";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import type { LiveProgramId } from "./fixtures";
@@ -63,14 +64,29 @@ const CUSTOM_TEMPLATE_STEPS = [
 export const USER_HEADING = "My follow-up notes";
 export const USER_HEADING_LINE = "Ask finance whether the Rotterdam rebate hits Q4 or Q1.";
 export const USER_INLINE_SENTENCE = "Double-check with legal before sending the German SLA.";
+export const USER_TABLE_CELL = "Rotterdam customs";
+export const USER_PICTURE_ALT = "Warehouse layout";
+export const USER_CODE_SNIPPET = "SELECT site, kwh FROM cold_storage;";
+export const CASE6_TYPED_LINE = "Confirm customs broker contact before Friday.";
+
+const PNG_1X1 =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII=";
 
 export interface RefillCheckResult {
   userHeadingKept: boolean;
   userHeadingLineKept: boolean;
   userInlineSentenceKept: boolean;
+  userTableKept: boolean;
+  userPictureKept: boolean;
+  userCodeBlockKept: boolean;
   staleEarlierHeadings: string[];
   duplicateSentences: string[];
   templateHeadingsInOrder: boolean | null;
+}
+
+export interface ExistingUserBlocksCheckResult {
+  userTableKept: boolean;
+  userTypedLineKept: boolean;
 }
 
 export interface MeetingTemplateRunResult {
@@ -79,17 +95,21 @@ export interface MeetingTemplateRunResult {
     | "team-sync"
     | "custom-template"
     | "refill-team-sync"
-    | "fill-again-same-template";
+    | "fill-again-same-template"
+    | "first-write-existing-user-blocks";
   label: string;
   templateName: string | null;
   expectedHeadings: string[];
   headingsWritten: string[];
   citationCount: number;
   proposalCount: number;
+  refusedProposeCalls: number;
+  refusedAndCorrected: boolean;
   wallSec: number;
   aiRequests: number;
   promptSent: string | null;
   refill?: RefillCheckResult;
+  existingUserBlocks?: ExistingUserBlocksCheckResult;
   errors: string[];
 }
 
@@ -185,6 +205,9 @@ function inspectTemplateNote(snapshot: MindContentSnapshot): {
   citations: number;
   allText: string;
   nonHeadingBlocks: string[];
+  hasUserTable: boolean;
+  hasUserPicture: boolean;
+  hasUserCodeBlock: boolean;
 } {
   const doc = new Y.Doc();
   Y.applyUpdate(doc, snapshot.state);
@@ -193,6 +216,9 @@ function inspectTemplateNote(snapshot: MindContentSnapshot): {
   const nonHeadingBlocks: string[] = [];
   const allBlocks: string[] = [];
   let citations = 0;
+  let hasUserTable = false;
+  let hasUserPicture = false;
+  let hasUserCodeBlock = false;
 
   const walk = (parent: Y.XmlFragment | Y.XmlElement) => {
     for (const child of parent.toArray()) {
@@ -212,6 +238,12 @@ function inspectTemplateNote(snapshot: MindContentSnapshot): {
       } else if (child instanceof Y.XmlElement) {
         if (child.nodeName === CITATION_NODE) {
           citations += 1;
+        } else if (child.nodeName === "table") {
+          if (extractTextFromElement(child).includes(USER_TABLE_CELL)) hasUserTable = true;
+        } else if (child.nodeName === PICTURE_NODE) {
+          if (child.getAttribute("alt") === USER_PICTURE_ALT) hasUserPicture = true;
+        } else if (child.nodeName === "codeBlock") {
+          if (extractTextFromElement(child).includes(USER_CODE_SNIPPET)) hasUserCodeBlock = true;
         } else if (child.nodeName === "heading") {
           const level = Number(child.getAttribute("level") ?? 0);
           const text = extractTextFromElement(child);
@@ -232,7 +264,15 @@ function inspectTemplateNote(snapshot: MindContentSnapshot): {
   };
   walk(blocks);
   doc.destroy();
-  return { headings, citations, allText: allBlocks.join("\n"), nonHeadingBlocks };
+  return {
+    headings,
+    citations,
+    allText: allBlocks.join("\n"),
+    nonHeadingBlocks,
+    hasUserTable,
+    hasUserPicture,
+    hasUserCodeBlock,
+  };
 }
 
 function findDuplicateSentences(nonHeadingBlocks: readonly string[]): string[] {
@@ -305,10 +345,50 @@ function makePlainUserBlock(
   });
 }
 
+function makePlainUserTable(): Y.XmlElement {
+  const cell = (type: "tableHeader" | "tableCell", text: string): NodeJSON => ({
+    type,
+    content: [
+      {
+        type: "paragraph",
+        attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+        content: [{ type: "text", text }],
+      },
+    ],
+  });
+  return createElement({
+    type: "table",
+    attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+    content: [
+      { type: "tableRow", content: [cell("tableHeader", "Site"), cell("tableHeader", "Owner")] },
+      {
+        type: "tableRow",
+        content: [cell("tableCell", USER_TABLE_CELL), cell("tableCell", "Legal")],
+      },
+    ],
+  });
+}
+
+function makePlainUserPicture(): Y.XmlElement {
+  return createElement({
+    type: PICTURE_NODE,
+    attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), src: PNG_1X1, alt: USER_PICTURE_ALT },
+  });
+}
+
+function makePlainUserCodeBlock(): Y.XmlElement {
+  return createElement({
+    type: "codeBlock",
+    attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "sql" },
+    content: [{ type: "text", text: USER_CODE_SNIPPET }],
+  });
+}
+
 /**
  * Clones Case 1's finished notes (keeping `generated` marks and remapping Citation `documentId` to
- * the new meeting's Transcript) and inserts two plain User additions as a person would type them:
- * a User heading with one line under it, and one User sentence inside the first AI-written section.
+ * the new meeting's Transcript) and inserts plain User additions as a person would type or paste
+ * them: a User heading + line, a pasted table, a picture, a code block, and a User sentence inside
+ * the first AI-written section.
  */
 function buildRefillSeedUpdate(
   baseSnapshot: MindContentSnapshot,
@@ -345,6 +425,9 @@ function buildRefillSeedUpdate(
       }
       const userHeading = makePlainUserBlock("heading", USER_HEADING, 2);
       const userHeadingLine = makePlainUserBlock("paragraph", USER_HEADING_LINE);
+      const userTable = makePlainUserTable();
+      const userPicture = makePlainUserPicture();
+      const userCode = makePlainUserCodeBlock();
       const userInline = makePlainUserBlock("paragraph", USER_INLINE_SENTENCE);
 
       const firstAiHeadingIdx = cloned.findIndex((el) => el.nodeName === "heading");
@@ -352,11 +435,49 @@ function buildRefillSeedUpdate(
       cloned.splice(inlineAt, 0, userInline);
 
       const titleBlock = hasTitle ? [] : [makePlainUserBlock("heading", "Meeting notes review", 1)];
-      targetBlocks.insert(keepStart, [...titleBlock, userHeading, userHeadingLine, ...cloned]);
+      targetBlocks.insert(keepStart, [
+        ...titleBlock,
+        userHeading,
+        userHeadingLine,
+        userTable,
+        userPicture,
+        userCode,
+        ...cloned,
+      ]);
     });
     return Y.encodeStateAsUpdate(targetDoc, before);
   } finally {
     case1Doc.destroy();
+    targetDoc.destroy();
+  }
+}
+
+/** Seeds Case 6: a Note with no earlier AI notes, holding a pasted User table and a typed line. */
+function buildCase6SeedUpdate(baseSnapshot: MindContentSnapshot): Uint8Array {
+  const targetDoc = new Y.Doc();
+  try {
+    Y.applyUpdate(targetDoc, baseSnapshot.state);
+    const before = Y.encodeStateVector(targetDoc);
+    const targetBlocks = targetDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    targetDoc.transact(() => {
+      const hasTitle =
+        targetBlocks.length > 0 &&
+        targetBlocks.get(0) instanceof Y.XmlElement &&
+        (targetBlocks.get(0) as Y.XmlElement).nodeName === "heading" &&
+        Number((targetBlocks.get(0) as Y.XmlElement).getAttribute("level") ?? 0) === 1;
+      const keepStart = hasTitle ? 1 : 0;
+      if (targetBlocks.length > keepStart) {
+        targetBlocks.delete(keepStart, targetBlocks.length - keepStart);
+      }
+      const titleBlock = hasTitle ? [] : [makePlainUserBlock("heading", "Meeting notes review", 1)];
+      targetBlocks.insert(keepStart, [
+        ...titleBlock,
+        makePlainUserTable(),
+        makePlainUserBlock("paragraph", CASE6_TYPED_LINE),
+      ]);
+    });
+    return Y.encodeStateAsUpdate(targetDoc, before);
+  } finally {
     targetDoc.destroy();
   }
 }
@@ -452,8 +573,10 @@ async function readTraceDetails(
   runDataDir: string,
   conversationId: string | null,
   turnId: string | null,
-): Promise<{ promptSent: string | null; proposeCalls: number }> {
-  if (!conversationId || !turnId) return { promptSent: null, proposeCalls: 0 };
+): Promise<{ promptSent: string | null; proposeCalls: number; refusedProposeCalls: number }> {
+  if (!conversationId || !turnId) {
+    return { promptSent: null, proposeCalls: 0, refusedProposeCalls: 0 };
+  }
   const tracePath = join(runDataDir, "request-traces", conversationId, `${turnId}.jsonl`);
   let events: Record<string, unknown>[] = [];
   for (let attempt = 0; attempt < 15; attempt += 1) {
@@ -463,6 +586,7 @@ async function readTraceDetails(
   }
   let promptSent: string | null = null;
   let proposeEnds = 0;
+  let refusedProposeCalls = 0;
   let proposeStarts = 0;
   for (const ev of events) {
     if (!promptSent) {
@@ -475,13 +599,15 @@ async function readTraceDetails(
       }
     }
     const data = ev.data as Record<string, unknown> | undefined;
-    if (ev.event === "tool.end" && data?.name === "propose_changes" && data?.ok !== false) {
-      proposeEnds += 1;
+    if (ev.event === "tool.end" && data?.name === "propose_changes") {
+      if (data.ok === false) refusedProposeCalls += 1;
+      else proposeEnds += 1;
     } else if (ev.event === "tool.start" && data?.name === "propose_changes") {
       proposeStarts += 1;
     }
   }
-  return { promptSent, proposeCalls: proposeEnds > 0 ? proposeEnds : proposeStarts };
+  const succeeded = proposeEnds > 0 ? proposeEnds : refusedProposeCalls > 0 ? 0 : proposeStarts;
+  return { promptSent, proposeCalls: succeeded, refusedProposeCalls };
 }
 
 export async function runMeetingTemplates(options: {
@@ -537,6 +663,7 @@ export async function runMeetingTemplates(options: {
     words: string;
     expectedHeadings: string[];
     fromCase1?: boolean;
+    seedUserBlocks?: boolean;
   }> = [
     {
       id: "no-template",
@@ -564,7 +691,7 @@ export async function runMeetingTemplates(options: {
     },
     {
       id: "refill-team-sync",
-      label: "4. Refill over existing notes + User edits: Team sync",
+      label: "4. Refill over existing notes + User edits/table/picture/code: Team sync",
       templateId: teamSkill.id,
       templateName: "meeting-team",
       words: "Write the notes from the call using the “Team sync” template",
@@ -573,12 +700,21 @@ export async function runMeetingTemplates(options: {
     },
     {
       id: "fill-again-same-template",
-      label: "5. Fill in again (same template) over existing notes + User edits",
+      label: "5. Fill in again (same template) over existing notes + User edits/table/picture/code",
       templateId: null,
       templateName: null,
       words: "Write the notes from the call",
       expectedHeadings: [],
       fromCase1: true,
+    },
+    {
+      id: "first-write-existing-user-blocks",
+      label: "6. First Write notes over existing pasted table + typed line",
+      templateId: null,
+      templateName: null,
+      words: "Write the notes from the call",
+      expectedHeadings: [],
+      seedUserBlocks: true,
     },
   ];
 
@@ -611,6 +747,12 @@ export async function runMeetingTemplates(options: {
       );
       await host.applyMindUpdate(seeded.mindId, seedUpdate);
       await host.setMeetingWriteupTemplate?.(seeded.meetingId, spec.templateId);
+    } else if (spec.seedUserBlocks) {
+      const baseSnapshot = await host.readMindSnapshot(seeded.mindId);
+      if (!baseSnapshot) {
+        throw new Error(`Could not read initial Note snapshot for Case "${spec.id}".`);
+      }
+      await host.applyMindUpdate(seeded.mindId, buildCase6SeedUpdate(baseSnapshot));
     }
 
     const noteAgents = await host.listNoteAgents(seeded.mindId);
@@ -736,7 +878,15 @@ export async function runMeetingTemplates(options: {
     }
     const inspected = snapshot
       ? inspectTemplateNote(snapshot)
-      : { headings: [] as string[], citations: 0, allText: "", nonHeadingBlocks: [] as string[] };
+      : {
+          headings: [] as string[],
+          citations: 0,
+          allText: "",
+          nonHeadingBlocks: [] as string[],
+          hasUserTable: false,
+          hasUserPicture: false,
+          hasUserCodeBlock: false,
+        };
     if (inspected.citations === 0) errors.push("No citations written into the Note.");
 
     if (spec.id === "no-template" && snapshot) {
@@ -749,12 +899,18 @@ export async function runMeetingTemplates(options: {
     const traceDetails = await readTraceDetails(runDataDir, activeConversationId, activeTurnId);
     const proposalCount =
       traceDetails.proposeCalls > 0 ? traceDetails.proposeCalls : hadPendingProposal ? 1 : 0;
+    const refusedProposeCalls = traceDetails.refusedProposeCalls;
+    const refusedAndCorrected = refusedProposeCalls > 0 && proposalCount > 0;
 
     let refill: RefillCheckResult | undefined;
+    let existingUserBlocks: ExistingUserBlocksCheckResult | undefined;
     if (spec.fromCase1) {
       const userHeadingKept = inspected.headings.some((h) => h.trim() === USER_HEADING);
       const userHeadingLineKept = inspected.allText.includes(USER_HEADING_LINE);
       const userInlineSentenceKept = inspected.allText.includes(USER_INLINE_SENTENCE);
+      const userTableKept = inspected.hasUserTable;
+      const userPictureKept = inspected.hasUserPicture;
+      const userCodeBlockKept = inspected.hasUserCodeBlock;
 
       const expectedSet = new Set(spec.expectedHeadings.map((h) => h.trim().toLowerCase()));
       const writtenCounts = new Map<string, number>();
@@ -787,6 +943,9 @@ export async function runMeetingTemplates(options: {
         userHeadingKept,
         userHeadingLineKept,
         userInlineSentenceKept,
+        userTableKept,
+        userPictureKept,
+        userCodeBlockKept,
         staleEarlierHeadings,
         duplicateSentences,
         templateHeadingsInOrder,
@@ -798,6 +957,9 @@ export async function runMeetingTemplates(options: {
       if (!userInlineSentenceKept) {
         errors.push(`User sentence inside AI section dropped: "${USER_INLINE_SENTENCE}"`);
       }
+      if (!userTableKept) errors.push(`User table dropped: "${USER_TABLE_CELL}"`);
+      if (!userPictureKept) errors.push(`User picture dropped: "${USER_PICTURE_ALT}"`);
+      if (!userCodeBlockKept) errors.push(`User code block dropped: "${USER_CODE_SNIPPET}"`);
       if (staleEarlierHeadings.length > 0) {
         errors.push(`Earlier headings still present: ${staleEarlierHeadings.join(", ")}`);
       }
@@ -809,6 +971,15 @@ export async function runMeetingTemplates(options: {
           `Template headings missing or out of order (expected ${spec.expectedHeadings.join(" -> ")})`,
         );
       }
+      if (proposalCount !== 1) {
+        errors.push(`Expected 1 proposed change call (one Undo), got ${proposalCount}`);
+      }
+    } else if (spec.seedUserBlocks) {
+      const userTableKept = inspected.hasUserTable;
+      const userTypedLineKept = inspected.allText.includes(CASE6_TYPED_LINE);
+      existingUserBlocks = { userTableKept, userTypedLineKept };
+      if (!userTableKept) errors.push(`User table dropped: "${USER_TABLE_CELL}"`);
+      if (!userTypedLineKept) errors.push(`User typed line dropped: "${CASE6_TYPED_LINE}"`);
       if (proposalCount !== 1) {
         errors.push(`Expected 1 proposed change call (one Undo), got ${proposalCount}`);
       }
@@ -829,10 +1000,13 @@ export async function runMeetingTemplates(options: {
       headingsWritten: inspected.headings,
       citationCount: inspected.citations,
       proposalCount,
+      refusedProposeCalls,
+      refusedAndCorrected,
       wallSec,
       aiRequests: Math.max(wireSummary.aiRequests, errors.length === 0 ? 1 : 0),
       promptSent: traceDetails.promptSent ?? wireSummary.promptSent,
       ...(refill && { refill }),
+      ...(existingUserBlocks && { existingUserBlocks }),
       errors,
     });
   }
@@ -877,8 +1051,8 @@ export function renderMeetingTemplatesMarkdown(report: MeetingTemplatesReport): 
       "",
       "## Refill checks (Cases 4–5)",
       "",
-      "| Run | User heading kept | User line kept | User in-section sentence kept | Stale earlier headings | Duplicate sentences | Template headings & order | Citations | Proposed changes (bar: 1) | Seconds |",
-      "| --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: |",
+      "| Run | User heading | User line | User sentence | Table | Picture | Code block | Refused & corrected | Stale headings | Duplicates | Headings & order | Citations | Proposals | Seconds |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: |",
     );
     for (const run of refillRuns) {
       const r = run.refill;
@@ -890,7 +1064,26 @@ export function renderMeetingTemplatesMarkdown(report: MeetingTemplatesReport): 
           ? run.headingsWritten.join(" → ") || "—"
           : `${r.templateHeadingsInOrder ? "ok" : "WRONG"} (${run.headingsWritten.join(" → ")})`;
       lines.push(
-        `| ${run.label} | ${yn(r.userHeadingKept)} | ${yn(r.userHeadingLineKept)} | ${yn(r.userInlineSentenceKept)} | ${stale} | ${r.duplicateSentences.length} | ${orderText} | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s |`,
+        `| ${run.label} | ${yn(r.userHeadingKept)} | ${yn(r.userHeadingLineKept)} | ${yn(r.userInlineSentenceKept)} | ${yn(r.userTableKept)} | ${yn(r.userPictureKept)} | ${yn(r.userCodeBlockKept)} | ${yn(run.refusedAndCorrected)} (${run.refusedProposeCalls}) | ${stale} | ${r.duplicateSentences.length} | ${orderText} | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s |`,
+      );
+    }
+  }
+
+  const case6Runs = report.runs.filter((run) => run.existingUserBlocks !== undefined);
+  if (case6Runs.length > 0) {
+    lines.push(
+      "",
+      "## First Write notes over existing User blocks (Case 6)",
+      "",
+      "| Run | Table kept | Typed line kept | Refused & corrected | Citations | Proposals | Seconds |",
+      "| --- | --- | --- | --- | ---: | ---: | ---: |",
+    );
+    for (const run of case6Runs) {
+      const c = run.existingUserBlocks;
+      if (!c) continue;
+      const yn = (ok: boolean) => (ok ? "yes" : "no");
+      lines.push(
+        `| ${run.label} | ${yn(c.userTableKept)} | ${yn(c.userTypedLineKept)} | ${yn(run.refusedAndCorrected)} (${run.refusedProposeCalls}) | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s |`,
       );
     }
   }

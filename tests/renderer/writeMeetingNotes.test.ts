@@ -312,8 +312,8 @@ describe("Write notes", () => {
     expect(link).not.toHaveBeenCalled();
   });
 
-  // protects=Write notes carries the chosen templateId in purpose and reverts writeupTemplateId via followMeetingFillUndo if a tracked refill stops with no changes (#4270); fails_when=templateId is omitted from purpose or a stopped refill leaves writeupTemplateId stale
-  test("passes templateId in purpose and reverts writeupTemplateId when a tracked refill stops without changes", async () => {
+  // protects=Write notes carries the chosen templateId in purpose and lets core own writeupTemplateId instead of calling followMeetingFillUndo from the renderer (#4270); fails_when=templateId is omitted from purpose or renderer still mutates writeupTemplateId via followMeetingFillUndo
+  test("passes templateId in purpose without calling followMeetingFillUndo from the renderer", async () => {
     const teamSkill = {
       id: "skill-team",
       name: "meeting-team",
@@ -343,7 +343,6 @@ describe("Write notes", () => {
     expect(
       await writeMeetingNotes(meeting, WORDS, "agent-1", {
         templateId: teamSkill.id,
-        trackUndo: true,
       }),
     ).toBe(true);
     expect(ask).toHaveBeenCalledWith(
@@ -351,9 +350,6 @@ describe("Write notes", () => {
       { words: WORDS, quote: "", selection: null, caret: "" },
       { pairingId: "agent-1", purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
     );
-    expect(followMeetingFillUndo).toHaveBeenCalledWith({
-      meetingId: meeting.id,
-      undone: true,
-    });
+    expect(followMeetingFillUndo).not.toHaveBeenCalled();
   });
 });

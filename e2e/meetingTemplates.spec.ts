@@ -1,6 +1,10 @@
-import { mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import * as Y from "yjs";
+import { createElement } from "../src/core/answers/blocks";
+import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, PICTURE_NODE } from "../src/core/api";
 import {
   coreOf,
   createDataFolder,
@@ -21,6 +25,7 @@ import {
   assertNoBuiltInChatModel,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
+  OWN_AI_DRIVER_PATH,
 } from "./ownAiStandIn";
 
 const COPY = {
@@ -109,9 +114,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await pointAndClick(window, writeNotes);
         await expect(editor.locator("h2")).toHaveText([words.first], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
-        const firstCount = await editor.getByTestId("citation").count();
-        expect(firstCount).toBeGreaterThanOrEqual(1);
-        await expect(editor.locator("li")).toHaveCount(firstCount);
+        await expect(editor.getByTestId("citation")).toHaveCount(4);
+        await expect(editor.locator("li")).toHaveCount(4);
         await expect.poll(selected).toBe(ids[0]);
         await shot(window, `meeting-template-saved-${language}`);
 
@@ -125,8 +129,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await option.click();
         await expect(editor.locator("h2")).toHaveText([words.second], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
-        await expect(editor.getByTestId("citation")).toHaveCount(firstCount);
-        await expect(editor.locator("li")).toHaveCount(firstCount);
+        await expect(editor.getByTestId("citation")).toHaveCount(4);
+        await expect(editor.locator("li")).toHaveCount(4);
         await expect.poll(selected).toBe(ids[1]);
         await editor.focus();
         await window.keyboard.press("ControlOrMeta+z");
@@ -162,9 +166,11 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("choosing a Meeting template with no AI connected shows a plain problem line instead of doing nothing", async () => {
+test("choosing a Meeting template with no AI connected shows a plain problem line and clears it after connecting AI and pressing Try again", async () => {
   const dir = await createDataFolder();
-  const { app, window } = await launchApp(dir);
+  const binDir = await createDataFolder();
+  const shim = await installOwnAiDriverShim(binDir);
+  const { app, window } = await launchApp(dir, { ownAi: shim });
   try {
     await setWindowSize(app, window, 1280, 850);
     await dismissChatSetup(window);
@@ -188,8 +194,333 @@ test("choosing a Meeting template with no AI connected shows a plain problem lin
     await expect(sheet).toBeHidden();
     await expect(window.getByTestId("meeting-template-problem")).toBeVisible({ timeout: 15_000 });
     await expect(window.getByTestId("meeting-template-problem")).toContainText(/connect your AI/i);
+
+    // Connecting the User's own AI and pressing Try again must clear the stale problem line (#4270).
+    await connectOwnAiStandIn(window);
+    const tryAgain = window.getByTestId("meeting-fill-again");
+    await expect(tryAgain).toBeVisible({ timeout: 15_000 });
+    await pointAndClick(window, tryAgain);
+    await expect(window.getByTestId("meeting-write-notes")).toBeVisible({ timeout: 15_000 });
+    await expect(window.getByTestId("meeting-template-problem")).toHaveCount(0);
   } finally {
     await app.close();
     await removeDataFolder(dir);
+    await removeDataFolder(binDir);
+  }
+});
+
+const PNG_1X1 =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII=";
+
+async function installShimWithEnv(binDir: string, env: Record<string, string>): Promise<string> {
+  if (process.platform === "win32") {
+    const shim = join(binDir, "claude.cmd");
+    const sets = Object.entries(env)
+      .map(([k, v]) => `set "${k}=${v}"`)
+      .join("\r\n");
+    await writeFile(
+      shim,
+      `@echo off\r\n${sets}\r\n"${process.execPath}" "${OWN_AI_DRIVER_PATH}" %*\r\n`,
+    );
+    return shim;
+  }
+  const shim = join(binDir, "claude");
+  const sq = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+  const exports = Object.entries(env)
+    .map(([k, v]) => `export ${k}=${sq(v)}`)
+    .join("\n");
+  await writeFile(
+    shim,
+    `#!/bin/sh\n${exports}\nexec ${sq(process.execPath)} ${sq(OWN_AI_DRIVER_PATH)} "$@"\n`,
+  );
+  await chmod(shim, 0o755);
+  return shim;
+}
+
+function buildFiveUserBlocksUpdate(baseState: Uint8Array): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, baseState);
+    const before = Y.encodeStateVector(doc);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    doc.transact(() => {
+      blocks.insert(blocks.length, [
+        createElement({
+          type: "table",
+          attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+                      content: [{ type: "text", text: "Topic" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+                      content: [{ type: "text", text: "Owner" }],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+                      content: [{ type: "text", text: "Rotterdam table cell" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+                      content: [{ type: "text", text: "Legal" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        createElement({
+          type: PICTURE_NODE,
+          attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), src: PNG_1X1, alt: "Layout sketch" },
+        }),
+        createElement({
+          type: "codeBlock",
+          attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "ts" },
+          content: [{ type: "text", text: "const keepThisCode = true;" }],
+        }),
+        createElement({
+          type: "paragraph",
+          attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+          content: [{ type: "text", text: "🚀" }],
+        }),
+        createElement({
+          type: "paragraph",
+          attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+          content: [{ type: "text", text: "???" }],
+        }),
+      ]);
+    });
+    return Y.encodeStateAsUpdate(doc, before);
+  } finally {
+    doc.destroy();
+  }
+}
+
+test("first Write notes and all three refill ways keep User table, picture, code block, emoji, and punctuation even when the AI first tries to remove one (#4270)", async () => {
+  const dir = await createDataFolder();
+  const binDir = await createDataFolder();
+  const shim = await installShimWithEnv(binDir, {
+    EVAL_MEETING_TEMPLATES_FAULT: "drop-then-correct",
+  });
+  const { app, window } = await launchApp(dir, { ownAi: shim });
+  try {
+    await setWindowSize(app, window, 1440, 850);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    const bridge = await coreOf(window);
+    await bridge.evaluate(async (core) => {
+      const first = await core.createSkill({
+        name: "fixture-first",
+        description: "First fixture template.",
+        steps: "## Sections\n\n- Customer priorities",
+        meetingTemplate: true,
+      });
+      const second = await core.createSkill({
+        name: "fixture-second",
+        description: "Second fixture template.",
+        steps: "## Sections\n\n- Open commitments",
+        meetingTemplate: true,
+      });
+      if (!first.ok || !second.ok) throw new Error("Couldn't create fixture templates.");
+    });
+
+    await recordMeeting(window);
+    await firstTranscriptLine(window);
+    await stopMeeting(window);
+    const mindId = await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.mindId);
+    if (!mindId) throw new Error("Expected meeting mindId");
+    const stateArr = await bridge.evaluate(async (core, id) => {
+      const [snap] = await core.readMindContents([id]);
+      if (!snap) throw new Error("Expected meeting Mind snapshot.");
+      return [...snap.state];
+    }, mindId);
+    const update = buildFiveUserBlocksUpdate(Uint8Array.from(stateArr));
+    await bridge.evaluate(
+      async (core, { id, bytes }) => {
+        await core.applyMindUpdate(id, Uint8Array.from(bytes));
+      },
+      { id: mindId, bytes: [...update] },
+    );
+
+    const editor = window.getByTestId("mind-editor");
+    const assertAllFiveKept = async () => {
+      await expect(editor).toContainText("Rotterdam table cell");
+      await expect(editor.locator('img[alt="Layout sketch"]')).toHaveCount(1);
+      await expect(editor.locator("pre")).toContainText("const keepThisCode = true;");
+      await expect(editor).toContainText("🚀");
+      await expect(editor).toContainText("???");
+      await expect(editor.getByTestId("citation")).toHaveCount(4);
+    };
+
+    // 1. First Write notes over existing User blocks (stand-in first tries removing table, guard refuses, retry lands).
+    await pointAndClick(window, window.getByTestId("meeting-write-notes"));
+    await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 30_000 });
+    await assertAllFiveKept();
+
+    // 2. Sheet menu refill.
+    const sheet = await openMeetingSheet(window);
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+    await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-first"));
+    await expect(editor.locator("h2")).toHaveText(["Customer priorities"], { timeout: 30_000 });
+    await assertAllFiveKept();
+
+    // 3. Slash menu refill.
+    await editor.locator(":scope > p[data-id], :scope > ul").last().click();
+    await window.keyboard.press("End");
+    await window.keyboard.press("Enter");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("/fixture-second");
+    await pointAndClick(window, window.getByTestId("slash-item-meeting-template-fixture-second"));
+    await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
+    await assertAllFiveKept();
+
+    // 4. Fill in again.
+    const againSheet = await openMeetingSheet(window);
+    await pointAndClick(window, againSheet.getByTestId("meeting-sheet-more"));
+    await pointAndClick(window, window.getByTestId("meeting-writeup-again"));
+    await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
+    await assertAllFiveKept();
+  } finally {
+    await app.close();
+    await removeDataFolder(dir);
+    await removeDataFolder(binDir);
+  }
+});
+
+test("ordinary quit mid-run keeps the old template on the control and shows the standing interrupted line with Ask again on reopen (#4270)", async () => {
+  const dir = await createDataFolder();
+  const binDir = await createDataFolder();
+  const scenarioDir = await createDataFolder();
+  const shim = await installShimWithEnv(binDir, {
+    INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir,
+  });
+  let secondId = "";
+  let mindId = "";
+  const firstRun = await launchApp(dir, { ownAi: shim });
+  try {
+    const { app, window } = firstRun;
+    await setWindowSize(app, window, 1440, 850);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    const bridge = await coreOf(window);
+    secondId = await bridge.evaluate(async (core) => {
+      const created = await core.createSkill({
+        name: "fixture-second",
+        description: "Second fixture template.",
+        steps: "## Sections\n\n- Open commitments",
+        meetingTemplate: true,
+      });
+      if (!created.ok) throw new Error("Couldn't create fixture-second.");
+      return created.skill.id;
+    });
+    await recordMeeting(window);
+    await firstTranscriptLine(window);
+    await stopMeeting(window);
+    mindId = (await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.mindId)) ?? "";
+    await pointAndClick(window, window.getByTestId("meeting-write-notes"));
+    const editor = window.getByTestId("mind-editor");
+    await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 30_000 });
+
+    // Gate the refill before its first word, start the refill, then perform an ordinary quit.
+    await writeFile(
+      join(scenarioDir, "scenario.json"),
+      JSON.stringify({ key: "quit-refill", mode: "gate-before-first-word", lang: "en" }),
+    );
+    await writeFile(join(scenarioDir, "step.quit-refill"), "0");
+    const sheet = await openMeetingSheet(window);
+    await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+    await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-second"));
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (await readFile(join(scenarioDir, "stage.quit-refill"), "utf8")).trim();
+          } catch {
+            return "";
+          }
+        },
+        { timeout: 15_000 },
+      )
+      .toBe("before-first-word");
+    await app.close();
+  } catch (error) {
+    await firstRun.app.close().catch(() => undefined);
+    throw error;
+  }
+
+  // Clear the gate scenario and reopen on the same data folder.
+  await writeFile(
+    join(scenarioDir, "scenario.json"),
+    JSON.stringify({ key: "normal", mode: "meeting-fill" }),
+  );
+  const reopened = await launchApp(dir, { ownAi: shim });
+  try {
+    const { app, window } = reopened;
+    await setWindowSize(app, window, 1440, 850);
+    await dismissChatSetup(window);
+    const bridge = await coreOf(window);
+    await window.evaluate((id) => {
+      const link = document.querySelector<HTMLElement>(`[data-mind-id="${id}"]`);
+      link?.click();
+    }, mindId);
+    const editor = window.getByTestId("mind-editor");
+    await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 15_000 });
+    // Control must still show Default (the template on the page), NOT fixture-second.
+    expect(
+      await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+    ).toBeUndefined();
+    // Standing "asked and not run" line with Ask again must show.
+    await expect(window.getByTestId("note-ask-problem")).toContainText(
+      "IncarnaMind closed before this request finished.",
+      { timeout: 15_000 },
+    );
+    const askAgain = window.getByTestId("note-ask-try-again");
+    await expect(askAgain).toHaveText("Ask again");
+
+    // Pressing Ask again finishes the interrupted fixture-second refill and updates the control.
+    await pointAndClick(window, askAgain);
+    await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
+    await expect
+      .poll(() =>
+        bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+      )
+      .toBe(secondId);
+  } finally {
+    await reopened.app.close();
+    await removeDataFolder(dir);
+    await removeDataFolder(binDir);
+    await removeDataFolder(scenarioDir);
   }
 });

@@ -9,6 +9,7 @@ import {
   type MeetingFillProblem,
 } from "../api";
 import { InvalidInputError } from "../errors";
+import type { OwnAiTemplateEntry } from "./ownAiTemplate";
 
 export interface FillVersion extends MeetingFill {
   blocks: string[];
@@ -34,10 +35,14 @@ export interface Refill {
  * earlier one until the refill is written, and again once it is undone.
  */
 export function shownFill(
-  stored: FillVersion & { refill?: Refill; unwritten?: true },
+  stored: FillVersion & {
+    refill?: Refill;
+    unwritten?: true;
+    ownAiTemplates?: OwnAiTemplateEntry[];
+  },
   templateId: string | null,
 ): { fill: FillVersion; templateId: string | null } {
-  const { refill, unwritten: _unwritten, ...latest } = stored;
+  const { refill, unwritten: _unwritten, ownAiTemplates: _ownAi, ...latest } = stored;
   return refill && (refill.undone || (latest.state !== "filled" && latest.state !== "own-ai"))
     ? { fill: refill.previous, templateId: refill.previousTemplateId }
     : { fill: latest, templateId };
@@ -49,8 +54,10 @@ export function nonModelRefillRecord(
   previousTemplateId: string | null,
   templateId: string | null,
   target: { agentId: string } | { problem: MeetingFillProblem },
-): FillVersion & { refill?: Refill } {
+  ownAiTemplates?: OwnAiTemplateEntry[],
+): FillVersion & { refill?: Refill; ownAiTemplates?: OwnAiTemplateEntry[] } {
   const refill: Refill = { previous, previousTemplateId, templateId, removed: [] };
+  const keptHistory = ownAiTemplates && ownAiTemplates.length > 0 ? { ownAiTemplates } : {};
   if ("agentId" in target) {
     return {
       state: "own-ai",
@@ -59,7 +66,8 @@ export function nonModelRefillRecord(
       local: false,
       problem: null,
       blocks: [],
-      refill,
+      ...(previous.blocks.length > 0 && { refill }),
+      ...keptHistory,
     };
   }
   return {
@@ -69,6 +77,7 @@ export function nonModelRefillRecord(
     problem: target.problem,
     blocks: [],
     ...(previous.blocks.length > 0 && { refill }),
+    ...keptHistory,
   };
 }
 
@@ -77,14 +86,23 @@ export async function startMeetingRefill(options: {
   meetingId: string;
   templateId: string | null;
   currentMeeting(): Meeting;
-  storedFill(): (FillVersion & { refill?: Refill; unwritten?: true }) | null;
+  storedFill():
+    | (FillVersion & {
+        refill?: Refill;
+        unwritten?: true;
+        ownAiTemplates?: OwnAiTemplateEntry[];
+      })
+    | null;
   isRunning(): boolean;
   notesAgentId(): string | null;
   route(
     mindId: string,
   ): Promise<{ problem: MeetingFillProblem; agentId?: string } | { model: unknown }>;
   noModelMessage(): string;
-  setFill(fill: FillVersion & { refill?: Refill }, templateId: string | null): Meeting;
+  setFill(
+    fill: FillVersion & { refill?: Refill; ownAiTemplates?: OwnAiTemplateEntry[] },
+    templateId?: string | null,
+  ): Meeting;
   startModelFill(): void;
 }): Promise<Meeting> {
   const checkBusy = () => {
@@ -108,10 +126,13 @@ export async function startMeetingRefill(options: {
   const configuredAgentId = options.notesAgentId();
   if (configuredAgentId) {
     return options.setFill(
-      nonModelRefillRecord(previous, previousTemplateId, options.templateId, {
-        agentId: configuredAgentId,
-      }),
-      options.templateId,
+      nonModelRefillRecord(
+        previous,
+        previousTemplateId,
+        options.templateId,
+        { agentId: configuredAgentId },
+        original?.ownAiTemplates,
+      ),
     );
   }
   const route: { problem: MeetingFillProblem; agentId?: string } | { model: unknown } =
@@ -122,8 +143,13 @@ export async function startMeetingRefill(options: {
   if ("problem" in route) {
     const target = route.agentId ? { agentId: route.agentId } : { problem: route.problem };
     return options.setFill(
-      nonModelRefillRecord(previous, previousTemplateId, options.templateId, target),
-      options.templateId,
+      nonModelRefillRecord(
+        previous,
+        previousTemplateId,
+        options.templateId,
+        target,
+        original?.ownAiTemplates,
+      ),
     );
   }
   const chosen = options.setFill(
@@ -141,15 +167,25 @@ export async function startMeetingRefill(options: {
   return chosen;
 }
 
-/** Updates a stored fill and its template id when editor Undo/Redo steps across a fill or refill. */
+/** Updates a stored fill and its template id when editor Undo/Redo steps across a model fill or refill. */
 export function followFillUndoUpdate(
-  fill: (FillVersion & { refill?: Refill; unwritten?: true }) | null,
+  fill:
+    | (FillVersion & {
+        refill?: Refill;
+        unwritten?: true;
+        ownAiTemplates?: OwnAiTemplateEntry[];
+      })
+    | null,
   undone: boolean,
 ): {
-  fill: FillVersion & { refill?: Refill; unwritten?: true };
+  fill: FillVersion & {
+    refill?: Refill;
+    unwritten?: true;
+    ownAiTemplates?: OwnAiTemplateEntry[];
+  };
   templateId?: string | null;
 } | null {
-  if (fill?.refill && (fill.state === "filled" || fill.state === "own-ai")) {
+  if (fill?.refill && fill.state === "filled") {
     const { undone: wasUndone, ...refill } = fill.refill;
     if (undone === (wasUndone === true)) return null;
     return {

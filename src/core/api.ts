@@ -13954,7 +13954,9 @@ export type NoteTurnProblem =
   /** What it read was more than its model holds at once (#3970). */
   | "too-long"
   /** The program is no longer installed on this computer. */
-  | "missing";
+  | "missing"
+  /** IncarnaMind closed while this request was still running (#4270). */
+  | "app-closed";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",

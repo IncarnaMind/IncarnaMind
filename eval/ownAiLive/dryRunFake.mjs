@@ -310,30 +310,81 @@ async function handleRecordedMeetingPrompt(session, sessionId, mindId, promptTex
   const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
   const allParas = [];
   const aiParas = [];
+  const userParas = [];
+  let tablePara = null;
+  let picturePara = null;
+  let codePara = null;
   const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
   if (hasExisting) {
     for (const rawLine of markdown.split(/\r?\n/)) {
-      const match = /^¶([1-9]\d*)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+      const match = /^¶(\d+)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
       if (!match) continue;
-      const para = `¶${match[1]}`;
+      const num = match[1];
+      const rest = match[2];
+      if (num === "0" && !/^##\s/.test(rest)) continue;
+      const para = `¶${num}`;
       allParas.push(para);
-      if (!userMarker.test(match[2])) aiParas.push(para);
+      if (userMarker.test(rest)) {
+        userParas.push(para);
+        if (!tablePara && /\(table,\s*\d+\s*rows?\)/i.test(rest)) tablePara = para;
+        if (!picturePara && /!\[[^\]]*\]\(/.test(rest)) picturePara = para;
+        if (!codePara && /```/.test(rest)) codePara = para;
+      } else {
+        aiParas.push(para);
+      }
     }
   }
-  const replaceParas = fault === "append-only" ? [] : fault === "drop-user" ? allParas : aiParas;
   const body = lines.join("\n");
-  const changes =
+  const buildChanges = (replaceParas) =>
     replaceParas.length > 0
       ? [
           { paragraph: replaceParas[0], text: body },
           ...replaceParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
         ]
       : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
-  await session.mcp.callTool("propose_changes", {
-    mindId,
-    ...(readNote?.version ? { version: readNote.version } : {}),
-    changes,
-  });
+
+  if (fault === "drop-then-correct" && userParas.length > 0) {
+    const target = tablePara ?? picturePara ?? codePara ?? userParas[0];
+    try {
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        ...(readNote?.version ? { version: readNote.version } : {}),
+        changes: buildChanges([target, ...aiParas]),
+      });
+    } catch {
+      // Guard refused removing User block; retry with only earlier AI paragraphs (or append on Case 6).
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        ...(readNote?.version ? { version: readNote.version } : {}),
+        changes: buildChanges(aiParas),
+      });
+    }
+  } else {
+    let replaceParas = aiParas;
+    if (fault === "append-only") replaceParas = [];
+    else if (fault === "drop-user") replaceParas = allParas;
+    else if (fault === "drop-table" && tablePara) replaceParas = [tablePara, ...aiParas];
+    else if (fault === "drop-picture" && picturePara) replaceParas = [picturePara, ...aiParas];
+    else if (fault === "drop-code" && codePara) replaceParas = [codePara, ...aiParas];
+    try {
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        ...(readNote?.version ? { version: readNote.version } : {}),
+        changes: buildChanges(replaceParas),
+      });
+    } catch (err) {
+      if (
+        fault === "drop-user" ||
+        fault === "drop-table" ||
+        fault === "drop-picture" ||
+        fault === "drop-code"
+      ) {
+        // Intentional fault stand-in does not recover when refused.
+      } else {
+        throw err;
+      }
+    }
+  }
   sendUpdate(sessionId, {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: `Wrote meeting notes with ${handles.length} citations.` },

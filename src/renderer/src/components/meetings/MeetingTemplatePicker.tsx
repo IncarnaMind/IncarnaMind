@@ -47,20 +47,13 @@ export async function applyMeetingWriteupTemplate(
           templateId,
         );
         const agentId = updated.fill.agentId ?? null;
-        void writeMeetingNotes(updated, words, agentId, { templateId, trackUndo: true })
+        void writeMeetingNotes(updated, words, agentId, { templateId })
           .then((went) => {
-            if (went) return;
-            void core
-              .followMeetingFillUndo({ meetingId, undone: true })
-              .catch(useAppStore.getState().reportError);
-            if (agentId) setTemplateProblem(meetingId, { kind: "agent-unavailable", agentId });
+            if (!went && agentId) {
+              setTemplateProblem(meetingId, { kind: "agent-unavailable", agentId });
+            }
           })
-          .catch((error: unknown) => {
-            void core
-              .followMeetingFillUndo({ meetingId, undone: true })
-              .catch(useAppStore.getState().reportError);
-            useAppStore.getState().reportError(error);
-          });
+          .catch(useAppStore.getState().reportError);
       } else if (updated.fill?.state === "off" && updated.fill.problem) {
         setTemplateProblem(meetingId, { kind: "fill-problem", problem: updated.fill.problem });
       }
