@@ -771,3 +771,55 @@ describe("the calls to GitHub", () => {
     expect(seen.every((call) => call.token === `Bearer ${TOKEN}`)).toBe(true);
   });
 });
+
+describe("stress workflows in Nightly is red (#4262)", () => {
+  test("extracts stress Playwright failures from eval/ and relative stress filenames", () => {
+    const log = [
+      "  2 failed",
+      "    eval/stress-check/check.stress.spec.ts:120:5 › C1 large check",
+      "    meetingsCore.stress.ts:240:5 › M2 real audio",
+      "  8 passed (5.1m)",
+    ].join("\n");
+    expect(failedTests(log)).toEqual([
+      "eval/stress-check/check.stress.spec.ts › C1 large check",
+      "meetingsCore.stress.ts › M2 real audio",
+    ]);
+  });
+
+  test("keeps Stress and Stress (weekly) in separate sections so a weekly green never clears a red nightly stress run", () => {
+    const nightlyRed = bodyOf(
+      plan(
+        night({
+          workflow: "Stress",
+          date: "2026-12-09",
+          red: ["window.stress.ts › W4 command palette"],
+        }),
+        null,
+      ),
+    );
+    expect(nightlyRed).toContain("## Stress (red)");
+    const weeklyGreen = plan(
+      night({ workflow: "Stress (weekly)", date: "2026-12-13", red: [] }),
+      nightlyRed,
+    );
+    expect(weeklyGreen.action).toBe("update");
+    const updated = bodyOf(weeklyGreen);
+    expect(updated).toContain("## Stress (red)");
+    expect(updated).toContain("## Stress (weekly) (green)");
+  });
+
+  test("ignores report-only jobs when measuring whether Stress ran", () => {
+    const run: Run = {
+      date: "2026-12-09",
+      sha: "abcdef1234567",
+      url: "https://github.com/IncarnaMind/IncarnaMind/actions/runs/1",
+    };
+    const jobs: Job[] = [
+      { id: 1, name: "Stress: window", conclusion: "cancelled", steps: [] },
+      { id: 2, name: "Summarize stress suites", conclusion: "success", steps: [] },
+    ];
+    const result = nightFromJobs(run, jobs, new Map(), {}, "Stress");
+    expect(result.measured).toBe(false);
+    expect(result.gaps).toEqual([{ what: "Stress: window", why: "the job was cancelled" }]);
+  });
+});

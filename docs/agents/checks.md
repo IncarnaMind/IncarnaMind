@@ -50,13 +50,22 @@ The Windows mapped-SHM probe is an expected failure for [#2067](https://github.c
 - **What is public:** anyone who can see a run can download its artifact and read its log. So the artifact holds only `summary.md` (each case's result, the key used and the spend), `status.json` and each step's `usage.jsonl` (token counts). A step's own reports hold what the providers answered, account and key ids included, and stay on the runner: to read an everyday reply, run that request by hand. The summary and the log name a failed request by its status in our words (`refused: out of credit`); the log rewrites only the shapes of provider text it knows, so a provider's words in any other shape would still show.
 - **By hand:** Actions › Nightly real models › Run workflow, or `NIGHTLY_ANTHROPIC_KEY_1=… NIGHTLY_ANTHROPIC_KEY_2=… NIGHTLY_KIMI_KEY=… NIGHTLY_DEEPSEEK_KEY=… npm run nightly:real-model`. `NIGHTLY_STEPS` (`live`, `everyday`, `kimi-live`, `kimi-everyday`, `deepseek-live`, `deepseek-everyday`, `claim-probes`, separated by commas) runs only those, `NIGHTLY_SKIP_STEPS` leaves named steps out, `NIGHTLY_LIVE_SHARD=i/N` runs one balanced shard of `live` (`tests/live`), and `INCARNAMIND_EVAL_EVERYDAY` runs only some everyday requests (`eval/everyday/README.md`). Keep to a few requests for a check: the whole night costs a few dollars.
 
-**A red night shows itself.** The last job of both nightly workflows (`scripts/nightlyIssue.ts`) keeps one issue, "Nightly is red" (`priority:P1`, `ready-to-build`). It reports only for the scheduled run on `main`, never for a run by hand, from another branch or on a pull request.
+**A red night shows itself.** The last job of Nightly, Nightly real models and Stress (`scripts/nightlyIssue.ts`) keeps one issue, "Nightly is red" (`priority:P1`, `ready-to-build`). It reports only for the scheduled run on `main`, never for a run by hand, from another branch or on a pull request.
 
-- It opens the issue or updates the open one, so there is never one issue per night. The first night after which both workflows are green comments "green again" and closes it.
+- It opens the issue or updates the open one, so there is never one issue per night. The first night after which every scheduled workflow is green comments "green again" and closes it.
 - A night is **green** (everything ran and passed), **red** (a test failed) or **not measured** (a check couldn't run). Not measured is never green, and the issue says since which date nothing was measured.
 - Each failing Playwright or Vitest test keeps the date it first failed, until it passes for a night. A failed job whose log names no test is listed by its name and its failed step.
 - The issue holds only our own words (test, job and step names, dates, the commit, run links, a provider's name), never a log line, a request or a provider's answer. The job's only write access is `issues: write`, no other job has it, and it gets no secret.
 - To see what it would write for a saved run: `gh run view <id> --json createdAt,headSha,url,jobs > run.json`, then `node scripts/nightlyIssue.ts nightly --dry-run --run run.json` (the script lists its other options).
+
+## Scheduled stress suites
+
+`.github/workflows/stress.yml` runs the `#4226` stress suites on `macos-latest`, separate from `nightly.yml` so they never add to Nightly's queue. Each suite runs in its own job through `.github/actions/stress-suite`, using scripted stand-in AIs with no API keys.
+
+- **Schedule on `main`:** `stress:window`, `stress:note`, `stress:check`, `stress:check:export`, `stress:check:motion`, `stress:library` and `stress:meetings` run every night at 04:17 UTC (`17 4 * * *`). `stress:meetings:duration` (~35 minutes) runs once a week on Sunday at 05:17 UTC (`17 5 * * 0`).
+- **Speech models and caches:** all jobs cache npm and the Electron binary; the two meetings jobs also share Nightly's `incarnamind-packaged-models` cache (populated via `scripts/ensureSpeechModels.ts` on a cold cache) and cache synthesized meeting audio keyed on `e2e/stress/meetings/audio.ts`.
+- **Summary and failures:** `Summarize stress suites` (`scripts/stressSummary.ts`) lists every suite's outcome and passed/failed/skipped counts in the run summary, failed jobs upload Playwright traces and metrics for 7 days, and a red scheduled run on `main` updates the shared "Nightly is red" issue under `Stress` or `Stress (weekly)`.
+- **By hand on any branch:** Actions › Stress › Run workflow (choose `nightly`, `all`, or a single suite), or `gh workflow run stress.yml --ref <branch> -f suite=nightly` (use `-f suite=all` to include `stress:meetings:duration`, or a single suite name such as `window` or `meetings`).
 
 ## Run named specs
 

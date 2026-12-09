@@ -1,0 +1,119 @@
+name: Run one stress suite
+description: >
+  Installs dependencies, builds the test bundle when needed, prepares cached speech models and
+  ffmpeg for the meetings suites, runs one `npm run stress:*` script on macOS, parses its
+  Playwright counts into outputs, and uploads traces/metrics on failure (#4262).
+
+inputs:
+  suite:
+    description: Short suite identifier (used for artifact names, e.g. window, meetings).
+    required: true
+  script:
+    description: npm script name to run (e.g. stress:window).
+    required: true
+  needs-build:
+    description: Whether to run `npx electron-vite build --mode test` before the script.
+    required: false
+    default: "true"
+  needs-speech:
+    description: Whether the suite needs the local speech/speaker models and ffmpeg.
+    required: false
+    default: "false"
+
+outputs:
+  passed:
+    description: Number of passed Playwright tests.
+    value: ${{ steps.run.outputs.passed }}
+  failed:
+    description: Number of failed Playwright tests.
+    value: ${{ steps.run.outputs.failed }}
+  skipped:
+    description: Number of skipped Playwright tests.
+    value: ${{ steps.run.outputs.skipped }}
+  duration:
+    description: Closing Playwright duration string.
+    value: ${{ steps.run.outputs.duration }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - name: Cache Electron binary
+      uses: actions/cache@v5
+      with:
+        path: ~/Library/Caches/electron
+        key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: electron-${{ runner.os }}-
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+    - name: Make sure Electron is installed
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          node node_modules/electron/install.js && exit 0
+          sleep 20
+        done
+        exit 1
+    - name: Build test bundle
+      if: ${{ inputs.needs-build == 'true' }}
+      shell: bash
+      run: npx electron-vite build --mode test
+    # Shares Nightly's warm model cache key so meetings stress jobs avoid re-downloading 1.19 GB.
+    - name: Restore speech and speaker models
+      if: ${{ inputs.needs-speech == 'true' }}
+      uses: actions/cache@v5
+      with:
+        path: ~/.cache/incarnamind-packaged-models
+        key: incarnamind-packaged-models-${{ hashFiles('src/core/transcription/model.ts', 'src/core/transcription/speakerModel.ts', 'src/core/reranking/*.ts', 'src/core/documents/scan/model.ts') }}
+    - name: Ensure speech and speaker models are cached
+      if: ${{ inputs.needs-speech == 'true' }}
+      shell: bash
+      run: |
+        export INCARNAMIND_MODEL_CACHE="$HOME/.cache/incarnamind-packaged-models"
+        mkdir -p "$INCARNAMIND_MODEL_CACHE"
+        node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs scripts/ensureSpeechModels.ts
+    - name: Cache synthesized meeting audio
+      if: ${{ inputs.needs-speech == 'true' }}
+      uses: actions/cache@v5
+      with:
+        path: eval/results/stress-meetings-tmp/audio-cache
+        key: stress-meetings-audio-${{ hashFiles('e2e/stress/meetings/audio.ts') }}
+    - name: Ensure ffmpeg is installed
+      if: ${{ inputs.needs-speech == 'true' }}
+      shell: bash
+      run: |
+        if ! command -v ffmpeg >/dev/null 2>&1; then
+          brew install ffmpeg
+        fi
+    - name: Run ${{ inputs.script }}
+      id: run
+      shell: bash
+      env:
+        STRESS_SCRIPT: ${{ inputs.script }}
+        NEEDS_SPEECH: ${{ inputs.needs-speech }}
+        INCARNAMIND_TEST_NO_FOCUS: "1"
+      run: |
+        if [ "$NEEDS_SPEECH" = "true" ]; then
+          export INCARNAMIND_MODEL_CACHE="$HOME/.cache/incarnamind-packaged-models"
+        fi
+        set +e
+        npm run "$STRESS_SCRIPT" 2>&1 | tee "$RUNNER_TEMP/stress.log"
+        status=${PIPESTATUS[0]}
+        set -e
+        node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/stressSummary.ts --parse "$RUNNER_TEMP/stress.log"
+        exit "$status"
+    - name: Upload traces and metrics on failure
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: stress-${{ inputs.suite }}
+        path: |
+          test-results/
+          eval/results/stress-check-metrics.jsonl
+          eval/results/stress-meetings-metrics/
+        if-no-files-found: ignore
+        retention-days: 7
