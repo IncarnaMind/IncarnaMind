@@ -5,8 +5,10 @@ import type * as Y from "yjs";
 import type { ClaimPartSpan } from "../../../core/api";
 import { readOpinionSentences } from "../../../shared/opinions";
 import { comparableSentence } from "../../../shared/sentences";
+import { useNoModel } from "../askYourAi";
 import { closeOpenClaim, setClaimFocus, useChecks } from "../checks";
 import { useT } from "../i18n";
+import { ClaimOwnAiStatus, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
 import { cardParts, PartBlock, partFix, partTone, useLookedIn } from "./ClaimPartRows";
 import { ClaimSentence } from "./ClaimSentence";
 import { focusFirstAction, keepFocusInside } from "./cardFocus";
@@ -32,6 +34,9 @@ export function OpinionCard({
   const focus = useChecks((state) => state.focusClaim[place] === id);
   const opinions = useOpinionChecks(editor, doc);
   const checking = useChecks((state) => state.running[mindId] !== undefined);
+  const noModel = useNoModel();
+  const runningLine = useOwnCheckRunningLine(mindId, noModel);
+  const busy = checking || runningLine !== null;
   const lookedIn = useLookedIn();
   const { from, to } = editor.state.selection;
   const opinion =
@@ -122,14 +127,14 @@ export function OpinionCard({
               editor={editor}
               row={row}
               stale={false}
-              checking={checking}
+              checking={busy}
               lookedIn={lookedIn}
               allQuotes
               more={null}
               checkId={opinion.id}
               fix={partFix(t, row, {
                 stale: false,
-                checking,
+                checking: busy,
                 onCorrect: () => undefined,
                 onUseWording: () => undefined,
                 onCheck,
@@ -139,6 +144,14 @@ export function OpinionCard({
             />
           ))}
         </ol>
+        <ClaimOwnAiStatus
+          mindId={mindId}
+          runningLine={runningLine}
+          markReason={null}
+          markAgent={null}
+          onRetry={() => onCheck(opinion.span)}
+          onClose={dismiss}
+        />
       </div>
     </Popover>,
     document.body,

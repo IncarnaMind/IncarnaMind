@@ -94,10 +94,10 @@ export async function writeOwnAiCheckConfig(
   await writeFile(target, JSON.stringify(config));
 }
 
-/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`). */
+/** Writes control.json inside `scenarioDir` for CLI-level faults (`signedOut`, `versionFail`, `version`). */
 export async function writeOwnAiControl(
   scenarioDir: string,
-  control: { signedOut?: boolean; versionFail?: boolean } | null,
+  control: { signedOut?: boolean; versionFail?: boolean; version?: string } | null,
 ): Promise<void> {
   await mkdir(scenarioDir, { recursive: true });
   const target = join(scenarioDir, "control.json");

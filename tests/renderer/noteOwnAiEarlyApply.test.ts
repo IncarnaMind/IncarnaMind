@@ -94,6 +94,7 @@ vi.stubGlobal("getComputedStyle", () => ({
 const { askInNote, useNoteAsks, writingAsAsked } = await import(
   "../../src/renderer/src/ownAiInNote"
 );
+const { applyTurnChanges } = await import("../../src/renderer/src/ownAiTurnApply");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { appliedIn, pendingIn, ProposalReview } = await import(
   "../../src/renderer/src/editor/proposalReview"
@@ -138,6 +139,10 @@ const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({
 
 const tell = (each: NoteTurnEvent) => {
   for (const listener of bridge.turns) listener(each);
+};
+const tellEarly = (each: NoteTurnEvent) => {
+  tell(each);
+  applyTurnChanges(each, undefined, { early: true });
 };
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const own = (n: number) =>
@@ -251,7 +256,51 @@ beforeEach(() => {
   });
 });
 
-describe("Early apply of landed Note writes in a real Collaboration editor (#4213)", () => {
+describe("Note turn writes apply once at turn end while early apply is off (#4272)", () => {
+  // protects=with early apply off, landed-written working events wait for turn end so all writes of a turn apply once in one Undo step (#4272); fails_when=a working landed event applies mid-turn
+  test("waits until turn end to apply two pure-addition writes as a single Undo step", async () => {
+    const { doc, editor, done } = openNote(3);
+    try {
+      const base = await beginTurn("turn-end-once");
+      writeProposals(doc, "r-end-1", { adds: ["First end-of-turn block."] });
+      const a1 = [row("r-end-1")];
+      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      await settle();
+
+      // Must NOT apply during working while early apply is off (#4272).
+      expect(undoStackOf(editor)?.undoStack.length).toBe(0);
+      expect(appliedLineIn(editor.state)).toBeNull();
+      expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).length).toBeGreaterThan(0);
+
+      writeProposals(doc, "r-end-2", { adds: ["Second end-of-turn block."] });
+      const a2 = [...a1, row("r-end-2")];
+      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      await settle();
+      expect(undoStackOf(editor)?.undoStack.length).toBe(0);
+
+      tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
+      await settle();
+
+      expect(undoStackOf(editor)?.undoStack.length).toBe(1);
+      expect(appliedLineIn(editor.state)).toMatchObject({
+        kind: "applied",
+        blocks: { paragraphs: 2, tables: 0 },
+      });
+      expect(paragraphs(editor)).toContain("First end-of-turn block.");
+      expect(paragraphs(editor)).toContain("Second end-of-turn block.");
+
+      undoStackOf(editor)?.undo();
+      await settle();
+      expect(paragraphs(editor)).not.toContain("First end-of-turn block.");
+      expect(paragraphs(editor)).not.toContain("Second end-of-turn block.");
+      expect(paragraphs(editor)).toHaveLength(3);
+    } finally {
+      done();
+    }
+  });
+});
+
+describe("Unreached early-apply helpers kept for #4213", () => {
   // protects=writes that strike the person's own text wait for turn end so the most-of-your-text hold is judged over the whole turn (#4213); fails_when=a 2-call rewrite (40% + 40%) applies the first half early
   test("holds a two-call rewrite that removes over half of the person's own text instead of applying early", async () => {
     const { doc, editor, done } = openNote(10);
@@ -259,7 +308,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const base = await beginTurn("hold");
       writeProposals(doc, "r1", { strikes: [1, 2, 3, 4], adds: ["First half rewritten."] });
       const a1 = [row("r1", { changed: 4, added: 1 })];
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
 
       // Must NOT apply early because it strikes the person's own text.
@@ -269,7 +318,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
 
       writeProposals(doc, "r2", { strikes: [5, 6, 7, 8], adds: ["Second half rewritten."] });
       const a2 = [...a1, row("r2", { changed: 4, added: 1 })];
-      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
       await settle();
       expect(undoStackOf(editor)?.undoStack.length).toBe(0);
 
@@ -294,7 +343,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const base = await beginTurn("fold");
       writeProposals(doc, "r1", { adds: ["AI paragraph one."] });
       const a1 = [row("r1")];
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
 
       expect(undoStackOf(editor)?.undoStack.length).toBe(1);
@@ -305,7 +354,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
 
       writeProposals(doc, "r2", { adds: ["AI paragraph two."] });
       const a2 = [...a1, row("r2")];
-      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
       await settle();
 
       expect(undoStackOf(editor)?.undoStack.length).toBe(1);
@@ -339,11 +388,11 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const base = await beginTurn("line-undo");
       writeProposals(doc, "r1", { adds: ["First added."] });
       const a1 = [row("r1")];
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
       writeProposals(doc, "r2", { adds: ["Second added."] });
       const a2 = [...a1, row("r2")];
-      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
       await settle();
       tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
       await settle();
@@ -366,7 +415,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const base = await beginTurn("ime");
       const a1 = [row("r-ime")];
       // Landed event arrives BEFORE writeProposals reaches the local Y.Doc.
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
       expect(undoStackOf(editor)?.undoStack.length).toBe(0);
 
@@ -393,7 +442,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const base = await beginTurn("undo-mid");
       writeProposals(doc, "r-u1", { adds: ["Early paragraph."] });
       const a1 = [row("r-u1")];
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
       expect(paragraphs(editor)).toContain("Early paragraph.");
 
@@ -410,13 +459,13 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const base2 = await beginTurn("type-between");
       writeProposals(doc, "r-t1", { adds: ["First AI block."] });
       const b1 = [row("r-t1")];
-      tell(event({ ...base2, applied: b1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base2, applied: b1, doing: { kind: "landed", what: "written" } }));
       await settle();
       editor.commands.insertContentAt(1 + own(1).length, " TYPED");
       await settle();
       writeProposals(doc, "r-t2", { adds: ["Second AI block."] });
       const b2 = [...b1, row("r-t2")];
-      tell(event({ ...base2, applied: b2, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base2, applied: b2, doing: { kind: "landed", what: "written" } }));
       await settle();
       tell(event({ ...base2, state: "landed", applied: b2, reply: "Done." }));
       await settle();
@@ -440,7 +489,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const base = await beginTurn("redo-fold");
       writeProposals(doc, "r-rf1", { adds: ["First after redo."] });
       const a1 = [row("r-rf1")];
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
       expect(undoStackOf(editor)?.undoStack.length).toBe(1);
 
@@ -454,7 +503,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
 
       writeProposals(doc, "r-rf2", { adds: ["Second after redo."] });
       const a2 = [...a1, row("r-rf2")];
-      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
       await settle();
       tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
       await settle();
@@ -482,11 +531,11 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const t1 = await beginTurn("turn-one");
       writeProposals(doc, "r-t1-a", { adds: ["Turn 1 write A."] });
       const a1 = [row("r-t1-a")];
-      tell(event({ ...t1, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...t1, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
       writeProposals(doc, "r-t1-b", { adds: ["Turn 1 write B."] });
       const a2 = [...a1, row("r-t1-b")];
-      tell(event({ ...t1, applied: a2, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...t1, applied: a2, doing: { kind: "landed", what: "written" } }));
       await settle();
       tell(event({ ...t1, state: "landed", applied: a2, reply: "Done 1." }));
       await settle();
@@ -496,7 +545,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       const t2 = await beginTurn("turn-two");
       writeProposals(doc, "r-t2-a", { adds: ["Turn 2 write A."] });
       const b1 = [row("r-t2-a")];
-      tell(event({ ...t2, applied: b1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...t2, applied: b1, doing: { kind: "landed", what: "written" } }));
       await settle();
       tell(event({ ...t2, state: "landed", applied: b1, reply: "Done 2." }));
       await settle();
@@ -564,7 +613,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       }, "core");
 
       const a1 = [row("r-word", { changed: 1, added: 0 })];
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
 
       // Must NOT apply early because it strikes one of the person's own words.
@@ -606,7 +655,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       // Write 1 lands and applies early in Window 1.
       writeProposals(win1.doc, "r-2w-1", { adds: ["First AI paragraph."] });
       const a1 = [row("r-2w-1")];
-      tell(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a1, doing: { kind: "landed", what: "written" } }));
       await settle();
       expect(undoStackOf(win1.editor)?.undoStack.length).toBe(1);
       expect(paragraphs(win1.editor)).toContain("First AI paragraph.");
@@ -627,7 +676,7 @@ describe("Early apply of landed Note writes in a real Collaboration editor (#421
       // Write 2 lands in the same turn: must NOT fold across the intervening remote edit.
       writeProposals(win1.doc, "r-2w-2", { adds: ["Second AI paragraph."] });
       const a2 = [...a1, row("r-2w-2")];
-      tell(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
+      tellEarly(event({ ...base, applied: a2, doing: { kind: "landed", what: "written" } }));
       await settle();
       tell(event({ ...base, state: "landed", applied: a2, reply: "Done." }));
       await settle();

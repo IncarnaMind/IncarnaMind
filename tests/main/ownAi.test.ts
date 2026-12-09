@@ -352,6 +352,26 @@ describe("a check run on the User's own Claude Code", () => {
     await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
   });
 
+  // protects=a structured Claude Code rate_limit_event with status rejected classifies as plan-limit while status allowed does not (#4278); fails_when=rejected rate_limit_event degrades to other or allowed rate_limit_event triggers plan-limit
+  it("classifies a rejected rate_limit_event as plan-limit without matching error text (#4278)", async () => {
+    const rejected = {
+      type: "rate_limit_event",
+      rate_limit_info: { status: "rejected", rate_limit_type: "five_hour" },
+    };
+    useClaude({ run: session([init(), rejected, failed]) });
+    await expect(run()).resolves.toEqual({
+      kind: "failed",
+      reason: "plan-limit",
+      limit: { kind: "plan" },
+    });
+    const allowed = {
+      type: "rate_limit_event",
+      rate_limit_info: { status: "allowed", rate_limit_type: "five_hour" },
+    };
+    useClaude({ run: session([init(), allowed, failed]) });
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
+  });
+
   // protects=Stop ends every process the run started even after Claude Code itself exited while one of them still holds its output, and the run settles; fails_when=a stopped run waits for ever on output a leftover process holds, keeping the check and its grant alive
   // Windows has no process group: `taskkill /T` can't reach a process whose parent has exited.
   it.skipIf(process.platform === "win32")(

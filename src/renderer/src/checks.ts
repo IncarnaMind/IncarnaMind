@@ -259,9 +259,25 @@ export function backgroundCheck(mindId: string, requestId: string, running: bool
 export const setCheckSmallModel = (mindId: string, small: boolean) =>
   setFor("smallModel", mindId, small ? true : null);
 
-/** `place`: the tab the card is in, else its Mind. */
-export const setCheckCardOpen = (place: string, open: boolean) =>
-  setFor("cardOpen", place, open ? true : null);
+/** `place`: the tab the card is in, else its Mind. Opening it closes any open sentence card there (#4278). */
+export function setCheckCardOpen(place: string, open: boolean): void {
+  useChecks.setState((state) => {
+    if (!open) {
+      if (!(place in state.cardOpen)) return state;
+      const { [place]: _gone, ...cardOpen } = state.cardOpen;
+      return { cardOpen };
+    }
+    const { [place]: _goneClaim, ...openClaim } = state.openClaim;
+    const { [place]: _goneAuto, ...openClaimAutomatic } = state.openClaimAutomatic;
+    const { [place]: _gonePeek, ...peekingClaim } = state.peekingClaim;
+    return {
+      cardOpen: { ...state.cardOpen, [place]: true },
+      openClaim,
+      openClaimAutomatic,
+      peekingClaim,
+    };
+  });
+}
 
 export function setOpenClaim(
   place: string,
@@ -276,7 +292,9 @@ export function setOpenClaim(
       return { openClaim, openClaimAutomatic: restAuto };
     }
     const { [place]: _gonePeek, ...restPeeking } = state.peekingClaim;
+    const { [place]: _goneCard, ...restCard } = state.cardOpen;
     return {
+      cardOpen: place in state.cardOpen ? restCard : state.cardOpen,
       openClaim: { ...state.openClaim, [place]: id },
       openClaimAutomatic: options?.automatic ? { ...restAuto, [place]: true } : restAuto,
       peekingClaim: state.peekingClaim[place] === id ? state.peekingClaim : restPeeking,
