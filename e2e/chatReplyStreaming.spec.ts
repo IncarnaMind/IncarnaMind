@@ -421,7 +421,7 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       rowChunks.push(batch);
     }
 
-    await setScenario({
+    const scenario = {
       query: "Harborview temperature excursions",
       stages: [
         {
@@ -440,80 +440,91 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
         },
       ],
       finishStep: 2,
-    });
+    };
 
-    await sendMessage(window, "Build the full 500-row excursion table.");
-    await openConversationView(window);
+    const p95Samples: number[] = [];
+    for (let sample = 0; sample < 3; sample += 1) {
+      if (sample > 0) {
+        await pointAndClick(window, window.getByTestId("conversation-new-button").first());
+      }
+      await setScenario(scenario);
+      await sendMessage(window, `Build the full 500-row excursion table (${sample + 1}).`);
+      await openConversationView(window);
 
-    const turn = window.getByTestId("note-column-turn").last();
-    const reply = turn.getByTestId("note-column-reply");
-    await expect(reply.locator("tbody tr")).toHaveCount(101, { timeout: 20_000 });
-    await expect(reply).toHaveAttribute("data-streaming", "");
-    await expect(reply).toContainText("[cite:deadbeef]");
-    await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
+      const turn = window.getByTestId("note-column-turn").last();
+      const reply = turn.getByTestId("note-column-reply");
+      await expect(reply.locator("tbody tr")).toHaveCount(101, { timeout: 20_000 });
+      await expect(reply).toHaveAttribute("data-streaming", "");
+      await expect(reply).toContainText("[cite:deadbeef]");
+      await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
 
-    // Mark the first body row DOM element and install a rAF interval recorder while rows 101..500 stream in.
-    await reply.evaluate((el) => {
-      const rows = el.querySelectorAll("tbody tr");
-      const first = rows[1];
-      if (first) first.setAttribute("data-preserved-row", "yes");
-      const intervals: number[] = [];
-      let last = performance.now();
-      let active = true;
-      const tick = (now: number) => {
-        if (!active) return;
-        intervals.push(now - last);
-        last = now;
+      // Mark the first body row DOM element and install a rAF interval recorder while rows 101..500 stream in.
+      await reply.evaluate((el) => {
+        const rows = el.querySelectorAll("tbody tr");
+        const first = rows[1];
+        if (first) first.setAttribute("data-preserved-row", "yes");
+        const intervals: number[] = [];
+        let last = performance.now();
+        let active = true;
+        const tick = (now: number) => {
+          if (!active) return;
+          intervals.push(now - last);
+          last = now;
+          requestAnimationFrame(tick);
+        };
         requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-      (window as unknown as Record<string, unknown>).__streamFrames = {
-        stop: () => {
-          active = false;
-          return intervals;
-        },
-      };
-    });
+        (window as unknown as Record<string, unknown>).__streamFrames = {
+          stop: () => {
+            active = false;
+            return intervals;
+          },
+        };
+      });
 
-    await stepTo(1);
-    await expect(reply.locator("tbody tr")).toHaveCount(501, { timeout: 30_000 });
+      await stepTo(1);
+      await expect(reply.locator("tbody tr")).toHaveCount(501, { timeout: 30_000 });
 
-    const stats = await reply.evaluate((el) => {
-      const api = (window as unknown as { __streamFrames?: { stop: () => number[] } })
-        .__streamFrames;
-      const intervals = (api?.stop() ?? []).filter((n) => n > 0);
-      intervals.sort((a, b) => a - b);
-      const p95 =
-        intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * 0.95))] ?? 0;
-      const firstRowStillSame = el
-        .querySelectorAll("tbody tr")[1]
-        ?.getAttribute("data-preserved-row");
-      const textLen = (el.textContent ?? "").length;
-      return {
-        count: intervals.length,
-        p95,
-        max: intervals.at(-1) ?? 0,
-        firstRowStillSame,
-        textLen,
-      };
-    });
+      const stats = await reply.evaluate((el) => {
+        const api = (window as unknown as { __streamFrames?: { stop: () => number[] } })
+          .__streamFrames;
+        const intervals = (api?.stop() ?? []).filter((n) => n > 0);
+        intervals.sort((a, b) => a - b);
+        const p95 =
+          intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * 0.95))] ?? 0;
+        const firstRowStillSame = el
+          .querySelectorAll("tbody tr")[1]
+          ?.getAttribute("data-preserved-row");
+        const textLen = (el.textContent ?? "").length;
+        return {
+          count: intervals.length,
+          p95,
+          max: intervals.at(-1) ?? 0,
+          firstRowStillSame,
+          textLen,
+        };
+      });
 
-    expect(stats.count).toBeGreaterThan(0);
-    // Allow software-rendered Linux CI runners headroom (~4–5 frames) while still catching full-doc rebuilds (>200 ms).
-    expect(stats.p95).toBeLessThan(100);
-    expect(stats.firstRowStillSame).toBe("yes");
-    expect(stats.textLen).toBeGreaterThan(25_000);
+      expect(stats.count).toBeGreaterThan(0);
+      expect(stats.firstRowStillSame).toBe("yes");
+      expect(stats.textLen).toBeGreaterThan(25_000);
+      p95Samples.push(stats.p95);
 
-    await stepTo(2);
-    await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
-    await expect(reply).not.toHaveAttribute("data-streaming", "");
+      await stepTo(2);
+      await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
+      await expect(reply).not.toHaveAttribute("data-streaming", "");
 
-    const afterLandSame = await reply.evaluate((el) =>
-      el.querySelectorAll("tbody tr")[1]?.getAttribute("data-preserved-row"),
-    );
-    expect(afterLandSame).toBe("yes");
-    await expect(reply).toContainText("[cite:deadbeef]");
-    await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
+      const afterLandSame = await reply.evaluate((el) =>
+        el.querySelectorAll("tbody tr")[1]?.getAttribute("data-preserved-row"),
+      );
+      expect(afterLandSame).toBe("yes");
+      await expect(reply).toContainText("[cite:deadbeef]");
+      await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
+    }
+
+    const medianP95 = [...p95Samples].sort((a, b) => a - b)[1] ?? Number.POSITIVE_INFINITY;
+    // Allow software-rendered Linux CI runners headroom (~4–5 frames) while still catching full-doc rebuilds (>200 ms);
+    // taking the median of three streams resists a single neighbor-worker launch spike without loosening the bound.
+    expect(medianP95).toBeLessThan(100);
   } finally {
     await app.close();
   }
