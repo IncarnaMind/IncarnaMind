@@ -72,7 +72,7 @@ test.afterEach(async () => {
 async function paperBesideMind({ mind = true, model = false } = {}) {
   const path = join(sources, "Rate cuts.pdf");
   await writeFile(path, PAPER);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   if (model) {
@@ -357,7 +357,7 @@ test("on a scanned page, the text read from its picture is selected across lines
     path,
     buildPdf(scans.map((id) => ({ scan: readFileSync(join(SCANS, `${id}.jpg`)) }))),
   );
-  const { app, window } = await launchApp(dataDir, { scans: script });
+  const { app, window } = await launchApp(dataDir, { scans: script, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -413,7 +413,7 @@ test("a scanned selection that covers a word its reading may have misread is add
   );
   const path = join(sources, "Lease scan.pdf");
   await writeFile(path, buildPdf([{ scan: readFileSync(join(SCANS, "en-clean.jpg")) }]));
-  const { app, window } = await launchApp(dataDir, { scans: script });
+  const { app, window } = await launchApp(dataDir, { scans: script, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);

@@ -59,7 +59,11 @@ const OWN = "Harbours publish the times of high water every week.";
 const ELSEWHERE = "Penguins nest on the harbour cliffs every spring.";
 
 async function launched() {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 900, 800);
   await dismissChatSetup(window);
   return { app, window };

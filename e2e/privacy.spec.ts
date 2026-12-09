@@ -30,7 +30,7 @@ test.afterEach(async () => {
 });
 
 test("the Privacy page lists the data flows and the update check, and offers no crash reports without a DSN", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   // A chat model on a server elsewhere: the chat flow goes to it. Choosing it allows that, and sends nothing.
   await window.evaluate(async () => {
@@ -175,7 +175,7 @@ test("the Privacy page lists the data flows and the update check, and offers no 
   await app.close();
 
   // The choice about update checks is kept.
-  const second = await launchApp(dataDir);
+  const second = await launchApp(dataDir, { assistantPanel: true });
   const reopened = await openPrivacySettings(second.window);
   await expect(reopened.getByTestId("automatic-update-checks")).not.toBeChecked();
   await second.app.close();
@@ -198,7 +198,10 @@ const arxivDecided = (window: Page) =>
 test("stopping the only service, one allowed in an earlier search, leaves its Undo line, and Undo and ⌘Z bring it back as it was, twice", async () => {
   const sources = await startSourceServices();
   try {
-    const { app, window } = await launchApp(dataDir, { sources: sources.url });
+    const { app, window } = await launchApp(dataDir, {
+      sources: sources.url,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1280, 800);
     await dismissChatSetup(window);
     // The search ends, and arXiv is no part of any flow now: only the User's decision is left.
@@ -259,7 +262,10 @@ test("stopping the only service, one allowed in an earlier search, leaves its Un
 test("⌘Z in Settings takes back only a step whose line is on a page in view: not one from a page the User has left", async () => {
   const sources = await startSourceServices();
   try {
-    const { app, window } = await launchApp(dataDir, { sources: sources.url });
+    const { app, window } = await launchApp(dataDir, {
+      sources: sources.url,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1280, 800);
     await dismissChatSetup(window);
     const searched = searchArxiv(window, "CRISPR off-target detection");
@@ -299,7 +305,10 @@ test("⌘Z in Settings takes back only a step whose line is on a page in view: n
 test("a consent question over Settings is answered only by its own buttons: ⌘Z, ⇧⌘Z and Return on Decline never allow", async () => {
   const sources = await startSourceServices();
   try {
-    const { app, window } = await launchApp(dataDir, { sources: sources.url });
+    const { app, window } = await launchApp(dataDir, {
+      sources: sources.url,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1280, 800);
     await dismissChatSetup(window);
     const allowed = searchArxiv(window, "CRISPR off-target detection");
@@ -340,7 +349,7 @@ test("a consent question over Settings is answered only by its own buttons: ⌘Z
 });
 
 test("a Question refused because the User declined: after allowing the service in Settings, the Answer's line offers Try again and the Question is answered", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
@@ -412,7 +421,7 @@ async function startFakeSentry(): Promise<{ server: Server; dsn: string; events:
 }
 
 test("each use of a service has a button named for it, a service with one use has only its own, and focus stays on the last button", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await window.evaluate(async () => {
@@ -456,7 +465,10 @@ test("each use of a service has a button named for it, a service with one use ha
 test("with a crash-report address, crash reports are off until opted in, scrubbed, and stop on opting out", async () => {
   const sentry = await startFakeSentry();
   try {
-    const { app, window } = await launchApp(dataDir, { sentryDsn: sentry.dsn });
+    const { app, window } = await launchApp(dataDir, {
+      sentryDsn: sentry.dsn,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     /** An error in the main process that nothing catches, naming a file and quoting a Note. */
     const failInMainProcess = (marker: string) =>

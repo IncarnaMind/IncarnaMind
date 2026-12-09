@@ -126,7 +126,11 @@ test("a used-up plan model offers the next one in one click, which answers in pl
     { slug: LUNA, display_name: "GPT-6 Luna", visibility: "list" },
     { slug: ASTRA, display_name: "GPT-6 Astra", visibility: "list" },
   ];
-  let { app, window } = await launchApp(dataDir, { chatGpt: openai.endpoints.issuer, home });
+  let { app, window } = await launchApp(dataDir, {
+    chatGpt: openai.endpoints.issuer,
+    home,
+    assistantPanel: true,
+  });
   try {
     await setWindowSize(app, window, WIDE.width, WIDE.height);
     await dismissChatSetup(window);
@@ -197,7 +201,11 @@ test("a used-up plan model offers the next one in one click, which answers in pl
     // the plan's first model again, which answers.
     const conversation = (await window.getByTestId("assistant-title").textContent()) ?? "";
     await app.close();
-    ({ app, window } = await launchApp(dataDir, { chatGpt: openai.endpoints.issuer, home }));
+    ({ app, window } = await launchApp(dataDir, {
+      chatGpt: openai.endpoints.issuer,
+      home,
+      assistantPanel: true,
+    }));
     await setWindowSize(app, window, WIDE.width, WIDE.height);
     await window.keyboard.press("ControlOrMeta+k");
     await window.keyboard.type(conversation);
@@ -237,7 +245,11 @@ test("an Organize the User runs on the plan, while Automatic tagging goes to ano
     text: JSON.stringify({ groupId: "__unsorted__", tags: [] }),
   };
   const sources = await createDataFolder();
-  const { app, window } = await launchApp(dataDir, { chatGpt: openai.endpoints.issuer, home });
+  const { app, window } = await launchApp(dataDir, {
+    chatGpt: openai.endpoints.issuer,
+    home,
+    assistantPanel: true,
+  });
   try {
     await setWindowSize(app, window, WIDE.width, WIDE.height);
     await dismissChatSetup(window);

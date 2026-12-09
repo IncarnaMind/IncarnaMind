@@ -90,6 +90,7 @@ async function launchWithSheets(language: "en" | "zh-CN" = "en", width = 1600, s
     fakeChat: true,
     sandboxed,
     sandboxNotice: sandboxed ? undefined : "switch",
+    assistantPanel: true,
   });
   const { app, window } = launched;
   await setWindowSize(app, window, width, 660);
@@ -196,7 +197,11 @@ for (const language of ["en", "zh-CN"] as const) {
           await window.screenshot({ path: join(evidence, `${language}-${width}-after.png`) });
         await app.close();
         closed = true;
-        const reopened = await launchApp(dataDir, { fakeChat: true, sandboxed: true });
+        const reopened = await launchApp(dataDir, {
+          fakeChat: true,
+          sandboxed: true,
+          assistantPanel: true,
+        });
         try {
           await setWindowSize(reopened.app, reopened.window, width, 660);
           expect((await storedAnswer(reopened.window)).analyses).toEqual(stored.analyses);

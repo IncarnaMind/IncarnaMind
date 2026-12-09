@@ -14,6 +14,8 @@ import { TranslatableError } from "../../core/errors";
 import { type AskedFor, rememberAsked } from "./askedAgent";
 import {
   askableKeyOf,
+  decideNoneNotice,
+  folderReachable,
   isLatestRead,
   mergeConnectedAgents,
   NO_AGENTS,
@@ -398,10 +400,41 @@ export async function askAgent(
   }
 }
 
+async function eligibleAgentsFor(
+  mindId: string | null,
+  documentId: string | undefined,
+  scope: SearchScope | undefined,
+): Promise<{ eligible: readonly AgentPairing[]; allExternal?: readonly AgentPairing[] }> {
+  if (mindId !== null || documentId !== undefined) {
+    return { eligible: await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : [])) };
+  }
+  const allExternal = await core.listAgentsToAsk(null);
+  if (!scope || (scope.folderIds.length === 0 && scope.documentIds.length === 0)) {
+    return { eligible: allExternal, allExternal };
+  }
+  if (allExternal.length === 0) return { eligible: [], allExternal };
+  const docReaderIds =
+    scope.documentIds.length > 0
+      ? new Set(
+          (await Promise.all(scope.documentIds.map((id) => core.listAgentsToAsk(null, id))))
+            .flat()
+            .map((each) => each.id),
+        )
+      : null;
+  const groups = useAppStore.getState().library?.groups ?? [];
+  const eligible = allExternal.filter(
+    (agent) =>
+      docReaderIds?.has(agent.id) ||
+      scope.folderIds.some((id) => folderReachable(groups, agent.folderIds, id)),
+  );
+  return { eligible, allExternal };
+}
+
 /**
  * Hands `ask` to the User's own AI the Ask pill asks, connected or used last, among those that can
- * read the Note, or the Document (`documentId`). "none": no AI of theirs reads it; "failed": the
- * notice says why.
+ * read the Note, Document (`documentId`), or `scope`. "none": no AI of theirs reads it (when
+ * `reportNone` is set, shows the connect-AI notice if none is connected, or the not-given notice
+ * naming the connected AI with Settings › AI); "failed": the notice says why.
  */
 export async function askFirstAgent(
   mindId: string | null,
@@ -410,11 +443,52 @@ export async function askFirstAgent(
     documentId,
     scope,
     onScreen,
-  }: { documentId?: string; scope?: SearchScope; onScreen?: readonly string[] } = {},
+    reportNone = false,
+  }: {
+    documentId?: string;
+    scope?: SearchScope;
+    onScreen?: readonly string[];
+    reportNone?: boolean;
+  } = {},
 ): Promise<"asked" | "failed" | "none"> {
   try {
-    const [agent] = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
-    if (!agent) return "none";
+    const { eligible, allExternal } = await eligibleAgentsFor(mindId, documentId, scope);
+    const [agent] = eligible;
+    if (!agent) {
+      if (reportNone) {
+        const [askable, agents] = await Promise.all([
+          allExternal !== undefined ? Promise.resolve(allExternal) : core.listAgentsToAsk(null),
+          core.getAgents(),
+        ]);
+        const decision = decideNoneNotice(
+          {
+            pairings: Array.isArray(agents?.pairings) ? agents.pairings : [],
+            askable: Array.isArray(askable) ? askable : [],
+            enabled: agents?.enabled ?? true,
+            paused: agents?.paused ?? null,
+            tickedOnly: Array.isArray(agents?.tickedOnly) ? agents.tickedOnly : [],
+          },
+          { documentId, scope },
+        );
+        if (decision.kind === "connect") {
+          useNotices.getState().showError(new TranslatableError({ key: "noteAsk.noAi" }), {
+            label: (t) => t("agents.install.connectYourAi"),
+            run: () => useAppStore.getState().openSettings("ai"),
+          });
+        } else if (decision.kind === "cant-read") {
+          useNotices.getState().showError(new TranslatableError(decision.wording), {
+            label: (t) => t("meetings.notesAgent.settings"),
+            run: () => useAppStore.getState().openSettings("ai"),
+          });
+        } else if (decision.kind === "cant-ask-document") {
+          // #4275: keep main's one-Document sentence while no pairing can be asked from here now.
+          useAppStore
+            .getState()
+            .reportError(new TranslatableError({ key: "error.agent.cantAskDocument" }));
+        }
+      }
+      return "none";
+    }
     return (await askAgent(agent, mindId, ask, scope, { onScreen })) ? "asked" : "failed";
   } catch (error) {
     useAppStore.getState().reportError(error);
@@ -440,20 +514,16 @@ export const askOnPill = (
 
 /**
  * Ask about these Documents or this Folder, for a User with only their own AI (#3612): the line
- * names them, one Document as the one in front, and the User types their question there. With no
- * AI of theirs that reads the one Document, a notice says so.
+ * names them, one Document as the one in front, and the User types their question there.
  */
 export async function askOwnAiAbout(scope: SearchScope): Promise<void> {
   const [only, ...more] = scope.documentIds;
   const one = only !== undefined && more.length === 0 && scope.folderIds.length === 0;
-  const went = await askFirstAgent(
+  await askFirstAgent(
     null,
     { kind: "question", text: "" },
-    one ? { documentId: only, onScreen: [only] } : { scope, onScreen: [] },
+    one
+      ? { documentId: only, onScreen: [only], reportNone: true }
+      : { scope, onScreen: [], reportNone: true },
   );
-  if (went === "none" && one) {
-    useAppStore
-      .getState()
-      .reportError(new TranslatableError({ key: "error.agent.cantAskDocument" }));
-  }
 }

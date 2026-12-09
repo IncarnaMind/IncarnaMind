@@ -68,7 +68,7 @@ for (const language of ["en", "zh-CN"] as const) {
     for (const name of [w.a, w.b, w.other]) {
       await writeFile(join(sources, `${name} lease.txt`), "Termination notice: 90 days.\n");
     }
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -142,7 +142,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const otherName = language === "en" ? "Client B lease.txt" : "客户乙租约.txt";
     await writeFile(join(sources, ownName), "Termination notice: 90 days.\n");
     await writeFile(join(sources, otherName), "Termination notice: 30 days.\n");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await setLanguage(window, language);
@@ -252,7 +252,7 @@ for (const language of ["en", "zh-CN"] as const) {
 test("a walled Conversation with no Note open keeps its composer behind the wall", async () => {
   await writeFile(join(sources, "Client A lease.txt"), "Termination notice: 90 days.\n");
   await writeFile(join(sources, "Other lease.txt"), "Termination notice: 60 days.\n");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1200, 800);
@@ -319,7 +319,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the assistant leaves a Folder's wall to the User, and opens its menu (${language})`, async () => {
     const w = REFUSAL[language];
     await writeFile(join(sources, `${w.folder} lease.txt`), "Termination notice: 90 days.\n");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -400,7 +400,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the line above an empty conversation names the Folder the chat box is kept to, as its chip does (${language})`, async () => {
     const w = KEPT_LINE[language];
     await writeFile(join(sources, `${w.inner} lease.txt`), "Termination notice: 90 days.\n");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await setLanguage(window, language);

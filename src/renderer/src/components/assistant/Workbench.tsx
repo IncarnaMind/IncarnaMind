@@ -33,7 +33,7 @@ import { ComposerDockContext } from "../../editor/mindContext";
 import { useT } from "../../i18n";
 import { firstGroupLead, useCardWidth } from "../../layoutSlice";
 import { isLive, useMeetings } from "../../meetings";
-import { useFoldForOwnAi } from "../../ownAiPanel";
+import { legacyAssistantPanelAllowed, useFoldForOwnAi } from "../../ownAiPanel";
 import { useQuestionRoom } from "../../questionRoom";
 import { useAskPillShown, useQuietAssistant } from "../../quietAssistant";
 import { useAppStore } from "../../store";
@@ -75,6 +75,7 @@ export function Workbench({
   const t = useT();
   const place = useAppStore((state) => state.layout?.assistant) ?? DEFAULT_ASSISTANT;
   const placeAssistant = useAppStore((state) => state.placeAssistant);
+  const panelAllowed = legacyAssistantPanelAllowed();
   const quiet = useQuietAssistant();
   useFoldForOwnAi();
   useCanTagRead();
@@ -151,7 +152,7 @@ export function Workbench({
           ? {}
           : { height };
   /** Room the assistant takes from the card on its side, for what the window draws there. */
-  const beside = quiet ? 0 : side ? (folded ? RAIL : width) + GAP : 0;
+  const beside = !panelAllowed || quiet ? 0 : side ? (folded ? RAIL : width) + GAP : 0;
 
   const resizedNow = () => {
     if (useQuestionRoom.getState().fits !== null) {
@@ -175,14 +176,14 @@ export function Workbench({
     <div
       ref={holdArea}
       data-testid="workbench"
-      data-dock={dock}
-      data-folded={folded || undefined}
+      data-dock={panelAllowed ? dock : undefined}
+      data-folded={panelAllowed && folded ? "" : undefined}
       data-sidebar-hidden={sidebarHidden || undefined}
       className="workbench"
       style={
         {
-          "--assistant-left": `${dock === "left" ? beside : 0}px`,
-          "--assistant-right": `${dock === "right" ? beside : 0}px`,
+          "--assistant-left": `${panelAllowed && dock === "left" ? beside : 0}px`,
+          "--assistant-right": `${panelAllowed && dock === "right" ? beside : 0}px`,
         } as CSSProperties
       }
     >
@@ -190,17 +191,17 @@ export function Workbench({
         ref={setCard}
         data-testid="card"
         data-sidebar-hidden={sidebarHidden || undefined}
-        data-assistant-right={dock === "right" || undefined}
+        data-assistant-right={panelAllowed && dock === "right" ? "" : undefined}
         className="app-card"
       >
-        <ComposerDockContext.Provider value={slot}>
+        <ComposerDockContext.Provider value={panelAllowed ? slot : null}>
           <PanelBoundary name="card">{groups}</PanelBoundary>
         </ComposerDockContext.Provider>
         {cardOverlay}
         <UndoPill />
-        {pill && <AskPill />}
+        {panelAllowed && pill && <AskPill />}
       </div>
-      {quiet || dock === "float" ? null : folded ? (
+      {!panelAllowed || quiet || dock === "float" ? null : folded ? (
         <div aria-hidden="true" className="workbench-gap" />
       ) : (
         <ResizeRod
@@ -218,44 +219,48 @@ export function Workbench({
           onReset={restore}
         />
       )}
-      <PanelBoundary
-        name="assistant"
-        frame={{
-          tag: "aside",
-          className: "assistant",
-          style: quiet ? { display: "none" } : style,
-          attributes: {
-            "data-assistant": "",
-            "data-testid": "assistant",
-            "data-dock": dock,
-            "data-chosen-dock": place.dock,
-            "data-at-window-left": atWindowLeft ? "" : undefined,
-          },
-        }}
-      >
-        <Assistant
-          dock={dock}
-          folded={folded}
-          style={quiet ? { display: "none" } : style}
-          attributes={{
-            "data-chosen-dock": place.dock,
-            "data-at-window-left": atWindowLeft ? "" : undefined,
-          }}
-          onComposerSlot={setSlot}
-          onHandlePointerDown={drag.onPointerDown}
-          justMoved={drag.justDragged}
-        >
-          {dock === "float" && !folded && (
-            <FloatResize
-              rect={float}
-              onPreview={(next) => resize({ float: next })}
-              onCommit={(next) => keep({ float: next })}
-              onReset={restore}
-            />
-          )}
-        </Assistant>
-      </PanelBoundary>
-      <SnapZones dragging={drag.dragging} standIn={drag.standIn} />
+      {panelAllowed && (
+        <>
+          <PanelBoundary
+            name="assistant"
+            frame={{
+              tag: "aside",
+              className: "assistant",
+              style: quiet ? { display: "none" } : style,
+              attributes: {
+                "data-assistant": "",
+                "data-testid": "assistant",
+                "data-dock": dock,
+                "data-chosen-dock": place.dock,
+                "data-at-window-left": atWindowLeft ? "" : undefined,
+              },
+            }}
+          >
+            <Assistant
+              dock={dock}
+              folded={folded}
+              style={quiet ? { display: "none" } : style}
+              attributes={{
+                "data-chosen-dock": place.dock,
+                "data-at-window-left": atWindowLeft ? "" : undefined,
+              }}
+              onComposerSlot={setSlot}
+              onHandlePointerDown={drag.onPointerDown}
+              justMoved={drag.justDragged}
+            >
+              {dock === "float" && !folded && (
+                <FloatResize
+                  rect={float}
+                  onPreview={(next) => resize({ float: next })}
+                  onCommit={(next) => keep({ float: next })}
+                  onReset={restore}
+                />
+              )}
+            </Assistant>
+          </PanelBoundary>
+          <SnapZones dragging={drag.dragging} standIn={drag.standIn} />
+        </>
+      )}
     </div>
   );
 }

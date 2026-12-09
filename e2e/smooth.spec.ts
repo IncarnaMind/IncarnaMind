@@ -176,7 +176,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test(`adding six Documents moves no item of All, through their processing; a status shows only after 300 ms and stays 500 ms, and a name keeps its width once read (${language}, ${width}px)`, async () => {
       test.setTimeout(120_000);
       const paths = await someDocuments();
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);
       await useLocalChatModel(window);
@@ -225,7 +225,7 @@ for (const count of [3, 4, 5]) {
   test(`a status for ${count} Documents is shown for 500 ms or not at all, however long their work lasts`, async () => {
     test.setTimeout(120_000);
     const paths = await someDocuments(count);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -266,6 +266,7 @@ test("a status the first open held back shows after 300 ms and stays 500 ms from
     fakeChat: true,
     scans: script,
     scansAtOnce: 1,
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -307,7 +308,7 @@ test("a status the first open held back shows after 300 ms and stays 500 ms from
 });
 
 test("the Question doesn't jump when its Answer starts", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

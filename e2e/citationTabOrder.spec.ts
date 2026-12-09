@@ -228,7 +228,11 @@ const CHIP = "citation-chip";
 /** A Note with three Citations in one paragraph, in a window wide enough for two groups (below 1,000 px, or a Note area under 736 px, the groups share one strip). */
 async function openThreeChips(language: "en" | "zh-CN") {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, systemColours: true });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    systemColours: true,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   // biome-ignore lint/correctness/useHookAtTopLevel: an e2e helper whose name begins with "use", not a React hook.
   await useLocalChatModel(window);
@@ -569,7 +573,11 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`two margin marks: Tab goes from mark to mark the same at a person's pace and all at once, Space or Enter goes into a card and Tab and Esc come back (${language})`, async () => {
     test.setTimeout(240_000);
     const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, systemColours: true });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      systemColours: true,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -772,7 +780,11 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(240_000);
     const t = (key: Parameters<typeof translate>[1]) => translate(language, key);
     await writeFile(join(sources, "Acme.pdf"), REPORT);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, systemColours: true });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      systemColours: true,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

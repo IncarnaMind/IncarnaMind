@@ -129,7 +129,7 @@ const setLanguage = (window: Page, language: Language) =>
 /** The app, in the language and at the width given, with the report to cite added once a model is set. */
 async function openApp(language: Language, width: number) {
   await writeFile(join(sources, "Acme.pdf"), REPORT);
-  const running = await launchApp(dataDir, { fakeChat: true, home });
+  const running = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await dismissChatSetup(running.window);
   await setLanguage(running.window, language);
   await setWindowSize(running.app, running.window, width, 660);

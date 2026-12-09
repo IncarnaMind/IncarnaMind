@@ -120,7 +120,7 @@ async function inside(inner: Locator, outer: Locator): Promise<boolean> {
 for (const language of ["en", "zh-CN"] as const) {
   test(`a table from "/": Tab between cells, Enter in one, rows and columns added and removed from its menu and keys, each undone, scrolling inside the note when wide (${language})`, async () => {
     const words = WORDS[language];
-    const first = await launchApp(dataDir);
+    const first = await launchApp(dataDir, { assistantPanel: true });
     const { app, window } = first;
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -288,7 +288,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await app.close();
 
     // After a restart: the table and what was written in it.
-    const second = await launchApp(dataDir);
+    const second = await launchApp(dataDir, { assistantPanel: true });
     await openFirstNote(second.window);
     const reopened = second.window.getByTestId("mind-editor").locator("table");
     await expect(reopened.locator("tr")).toHaveCount(3);
@@ -298,7 +298,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`a table's hover handles: a row's handle selects it and opens the table's menu, Add row adds one at the end and moves to the new edge, and the cell bar formats and deletes the selected row or column, not cells dragged across (${language})`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1280, 660);
@@ -412,7 +412,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   test(`the selection menu's Text › Table turns selected lines into a table's rows, and isn't offered inside a table (${language})`, async () => {
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await dismissChatSetup(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1280, 660);
@@ -467,7 +467,7 @@ const TIDES = buildPdf([
 
 test("an Answer written as a Markdown table shows as a table, with its Citation found in a cell; added to the note it is one there, also after reopening", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const first = await launchApp(dataDir, { fakeChat: true });
+  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   const { window } = first;
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -509,7 +509,7 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
   );
   await first.app.close();
 
-  const second = await launchApp(dataDir, { fakeChat: true });
+  const second = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await openFirstNote(second.window);
   const reopened = second.window.getByTestId("mind-editor").locator("table");
   await expect(reopened.locator("td").first().getByTestId("citation")).toHaveAttribute(

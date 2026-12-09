@@ -64,7 +64,7 @@ for (const [language, width] of [
     const before = createHash("sha256")
       .update(await readFile(file))
       .digest("hex");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);
@@ -181,7 +181,7 @@ for (const [language, width] of [
       translate(language, key, params);
     const file = join(sources, "DCF model.xlsx");
     await writeFile(file, dcfWorkbook().xlsx());
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);
@@ -235,7 +235,7 @@ test("a text figure's card shows the text its cell holds, traced to its inputs",
   test.setTimeout(240_000);
   const file = join(sources, "Rental property.xlsx");
   await writeFile(file, rentalPropertyWorkbook().xlsx());
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);

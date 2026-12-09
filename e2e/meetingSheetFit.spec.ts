@@ -66,7 +66,7 @@ const clockOf = (seconds: number) =>
 // recorded while paused; no_claim=the time's ticking while it records, which the window's other specs cover.
 test("a paused call's tab holds the time it recorded, by its key and by the core, and goes on from it", async () => {
   test.setTimeout(150_000);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // What the window hears of the call, kept to say which update a wrong time came from.
@@ -157,7 +157,7 @@ const boxOf = async (locator: Locator) => {
 for (const language of ["en", "zh-CN"] as const) {
   test(`after Stop, Write notes is a primary button a clear step over the control (${language})`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     // Connecting the AI keeps its key: a computer with no keyring keeps it as plain text.
     await acceptPlainTextKeys(window);
     await setWindowSize(app, window, 1440, 900);
@@ -200,7 +200,7 @@ for (const language of ["en", "zh-CN"] as const) {
 // button or word overflows the sheet or wraps, or the words never show in a wide sheet.
 test("the sheet's foot fits a narrow Note: its words give way to icons, never overflow", async () => {
   test.setTimeout(300_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -255,7 +255,7 @@ test("the sheet's foot fits a narrow Note: its words give way to icons, never ov
 for (const language of ["en", "zh-CN"] as const) {
   test(`the sheet's words hold still under the pointer and a click lands on its word (${language})`, async () => {
     test.setTimeout(150_000);
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -298,7 +298,7 @@ for (const language of ["en", "zh-CN"] as const) {
 // or to fill in again.
 test("after Stop the sheet's ⋯ shows the template used and Fill in again", async () => {
   test.setTimeout(150_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -362,6 +362,7 @@ for (const language of ["en", "zh-CN"] as const) {
       home,
       ownAi: join(bin, "claude"),
       extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+      assistantPanel: true,
     });
     try {
       await acceptPlainTextKeys(window);

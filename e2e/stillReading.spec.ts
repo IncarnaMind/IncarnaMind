@@ -55,7 +55,7 @@ const WORDS = {
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [900, 1440]) {
     test(`an Answer written while a Document is still being read says so, in two lines at most, and not once it is ready (${language}, ${width}px)`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       try {
         await setWindowSize(app, window, width, 760);
         await dismissChatSetup(window);

@@ -291,7 +291,7 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1600, 900] as const) {
     for (const paused of [true, false] as const) {
       test(`a Shift-press after a Citation, or on it, extends the selection through it (${language}, ${width}px, ${paused ? "after the menu shows" : "at once"})`, async () => {
-        const { app, window } = await launchApp(dataDir, { examples: true });
+        const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
         try {
           await openExample(window);
           await setWindowSize(app, window, width, 900);
@@ -413,7 +413,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Shift-press before the selection keeps its far end, and one in another table cell selects cells (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { examples: true });
+    const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
     try {
       await openExample(window);
       await setWindowSize(app, window, language === "en" ? 1600 : 900, 900);
@@ -707,7 +707,7 @@ for (const language of ["en", "zh-CN"] as const) {
       test.setTimeout(120_000);
       const words = SENTENCES[language];
       const sources = await createDataFolder();
-      const { app, window } = await launchApp(dataDir);
+      const { app, window } = await launchApp(dataDir, { assistantPanel: true });
       try {
         await dismissChatSetup(window);
         // With no model and no AI there is no assistant (#3767).

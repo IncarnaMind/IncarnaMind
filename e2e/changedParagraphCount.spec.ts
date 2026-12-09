@@ -78,7 +78,7 @@ const CASES = [
 
 for (const each of CASES) {
   test(`a report made longer says one count, 4 changed paragraphs and 1 added, on the page's line and the Answer's card (${each.language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, each.language);
@@ -104,7 +104,7 @@ for (const each of CASES) {
 }
 
 test("a bulleted list given anew stays a list: the item edited, the one left out gone, the new one added", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

@@ -96,7 +96,7 @@ const mindFolder = (window: Page, title: string) =>
 
 test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and again with ⇧⌘Z, as the core has them", async () => {
   test.setTimeout(120_000);
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const finance = await read(
     window,
@@ -207,7 +207,7 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
   await writeFile(join(sources, "Ferries.txt"), "The ferry leaves at noon.\n");
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const finance = await read(
     window,
@@ -297,7 +297,7 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
 test("Tags: renamed, recoloured, merged and deleted in Manage Tags, each back with ⌘Z and again with ⇧⌘Z", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Lab notes.txt"), "Notes from the lab.\n");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await addDocuments(window, [join(sources, "Lab notes.txt")]);
   const ids = await read(window, async (core) => {
@@ -384,7 +384,7 @@ test("Tags: renamed, recoloured, merged and deleted in Manage Tags, each back wi
 });
 
 test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async () => {
-  const { window } = await launchApp(dataDir, { examples: true });
+  const { window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await openExample(window);
   await leaveFirstOpen(window);
   const exampleMind = () => read(window, async (core) => (await core.getExamples()).mindId);
@@ -402,7 +402,7 @@ test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async 
 });
 
 test("⌘Z goes to the note's own undo in the note, to a field's in a field, and to the last change elsewhere; the Edit menu too, naming it", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   // With no model and no AI there is no assistant (#3767).
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -489,7 +489,7 @@ test("⌘Z goes to the note's own undo in the note, to a field's in a field, and
 });
 
 test("in the composer, a run of typing is one step to undo and to redo, with ⌘Z and the Edit menu", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   await newMind(window);
@@ -508,7 +508,7 @@ test("in the composer, a run of typing is one step to undo and to redo, with ⌘
 });
 
 test("an undo the core can't do shows one problem line where it happened, in Chinese too, and its action lets it happen", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   const folders = await read(window, async (core) => {
     await core.updateSettings({ user: { language: "zh-CN" } });

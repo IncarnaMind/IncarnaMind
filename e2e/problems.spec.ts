@@ -81,7 +81,11 @@ test("a failed Answer says so under itself with one action: the key's page in Se
   const model = await refusingServer();
   try {
     // Ollama is looked for at the test's server, not at one this computer may run.
-    const { app, window } = await launchApp(dataDir, { ollama: model.url, ollamaApp: "missing" });
+    const { app, window } = await launchApp(dataDir, {
+      ollama: model.url,
+      ollamaApp: "missing",
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await window.evaluate(async (baseUrl) => {
       await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveChatProvider({
@@ -176,7 +180,7 @@ test("a failed Answer says so under itself with one action: the key's page in Se
 });
 
 test("asking with no model and no AI says what it needs at the Note's foot, read as a status, and its action opens Settings › AI; nothing else offers to ask (#3767)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
 
@@ -223,7 +227,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   const original = join(sources, "Amendment No. 2.md");
   const text = "# Amendment No. 2\n\nThe fee is due on 31 October 2026.\n";
   await writeFile(original, text);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
   await openDocumentFromAll(window, "Amendment No. 2");
@@ -272,7 +276,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
 test("a Document that is gone says so in the viewer and in Chinese; one that can't be reached offers nothing to do", async () => {
   const original = join(sources, "Lease.md");
   await writeFile(original, "# Lease\n\nRent is due monthly.\n");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
   const documentId = await documentIdOf(window, "Lease");
@@ -304,7 +308,7 @@ test("a Document that is gone says so in the viewer and in Chinese; one that can
 });
 
 test("an export that can't be saved says why in the Mind, and Change output location… saves it elsewhere; then Saved … shows it in the file manager", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");

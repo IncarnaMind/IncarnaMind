@@ -106,7 +106,11 @@ for (const [language, width] of [
 ] as const) {
   test(`Folders nest by ⇧⌘M from their line in All, refuse themselves, show what is inside them, and come back whole from Recently deleted (${language}, ${width}px)`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, examples: false });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      examples: false,
+      assistantPanel: true,
+    });
     try {
       await setWindowSize(app, window, width, 800);
       await dismissChatSetup(window);

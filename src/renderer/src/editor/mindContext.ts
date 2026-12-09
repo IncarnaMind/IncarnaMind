@@ -93,6 +93,8 @@ export const PageSlotsContext = createContext<{
   ask: HTMLElement | null;
   /** True while the tab hides this editor behind a read-only historical version view. */
   suspended?: boolean;
+  /** True while this tab is the active Note in front, even with the old assistant panel unmounted (#4255). */
+  front?: boolean;
 }>({
   top: null,
   menu: null,

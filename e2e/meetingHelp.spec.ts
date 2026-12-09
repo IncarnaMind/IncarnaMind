@@ -110,6 +110,7 @@ test("help during the call: the floating panel above the meeting gives one or tw
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -275,6 +276,7 @@ test("help during the call: the panel folds to level bars that become Stop, ⌘K
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -362,6 +364,7 @@ test("help during the call: Call help in the Transcript sheet's foot shows and h
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
@@ -463,6 +466,7 @@ test("help during the call: Answer their question cites the price sheet, checked
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -567,6 +571,7 @@ test("help during the call: a model's notes before its records never show, the o
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -606,6 +611,7 @@ test("help during the call: a reading that came without its → line stays once 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -635,6 +641,7 @@ test("help during the call: a reply with nothing to show says so, with Try again
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -673,6 +680,7 @@ test("help during the call: an Answer stopped before its first option says so in
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -721,6 +729,7 @@ test("help during the call with the live text behind and no line yet: the panel 
     fakeChat: true,
     // No line is decoded in time: the audio piles up until the live text falls behind.
     transcriber: { decodeMs: 600_000 },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -762,6 +771,7 @@ test("help during the call follows the call's language: a Chinese call gets Chin
       lines: ["我们先看一下报价。", "团队版每个席位每月二十五美元。"],
       theirLines: ["企业版能便宜一点吗？", "四十个席位一共多少钱？"],
     },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -799,7 +809,7 @@ test("help during the call follows the call's language: a Chinese call gets Chin
 
 test("help during the call on Windows and Linux: no shortcut is held until the User sets one in Settings › Meetings, which says so at 900 px in English and Chinese, and a key another app holds is refused", async () => {
   test.skip(mac, "macOS keeps its ⌃⌥ defaults, which the tests above cover.");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 900, 800);
   await dismissChatSetup(window);
   await recordingMeeting(window);
@@ -910,6 +920,7 @@ test("help during the call: a model that can't answer says why in the panel, in 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

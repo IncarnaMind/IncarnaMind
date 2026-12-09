@@ -44,7 +44,11 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`with an empty Search scope the Questions are still answered, and the line offers Search all Documents (${language})`, async () => {
     test.setTimeout(120_000);
     const words = WORDS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: dataDir });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home: dataDir,
+      assistantPanel: true,
+    });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await connectLocalChatModel(window);

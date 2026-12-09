@@ -49,7 +49,7 @@ for (const [language, request, wrote] of [
   ["zh-CN", "为这份文件写一份简短摘要。", "写入了 1 个段落"],
 ] as const) {
   test(`a short summary of “this document” is written from the Document open beside the Mind (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

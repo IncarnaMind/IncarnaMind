@@ -51,7 +51,7 @@ const rowsEntered = (window: Page) =>
   window.evaluate(() => (globalThis as { rowsEntered?: string[] }).rowsEntered ?? []);
 
 test("Export › More formats stays open while the pointer slides across the rows under it to its last format; resting on a row it crossed lets that row take over", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   // With no model and no AI the card reaches the window's edge and More formats opens leftwards,
   // not over the assistant's column (#3767).
@@ -99,7 +99,7 @@ test("Export › More formats stays open while the pointer slides across the row
 });
 
 test("Style › in the page's ⋯ stays open while the pointer slides down to a lower choice, and the choice is made", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await newMind(window);

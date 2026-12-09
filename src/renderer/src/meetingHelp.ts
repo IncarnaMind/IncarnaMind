@@ -314,6 +314,7 @@ export function revealHelpSource(at: ConversationAt) {
 
 /** Shows a conversation of the call's help in the assistant, its composer ready to go on (#2925). */
 export async function openHelpInAssistant(conversationId: string, answerId?: string) {
+  if (hiddenForOwnAiNow()) return;
   if (await openConversation(conversationId, answerId)) useComposer.getState().requestFocus();
 }
 

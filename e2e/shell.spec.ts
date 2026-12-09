@@ -92,7 +92,7 @@ test("sidebar rows share one text edge, Home, Search, All, each Folder, New Fold
     "2026/Attention Is All You Need.txt",
   ]);
   await writeTree(reportsPath, ["Quarterly report.txt"]);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Reading notes: LM scaling");
@@ -157,7 +157,7 @@ test("sidebar rows share one text edge, Home, Search, All, each Folder, New Fold
 });
 
 test("an Answer that waits for the User's approval shows an amber dot on the assistant, folded too, and none on the Mind", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await window.evaluate(
@@ -219,7 +219,7 @@ test("an Answer that waits for the User's approval shows an amber dot on the ass
 
 test("first run and every Settings page", async () => {
   test.skip(!SCREENSHOTS, "Only takes screenshots: set INCARNAMIND_SCREENSHOTS to a folder.");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await screenshot(window, "first-run");
     await dismissChatSetup(window);

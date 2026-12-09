@@ -96,7 +96,7 @@ async function inView(window: Page, target: Locator): Promise<boolean> {
 }
 
 test("the reviewing pane lists their changes in order, follows the text both ways, filters by status and author, and folds under a narrow Mind", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   // The sidebar and the assistant both shown.
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -260,7 +260,7 @@ test("the reviewing pane lists their changes in order, follows the text both way
 });
 
 test("Accept and Reject on the selected card act at once with Undo, from the mouse, ⌘↵ and ⌘⌫ in the pane and ⌘K, one by one or all of one person's", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
@@ -390,7 +390,7 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
 });
 
 test("decisions one after another are each taken back by ⌘Z in the pane, an older rename left alone, and ⇧⌘Z does them again in order", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
@@ -438,7 +438,7 @@ test("decisions one after another are each taken back by ⌘Z in the pane, an ol
 });
 
 test("⌘K's Undo with the pane focused is the pane's own history: it takes back the decision and leaves the rename, in English and in Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
@@ -491,7 +491,7 @@ test("⌘K's Undo with the pane focused is the pane's own history: it takes back
 });
 
 test("⌘Z and ⇧⌘Z in the pane are the note's own, as in the text: the last step whatever it is, a decision or an Edit with AI, whole, and never the rename", async () => {
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -564,7 +564,7 @@ test("⌘Z and ⇧⌘Z in the pane are the note's own, as in the text: the last 
 });
 
 test("words typed into a change decided in the pane are the User's: ⌘Z takes them back, then the decision, and the other person's change goes back to Word exactly as it was", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   const output = join(files, "Exports");
@@ -617,7 +617,7 @@ test("words typed into a change decided in the pane are the User's: ⌘Z takes t
 });
 
 test("⌘Z in a pane takes back that half's own decision: the same Mind in both halves, then two Minds side by side", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -685,7 +685,7 @@ test("⌘Z in a pane takes back that half's own decision: the same Mind in both 
 });
 
 test("a Word file without anyone's changes or comments offers no review", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importFile(

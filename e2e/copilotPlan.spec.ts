@@ -95,6 +95,7 @@ test("the saved plan's Sign in says what it costs and sends before anything is s
     fakeChat: true,
     copilot: github.origin,
     ollama: NO_OLLAMA,
+    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
@@ -164,7 +165,11 @@ test("the saved plan's Sign in says what it costs and sends before anything is s
 });
 
 test("declining GitHub approval says so where it signs in and offers Try again, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { copilot: github.origin, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    copilot: github.origin,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
   await acceptPlainTextKeys(window);
@@ -199,7 +204,11 @@ test("an account GitHub says has no Copilot plan is told so where it signs in, i
     status: 403,
     body: { error: { message: "No access to GitHub Copilot found.", code: "no_copilot_access" } },
   };
-  const { app, window } = await launchApp(dataDir, { copilot: github.origin, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    copilot: github.origin,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
   await acceptPlainTextKeys(window);
@@ -224,6 +233,7 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
     fakeChat: true,
     copilot: github.origin,
     ollama: NO_OLLAMA,
+    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 760);
@@ -284,7 +294,11 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
 });
 
 test("own sign-in: refusal, cancel and retry; the API-selected experimental profile still answers", async () => {
-  const { app, window } = await launchApp(dataDir, { copilot: github.origin, ollama: NO_OLLAMA });
+  const { app, window } = await launchApp(dataDir, {
+    copilot: github.origin,
+    ollama: NO_OLLAMA,
+    assistantPanel: true,
+  });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 760);
   await acceptPlainTextKeys(window);

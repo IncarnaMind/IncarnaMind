@@ -405,6 +405,8 @@ export interface MotionAuditSample {
   moment: string;
   scale: "small" | "stress" | "reduced-motion";
   frames: FrameStats & { droppedOver32ms: number };
+  longTasks: number;
+  longTaskTotalMs: number;
   animations: {
     target: string;
     properties: string[];
@@ -452,6 +454,9 @@ export async function measureMotionMoment(
       running: true,
       last: 0,
       deltas: [] as number[],
+      longTasks: 0,
+      longTaskTotalMs: 0,
+      observer: null as PerformanceObserver | null,
       seen: new Map<
         string,
         {
@@ -463,6 +468,18 @@ export async function measureMotionMoment(
         }
       >(),
     };
+    try {
+      const obs = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          state.longTasks += 1;
+          state.longTaskTotalMs += entry.duration;
+        }
+      });
+      obs.observe({ entryTypes: ["longtask"] });
+      state.observer = obs;
+    } catch {
+      // longtask observer unavailable
+    }
     (globalThis as unknown as { __motionAudit?: typeof state }).__motionAudit = state;
     const sampleAnimations = () => {
       for (const anim of document.getAnimations()) {
@@ -516,6 +533,9 @@ export async function measureMotionMoment(
         __motionAudit?: {
           running: boolean;
           deltas: number[];
+          longTasks: number;
+          longTaskTotalMs: number;
+          observer: PerformanceObserver | null;
           seen: Map<
             string,
             {
@@ -529,9 +549,15 @@ export async function measureMotionMoment(
         };
       }
     ).__motionAudit;
-    if (!state) return { deltas: [] as number[], animations: [] };
+    if (!state) return { deltas: [] as number[], animations: [], longTasks: 0, longTaskTotalMs: 0 };
     state.running = false;
-    return { deltas: state.deltas, animations: [...state.seen.values()] };
+    state.observer?.disconnect();
+    return {
+      deltas: state.deltas,
+      animations: [...state.seen.values()],
+      longTasks: state.longTasks,
+      longTaskTotalMs: Math.round(state.longTaskTotalMs * 10) / 10,
+    };
   });
 
   const sorted = [...raw.deltas].sort((a, b) => a - b);
@@ -555,11 +581,69 @@ export async function measureMotionMoment(
       p50Ms: pick(0.5),
       droppedOver32ms,
     },
+    longTasks: raw.longTasks,
+    longTaskTotalMs: raw.longTaskTotalMs,
     animations: raw.animations,
     layoutPropsAnimated,
   };
   recordMetric(`motion_${moment}_${scale}`, sample as unknown as Record<string, unknown>);
   return sample;
+}
+
+/**
+ * Runs `measureMotionMoment` three times and returns median frame stats while taking the union of
+ * animations and layout-property animations across all runs, matching `measureMotionMedian`.
+ */
+export async function measureMotionMomentMedian(
+  window: Page,
+  moment: string,
+  scale: "small" | "stress" | "reduced-motion",
+  action: () => Promise<void>,
+  resetBetweenRuns?: () => Promise<void>,
+  settleMs = 450,
+  runs = 3,
+): Promise<MotionAuditSample> {
+  const samples: MotionAuditSample[] = [];
+  for (let i = 0; i < runs; i++) {
+    samples.push(await measureMotionMoment(window, moment, scale, action, settleMs));
+    if (i < runs - 1 && resetBetweenRuns) {
+      await resetBetweenRuns();
+      await window.waitForTimeout(250);
+    }
+  }
+  const mid = Math.floor(samples.length / 2);
+  const medianOf = (values: number[]) => [...values].sort((a, b) => a - b)[mid] ?? 0;
+  const seenAnims = new Map<string, MotionAuditSample["animations"][number]>();
+  for (const s of samples) {
+    for (const a of s.animations) {
+      const key = `${a.target}|${a.properties.join(",")}|${String(a.durationMs)}`;
+      if (!seenAnims.has(key)) seenAnims.set(key, a);
+    }
+  }
+  const combined: MotionAuditSample = {
+    moment,
+    scale,
+    frames: {
+      count: medianOf(samples.map((s) => s.frames.count)),
+      maxMs: medianOf(samples.map((s) => s.frames.maxMs)),
+      p95Ms: medianOf(samples.map((s) => s.frames.p95Ms)),
+      p50Ms: medianOf(samples.map((s) => s.frames.p50Ms)),
+      droppedOver32ms: medianOf(samples.map((s) => s.frames.droppedOver32ms)),
+    },
+    longTasks: medianOf(samples.map((s) => s.longTasks)),
+    longTaskTotalMs: medianOf(samples.map((s) => s.longTaskTotalMs)),
+    animations: [...seenAnims.values()],
+    layoutPropsAnimated: [...new Set(samples.flatMap((s) => s.layoutPropsAnimated))],
+  };
+  recordMetric(`motion_${moment}_${scale}`, {
+    ...combined,
+    runs: samples.map((s) => ({
+      ...s.frames,
+      longTasks: s.longTasks,
+      longTaskTotalMs: s.longTaskTotalMs,
+    })),
+  });
+  return combined;
 }
 
 /** Measures idle running animations and Electron CPU usage over a quiet window. */

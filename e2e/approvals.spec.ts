@@ -77,7 +77,7 @@ async function ask(window: Page, text: string): Promise<void> {
 }
 
 test("a Tool that may change something pauses the Answer with an approval card: Allow once lets it finish, and Deny still gets a finished Answer", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addTideConnector(window);
@@ -133,7 +133,7 @@ test("a Tool that may change something pauses the Answer with an approval card: 
 });
 
 test("in a Mind holding imported text, a write the User always allows asks, says why and offers no Always allow; the same Mind without it doesn't ask", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1280, 860);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

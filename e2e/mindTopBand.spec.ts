@@ -152,7 +152,7 @@ for (const [kind, width, language] of [
 ] as const) {
   test(`with ${kind}, at ${width}px in ${language}, the lines of the assistant's write come in the top margin and the text doesn't move`, async () => {
     test.setTimeout(90_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, width, 800);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -181,7 +181,7 @@ for (const [kind, width, language] of [
 }
 
 test("the bar of changes waiting never shows for what the User's own Question is writing", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 800);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -203,7 +203,11 @@ test("the bar of changes waiting never shows for what the User's own Question is
 });
 
 test("the first-run guide keeps the band's padding, so a Writing line shows above its first line and over no text", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   await openExample(window);
   await setWindowSize(app, window, 900, 800);
   await dismissChatSetup(window);
@@ -244,7 +248,7 @@ for (const [kind, label, selector, nestedText] of [
   ["a table first", "table", "td p", "Q3"],
 ] as const) {
   test(`Writing over or after a nested ${label} paragraph uses the top-level Block edge in the page band without moving following text`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 900, 800);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -305,7 +309,7 @@ for (const [kind, label, selector, nestedText] of [
 
 test("Writing and the applied line are never visible together, and the applied line returns after Writing ends", async () => {
   test.setTimeout(90_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 900, 800);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -354,7 +358,7 @@ for (const [language, longCount] of [
 ] as const) {
   test(`at 900px in ${language}, a long change count stays on one line with Undo inside the band`, async () => {
     test.setTimeout(90_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 900, 800);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -402,7 +406,7 @@ for (const [language, longCount] of [
 for (const language of ["en", "zh-CN"] as const) {
   test(`at 1280px in ${language}, Undo follows the change count on one line, not the band's far edge`, async () => {
     test.setTimeout(90_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1280, 800);
     await dismissChatSetup(window);
     await useLocalChatModel(window);

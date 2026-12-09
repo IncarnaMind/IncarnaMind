@@ -89,7 +89,7 @@ async function recordAndStop(window: Page): Promise<{ meeting: Meeting; title: s
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Note's and opens the Transcript beside it there; its menu can't move, tag or delete it alone, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   // With no model and no AI there is no assistant (#3767).
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -281,7 +281,7 @@ test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Not
 });
 
 test("the @ picker's arrows walk the order it draws: a meeting under Notes first, the Document below it next (#2579)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   await setWindowSize(app, window, 1440, 900);
@@ -379,7 +379,7 @@ const placeOf = (window: Page, mindId: string, documentId: string) =>
   );
 
 test("a meeting an earlier version filed apart, one wall between, joins on the walled side and says which half moved, once, with Undo, which puts it back exactly, in Chinese and English", async () => {
-  const first = await launchApp(dataDir);
+  const first = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(first.window);
   await setWindowSize(first.app, first.window, 1440, 900);
   // "Weekly call": its Note outside, its Transcript behind Vault, so the Note goes in.
@@ -441,7 +441,7 @@ test("a meeting an earlier version filed apart, one wall between, joins on the w
     return { title, ...found };
   };
 
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   const line = window.getByTestId(/^meeting-joined-[0-9a-f]{8}-/).first();
   await expect(line).toBeVisible();
@@ -503,7 +503,7 @@ test("a meeting an earlier version filed apart, one wall between, joins on the w
   await app.close();
 
   // Said once, the next start says nothing; the pair Undone stays as it was put back.
-  const again = await launchApp(dataDir);
+  const again = await launchApp(dataDir, { assistantPanel: true });
   await expect(again.window.getByTestId("sidebar-status")).toBeVisible();
   await expect(again.window.getByTestId(/^meeting-joined-[0-9a-f]{8}-/)).toHaveCount(0);
   expect(await placeOf(again.window, other.mindId, other.transcript)).toEqual(other.undone);
@@ -511,7 +511,7 @@ test("a meeting an earlier version filed apart, one wall between, joins on the w
 });
 
 test("a meeting two walls keep apart from its Transcript stays where it is, and the sidebar says so once and lists it, in Chinese and English", async () => {
-  const first = await launchApp(dataDir);
+  const first = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(first.window);
   await setWindowSize(first.app, first.window, 1440, 900);
   const { meeting, title } = await recordAndStop(first.window);
@@ -531,7 +531,7 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
   await first.app.close();
   asBefore([{ documentId, folderId: vault }]);
 
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   const line = window.getByTestId("meetings-left-apart");
   await expect(line).toBeVisible();
@@ -641,7 +641,7 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
     }, documentId);
 
   // Said once, and left alone: the next start says nothing; the Tags it took are still on it.
-  const again = await launchApp(dataDir);
+  const again = await launchApp(dataDir, { assistantPanel: true });
   await expect(again.window.getByTestId("sidebar-status")).toBeVisible();
   await expect(again.window.getByTestId("meetings-left-apart")).toHaveCount(0);
   expect(await tagsOf(again.window)).toEqual(["Harbour", "港口"].sort());

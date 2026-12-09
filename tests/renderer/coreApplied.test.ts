@@ -179,6 +179,7 @@ function mountDom(
     "text/html",
   );
   const window = document.defaultView;
+  Object.assign(window, { location: { search: "?testAssistantPanel=1" } });
   Object.assign(globalThis, {
     window,
     document,

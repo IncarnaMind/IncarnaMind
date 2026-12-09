@@ -42,6 +42,7 @@ import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
 import { useMeetings } from "./meetings";
+import { legacyAssistantPanelAllowed } from "./ownAiPanel";
 import { importReferenceFile, isReferenceFile } from "./referenceImport";
 import { useAppStore } from "./store";
 import { tabTitle } from "./tabs";
@@ -233,6 +234,7 @@ export function Workspace() {
       : null;
   const windowWidth = useWindowWidth();
   const assistantBeside = useAppStore((state) => {
+    if (!legacyAssistantPanelAllowed()) return 0;
     const place = state.layout?.assistant;
     if (!place || !isSide(shownDock(place, windowWidth))) return 0;
     return (place.folded ? RAIL : SIDE_MIN) + GAP;

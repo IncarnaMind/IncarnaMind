@@ -117,7 +117,7 @@ test("Word, PowerPoint, Excel and CSV files in a linked folder are cited by sect
   await mkdir(library, { recursive: true });
   for (const file of FILES) await copyFile(join(FIXTURES, file), join(library, file));
 
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await widen(app, window);
@@ -317,7 +317,7 @@ test("a Markdown file opens at its cited section and a text file at its cited li
       (_, index) => `${index + 1}: the tide turned at ${index % 12} o'clock.`,
     ).join("\n"),
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await widen(app, window);
   await window.getByTestId("add-documents-input").setInputFiles([notes, log]);
@@ -367,7 +367,7 @@ test("a Markdown file opens at its cited section and a text file at its cited li
 test("a deck opens at a quote in a slide's speaker notes, which open, and marks a slide whose quote isn't on it", async () => {
   const deck = join(sources, "Quarterly Research Update.pptx");
   await copyFile(join(FIXTURES, "Quarterly Research Update.pptx"), deck);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await widen(app, window);
   await window.getByTestId("add-documents-input").setInputFiles([deck]);
@@ -417,7 +417,7 @@ test("a deck opens at a quote in a slide's speaker notes, which open, and marks 
 test("a Question about a Word comment cites the comment by its author, found, and the viewer washes it in its note beside the page (#76)", async () => {
   const report = join(sources, "Field Report.docx");
   await copyFile(join(FIXTURES, "Field Report.docx"), report);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await widen(app, window);
@@ -487,7 +487,7 @@ test("a Word file that sets no page is drawn as pages on Letter paper with one-i
       sectPr: null,
     }),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await widen(app, window);
@@ -559,7 +559,7 @@ test("the viewer washes a Markdown table's row quoted without its pipes, and a s
   );
   const deck = join(sources, "Quarterly Research Update.pptx");
   await copyFile(join(FIXTURES, "Quarterly Research Update.pptx"), deck);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await widen(app, window);
   await addDocuments(window, [notes, deck]);
@@ -633,7 +633,7 @@ test("previews look like the files: a workbook's own styles and panes, a Word fi
       "",
     ].join("\n"),
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await widen(app, window);
   await addDocuments(window, [
@@ -743,7 +743,7 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
   await copyFile(join(FIXTURES, FILES[0] as string), normal);
 
   try {
-    const { app, window } = await launchApp(dataDir, { home });
+    const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
     await dismissChatSetup(window);
     // Dropped on the window (a test can't drop files), as Other Documents.
     await window.evaluate(

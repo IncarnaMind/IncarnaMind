@@ -155,7 +155,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`a PDF Citation opens at its quote at 1280 × 800 and through window widths either side of where its mark's label stops fitting (${language})`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Harbour Survey Brief.pdf"), BRIEF);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     if (language === "zh-CN") await setLanguage(window, "zh-CN");

@@ -120,7 +120,7 @@ test.afterEach(async () => {
 
 for (const each of CASES) {
   test(`${each.name}: Esc, then asking for it again at once, shows it, in English and Chinese`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await each.prepare?.(window, sources);
@@ -148,7 +148,7 @@ for (const each of CASES) {
 }
 
 test("a dialog that prevents Esc stays open, and the store still agrees", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     // A provider chosen before choosing was the consent: the first Question asks.
@@ -185,7 +185,7 @@ test("a dialog that prevents Esc stays open, and the store still agrees", async 
 });
 
 test("Esc out of a dialog leaves the Note able to type the whole word, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     for (const [language, word] of [

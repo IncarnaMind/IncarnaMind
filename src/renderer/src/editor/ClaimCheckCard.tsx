@@ -308,7 +308,7 @@ function rowAt(editor: Editor, at: number): string | null {
 function searchTheWeb(mindId: string, sentence: string): void {
   const text = translateNow("claim.webQuestion", { sentence });
   // With only their own AI, it searches the web itself (#3612).
-  if (ownAiOnlyNow()) void askFirstAgent(mindId, { kind: "question", text });
+  if (ownAiOnlyNow()) void askFirstAgent(mindId, { kind: "question", text }, { reportNone: true });
   else void askInAssistant({ text, mindId });
 }
 

@@ -7,7 +7,7 @@
  */
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { AgentPairing } from "../../core/api";
+import type { AgentPairing, ChatReadiness } from "../../core/api";
 import {
   agentsToAsk,
   noModel,
@@ -24,33 +24,70 @@ import { assistantTabOf, documentsOnScreenOf, groupsMerged } from "./layoutSlice
 import { useAppStore } from "./store";
 import { useGroupsMerged } from "./useWindowWidth";
 
-/** Only their own AI asks for the User: no model in IncarnaMind; null until that is known. */
+/**
+ * Test-only switch (#4255): in test builds launched with `--incarnamind-test-assistant-panel`,
+ * specs that exercise the retired right-hand assistant panel still see it as before. In every
+ * real build (`MODE !== "test"`) this compiles to `false` so no profile ever sees the old panel.
+ */
+export const legacyAssistantPanelAllowed = (): boolean =>
+  import.meta.env.MODE === "test" &&
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location?.search ?? "").has("testAssistantPanel");
+
+/** Only their own AI asks for the User: always true unless the test-only panel switch is on (#4255). */
 export function useOwnAiOnly(): boolean | null {
   const known = useAppStore((state) => state.chatReadiness !== null);
   const without = useNoModel();
+  if (!legacyAssistantPanelAllowed()) return true;
   return known ? without : null;
 }
 
-export const ownAiOnlyNow = (): boolean => noModel();
+export const ownAiOnlyNow = (): boolean => (!legacyAssistantPanelAllowed() ? true : noModel());
+
+/** Readiness shown when asking needs an AI: uses chatReadiness when not ready, else no-provider in own-AI-only mode (#4255). */
+export function ownAiNotReady(
+  readiness: ChatReadiness | null,
+): Extract<ChatReadiness, { ready: false }> | null {
+  if (readiness && !readiness.ready) return readiness;
+  return ownAiOnlyNow() ? { ready: false, reason: "no-provider" } : null;
+}
+
+/** Escapes an id for a CSS attribute selector, tolerating Node test environments without `CSS`. */
+const cssEscape = (value: string): string =>
+  typeof CSS !== "undefined" ? CSS.escape(value) : value.replace(/["\\]/g, "\\$&");
+
+/** The first action at the foot of a Note none of the User's AIs reads (Move to…, Settings or Connect). */
+export function noteConnectOf(mindId: string): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const id = cssEscape(mindId);
+  const f = `[data-testid="note-foot-ask"][data-mind-id="${id}"]`;
+  return document.querySelector<HTMLElement>(
+    `${f} [data-testid="note-ask-connect"], .example-line[data-mind-id="${id}"] [data-testid="note-ask-connect"], ${f} [data-testid="note-ask-move"], ${f} [data-testid="note-ask-settings"]`,
+  );
+}
 
 /** A Conversation the User opened to read, which the panel shows until they fold it. */
 const useReading = create<{ reading: boolean }>(() => ({ reading: false }));
 
-export const readConversationForOwnAi = (): void => useReading.setState({ reading: true });
+export const readConversationForOwnAi = (): void => {
+  if (!legacyAssistantPanelAllowed()) return;
+  useReading.setState({ reading: true });
+};
 
-/** The panel is out of sight for a User with only their own AI: no rail, no commands, no keys. */
+/** The panel is out of sight for every real profile (and for no-model profiles in panel specs). */
 export function useHiddenForOwnAi(): boolean {
   const only = useOwnAiOnly();
   const reading = useReading((state) => state.reading);
+  if (!legacyAssistantPanelAllowed()) return true;
   return only === true && !reading;
 }
 
-export const hiddenForOwnAiNow = (): boolean => ownAiOnlyNow() && !useReading.getState().reading;
+export const hiddenForOwnAiNow = (): boolean =>
+  !legacyAssistantPanelAllowed() ? true : ownAiOnlyNow() && !useReading.getState().reading;
 
 /**
- * Folds the assistant for a User with only their own AI, unless they are reading a Conversation
- * in it, so a window opened again doesn't show it before their AI is known (#3612), and ends the
- * reading when they fold it; unfolds it again when that ends, if it was folded for that alone.
+ * Keeps own-AI agents read for the window; when the test-only panel switch is on, also folds the
+ * assistant for a User with only their own AI unless reading a Conversation (#3612).
  */
 export function useFoldForOwnAi(): void {
   useReadAgentsToAsk(null);
@@ -60,6 +97,7 @@ export function useFoldForOwnAi(): void {
   const reading = useReading((state) => state.reading);
   const place = useAppStore((state) => state.layout?.assistant ?? null);
   useEffect(() => {
+    if (!legacyAssistantPanelAllowed()) return;
     if (only === null || !place) return;
     // Folded by the User, the Conversation they were reading goes out of sight with it.
     if (reading && place.folded) {

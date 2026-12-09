@@ -63,7 +63,7 @@ const tabsOf = (window: Page, title: string) =>
 for (const width of [1440, 960]) {
   test(`at ${width}px, Open the page twice on a Citation leaves one tab, kept; the page is shown at its quote again`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -105,7 +105,7 @@ for (const width of [1440, 960]) {
 
 test("a Document previewed in another group, behind that group's other tab, is shown there at its quote and kept", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -141,7 +141,7 @@ test("a Document previewed in another group, behind that group's other tab, is s
 
 test("a Document in a tab behind the Mind, in the Mind's own group, moves to the group beside it, and the Mind stays in view", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);

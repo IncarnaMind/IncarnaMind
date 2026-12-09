@@ -56,7 +56,7 @@ test.afterEach(async () => {
 
 test("a PDF whose footers print numbers one lower says the printed page, and both in the card, and still opens the PDF's page", async () => {
   await writeFile(join(sources, "Annual Report.pdf"), ANNUAL_REPORT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Annual Report.pdf")]);
@@ -85,7 +85,7 @@ test("a PDF whose footers print numbers one lower says the printed page, and bot
 
 test("in Chinese, a PDF with page labels says the labelled page, and the PDF's page beside it", async () => {
   await writeFile(join(sources, "论文.pdf"), THESIS);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -114,7 +114,7 @@ test("a PDF whose printed numbers don't keep step shows its PDF pages, and the c
     { lines: ["Harbours publish the times of high water every year.", "3"] },
   ]);
   await writeFile(join(sources, "Notes.pdf"), odd);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Notes.pdf")]);
@@ -132,7 +132,7 @@ test("a PDF whose printed numbers don't keep step shows its PDF pages, and the c
 
 test("where the card doesn't say the page in its badge, the page shows once, in the line under the name", async () => {
   await writeFile(join(sources, "Annual Report.pdf"), ANNUAL_REPORT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Annual Report.pdf")]);

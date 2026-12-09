@@ -309,10 +309,9 @@ test("the app and a Mind's writing are in the system's font and its scale, and i
   const system =
     /^-apple-system, (?:BlinkMacSystemFont|"system-ui"), "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif$/;
 
-  // The sidebar, the assistant and the writing are the system's font, which nothing bundled draws.
+  // The sidebar and the writing are the system's font, which nothing bundled draws.
   for (const family of [
     await typeOf('[data-testid="sidebar"]').then((type) => type.family),
-    await typeOf('[data-testid="assistant"]').then((type) => type.family),
     await familyOf(),
   ])
     expect(family).toMatch(system);

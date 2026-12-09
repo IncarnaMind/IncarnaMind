@@ -120,7 +120,7 @@ const folderMenu = async (window: Page) => {
 const composerOf = (window: Page) => window.getByTestId("composer");
 
 test("asks about the Documents chosen in All, or about a Folder from its ⋯", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
@@ -182,7 +182,7 @@ test("asks about the Documents chosen in All, or about a Folder from its ⋯", a
 });
 
 test("a Folder's New note here starts a Mind that searches the Folder, and the Question asked goes to the assistant, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await libraryWithFolder(app, window);
@@ -236,7 +236,7 @@ test("with no Mind yet, asking about many Documents chosen makes one, and their 
       `Tide sounding number ${index}, 2020.\n`,
     );
   }
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });

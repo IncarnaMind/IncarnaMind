@@ -45,7 +45,7 @@ const QUOTE = "Harbours publish the times of high water every 12 months.";
 test("a Contradicted result keeps its mark and card after a change of language and a relaunch; editing the sentence makes it need a re-check", async () => {
   test.setTimeout(150_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const first = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const first = await launchApp(dataDir, { fakeChat: true, home: sources, assistantPanel: true });
   await setWindowSize(first.app, first.window, 1440, 900);
   await dismissChatSetup(first.window);
   await useLocalChatModel(first.window);
@@ -77,7 +77,7 @@ test("a Contradicted result keeps its mark and card after a change of language a
   await first.app.close();
 
   // Relaunched: the same.
-  const again = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const again = await launchApp(dataDir, { fakeChat: true, home: sources, assistantPanel: true });
   await setWindowSize(again.app, again.window, 1440, 900);
   await openFromAll(again.window, "Memo", false);
   const markAgain = again.window.getByTestId("claim-mark");
@@ -100,6 +100,7 @@ test("an example's Documents a check relies on stay when the language changes, a
     fakeChat: true,
     examples: true,
     home: sources,
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await leaveFirstOpen(window);
@@ -134,6 +135,7 @@ test("with the examples kept and All Documents searched, a Contradicted result o
     fakeChat: true,
     examples: true,
     home: sources,
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await leaveFirstOpen(window);

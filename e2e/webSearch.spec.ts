@@ -76,7 +76,12 @@ const useAnthropic = (window: Page) =>
   }, MODEL);
 
 test("asked to search the web, an Answer saves the page it reads as a Document and cites it by section and paragraph, found; a page it couldn't save says why", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, web: port });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home,
+    web: port,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await useAnthropic(window);

@@ -86,7 +86,7 @@ async function labelBoxes(row: Locator) {
 }
 
 test("Don't cite this Document in All: the label shows in its row, Undo and ⌘Z take it back, and the menu says Cite this Document again", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await addReportAndWorkings(window);
   await showList(window);
   const workings = documentInAll(window, "Workings");
@@ -128,7 +128,7 @@ test("Don't cite this Document in All: the label shows in its row, Undo and ⌘Z
 });
 
 test("In Chinese, at a narrow window: the same menu item and label, and one Undo for several Documents", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await addReportAndWorkings(window);
   await setLanguage(window, "zh-CN");
   await setWindowSize(app, window, 900, 720);
@@ -166,7 +166,7 @@ test("In Chinese, at a narrow window: the same menu item and label, and one Undo
 });
 
 test("In All, marking the first Document moves no column", async () => {
-  const { window } = await launchApp(dataDir);
+  const { window } = await launchApp(dataDir, { assistantPanel: true });
   await addReportAndWorkings(window);
   await showList(window);
   const workings = documentInAll(window, "Workings");
@@ -192,7 +192,7 @@ test("In All, marking the first Document moves no column", async () => {
 });
 
 test("A long name gives way before the label, with an ellipsis, in All", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   const long = `Harbour sediment survey, east basin transects, combined field notes and the committee's comments on the revised method, final version for the board`;
   await writeFile(join(sources, `${long}.txt`), "Spring tides come twice a month.\n");
   await dismissChatSetup(window);
@@ -212,7 +212,7 @@ test("A long name gives way before the label, with an ellipsis, in All", async (
 });
 
 test("A sentence only the marked file states is Unsupported, and its card says so, in English and Chinese", async () => {
-  const { window } = await launchApp(dataDir, { fakeChat: true });
+  const { window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await useLocalChatModel(window);
   await addReportAndWorkings(window);
   await showList(window);

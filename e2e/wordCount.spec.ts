@@ -46,7 +46,7 @@ const setLanguage = (window: Page, language: "en" | "zh-CN") =>
   );
 
 test("the count follows the writing, in words and in characters, and the selection has its own", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await showCountWhileWriting(window);
@@ -76,7 +76,7 @@ test("the count follows the writing, in words and in characters, and the selecti
 });
 
 test("typing is not slowed: the count is worked out after a pause, not for each key", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await showCountWhileWriting(window);
@@ -104,7 +104,7 @@ test("typing is not slowed: the count is worked out after a pause, not for each 
 });
 
 test("a target shows progress, is kept for the Mind, and can be removed", async () => {
-  const first = await launchApp(dataDir);
+  const first = await launchApp(dataDir, { assistantPanel: true });
   const { window } = first;
   await dismissChatSetup(window);
   await newMind(window);
@@ -159,7 +159,7 @@ test("a target shows progress, is kept for the Mind, and can be removed", async 
   await first.app.close();
 
   // After a restart the Mind still has both, and still shows its count.
-  const second = await launchApp(dataDir);
+  const second = await launchApp(dataDir, { assistantPanel: true });
   await openFirstNote(second.window);
   await expect(second.window.getByTestId("mind-count-button")).toHaveText("19 / 20 characters");
 
@@ -171,7 +171,7 @@ test("a target shows progress, is kept for the Mind, and can be removed", async 
 });
 
 test("the target's field keeps the focus when the menu's toggle event comes late, as on a busy computer", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await showCountWhileWriting(window);
@@ -232,7 +232,7 @@ const COUNTS = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`text the assistant wrote is counted once it applies, and Undo and Redo count within 100 ms (${language})`, async () => {
     const { empty, written, ask, unit } = COUNTS[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -266,7 +266,7 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [1440, 900]) {
     test(`the count fits at the page's bottom left at ${width}px in ${language}`, async () => {
-      const { app, window } = await launchApp(dataDir);
+      const { app, window } = await launchApp(dataDir, { assistantPanel: true });
       await dismissChatSetup(window);
       await setWindowSize(app, window, width, 700);
       await setLanguage(window, language);

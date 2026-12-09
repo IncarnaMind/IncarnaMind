@@ -134,7 +134,7 @@ async function askAndFinish(window: Page, question: string): Promise<Locator> {
 }
 
 test("renaming by date, moving into a new Folder and tagging each happen at once, and one Undo takes each back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -178,7 +178,7 @@ test("renaming by date, moving into a new Folder and tagging each happen at once
 });
 
 test("a delete the assistant starts asks first, naming what goes, and Don't delete keeps it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -203,7 +203,7 @@ test("a delete the assistant starts asks first, naming what goes, and Don't dele
 });
 
 test("a delete of 60 Documents names the first 50 and says how many more", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -232,7 +232,7 @@ test("a delete of 60 Documents names the first 50 and says how many more", async
 });
 
 test("a command that fails says so on the card and changes nothing", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -249,7 +249,7 @@ test("a command that fails says so on the card and changes nothing", async () =>
 });
 
 test("export as Word saves into the Output location at once; to another folder it waits for Allow, and Don't allow saves nothing", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -289,7 +289,7 @@ test("export as Word saves into the Output location at once; to another folder i
 });
 
 test("a file that appears while the export card waits refreshes it, marks the new name, and writes only after a second Allow", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -349,7 +349,7 @@ async function addPictures(window: Page, from: number, count: number): Promise<v
 }
 
 test("a Markdown export with pictures names every file on its card, a long list scrolls inside it, and the keyboard allows it, narrow and wide, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -430,7 +430,7 @@ test("a Markdown export with pictures names every file on its card, a long list 
 });
 
 test("adding the PDFs in a folder lists them and waits for Allow, then adds them, and one Undo takes them out", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -463,7 +463,7 @@ test("adding the PDFs in a folder lists them and waits for Allow, then adds them
 });
 
 test("in Chinese, tagging says what changed in the card and the undo line, at a narrow window", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "zh-CN");
@@ -490,7 +490,7 @@ test("in Chinese, tagging says what changed in the card and the undo line, at a 
  */
 
 test("a Folder made and the leases moved into it are one request: the card, the undo line and ⌘Z take both back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -532,7 +532,7 @@ test("a Folder made and the leases moved into it are one request: the card, the 
 });
 
 test("open a Document beside this one splits to the right and says so in one line, with no Undo; this Note is still the one asked from", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -559,7 +559,7 @@ test("open a Document beside this one splits to the right and says so in one lin
 });
 
 test("starting a recording waits for Allow, whoever asked, and Don't allow records nothing", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -585,7 +585,7 @@ test("starting a recording waits for Allow, whoever asked, and Don't allow recor
 });
 
 test("Check this Note runs the check as ⌘K does, and the reply says Done", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -601,7 +601,7 @@ test("Check this Note runs the check as ⌘K does, and the reply says Done", asy
 });
 
 test("Local mode is the User's: nothing changes, and one button opens Settings › AI", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -630,7 +630,7 @@ test("Local mode is the User's: nothing changes, and one button opens Settings �
 });
 
 test("in Chinese, Local mode's line and its button are in Chinese, and fit a narrow window", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "zh-CN");
@@ -655,7 +655,7 @@ test("in Chinese, Local mode's line and its button are in Chinese, and fit a nar
 });
 
 test("a reply that says Local mode is on, though it was refused, keeps a line under it that says it wasn't changed, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -691,7 +691,7 @@ test("a reply that says Local mode is on, though it was refused, keeps a line un
 });
 
 test("put the documents about rent together proposes them for Rent, the reply's Review opens them, and one Undo takes the proposal back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -734,7 +734,7 @@ test("put the documents about rent together proposes them for Rent, the reply's 
 });
 
 test("the first cloud read for Organize asks on its card, and Allow is that consent", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "en", TO_ORGANIZE);
@@ -785,7 +785,7 @@ test("the first cloud read for Organize asks on its card, and Allow is that cons
 });
 
 test("中文：第一次用云端整理时，卡片写明会发送什么，允许后记住同意", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "zh-CN", TO_ORGANIZE);
@@ -836,7 +836,7 @@ test("中文：第一次用云端整理时，卡片写明会发送什么，允�
 });
 
 test("Re organise the files proposes a Folder for every Document, makes none, and one Undo takes the proposals back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "en", TO_ORGANIZE);
@@ -864,7 +864,7 @@ test("Re organise the files proposes a Folder for every Document, makes none, an
 });
 
 test("重新整理文件：为每个文档建议文件夹，不新建文件夹，撤销一次就收回建议", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "zh-CN", TO_ORGANIZE);
@@ -896,7 +896,7 @@ test("重新整理文件：为每个文档建议文件夹，不新建文件夹�
 });
 
 test("Reduce the number of tags merges them after one Apply, and one Undo brings every Tag back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window);
@@ -940,7 +940,7 @@ test("Reduce the number of tags merges them after one Apply, and one Undo brings
 });
 
 test("减少标签数量：确认一次就合并，撤销一次全部恢复", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setUp(app, window, "zh-CN");

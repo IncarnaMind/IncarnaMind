@@ -34,7 +34,7 @@ test.afterEach(async () => {
 });
 
 test("an Answer refused for a few seconds says when it resumes, in English and Chinese, then lands", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

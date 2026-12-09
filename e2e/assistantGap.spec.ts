@@ -74,7 +74,7 @@ async function gapOf(window: Page): Promise<number> {
 for (const language of ["en", "zh-CN"] as const) {
   for (const width of [900, 1440] as const) {
     test(`the assistant is 4px from the card in each dock and folded (${language}, ${width}px)`, async () => {
-      const { app, window } = await launchApp(dataDir);
+      const { app, window } = await launchApp(dataDir, { assistantPanel: true });
       await dismissChatSetup(window);
       // With no model and no AI there is no assistant (#3767).
       await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
