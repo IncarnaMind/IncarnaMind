@@ -350,7 +350,8 @@ export function CheckActions({
         <ContradictionAsk doc={doc} mindId={mindId} />
       </CardFoot>
     );
-  const busy = running || backgroundRun;
+  if (backgroundRun) return null;
+  const busy = running;
   const unchangedShown = !busy && unchanged === true && planned?.plan.kind === "unchanged";
   const offer = busy || unchangedShown ? null : again;
   // A foot with nothing in it would be an empty band under the card's line (#3756).

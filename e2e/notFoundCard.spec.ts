@@ -2,10 +2,11 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
+import type { CoreBridge } from "../src/core/api";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
-  useLocalChatModel as chooseScriptedModel,
   clickEndOf,
   createDataFolder,
   dismissChatSetup,
@@ -22,25 +23,32 @@ import {
   setWindowSize,
   slideSelect,
 } from "./app";
+import { checkSelectionOnOwnAi, connectOwnAiStandIn, installOwnAiDriverShim } from "./ownAiStandIn";
 
 /**
  * A sentence with no Citation that no Document backs (#1554): its card offers Cut it, which takes
  * the whole sentence out with no model, and Keep as my view, beside the ways to look again; both
  * are in ⌘K, which agrees with the card on whether Search all Documents applies; each is one step
- * of Undo. The scripted model supports a sentence that shares three words with a line it was
- * handed (src/main/fakeChat/checks.ts).
+ * of Undo. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) supports a sentence that shares
+ * three words with a line it was handed.
  */
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const OWN = "Harbours publish the times of high water every week.";
@@ -53,6 +61,7 @@ const LANGUAGES = {
     heading: "Needs a look · Not found",
     mark: "Sentence check: Needs a look · Not found",
     needLook: "2 need a look",
+    askAgent: "Ask Claude Code to fix it",
     cut: "Cut the sentence",
     keep: "Keep as written",
     searchAll: "Search all Documents",
@@ -69,6 +78,7 @@ const LANGUAGES = {
     heading: "需要留意：未找到",
     mark: "句子核对：需要留意：未找到",
     needLook: "2 句需要留意",
+    askAgent: "交给 Claude Code 修改",
     cut: "删除这句",
     keep: "保留原句",
     searchAll: "搜索全部文档",
@@ -84,6 +94,7 @@ const LANGUAGES = {
 } as const;
 
 const IDS = {
+  askAgent: "claim-ask-agent",
   searchAll: "claim-search-all",
   chooseCitation: "claim-choose-citation",
   cut: "claim-cut-sentence",
@@ -93,8 +104,8 @@ const IDS = {
   findSources: "check.findSources",
 } as const;
 
-/** The card's two buttons: its main action, then Keep as my view (#2869). */
-const BUTTONS = [IDS.searchAll, IDS.keep];
+/** The card's two buttons on the own-AI path: Ask {agent} to fix it, then Keep as written (#3715). */
+const BUTTONS = [IDS.askAgent, IDS.keep];
 
 /**
  * Every other action, under the card's one ⋯ in the order the card has always had them, then Find
@@ -150,39 +161,41 @@ async function launchedWithMind(
 ) {
   await writeFile(join(sources, "Harbour times.txt"), `${OWN}\n`);
   await writeFile(join(sources, "Seabirds.txt"), `${ELSEWHERE}\n`);
+  const claude = await installOwnAiDriverShim(ownBin);
   const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
     home: sources,
-    assistantPanel: true,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await chooseScriptedModel(window);
+  await connectOwnAiStandIn(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, width, 900);
   await addDocuments(window, [join(sources, "Harbour times.txt"), join(sources, "Seabirds.txt")]);
   await newMind(window);
+  await window.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const folder = await core.createLibraryGroup({ name: "Harbour times", description: "" });
+    const doc = (await core.listDocuments()).find((each) => each.name === "Harbour times");
+    const minds = await core.listMinds();
+    if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+    if (minds[0]) {
+      await core.moveToFolder({ documentIds: [], mindIds: [minds[0].id], folderId: folder.id });
+    }
+  });
   const editor = window.getByTestId("mind-editor");
   await editor.click();
   for (const [index, text] of paragraphs.entries()) {
     if (index > 0) await window.keyboard.press("Enter");
     await window.keyboard.type(text);
   }
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("@Harbour");
-  await expect(window.getByTestId("scope-picker")).toBeVisible();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("composer").getByTestId("scope-chip")).toHaveText(
-    "Harbour times",
-  );
   const lines = editor.locator(":scope > p");
   await slideSelect(window, lines.nth(0), firstWords, {
     line: lines.nth(paragraphs.length - 1),
     words: "tide.",
   });
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
+  await checkSelectionOnOwnAi(window, language);
   const marks = window.getByTestId("claim-mark");
   const card = window.getByTestId("claim-card");
   const openCard = async (mark: Locator) => {
@@ -203,10 +216,12 @@ async function launchedWithFourSentences(language: "en" | "zh-CN", width = 1440)
     width,
   );
   const { marks } = mind;
-  await expect(marks).toHaveCount(4);
-  await expect(marks.nth(0)).toHaveAttribute("data-check", "supported");
+  await expect(marks).toHaveCount(4, { timeout: 30_000 });
+  await expect(marks.nth(0)).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
   for (const index of [1, 2, 3]) {
-    await expect(marks.nth(index)).toHaveAttribute("data-check", "unsupported");
+    await expect(marks.nth(index)).toHaveAttribute("data-check", "unsupported", {
+      timeout: 30_000,
+    });
   }
   return mind;
 }
@@ -251,9 +266,11 @@ for (const language of ["en", "zh-CN"] as const) {
         .locator(".citation-card-actions button")
         .evaluateAll((all) => all.map((each) => each.getAttribute("data-testid")));
       expect(shown).toEqual(BUTTONS);
-      await expect(card.getByTestId(IDS.searchAll)).toHaveText(words.searchAll);
-      await expect(card.getByTestId(IDS.searchAll)).toHaveClass(/citation-card-action--primary/);
+      await expect(card.getByTestId(IDS.askAgent)).toHaveText(words.askAgent);
+      await expect(card.getByTestId(IDS.askAgent)).toHaveClass(/citation-card-action--primary/);
       await expect(card.getByTestId(IDS.keep)).toHaveText(words.keep);
+      await expect(card.getByTestId(IDS.searchAll)).toHaveText(words.searchAll);
+      expect(await inside(card.getByTestId(IDS.searchAll), card)).toBe(true);
       await expect(card.getByTestId("claim-cut")).toHaveCount(0);
       for (const id of BUTTONS) expect(await inside(card.getByTestId(id), card)).toBe(true);
       // Where the row has no room, it wraps to a second row: no label breaks inside its button.
@@ -412,13 +429,13 @@ for (const language of ["en", "zh-CN"] as const) {
     // Search all Documents from ⌘K finds it elsewhere, as the card's does.
     await cursorIn(editor, ELSEWHERE);
     await runCommand(window, "check.searchAllDocuments", words.searchAll);
-    await expect(marks.nth(1)).toHaveAttribute("data-check", "supported");
+    await expect(marks.nth(1)).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
 
     // Searched in every Document and still not found: the card and ⌘K both stop offering it,
     // and both keep Cut it and Keep as my view.
     await cursorIn(editor, NOTHING);
     await runCommand(window, "check.searchAllDocuments", words.searchAll);
-    await expect(marks.nth(2)).toHaveAttribute("data-check", "unsupported");
+    await expect(marks.nth(2)).toHaveAttribute("data-check", "unsupported", { timeout: 30_000 });
     await expect(marks.nth(2)).toHaveAttribute("data-claim", /.+/);
     await openCard(marks.nth(2));
     await expect(card.getByTestId(IDS.keep)).toBeVisible();
@@ -491,9 +508,11 @@ test("Cut it in a paragraph with footnotes takes out exactly the sentence, its o
     "Penguins nest",
     "en",
   );
-  await expect(marks).toHaveCount(3);
+  await expect(marks).toHaveCount(3, { timeout: 30_000 });
   for (const index of [0, 1, 2]) {
-    await expect(marks.nth(index)).toHaveAttribute("data-check", "unsupported");
+    await expect(marks.nth(index)).toHaveAttribute("data-check", "unsupported", {
+      timeout: 30_000,
+    });
   }
   const whole = `${ELSEWHERE}[${FIRST}] ${NOTHING}[${SECOND}] ${ALONE}`;
   expect(await paragraphOf(editor)).toBe(whole);

@@ -1,10 +1,12 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CitationAttributes, CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
   clickEditItem,
@@ -23,8 +25,13 @@ import {
   setLanguage,
   setWindowSize,
   undoMenuItem,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+} from "./ownAiStandIn";
 
 /*
  * Correct a confirmed contradiction from the Documents (#1481), with no model set up: with one,
@@ -43,19 +50,25 @@ const screenshot = async (window: Page, name: string) => {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 const marked = (text: string, mark: object) => ({ type: "text", text, marks: [mark] });
 const paragraph = (...content: object[]) => ({ type: "paragraph", content });
 
-async function launched(language: "en" | "zh-CN", width: number) {
+async function launched(language: "en" | "zh-CN", width: number, withOwnAi = false) {
   await writeFile(join(sources, "Acceptance scan.txt"), "The accepted reviewer is 王芳.\n");
   await writeFile(join(sources, "Annual report.txt"), "The accepted reviewer is 王强.\n");
   await writeFile(
@@ -70,9 +83,15 @@ async function launched(language: "en" | "zh-CN", width: number) {
       ? "The rate is 38.6%.\nThe first rate is 38.6%.\nThe second rate is 39.4%.\n"
       : "比率是 38.6%。\n第一个比率是 38.6%。\n第二个比率是 39.4%。\n";
   await writeFile(join(sources, "Rate card.txt"), rates);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const claude = withOwnAi ? await installOwnAiDriverShim(ownBin) : undefined;
+  const running = await launchApp(dataDir, {
+    ...(claude && { ownAi: claude, extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir } }),
+  });
   const { app, window } = running;
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
+  if (withOwnAi) await connectOwnAiStandIn(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, width, 900);
   await addDocuments(window, [
@@ -438,9 +457,7 @@ for (const [language, width] of [
 
   test(`the card keeps its place and its body as a run checks its fix's sentence again, with no Stop of its own (${language}, ${width}px)`, async () => {
     test.setTimeout(240_000);
-    const { app, window, check, evidence } = await launched(language, width);
-    // A whole check of the Note runs on a model, and with one the card's fix is the rewrite (#3383).
-    await useLocalChatModel(window);
+    const { app, window, check, evidence } = await launched(language, width, true);
     const text = language === "en" ? "The first rate is 36.8%." : "第一个比率是 36.8%。";
     await insert(window, [
       paragraph(
@@ -454,38 +471,28 @@ for (const [language, width] of [
       ),
     ]);
     const card = await checkCard(window);
-    await expect(card.getByTestId("badge-fix-sentences")).toBeVisible();
+    await expect(card.getByTestId("badge-correct-contradictions")).toBeVisible();
     const body = card.locator(".check-card-body");
     const before = { card: await card.boundingBox(), body: await body.boundingBox() };
     if (!before.card || !before.body) throw new Error("The card isn't drawn.");
 
-    // While the run checks the sentence again its fix waits for the result, and the card's foot
-    // goes with it: the run's Stop is the Note's button's, never the card's (#3840). The card
+    // While the own-AI run checks the sentence again its fix waits for the result, and the card's
+    // foot goes with it: the run's Stop is the Note's button's, never the card's (#3840). The card
     // hangs where it was and its body keeps its box.
-    await app.evaluate(() => {
-      (
-        globalThis as unknown as { incarnamindSlowCheck: { hold: boolean } }
-      ).incarnamindSlowCheck.hold = true;
-    });
+    const holdFile = join(scenarioDir, `hold-card-${language}`);
+    const readyFile = join(scenarioDir, `ready-card-${language}`);
+    await writeFile(holdFile, "hold");
+    await writeOwnAiCheckConfig(scenarioDir, { holdFile, readyFile });
     // The Note's Check button says what needs a look here, and its press opens the card: the
-    // check starts from ⌘K, as the Note's menu starts it.
+    // check starts from ⌘K, as the Note's menu starts it. With nothing changed it offers every
+    // sentence again; pressing that starts the held own-AI run.
     await runCommand(window, "mind.check", translate(language, "mindCheck.command"));
-    // The command asks first while the estimate lands, and with nothing changed offers every
-    // sentence again; either way one more press runs it.
-    const ask = card.getByTestId("mind-check-check");
     const every = card.getByTestId("mind-check-every");
-    await expect
-      .poll(
-        async () =>
-          (await card.locator('[data-testid="check-card-head"][data-stage="checking"]').count()) +
-          (await ask.count()) +
-          (await every.count()),
-      )
-      .toBeGreaterThan(0);
-    if ((await ask.count()) > 0) await pointAndClick(window, ask);
-    if ((await every.count()) > 0) await pointAndClick(window, every);
+    await expect(every).toBeVisible();
+    await pointAndClick(window, every);
+    await expect.poll(() => existsSync(readyFile), { timeout: 30_000 }).toBe(true);
     await expect(card.getByTestId("check-card-head")).toHaveAttribute("data-stage", "checking");
-    await expect(card.getByTestId("badge-fix-sentences")).toHaveCount(0);
+    await expect(card.getByTestId("badge-correct-contradictions")).toHaveCount(0);
     await expect(card.getByTestId("check-card-foot")).toHaveCount(0);
     await expect(
       card.getByRole("button", { name: translate(language, "checks.stop"), exact: true }),
@@ -499,13 +506,8 @@ for (const [language, width] of [
     for (const side of ["x", "y", "width", "height"] as const) {
       expect(after.body[side], `the body's ${side}`).toBeCloseTo(before.body[side], 0);
     }
-    await app.evaluate(() => {
-      const slow = (
-        globalThis as unknown as { incarnamindSlowCheck: { hold: boolean; release(): void } }
-      ).incarnamindSlowCheck;
-      slow.hold = false;
-      slow.release();
-    });
+    await rm(holdFile, { force: true });
+    await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
     await app.close();
   });
 
