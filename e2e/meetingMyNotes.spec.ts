@@ -123,7 +123,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 60_000,
     });
-    const overview = editor.locator("p").filter({ hasText: words.overview });
+    const overview = editor.locator("h2").filter({ hasText: words.overview });
     await expect(overview).toHaveCount(1, { timeout: 15_000 });
     const sheet = window.getByTestId("meeting-sheet");
     const control = window.getByTestId("meeting-foot");
