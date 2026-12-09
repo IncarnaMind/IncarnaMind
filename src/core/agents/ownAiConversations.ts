@@ -122,7 +122,7 @@ import {
   promptOf,
 } from "./noteRequestPrompt";
 import { createNoteRunSteps } from "./noteRunSteps";
-import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
+import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
@@ -272,7 +272,7 @@ interface ConversationTurnGrant {
   end(): Promise<void>;
 }
 
-export interface OwnAiConversationsOptions {
+export interface OwnAiConversationsOptions extends NoteScopeReaders {
   runner: OwnAiRunner | undefined;
   requestTraces?: RequestTraceStore;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode. */
@@ -338,8 +338,6 @@ export interface OwnAiConversationsOptions {
     startedVersion?: string | null,
     deliveryVerified?: boolean,
   ): AgentNoteFolderParts | null;
-  /** The Note's chosen Search scope (`mindScopeIn`) filtered to `pairingId`'s reach; null when unscoped (#4275). */
-  noteSearchScope?: NoteSearchScopeReader;
   /** Resolves a streamed `propose_changes` call's target mode and paragraph anchors (#4046). */
   draftTarget?(
     pairingId: string,
@@ -2082,7 +2080,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (asker !== null) askers.set(turnId, asker);
       toldHeld(conversationId);
       options.changed?.(conversationId);
-      return { kind: "sent", pairing, conversationId, turnId, model: queuedModel ?? null };
+      const outside = options.noteScopeOutside?.(pairing.id, mindId);
+      return noteStartResult("sent", pairing, conversationId, turnId, queuedModel ?? null, outside);
     };
     const runOnMind = (id: string): Running | undefined => {
       for (const each of running.values()) {
@@ -2764,13 +2763,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       if (stopped.signal.aborted) run.stop.abort();
       options.changed?.(conversation.id);
-      return {
-        kind: "started",
+      const outside = options.noteScopeOutside?.(pairing.id, mindId);
+      return noteStartResult(
+        "started",
         pairing,
-        conversationId: conversation.id,
+        conversation.id,
         turnId,
-        model: effectiveModel ?? null,
-      };
+        effectiveModel ?? null,
+        outside,
+      );
     } catch (error) {
       if (stopped.signal.aborted) return stopPreflight();
       failPreflight("failed");

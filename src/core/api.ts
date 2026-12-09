@@ -13907,6 +13907,13 @@ export type NoteTurnProblem =
   /** The program is no longer installed on this computer. */
   | "missing";
 
+/** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
+export interface NoteScopeOutside {
+  target: "folder" | "document" | "documents";
+  /** True when the unreached part is behind a work wall while the AI was given All. */
+  walled?: true;
+}
+
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
  * while a request of the conversation runs: held by IncarnaMind until that reply ends, then sent
@@ -13921,6 +13928,8 @@ export type NoteRequestStart =
       turnId: string;
       /** Model override the core chose for this request, or null when running on the program's default. */
       model?: string | null;
+      /** Present when the Note's chosen Search scope is wholly or partly outside `pairing`'s reach. */
+      scopeOutside?: NoteScopeOutside;
     }
   | {
       kind: "sent";
@@ -13929,6 +13938,8 @@ export type NoteRequestStart =
       turnId: string;
       /** Model override the core chose for this queued request, or null when running on default. */
       model?: string | null;
+      /** Present when the Note's chosen Search scope is wholly or partly outside `pairing`'s reach. */
+      scopeOutside?: NoteScopeOutside;
     }
   /** A request about words selected, while one of the conversation's runs: it is not sent (#3765). */
   | { kind: "busy"; pairing: AgentPairing }

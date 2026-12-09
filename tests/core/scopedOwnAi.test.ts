@@ -8,6 +8,7 @@
  *   `beyond-reach` when a chosen Document lies outside the pairing's reach;
  * - `getAgents().consentTakenBack` reports pairings whose consent was revoked in Privacy.
  */
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { promptOf } from "../../src/core/agents/noteRequestPrompt";
@@ -18,12 +19,18 @@ import {
   type OwnAiCheckEnd,
   type SearchScope,
 } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
 import { decideProposals } from "../../src/shared/proposals";
 import { NO_SCOPE } from "../../src/shared/searchScope";
-import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import {
+  agentsAdapter,
+  buildAgentShim,
+  connectLegacyAgent,
+  startMeetingAgentsCore,
+} from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -126,7 +133,21 @@ async function setupScopedCore(
     expect(turns.length).toBeGreaterThanOrEqual(count);
   };
 
-  return { core, stop, run, harbor, desert, docA, docB, docC, pairing, turns, waitForTurn };
+  return {
+    core,
+    dataDir,
+    sources,
+    stop,
+    run,
+    harbor,
+    desert,
+    docA,
+    docB,
+    docC,
+    pairing,
+    turns,
+    waitForTurn,
+  };
 }
 
 describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
@@ -570,6 +591,321 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       expect(after.consentTakenBack).toContain(env.pairing.id);
     } finally {
       await env.stop();
+    }
+  });
+
+  it("names a scoped Tag only when shareTagNames is on and an in-reach Document carries it (B1)", async () => {
+    const env = await setupScopedCore(async () => ({ kind: "finished", reply: "ok" }));
+    try {
+      const secretTag = await env.core.createTag({ name: "SecretBravoTag" });
+      const harborTag = await env.core.createTag({ name: "HarborSignalTag" });
+      await env.core.addDocumentTag(env.docC.id, secretTag.id);
+      await env.core.addDocumentTag(env.docA.id, harborTag.id);
+      // Restrict pairing to Harbor only: SecretBravoTag sits only on Desert's docC.
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+
+      const outNote = await env.core.createMind({
+        title: "Out-of-reach tag",
+        folderId: env.harbor.id,
+        scope: { folderIds: [], tagIds: [secretTag.id], documentIds: [] },
+      });
+      const outStart = await env.core.askInNote({
+        mindId: outNote.id,
+        words: "What is tagged here?",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(outStart.kind).toBe("started");
+      await env.waitForTurn(1);
+      expect(env.run.prompts[0]).not.toContain("SecretBravoTag");
+
+      // In-reach tag IS named when shareTagNames is on.
+      const inNote = await env.core.createMind({
+        title: "In-reach tag",
+        folderId: env.harbor.id,
+        scope: { folderIds: [], tagIds: [harborTag.id], documentIds: [] },
+      });
+      const inStart = await env.core.askInNote({
+        mindId: inNote.id,
+        words: "What carries HarborSignalTag?",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(inStart.kind).toBe("started");
+      await env.waitForTurn(2);
+      expect(env.run.prompts[1]).toContain("Tag “HarborSignalTag”");
+
+      // With shareTagNames off on the pairing, even an in-reach Tag is never named.
+      const db = openDatabase(join(env.dataDir, "incarnamind.db"));
+      try {
+        db.run("UPDATE agent_pairings SET share_tag_names = 0 WHERE id = ?", [env.pairing.id]);
+      } finally {
+        db.close();
+      }
+      const noShareStart = await env.core.askInNote({
+        mindId: inNote.id,
+        words: "Ask again with tag names off.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(noShareStart.kind).toBe("started");
+      await env.waitForTurn(3);
+      expect(env.run.prompts[2]).not.toContain("HarborSignalTag");
+    } finally {
+      await env.stop();
+    }
+  });
+
+  it("intersects the search default with the pairing's reach and omits out-of-reach items from the request (M3c, M2d)", async () => {
+    const foundDocs: string[][] = [];
+    const env = await setupScopedCore(async (agent) => {
+      const res = structured<{ passages: { documentId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "beacon" } }),
+      );
+      foundDocs.push([...new Set(res.passages.map((p) => p.documentId))]);
+      return { kind: "finished", reply: "done" };
+    });
+    try {
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+
+      // Scope is Desert (outside reach): default search returns nothing from Desert, prompt omits Desert.
+      const desertScoped = await env.core.createMind({
+        title: "Out-of-reach scope note",
+        folderId: env.harbor.id,
+        scope: { folderIds: [env.desert.id], tagIds: [], documentIds: [env.docC.id] },
+      });
+      const start1 = await env.core.askInNote({
+        mindId: desertScoped.id,
+        words: "Search for beacons.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(start1.kind).toBe("started");
+      await env.waitForTurn(1);
+      expect(foundDocs[0]).toEqual([]);
+      expect(env.run.prompts[0]).not.toContain("Desert");
+      expect(env.run.prompts[0]).not.toContain(env.docC.name);
+
+      // Mixed scope (Harbor + Desert, docA + docC): prompt names only Harbor and docA.
+      const mixedScoped = await env.core.createMind({
+        title: "Mixed scope note",
+        folderId: env.harbor.id,
+        scope: {
+          folderIds: [env.harbor.id, env.desert.id],
+          tagIds: [],
+          documentIds: [env.docA.id, env.docC.id],
+        },
+      });
+      const start2 = await env.core.askInNote({
+        mindId: mixedScoped.id,
+        words: "Search mixed scope.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(start2.kind).toBe("started");
+      await env.waitForTurn(2);
+      expect(foundDocs[1]?.every((id) => id !== env.docC.id)).toBe(true);
+      expect(env.run.prompts[1]).toContain("Folder “Harbor”");
+      expect(env.run.prompts[1]).toContain(env.docA.name);
+      expect(env.run.prompts[1]).not.toContain("Desert");
+      expect(env.run.prompts[1]).not.toContain(env.docC.name);
+    } finally {
+      await env.stop();
+    }
+  });
+
+  it("reports scopeOutside on askInNote for wholly outside, partly outside, walled-with-All, and omits it when inside", async () => {
+    const env = await setupScopedCore(async () => ({ kind: "finished", reply: "ok" }));
+    try {
+      const [docD] = await addAndProcess(env.core, [
+        await writeSourceFile(
+          env.sources,
+          "Desert-D.md",
+          "# Desert D\n\nSecond desert outpost log.\n",
+        ),
+      ]);
+      if (!docD) throw new Error("Seeded Desert-D missing.");
+      await env.core.moveToFolder({
+        documentIds: [docD.id],
+        mindIds: [],
+        folderId: env.desert.id,
+      });
+
+      const walledFolder = await env.core.createLibraryGroup({
+        name: "WalledVault",
+        description: "Private vault.",
+        keepInside: true,
+      });
+
+      // With AI given ALL: walled Folder scope reports walled: true, inside Folder reports undefined.
+      const walledNote = await env.core.createMind({
+        title: "Walled scope note",
+        folderId: env.harbor.id,
+        scope: { folderIds: [walledFolder.id], tagIds: [], documentIds: [] },
+      });
+      const walledStart = await env.core.askInNote({
+        mindId: walledNote.id,
+        words: "Ask about vault.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(walledStart.kind).toBe("started");
+      if (walledStart.kind === "started") {
+        expect(walledStart.scopeOutside).toEqual({ target: "folder", walled: true });
+      }
+      await env.waitForTurn(1);
+
+      // Restrict AI to Harbor only.
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+
+      // 1. Wholly outside (Folder Desert).
+      const whollyOutside = await env.core.createMind({
+        title: "Wholly outside",
+        folderId: env.harbor.id,
+        scope: { folderIds: [env.desert.id], tagIds: [], documentIds: [] },
+      });
+      const s1 = await env.core.askInNote({
+        mindId: whollyOutside.id,
+        words: "Ask wholly outside.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(s1.kind).toBe("started");
+      if (s1.kind === "started") expect(s1.scopeOutside).toEqual({ target: "folder" });
+      await env.waitForTurn(2);
+
+      // 2. Partly outside (1 Doc inside + 1 Doc outside -> target: "document").
+      const partlyOne = await env.core.createMind({
+        title: "Partly outside one",
+        folderId: env.harbor.id,
+        scope: { folderIds: [], tagIds: [], documentIds: [env.docA.id, env.docC.id] },
+      });
+      const s2 = await env.core.askInNote({
+        mindId: partlyOne.id,
+        words: "Ask partly outside one.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(s2.kind).toBe("started");
+      if (s2.kind === "started") expect(s2.scopeOutside).toEqual({ target: "document" });
+      await env.waitForTurn(3);
+
+      // 3. Partly outside (1 Doc inside + 2 Docs outside -> target: "documents").
+      const partlyMany = await env.core.createMind({
+        title: "Partly outside many",
+        folderId: env.harbor.id,
+        scope: { folderIds: [], tagIds: [], documentIds: [env.docA.id, env.docC.id, docD.id] },
+      });
+      const s3 = await env.core.askInNote({
+        mindId: partlyMany.id,
+        words: "Ask partly outside many.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(s3.kind).toBe("started");
+      if (s3.kind === "started") expect(s3.scopeOutside).toEqual({ target: "documents" });
+      await env.waitForTurn(4);
+
+      // 4. Inside (Folder Harbor and docA).
+      const inside = await env.core.createMind({
+        title: "Inside scope",
+        folderId: env.harbor.id,
+        scope: { folderIds: [env.harbor.id], tagIds: [], documentIds: [env.docA.id] },
+      });
+      const s4 = await env.core.askInNote({
+        mindId: inside.id,
+        words: "Ask inside.",
+        pairingId: env.pairing.id,
+        conversationId: null,
+      });
+      expect(s4.kind).toBe("started");
+      if (s4.kind === "started") expect(s4.scopeOutside).toBeUndefined();
+      await env.waitForTurn(5);
+    } finally {
+      await env.stop();
+    }
+  });
+
+  it("keeps a meeting Note's own Transcript findable by default search when the Note's Search scope is narrowed elsewhere", async () => {
+    const searchHits: { transcript: string[]; harbor: string[] } = {
+      transcript: [],
+      harbor: [],
+    };
+    const run = scriptedRunner(async (agent) => {
+      const tRes = structured<{ passages: { documentId: string }[] }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "quartzite dredging schedule" },
+        }),
+      );
+      searchHits.transcript = [...new Set(tRes.passages.map((p) => p.documentId))];
+      const hRes = structured<{ passages: { documentId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "north pier beacon" } }),
+      );
+      searchHits.harbor = [...new Set(hRes.passages.map((p) => p.documentId))];
+      return { kind: "finished", reply: "Found transcript." };
+    });
+    const { core, recordMeeting } = await startMeetingAgentsCore(
+      {
+        mine: ["The quartzite dredging schedule begins on Tuesday morning."],
+        theirs: ["Confirmed for berth three."],
+      },
+      { ownAi: run.adapter },
+    );
+    const sources = await createSourceFolder();
+    try {
+      const harbor = await core.createLibraryGroup({ name: "Harbor", description: "Harbor." });
+      const desert = await core.createLibraryGroup({ name: "Desert", description: "Desert." });
+      const [harborDoc, desertDoc] = await addAndProcess(core, [
+        await writeSourceFile(
+          sources,
+          "Harbor-log.md",
+          "# Harbor\n\nThe north pier beacon flashes every six seconds.\n",
+        ),
+        await writeSourceFile(
+          sources,
+          "Desert-log.md",
+          "# Desert\n\nSolar panels power the desert relay station.\n",
+        ),
+      ]);
+      if (!harborDoc || !desertDoc) throw new Error("Seeded meeting test docs missing.");
+      await core.moveToFolder({ documentIds: [harborDoc.id], mindIds: [], folderId: harbor.id });
+      await core.moveToFolder({ documentIds: [desertDoc.id], mindIds: [], folderId: desert.id });
+
+      const recorded = await recordMeeting(harbor.id, "Dredging sync");
+      await core.setOwnAiProgram("claude-code", true);
+      const pairing = (await core.getAgents()).pairings.find(
+        (each) => each.client === "claude-code",
+      );
+      if (!pairing) throw new Error("Claude Code pairing missing.");
+
+      // Narrow the meeting Note's Search scope to Folder Desert (elsewhere).
+      const client = await connectToMind(core, recorded.mindId);
+      setMindScope(client.doc, { folderIds: [desert.id], tagIds: [], documentIds: [] });
+      await client.settled();
+
+      const turns: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => {
+        if (event.state !== "working") turns.push(event);
+      });
+      const start = await core.askInNote({
+        mindId: recorded.mindId,
+        words: "What did we agree about the dredging schedule?",
+        pairingId: pairing.id,
+        conversationId: null,
+      });
+      expect(start.kind).toBe("started");
+      const deadline = Date.now() + 15_000;
+      while (turns.length < 1 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(turns[0]?.state).toBe("landed");
+      // Meeting's own Transcript IS found by default search even with scope set to Desert.
+      expect(searchHits.transcript).toContain(recorded.transcriptId);
+      // Unrelated Harbor Document outside Desert is still excluded by default search.
+      expect(searchHits.harbor).not.toContain(harborDoc.id);
+    } finally {
+      await core.close();
     }
   });
 });

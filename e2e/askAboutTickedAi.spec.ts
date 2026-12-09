@@ -57,10 +57,10 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
     const desertFile = join(sources, "Desert.txt");
     await writeFile(
       harbourFile,
-      "The 07:40 crossing from Kestrel Bay leaves late most weeks because freight vans load first.\n",
+      "The 07:40 crossing from Kestrel Bay passes the harbour beacon and leaves late most weeks because freight vans load first.\n",
     );
     await writeFile(estuaryFile, "Commuters miss the 08:15 train when the ferry is delayed.\n");
-    await writeFile(desertFile, "Desert beacons run on solar panels year round.\n");
+    await writeFile(desertFile, "The desert beacon runs on solar panels year round.\n");
 
     const launched = await launchApp(dataDir, {
       ownAi: join(bin, "claude"),
@@ -198,14 +198,16 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
     expect(req3).not.toContain("This note's Search scope is narrowed to:");
 
     // Flow B: Ask about a Folder -> Home with 1 Folder chip -> Send -> Note filed in Harbour pack with Folder chip.
-    await writeFile(modeFile, "explain");
+    // The AI calls `search` with no `folderIds` ("search-default"): default search stays inside Harbour pack
+    // (returns Harbour, never Desert) until the scope chip is removed, after which both Harbour and Desert return.
+    await writeFile(modeFile, "search-default");
     await openAll(window);
     await openFolderInAll(window, "Harbour pack");
     await fromFolderMenu(window, "folder.ask");
     await expect(window.getByTestId("home")).toBeVisible();
     await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(1);
     await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText("Harbour pack");
-    await window.getByTestId("home-ask-input").fill("Summarize Harbour pack");
+    await window.getByTestId("home-ask-input").fill("Search beacons in Harbour pack");
     await window.keyboard.press("Enter");
     await expect(frontMind(window)).toBeVisible({ timeout: 20_000 });
     const folderNoteId = await frontMind(window).getAttribute("data-mind-id");
@@ -216,11 +218,27 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
       return (await bridge.listMinds()).find((each) => each.id === id)?.folderId ?? null;
     }, folderNoteId);
     expect(folderNoteFolder).toBe(seeded.harbourId);
-    const req4 = await promptContaining("Summarize Harbour pack");
+    const req4 = await promptContaining("Search beacons in Harbour pack");
     expect(req4).toContain("Folder “Harbour pack”");
+    await pointAndClick(window, notePane.getByTestId("note-ask-handle-toggle"));
+    const searchReplies = notePane.getByTestId("note-column-reply");
+    await expect(searchReplies.last()).toContainText("SEARCH_DEFAULT_DOCS: Harbour", {
+      timeout: 20_000,
+    });
+    await expect(searchReplies.last()).not.toContainText("Desert");
 
-    // Flow C: Partial-Folder ticked AI Check on a scoped Note containing a Document outside reach -> beyond-reach notice.
-    await writeFile(modeFile, "check");
+    // Removing the Folder chip widens default search to include Desert too.
+    await notePane.getByTestId("note-ask-scope-remove").click();
+    await expect(notePane.getByTestId("note-ask-scope-chip")).toHaveCount(0);
+    await notePane.getByTestId("note-ask-input").click();
+    await notePane.getByTestId("note-ask-input").fill("Search beacons everywhere now");
+    await window.keyboard.press("Enter");
+    await expect(searchReplies.last()).toContainText("Desert", { timeout: 20_000 });
+    await expect(searchReplies.last()).toContainText("Harbour");
+
+    // Flow C: Partial-Folder ticked AI on a scoped Note containing a Document outside reach:
+    // starting a turn shows the not-given notice naming Claude Code, and Check refuses beyond-reach.
+    await writeFile(modeFile, "explain");
     const beyondMindId = await window.evaluate(
       async ({ claudeCodeId, harbourId, harbourDocId, desertDocId }) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -236,8 +254,19 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
     );
     await openFromAllByKey(window, `mind:${beyondMindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", beyondMindId);
+    await notePane.getByTestId("note-ask-input").click();
+    await notePane.getByTestId("note-ask-input").fill("Ask about both documents");
+    await window.keyboard.press("Enter");
+    const partialNotice = window.getByTestId("error-notice").last();
+    await expect(partialNotice).toBeVisible({ timeout: 20_000 });
+    await expect(partialNotice.getByTestId("error-notice-message")).toContainText(
+      "Claude Code wasn’t given this Document",
+    );
+    await expect(partialNotice.getByTestId("error-notice-action")).toHaveText("Settings › AI");
+    await pointAndClick(window, partialNotice.getByTestId("error-notice-dismiss"));
+    await writeFile(modeFile, "check");
     await notePane.locator(".ProseMirror").click();
-    await window.keyboard.type("Desert beacons run on solar panels year round.");
+    await window.keyboard.type("The desert beacon runs on solar panels year round.");
     await checkNote(window, notePane);
     await expect(
       notePane.getByTestId("checks-asked").or(notePane.getByTestId("checks-problem")).first(),

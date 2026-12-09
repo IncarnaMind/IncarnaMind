@@ -1,4 +1,4 @@
-import type { AgentPairing, SearchScope } from "../../core/api";
+import { type AgentPairing, ALL_SHARED_ID, type SearchScope } from "../../core/api";
 import type { ErrorWording } from "../../core/errors";
 import type { MessageKey } from "../../shared/i18n";
 
@@ -11,9 +11,36 @@ const CANT_READ_KEY: Record<CantReadTarget, { one: MessageKey; many: MessageKey 
   folder: { one: "noteAsk.cantReadFolder.one", many: "noteAsk.cantReadFolder" },
 };
 
+const CANT_READ_WALLED_KEY: Record<
+  Exclude<CantReadTarget, "note">,
+  { one: MessageKey; many: MessageKey }
+> = {
+  document: {
+    one: "noteAsk.cantReadDocument.walled.one",
+    many: "noteAsk.cantReadDocument.walled",
+  },
+  documents: {
+    one: "noteAsk.cantReadDocuments.walled.one",
+    many: "noteAsk.cantReadDocuments.walled",
+  },
+  folder: {
+    one: "noteAsk.cantReadFolder.walled.one",
+    many: "noteAsk.cantReadFolder.walled",
+  },
+};
+
+export function cantReadWordingFor(
+  agentName: string,
+  kind: Exclude<CantReadTarget, "note">,
+  walled = false,
+): ErrorWording {
+  const table = walled ? CANT_READ_WALLED_KEY[kind] : CANT_READ_KEY[kind];
+  return { key: table.one, values: { agent: agentName } };
+}
+
 function cantReadWordingOf(
   usable: readonly AgentPairing[],
-  target: { documentId?: string; scope?: SearchScope },
+  target: { documentId?: string; scope?: SearchScope; walled?: boolean },
 ): ErrorWording {
   const kind: CantReadTarget =
     target.documentId !== undefined
@@ -25,10 +52,19 @@ function cantReadWordingOf(
             ? "document"
             : "documents"
           : "note";
+  const walled =
+    kind !== "note" &&
+    target.walled === true &&
+    usable.some(
+      (each) =>
+        each.folderIds.includes(ALL_SHARED_ID) ||
+        (target.scope?.folderIds.some((id) => each.folderIds.includes(id)) ?? false),
+    );
+  const entry = walled ? CANT_READ_WALLED_KEY[kind] : CANT_READ_KEY[kind];
   const [only] = usable;
   return usable.length === 1 && only
-    ? { key: CANT_READ_KEY[kind].one, values: { agent: only.name } }
-    : { key: CANT_READ_KEY[kind].many };
+    ? { key: entry.one, values: { agent: only.name } }
+    : { key: entry.many };
 }
 
 function namedPausedWording(
@@ -75,7 +111,7 @@ export function decideNoneNotice(
     tickedOnly?: readonly string[];
     consentTakenBack?: readonly string[];
   },
-  target: { documentId?: string; scope?: SearchScope },
+  target: { documentId?: string; scope?: SearchScope; walled?: boolean },
 ): NoneNoticeDecision {
   const externalUsable =
     !enabled || paused !== null

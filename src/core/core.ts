@@ -107,6 +107,7 @@ import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
+import { noteDefaultSearchDocuments } from "./agents/noteScopeReach";
 import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
   addOwnAiReplyCitedUnits,
@@ -7700,10 +7701,13 @@ export function createCore(adapters: CoreAdapters): Core {
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       ...(adapters.agents?.beforeCall && { beforeCall: adapters.agents.beforeCall }),
       mindMarkdown: agentMarkdown,
-      noteSearchScope: (mindId) => {
-        const chosen = content.readSettings(mindId, mindScopeIn);
-        return chosen && hasSearchScope(chosen) ? (resolveScope(chosen, mindId) ?? []) : null;
-      },
+      noteSearchScope: (mindId) =>
+        noteDefaultSearchDocuments(
+          db,
+          mindId,
+          content.readSettings(mindId, mindScopeIn),
+          resolveScope,
+        ),
       chosenScopeWithin: (mindId, chosen, reach) =>
         isChosenScopeWithinReach(chosen, resolveScope(chosen, mindId), reach),
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
@@ -8440,12 +8444,12 @@ export function createCore(adapters: CoreAdapters): Core {
         .filter((id) => !transcriptIds.has(id));
     },
     ...createNoteScopeCallbacks({
+      db,
       readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-      reads: (pid, scope, mid) => agents.reads(pid, scope, mid, { hosted: true }),
-      folders: () => library.folders(),
+      agents,
+      library,
       tags: () => tags.list(),
       documents: (ids) => documents.getMany(ids),
-      folderParts: (pid, fid, ver, ok) => agents.folderParts(pid, fid, ver, ok),
     }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),

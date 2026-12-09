@@ -100,6 +100,7 @@ import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
 import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
+import { readableTagIds } from "./noteScopeReach";
 import { createPassageCiteRegistry } from "./passageCites";
 import { prepareCheckTaskOn } from "./preloadCheckTask";
 import { createAgentRequests, type KeptRequest } from "./requests";
@@ -1409,10 +1410,14 @@ export function createAgents(options: AgentsOptions) {
      */
     reads(
       pairingId: string,
-      named: { folderIds: readonly string[]; documentIds: readonly string[] },
+      named: {
+        folderIds: readonly string[];
+        documentIds: readonly string[];
+        tagIds?: readonly string[];
+      },
       mindId: string | null = null,
       askableOptions?: { hosted?: boolean },
-    ): { folderIds: string[]; documentIds: string[] } {
+    ): { folderIds: string[]; documentIds: string[]; tagIds: string[] } {
       try {
         const admitted = admissible(pairingId, undefined, askableOptions?.hosted === true);
         const deps = lendingIn(admitted, mindId);
@@ -1421,9 +1426,11 @@ export function createAgents(options: AgentsOptions) {
         return {
           folderIds: named.folderIds.filter((id) => reached.has(id)),
           documentIds: named.documentIds.filter((id) => readable.has(id)),
+          tagIds: readableTagIds(db, named.tagIds, admitted.shareTagNames === true, readable),
         };
       } catch (error) {
-        if (error instanceof AgentRefusedError) return { folderIds: [], documentIds: [] };
+        if (error instanceof AgentRefusedError)
+          return { folderIds: [], documentIds: [], tagIds: [] };
         throw error;
       }
     },

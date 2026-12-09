@@ -19,6 +19,9 @@ import {
   type CheckItemInput,
   type CheckItemStart,
   DEFAULT_ASSISTANT,
+  NOT_IN_A_FOLDER_ID,
+  type NoteRequestInput,
+  type NoteRequestStart,
   type OwnAiCheckEnd,
   type OwnAiCheckProgress,
   type OwnAiCheckStart,
@@ -95,6 +98,13 @@ const bridge = {
     | ((agent: AgentPairing, mindId: string | null, documentId?: string) => boolean)
     | null,
   noteAgents: null as AgentPairing[] | null,
+  noteAskStarts: [] as NoteRequestInput[],
+  nextNoteAskStart: null as ((input: NoteRequestInput) => NoteRequestStart) | null,
+  askInNote: async (input: NoteRequestInput): Promise<NoteRequestStart> => {
+    bridge.noteAskStarts.push(input);
+    if (bridge.nextNoteAskStart) return bridge.nextNoteAskStart(input);
+    return { kind: "link" };
+  },
   listNoteAgents: async () =>
     bridge.noteAgents ??
     bridge.agents.filter((agent) => bridge.runsHere.includes(agent.client ?? "")),
@@ -105,6 +115,8 @@ const bridge = {
   // Connecting an agent turns connecting on.
   getAgents: async () => ({ enabled: bridge.agents.length > 0, pairings: bridge.agents }),
   listConversations: async () => [],
+  listNoteConversations: async () => [],
+  noteConversation: async () => [],
   listChatProviders: async () => [],
   askAgent: async (input: AskAgentInput) => {
     bridge.asked.push(input);
@@ -180,6 +192,9 @@ const {
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
 const { decideNoneNotice } = await import("../../src/renderer/src/askYourAiStore");
+const { agentReachesScopeForNote } = await import("../../src/renderer/src/askScopeReach");
+const { searchWebWithOwnAi } = await import("../../src/renderer/src/askAboutNote");
+const { askInNote } = await import("../../src/renderer/src/ownAiInNote");
 const { useHomeView } = await import("../../src/renderer/src/home");
 const { comparisonCommands } = await import("../../src/renderer/src/commands/comparisons");
 const { composerKey } = await import("../../src/renderer/src/composer");
@@ -1754,5 +1769,297 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
     user(NO_MODEL, []);
     expect(compare.when?.({} as never)).toBe(false);
     Object.assign(view, { location: { search: "" } });
+  });
+
+  test("outside-connected Claude Code with program installed runs in window; without program installed hands off by link (B2)", async () => {
+    const outsideCli: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["folder-a"],
+    };
+    const openHome = vi.fn(async () => {});
+    useAppStore.setState({
+      openHome,
+      library: {
+        groups: [{ id: "folder-a", name: "Folder A", parentId: null, keepInside: false }],
+        assignments: [{ documentId: "doc-a1", groupId: "folder-a" }],
+        tags: [],
+        documentTags: [],
+        counts: {},
+      } as never,
+    });
+    const realGetAgents = bridge.getAgents;
+    try {
+      bridge.agents = [outsideCli];
+      bridge.getAgents = async () => ({ enabled: true, pairings: [outsideCli] });
+
+      // Program installed: Ask about Folder opens Home with scope chip, Search the web goes into Note's conversation.
+      bridge.noteAgents = [outsideCli];
+      bridge.asked = [];
+      bridge.noteAskStarts = [];
+      bridge.nextNoteAskStart = () => ({
+        kind: "started",
+        pairing: outsideCli,
+        conversationId: "conv-b2",
+        turnId: "turn-b2",
+      });
+      await askOwnAiAbout({ folderIds: ["folder-a"], documentIds: [], tagIds: [] });
+      expect(openHome).toHaveBeenCalledTimes(1);
+      expect(useHomeView.getState().askScope).toEqual({
+        folderIds: ["folder-a"],
+        documentIds: [],
+        tagIds: [],
+      });
+      expect(bridge.asked).toHaveLength(0);
+
+      await searchWebWithOwnAi(MIND, "Spring tides peak at equinox.");
+      expect(bridge.noteAskStarts).toHaveLength(1);
+      expect(bridge.asked).toHaveLength(0);
+
+      // Program NOT installed: both hand off by link via core.askAgent, never opening Home or askInNote.
+      openHome.mockClear();
+      useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+      bridge.noteAgents = [];
+      bridge.asked = [];
+      bridge.noteAskStarts = [];
+      await askOwnAiAbout({ folderIds: ["folder-a"], documentIds: [], tagIds: [] });
+      expect(openHome).not.toHaveBeenCalled();
+      expect(bridge.asked).toHaveLength(1);
+
+      await searchWebWithOwnAi(MIND, "Spring tides peak at equinox.");
+      expect(bridge.noteAskStarts).toHaveLength(0);
+      expect(bridge.asked).toHaveLength(2);
+    } finally {
+      bridge.getAgents = realGetAgents;
+      bridge.noteAgents = null;
+      bridge.nextNoteAskStart = null;
+      useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+    }
+  });
+
+  test("Home reach guard counts Documents and work walls (M1g, M1h)", () => {
+    const groups = [
+      { id: "folder-a", name: "Folder A", parentId: null, keepInside: false },
+      { id: "folder-b", name: "Folder B", parentId: null, keepInside: false },
+      { id: "folder-c", name: "Walled C", parentId: null, keepInside: true },
+    ];
+    const folderByDoc = new Map<string, string | null>([
+      ["doc-a1", "folder-a"],
+      ["doc-b1", "folder-b"],
+      ["doc-c1", "folder-c"],
+    ]);
+    const onlyA: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["folder-a"],
+    };
+    const allAi: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const bothAC: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["folder-a", "folder-c"],
+    };
+
+    // M1g: Document in Folder B is outside an AI given Folder A only.
+    expect(
+      agentReachesScopeForNote(
+        onlyA,
+        { folderIds: [], tagIds: [], documentIds: ["doc-b1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        onlyA,
+        { folderIds: [], tagIds: [], documentIds: ["doc-a1", "doc-b1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        onlyA,
+        { folderIds: [], tagIds: [], documentIds: ["doc-a1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(true);
+
+    // M1h: A scope crossing a work wall is rejected even when the pairing lists both Folders.
+    expect(
+      agentReachesScopeForNote(
+        bothAC,
+        { folderIds: ["folder-a", "folder-c"], tagIds: [], documentIds: [] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        bothAC,
+        { folderIds: [], tagIds: [], documentIds: ["doc-a1", "doc-c1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    // Walled Folder alone is not part of ALL_SHARED_ID, but IS reachable when shared on its own.
+    expect(
+      agentReachesScopeForNote(
+        allAi,
+        { folderIds: ["folder-c"], tagIds: [], documentIds: [] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        bothAC,
+        { folderIds: ["folder-c"], tagIds: [], documentIds: [] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(true);
+  });
+
+  test("AI given only Not in a Folder can ask about an unfiled Document; walled Folder asked of an All AI says it keeps its work inside it (Item 4)", async () => {
+    const unfiledAi: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [NOT_IN_A_FOLDER_ID],
+    };
+    const allAi: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const groups = [{ id: "folder-c", name: "Vault", parentId: null, keepInside: true }];
+    const folderByDoc = new Map<string, string | null>([
+      ["doc-unfiled", null],
+      ["doc-walled", "folder-c"],
+    ]);
+
+    // 4a: Not in a Folder reaches an unfiled Document.
+    expect(
+      agentReachesScopeForNote(
+        unfiledAi,
+        { folderIds: [], tagIds: [], documentIds: ["doc-unfiled"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(true);
+
+    const openHome = vi.fn(async () => {});
+    const openSettings = vi.fn();
+    useAppStore.setState({
+      openHome,
+      openSettings,
+      library: {
+        groups,
+        assignments: [
+          { documentId: "doc-unfiled", groupId: null },
+          { documentId: "doc-walled", groupId: "folder-c" },
+        ],
+        tags: [],
+        documentTags: [],
+        counts: {},
+      } as never,
+    });
+    const realGetAgents = bridge.getAgents;
+    try {
+      bridge.noteAgents = [unfiledAi];
+      bridge.agents = [];
+      bridge.getAgents = async () =>
+        ({ enabled: false, pairings: [unfiledAi], tickedOnly: [unfiledAi.id] }) as never;
+      useNotices.setState({ errors: [], confirmation: null });
+
+      await askOwnAiAbout({ folderIds: [], tagIds: [], documentIds: ["doc-unfiled"] });
+      expect(openHome).toHaveBeenCalledTimes(1);
+      expect(useNotices.getState().errors).toHaveLength(0);
+
+      // 4b: Walled Folder asked of an AI given ALL must not say "wasn't given this Folder".
+      openHome.mockClear();
+      bridge.noteAgents = [allAi];
+      bridge.agents = [];
+      bridge.getAgents = async () =>
+        ({ enabled: false, pairings: [allAi], tickedOnly: [allAi.id] }) as never;
+      useNotices.setState({ errors: [], confirmation: null });
+
+      await askOwnAiAbout({ folderIds: ["folder-c"], tagIds: [], documentIds: [] });
+      expect(openHome).not.toHaveBeenCalled();
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadFolder.walled.one",
+        values: { agent: "Claude Code" },
+      });
+      expect(
+        translate("en", "noteAsk.cantReadFolder.walled.one", { agent: "Claude Code" }),
+      ).not.toContain("wasn’t given");
+
+      // Walled Document asked of an AI given ALL says its Folder keeps its work inside it.
+      useNotices.setState({ errors: [], confirmation: null });
+      await askOwnAiAbout({ folderIds: [], tagIds: [], documentIds: ["doc-walled"] });
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadDocument.walled.one",
+        values: { agent: "Claude Code" },
+      });
+    } finally {
+      bridge.getAgents = realGetAgents;
+      bridge.noteAgents = null;
+      useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+    }
+  });
+
+  test("askInNote shows the existing not-given or walled notice when a Note's scope is wholly or partly outside reach, and stays silent when inside (Item 2)", async () => {
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const openSettings = vi.fn();
+    useAppStore.setState({ openSettings });
+    try {
+      // Wholly outside (Folder).
+      bridge.nextNoteAskStart = () => ({
+        kind: "started",
+        pairing: claudeCode,
+        conversationId: "conv-out-1",
+        turnId: "turn-out-1",
+        scopeOutside: { target: "folder" },
+      });
+      useNotices.setState({ errors: [], confirmation: null });
+      await askInNote(MIND, { words: "Check scope.", quote: "", selection: null });
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadFolder.one",
+        values: { agent: "Claude Code" },
+      });
+      await useNotices.getState().errors[0]?.action?.run();
+      expect(openSettings).toHaveBeenCalledWith("ai");
+
+      // Partly outside (1 Document).
+      bridge.nextNoteAskStart = () => ({
+        kind: "started",
+        pairing: claudeCode,
+        conversationId: "conv-out-2",
+        turnId: "turn-out-2",
+        scopeOutside: { target: "document" },
+      });
+      useNotices.setState({ errors: [], confirmation: null });
+      await askInNote(MIND, { words: "Check partial scope.", quote: "", selection: null });
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadDocument.one",
+        values: { agent: "Claude Code" },
+      });
+
+      // Inside (no scopeOutside).
+      bridge.nextNoteAskStart = () => ({
+        kind: "started",
+        pairing: claudeCode,
+        conversationId: "conv-in-1",
+        turnId: "turn-in-1",
+      });
+      useNotices.setState({ errors: [], confirmation: null });
+      await askInNote(MIND, { words: "Check inside scope.", quote: "", selection: null });
+      expect(useNotices.getState().errors).toHaveLength(0);
+    } finally {
+      bridge.nextNoteAskStart = null;
+    }
   });
 });

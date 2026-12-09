@@ -11,10 +11,21 @@ export const messages = {
   "noteAsk.cantRead.one": "{agent} can’t read this note",
   "noteAsk.cantReadDocument": "Your AI wasn’t given this Document",
   "noteAsk.cantReadDocument.one": "{agent} wasn’t given this Document",
+  "noteAsk.cantReadDocument.walled":
+    "Your AI can’t read this Document: its Folder keeps its work inside it.",
+  "noteAsk.cantReadDocument.walled.one":
+    "{agent} can’t read this Document: its Folder keeps its work inside it.",
   "noteAsk.cantReadDocuments": "Your AI wasn’t given these Documents",
   "noteAsk.cantReadDocuments.one": "{agent} wasn’t given these Documents",
+  "noteAsk.cantReadDocuments.walled":
+    "Your AI can’t read these Documents: their Folder keeps its work inside it.",
+  "noteAsk.cantReadDocuments.walled.one":
+    "{agent} can’t read these Documents: their Folder keeps its work inside it.",
   "noteAsk.cantReadFolder": "Your AI wasn’t given this Folder",
   "noteAsk.cantReadFolder.one": "{agent} wasn’t given this Folder",
+  "noteAsk.cantReadFolder.walled": "Your AI can’t read this Folder: it keeps its work inside it.",
+  "noteAsk.cantReadFolder.walled.one":
+    "{agent} can’t read this Folder: it keeps its work inside it.",
   "noteAsk.paused.consent": "Your AI is paused: its permission was turned off in Privacy.",
   "noteAsk.paused.consent.one": "{agent} is paused: its permission was turned off in Privacy.",
   "noteAsk.paused.localMode": "Your AI is paused: “Keep everything on this computer” is on.",

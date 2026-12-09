@@ -495,6 +495,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
 
     const runFourAsks = async (
       check: (entry: "folder" | "documents" | "document" | "web") => Promise<void>,
+      options: { navigatesToHome?: boolean } = {},
     ) => {
       // 1. Folder: Ask about this Folder.
       await openAll(window);
@@ -524,12 +525,13 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       await check("documents");
 
       // 3. One Document: Ask about this Document.
-      await openAll(window);
-      await openFolderInAll(window, "Harbour pack");
-      const clearSel = window.getByRole("button", { name: "Clear selection" });
-      if ((await clearSel.count()) > 0 && (await clearSel.isVisible())) {
-        await pointAndClick(window, clearSel);
+      if (options.navigatesToHome) {
+        await openAll(window);
+        await openFolderInAll(window, "Harbour pack");
       }
+      const clearSel = window.getByRole("button", { name: "Clear selection" });
+      await expect(clearSel).toBeVisible();
+      await pointAndClick(window, clearSel);
       await pointAndClick(window, allItem(window, "Harbour").getByTestId("all-open"), {
         button: "right",
       });
@@ -617,6 +619,20 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       ),
     );
 
+    // Profile 3b (Outside AI connected with "Connect AI agents" switched off): every entry names the off pause and opens Settings › AI.
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.setAgentsEnabled(false);
+    });
+    await runFourAsks((entry) =>
+      expectNotice(
+        "Your AI is paused: “Connect AI agents” is off.",
+        "Settings › AI",
+        "Asking needs your AI",
+        entry === "folder" || entry === "web" ? "ai" : null,
+      ),
+    );
+
     // Profile 4 (ticked-only Claude Code, no outside connection): Folder, 2 Documents and 1 Document
     // open Home with the scope chips shown before sending; Claim card Search the web sends into
     // the Note's own conversation (#4275).
@@ -628,33 +644,36 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
       return after.pairings.find((each) => each.client === "claude-code")?.id ?? "";
     }, pairingId);
     expect(tickedId).not.toBe("");
-    await runFourAsks(async (entry) => {
-      await expect(window.getByTestId("error-notice")).toHaveCount(0);
-      if (entry === "folder") {
-        await expect(window.getByTestId("home")).toBeVisible();
-        await expect(window.getByTestId("home-ask-input")).toBeFocused();
-        await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(1);
-        await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText(
-          "Harbour pack",
-        );
-      } else if (entry === "documents") {
-        await expect(window.getByTestId("home")).toBeVisible();
-        await expect(window.getByTestId("home-ask-input")).toBeFocused();
-        await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(2);
-      } else if (entry === "document") {
-        await expect(window.getByTestId("home")).toBeVisible();
-        await expect(window.getByTestId("home-ask-input")).toBeFocused();
-        await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(1);
-        await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText("Harbour");
-      } else {
-        const panel = window.getByTestId("note-column").or(window.getByTestId("note-ask-panel"));
-        await expect(panel).toBeVisible({ timeout: 15_000 });
-        await expect(panel.getByTestId("note-column-turn").last()).toContainText(
-          "Penguins nest on the Moon every autumn.",
-          { timeout: 20_000 },
-        );
-      }
-    });
+    await runFourAsks(
+      async (entry) => {
+        await expect(window.getByTestId("error-notice")).toHaveCount(0);
+        if (entry === "folder") {
+          await expect(window.getByTestId("home")).toBeVisible();
+          await expect(window.getByTestId("home-ask-input")).toBeFocused();
+          await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(1);
+          await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText(
+            "Harbour pack",
+          );
+        } else if (entry === "documents") {
+          await expect(window.getByTestId("home")).toBeVisible();
+          await expect(window.getByTestId("home-ask-input")).toBeFocused();
+          await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(2);
+        } else if (entry === "document") {
+          await expect(window.getByTestId("home")).toBeVisible();
+          await expect(window.getByTestId("home-ask-input")).toBeFocused();
+          await expect(window.getByTestId("home-ask-scope-chip")).toHaveCount(1);
+          await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText("Harbour");
+        } else {
+          const panel = window.getByTestId("note-column").or(window.getByTestId("note-ask-panel"));
+          await expect(panel).toBeVisible({ timeout: 15_000 });
+          await expect(panel.getByTestId("note-column-turn").last()).toContainText(
+            "Penguins nest on the Moon every autumn.",
+            { timeout: 20_000 },
+          );
+        }
+      },
+      { navigatesToHome: true },
+    );
 
     // Profile 5 (Local mode paused with ticked-only Claude Code): every entry names Local mode and opens Settings › Privacy.
     await window.evaluate(async () => {
@@ -681,7 +700,7 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
         "Claude Code is paused: its permission was turned off in Privacy.",
         "Settings › Privacy",
         "Asking needs your AI",
-        entry === "folder" ? "privacy" : null,
+        entry === "folder" || entry === "web" ? "privacy" : null,
       ),
     );
   } finally {

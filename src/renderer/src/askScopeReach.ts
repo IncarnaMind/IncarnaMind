@@ -3,10 +3,12 @@ import {
   ALL_SHARED_ID,
   type LibraryGroup,
   NOT_IN_A_FOLDER_ID,
+  type NoteScopeOutside,
   type SearchScope,
 } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { hasSearchScope, oneFolderOf } from "../../shared/searchScope";
+import { cantReadWordingFor } from "./askNoneNotice";
 import { decideNoneNotice, folderReachable } from "./askYourAiStore";
 import { core } from "./core";
 import { folderWallOf } from "./folders";
@@ -80,13 +82,44 @@ export function agentReachesScopeForNote(
   const target = targetFolderForScope(agent, scope, groups, folderByDoc);
   return target !== null
     ? folderReachable(groups, agent.folderIds, target)
-    : agent.folderIds.includes(ALL_SHARED_ID);
+    : agent.folderIds.includes(ALL_SHARED_ID) || agent.folderIds.includes(NOT_IN_A_FOLDER_ID);
+}
+
+export function isTargetWalled(
+  target: { documentId?: string; scope?: SearchScope },
+  groups: readonly GroupRow[],
+  folderByDoc: ReadonlyMap<string, string | null>,
+): boolean {
+  if (target.documentId !== undefined) {
+    const folderId = folderByDoc.get(target.documentId);
+    return folderId ? folderWallOf(groups, folderId) !== null : false;
+  }
+  if (!target.scope) return false;
+  return [...wallsInScope(target.scope, groups, folderByDoc)].some((each) => each !== null);
 }
 
 export function folderByDocumentMap(
   assignments?: readonly { documentId: string; groupId: string | null }[],
 ): Map<string, string | null> {
   return new Map((assignments ?? []).map((each) => [each.documentId, each.groupId]));
+}
+
+export function reportScopeOutside(
+  agentName: string,
+  scopeOutside: NoteScopeOutside | undefined,
+): void {
+  if (!scopeOutside) return;
+  useNotices
+    .getState()
+    .showError(
+      new TranslatableError(
+        cantReadWordingFor(agentName, scopeOutside.target, scopeOutside.walled === true),
+      ),
+      {
+        label: (t) => t("meetings.notesAgent.settings"),
+        run: () => useAppStore.getState().openSettings("ai"),
+      },
+    );
 }
 
 export async function openHomeIfHostedReaches(scope: SearchScope): Promise<boolean> {
@@ -112,6 +145,12 @@ export async function showNoAskableAgentNotice(
     typeof core.listNoteAgents === "function" ? core.listNoteAgents(null) : Promise.resolve([]),
     core.getAgents(),
   ]);
+  const library = useAppStore.getState().library;
+  const walled = isTargetWalled(
+    target,
+    library?.groups ?? [],
+    folderByDocumentMap(library?.assignments),
+  );
   const decision = decideNoneNotice(
     {
       pairings: Array.isArray(agents?.pairings) ? agents.pairings : [],
@@ -122,7 +161,7 @@ export async function showNoAskableAgentNotice(
       tickedOnly: Array.isArray(agents?.tickedOnly) ? agents.tickedOnly : [],
       consentTakenBack: Array.isArray(agents?.consentTakenBack) ? agents.consentTakenBack : [],
     },
-    target,
+    walled ? { ...target, walled: true } : target,
   );
   if (decision.kind === "connect") {
     useNotices.getState().showError(new TranslatableError({ key: "noteAsk.noAi" }), {

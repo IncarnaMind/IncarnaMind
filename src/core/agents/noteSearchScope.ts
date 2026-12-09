@@ -1,7 +1,22 @@
 import { hasSearchScope, oneFolderOf } from "../../shared/searchScope";
-import type { Document, SearchScope } from "../api";
+import { ALL_SHARED_ID, type Document, type SearchScope } from "../api";
+import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import type { AgentNoteSearchScope } from "./noteRequestPrompt";
+import {
+  liveDocumentsWithTags,
+  type NoteScopeOutsideReader,
+  noteStartResult,
+  resolveNoteScopeOutside,
+} from "./noteScopeReach";
+
+export interface NoteScopeReaders {
+  /** The Note's chosen Search scope (`mindScopeIn`) filtered to `pairingId`'s reach; null when unscoped (#4275). */
+  noteSearchScope?: NoteSearchScopeReader;
+  noteScopeOutside?: NoteScopeOutsideReader;
+}
+
+export { type NoteScopeOutsideReader, noteStartResult };
 
 /**
  * Default Document set for `search` when the AI gave no `folderIds` in a Note conversation
@@ -23,9 +38,14 @@ export function defaultNoteSearchScope(
 
 export interface ResolveNoteSearchScopeDeps {
   chosen: SearchScope | null;
-  reads(scope: { folderIds: readonly string[]; documentIds: readonly string[] }): {
+  reads(scope: {
+    folderIds: readonly string[];
+    documentIds: readonly string[];
+    tagIds?: readonly string[];
+  }): {
     folderIds: string[];
     documentIds: string[];
+    tagIds?: string[];
   };
   folders(): readonly { id: string; name: string }[];
   tags(): readonly { id: string; name: string }[];
@@ -42,7 +62,11 @@ export function resolveNoteSearchScope(
 ): AgentNoteSearchScope | null {
   const { chosen } = deps;
   if (!chosen || !hasSearchScope(chosen)) return null;
-  const allowed = deps.reads({ folderIds: chosen.folderIds, documentIds: chosen.documentIds });
+  const allowed = deps.reads({
+    folderIds: chosen.folderIds,
+    documentIds: chosen.documentIds,
+    tagIds: chosen.tagIds,
+  });
   const folderById = new Map(deps.folders().map((each) => [each.id, each.name]));
   const tagById = new Map(deps.tags().map((each) => [each.id, each.name]));
   const docById = new Map(deps.documents(allowed.documentIds).map((each) => [each.id, each.name]));
@@ -50,7 +74,7 @@ export function resolveNoteSearchScope(
     const name = folderById.get(id);
     return name !== undefined ? [{ id, name }] : [];
   });
-  const tags = chosen.tagIds.flatMap((id) => {
+  const tags = (allowed.tagIds ?? []).flatMap((id) => {
     const name = tagById.get(id);
     return name !== undefined ? [{ id, name }] : [];
   });
@@ -112,30 +136,52 @@ export function resolvePromptScope(
   return { searchScope, folderParts, disclosureParts: searchScope?.folderParts ?? folderParts };
 }
 
-/** Builds `liveDocuments` and `noteSearchScope` callbacks for `createOwnAiConversations` (#4275). */
+/** Builds `liveDocuments`, `noteSearchScope` and `noteScopeOutside` callbacks for `createOwnAiConversations` (#4275). */
 export function createNoteScopeCallbacks(deps: {
+  db: Database;
   readMindScope(mindId: string): SearchScope | null;
-  reads(
-    pairingId: string,
-    scope: { folderIds: readonly string[]; documentIds: readonly string[] },
-    mindId: string,
-  ): { folderIds: string[]; documentIds: string[] };
-  folders(): readonly { id: string; name: string }[];
+  agents: {
+    reads(
+      pairingId: string,
+      scope: {
+        folderIds: readonly string[];
+        documentIds: readonly string[];
+        tagIds?: readonly string[];
+      },
+      mindId: string,
+      opts?: { hosted?: boolean },
+    ): { folderIds: string[]; documentIds: string[]; tagIds?: string[] };
+    settings(): { pairings: readonly { id: string; folderIds: readonly string[] }[] };
+    folderParts(
+      pairingId: string,
+      folderId: string,
+      startedVersion?: string | null,
+      deliveryVerified?: boolean,
+    ): AgentNoteFolderParts | null;
+  };
+  library: {
+    folders(): readonly { id: string; name: string }[];
+    wallOf(folderId: string): string | null;
+    folderOfDocument(documentId: string): string | null;
+  };
   tags(): readonly { id: string; name: string }[];
   documents(ids: readonly string[]): readonly Document[];
-  folderParts(
-    pairingId: string,
-    folderId: string,
-    startedVersion?: string | null,
-    deliveryVerified?: boolean,
-  ): AgentNoteFolderParts | null;
 }) {
+  const reads = (
+    pid: string,
+    scope: {
+      folderIds: readonly string[];
+      documentIds: readonly string[];
+      tagIds?: readonly string[];
+    },
+    mid: string,
+  ) => deps.agents.reads(pid, scope, mid, { hosted: true });
   return {
     liveDocuments: (pairingId: string, mindId: string, documentIds: readonly string[]) => {
       const ids =
         documentIds.length === 0
           ? []
-          : deps.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
+          : reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
       return classifyLiveDocuments(ids.length > 0 ? deps.documents(ids) : []);
     },
     noteSearchScope: (
@@ -146,12 +192,27 @@ export function createNoteScopeCallbacks(deps: {
     ) =>
       resolveNoteSearchScope({
         chosen: deps.readMindScope(mindId),
-        reads: (scope) => deps.reads(pairingId, scope, mindId),
-        folders: deps.folders,
+        reads: (scope) => reads(pairingId, scope, mindId),
+        folders: () => deps.library.folders(),
         tags: deps.tags,
         documents: deps.documents,
         folderParts: (folderId) =>
-          deps.folderParts(pairingId, folderId, startedVersion, deliveryVerified),
+          deps.agents.folderParts(pairingId, folderId, startedVersion, deliveryVerified),
+      }),
+    noteScopeOutside: (pairingId: string, mindId: string) =>
+      resolveNoteScopeOutside({
+        chosen: deps.readMindScope(mindId),
+        reads: (scope) => reads(pairingId, scope, mindId),
+        folders: () => deps.library.folders(),
+        documents: deps.documents,
+        tagDocuments: (tagIds) => liveDocumentsWithTags(deps.db, tagIds),
+        sharesAll:
+          deps.agents
+            .settings()
+            .pairings.find((p) => p.id === pairingId)
+            ?.folderIds.includes(ALL_SHARED_ID) === true,
+        wallOf: (folderId) => (folderId === null ? null : deps.library.wallOf(folderId)),
+        folderOfDoc: (docId) => deps.library.folderOfDocument(docId),
       }),
   };
 }

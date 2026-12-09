@@ -1204,6 +1204,21 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "search-default") {
+      const res = await agent.callTool({ name: "search", arguments: { query: "beacon" } });
+      const passages = res?.structuredContent?.passages ?? [];
+      const docs = [
+        ...new Set(passages.map((p) => String(p.document ?? p.documentName ?? ""))),
+      ].filter(Boolean);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: `SEARCH_DEFAULT_DOCS: ${docs.join(", ") || "none"}`,
+      });
+      return;
+    }
     if (mode === "explain" || mode === "explain-gated") {
       if (mode === "explain-gated") await gate(1);
       await agent.close();
