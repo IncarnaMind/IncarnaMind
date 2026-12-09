@@ -749,7 +749,7 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
     }
   }
 
-  // Voice memo with only the User's own AI connected: shows Prepare notes with Claude Code (not "connect your AI first"), writes cited notes, and auto-checks.
+  // Voice memo with only the User's own AI connected: shows memo ready line + Write notes (not "connect your AI first"), writes cited notes, and auto-checks.
   {
     const dir = await createStressFolder("m7-memo-own-ai");
     const home = await realpath(await createStressFolder("m7-memo-own-ai-home"));
@@ -789,9 +789,8 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
       const agentLine = w3.getByTestId("meeting-agent-notes");
       await expect(agentLine).toBeVisible({ timeout: 30_000 });
       await expect(w3.getByTestId("meeting-fill-line")).toHaveCount(0);
-      await expect(agentLine).toContainText(
-        translate("en", "meetings.notesAgent.open", { agent: "Claude Code" }),
-      );
+      await expect(agentLine).toContainText(translate("en", "memos.notesAgent.ready"));
+      await expect(agentLine).toContainText(translate("en", "meetings.foot.writeNotes"));
       await w3.screenshot({
         path: join(OWN_AI_STILLS_DIR, "stopped-memo-own-ai-en-1100.png"),
         animations: "disabled",
@@ -800,7 +799,7 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
       await pointAndClick(
         w3,
         agentLine.getByRole("button", {
-          name: translate("en", "meetings.notesAgent.open", { agent: "Claude Code" }),
+          name: translate("en", "meetings.foot.writeNotes"),
         }),
       );
       await expect(w3.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
@@ -816,6 +815,80 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
       await removeStressFolder(bin);
       await removeStressFolder(home);
     }
+  }
+});
+
+test("M7b-own-ai-ungrounded: Check flags ungrounded meeting notes as 'look' with the count", async () => {
+  test.setTimeout(3 * 60_000);
+  const dataDir = await createStressFolder("m7b-own-ai-ungrounded");
+  const binDir = await realpath(await createStressFolder("m7b-own-ai-ungrounded-bin"));
+  const homeDir = await realpath(await createStressFolder("m7b-own-ai-ungrounded-home"));
+  const claudeShim = await installOwnAiClaudeShim(binDir);
+  const { app, window } = await launchApp(dataDir, {
+    home: homeDir,
+    ownAi: claudeShim,
+    computerSound: "silent",
+    transcriber: {
+      live: true,
+      lines: [
+        "Third quarter revenue reached 48 million dollars.",
+        "Operating margin improved to 18 percent after the solar roof upgrade finished in August.",
+      ],
+    },
+    extraEnv: {
+      STRESS_TARGET_CITATIONS: "4",
+      STRESS_MEETING_FILL_UNGROUNDED: "1",
+    },
+  });
+  try {
+    await setWindowSize(app, window, 1100, 760);
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await configureLocalMeetings(window);
+    await connectOwnAiClaude(window);
+
+    const expectedLines = [
+      "Third quarter revenue reached 48 million dollars.",
+      "Operating margin improved to 18 percent after the solar roof upgrade finished in August.",
+    ];
+    await recordMeeting(window);
+    const meetingId = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings())[0]?.id ?? "";
+    });
+    await firstTranscriptLine(window);
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async () => {
+            const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await core.listMeetings())[0]?.transcript?.lines ?? 0;
+          }),
+        { timeout: 30_000 },
+      )
+      .toBeGreaterThanOrEqual(2);
+    await stopMeeting(window);
+    await waitForMeetingSaved(window, meetingId);
+    const { cues } = await readSavedVtt(dataDir, meetingId);
+    expect(cues.length).toBeGreaterThanOrEqual(2);
+    expect(cues.every((cue) => expectedLines.includes(cue.text))).toBe(true);
+    const writeNotesBtn = window.getByTestId("meeting-write-notes");
+    await expect(writeNotesBtn).toBeVisible({ timeout: 30_000 });
+    await pointAndClick(window, writeNotesBtn);
+    await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+      timeout: 90_000,
+    });
+    const checkBtn = noteCheck(window);
+    await expect(checkBtn).toHaveAttribute("data-state", "look", { timeout: 90_000 });
+    // Ungrounded fill always emits targetCitations (4) "Point 1..4" bullets plus 1 ungrounded intro and 1 ungrounded follow-up;
+    // every saved cue is one of the two numeric lines (48 / 18), so all 6 sentences need a look regardless of cue count.
+    await expect(checkBtn).toHaveAttribute("title", "6 need a look");
+    await pointAndClick(window, checkBtn);
+    await expect(window.getByRole("dialog")).toContainText("6 need a look");
+  } finally {
+    await closeMeetingApp(app, dataDir);
+    await removeStressFolder(binDir);
+    await removeStressFolder(homeDir);
   }
 });
 

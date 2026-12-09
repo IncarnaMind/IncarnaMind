@@ -142,6 +142,7 @@ describe("Write notes, then its Check, on the User's own AI (#3762)", { timeout:
       await core.askInNote({
         mindId: meeting.mindId,
         words: translate("zh-CN", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
       });
       const end = await vi.waitFor(() => {
         const ended = turns.find((turn) => turn.state !== "working");
@@ -248,6 +249,7 @@ describe("Write notes, then its Check, on the User's own AI (#3762)", { timeout:
       await core.askInNote({
         mindId: meeting.mindId,
         words: translate("zh-CN", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
       });
       const end = await vi.waitFor(() => {
         const ended = turns.find((turn) => turn.state !== "working");

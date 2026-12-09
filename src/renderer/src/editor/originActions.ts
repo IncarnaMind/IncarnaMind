@@ -3,16 +3,14 @@ import { openConversation } from "../conversations";
 import { core } from "../core";
 import { translateNow as t } from "../i18n";
 import { type NoticeAction, useNotices } from "../notices";
-import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { restoreItems, useDeleted } from "../recentlyDeleted";
 import { useAppStore } from "../store";
 
 /**
- * Opens the conversation a Block was added from, in the assistant at its
- * Answer, flashed (#745). One in Recently deleted, or gone, is said to be.
+ * Opens the conversation a Block was added from, at its Answer, flashed (#745,
+ * #4273). One in Recently deleted, or gone, is said to be.
  */
 export async function openOrigin(origin: BlockOrigin): Promise<void> {
-  if (hiddenForOwnAiNow()) return;
   if (origin.from.artifactKind !== "conversation") return;
   const { artifactId, anchor } = origin.from;
   const messageId = anchor.kind === "message" ? anchor.messageId : undefined;

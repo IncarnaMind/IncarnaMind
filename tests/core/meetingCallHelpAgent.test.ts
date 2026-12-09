@@ -271,3 +271,51 @@ test("a press sends the words not yet final, and a line can't rest on them", asy
     core.close();
   }
 });
+
+// protects=an agreement taken back wins over an earlier Call Help AI choice (before and during an ask): nothing is sent and the error explains how to re-allow in Settings › Privacy; giving agreement again restores Call Help (#4267); fails_when=a chosen AI still receives speech after its hosted-agents consent was taken back
+test("taking back hosted-agents agreement stops Call Help for a chosen AI before and during an ask, and re-allowing restores it", async () => {
+  let active = Promise.withResolvers<string>();
+  const run = vi.fn<Run>(() => active.promise);
+  const { core, pairing, meeting, push } = await startLiveAgentMeeting(run, false, [
+    monday,
+    corrections,
+  ]);
+  try {
+    await core.updateSettings({ device: { meetingCallHelpAgentId: pairing.id } });
+    push(4500);
+    await until(core, meeting.id, (state) => state.lines >= 2);
+
+    // 1. Agreement taken back before the ask: neither question nor button sends speech, with Privacy guidance.
+    await core.revokeConsent("hosted-agents", `agent:${pairing.id}`);
+    await expect(
+      core.askMeetingQuestion({ meetingId: meeting.id, text: "What was decided?" }),
+    ).rejects.toThrow(/Settings › Privacy/);
+    await expect(core.askMeetingHelp({ meetingId: meeting.id, kind: "sum" })).rejects.toThrow(
+      /Settings › Privacy/,
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(await core.listConversations()).toHaveLength(0);
+
+    // 2. Agreement given again: the chosen AI answers as before.
+    await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+    active.resolve(response);
+    const allowedPress = await core.askMeetingQuestion({
+      meetingId: meeting.id,
+      text: "What was decided?",
+    });
+    expect(allowedPress.asked).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    // 3. Agreement taken back while an ask is in flight: aborts with Privacy guidance and stores nothing.
+    active = Promise.withResolvers<string>();
+    const inFlight = core.askMeetingQuestion({ meetingId: meeting.id, text: "Who owns it?" });
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    await core.revokeConsent("hosted-agents", `agent:${pairing.id}`);
+    expect(run.mock.calls[1]?.[0].signal.aborted).toBe(true);
+    active.resolve(response);
+    await expect(inFlight).rejects.toThrow(/Settings › Privacy/);
+  } finally {
+    active.resolve(response);
+    core.close();
+  }
+});

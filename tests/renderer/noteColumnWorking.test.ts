@@ -8,6 +8,8 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 
 const mockState = vi.hoisted(() => ({
   language: "en" as Language,
+  asked: [] as unknown[],
+  failureTurns: [] as unknown[],
 }));
 
 vi.mock("../../src/renderer/src/i18n", () => ({
@@ -20,7 +22,19 @@ vi.mock("../../src/renderer/src/i18n", () => ({
 
 vi.mock("../../src/renderer/src/core", () => {
   const core = new Proxy(
-    { on: () => () => undefined },
+    {
+      on: () => () => undefined,
+      askInNote: async (input: unknown) => {
+        mockState.asked.push(input);
+        return {
+          kind: "started",
+          pairing: { id: "p1", name: "Claude Code", client: "claude-code" },
+          conversationId: "c1",
+          turnId: "t-retry",
+        };
+      },
+      discardHeldInNote: async () => undefined,
+    },
     {
       get: (target, prop) =>
         prop in target
@@ -52,7 +66,10 @@ vi.mock("@tiptap/react", async (importOriginal) => ({
 }));
 vi.mock("../../src/renderer/src/components/noteAsk/NoteAskPill", () => ({
   EndAction: () => null,
-  FailureLine: () => null,
+  FailureLine: ({ turn }: { turn?: unknown }) => {
+    mockState.failureTurns.push(turn);
+    return null;
+  },
   failureProblemText: () => "",
   keptLine: () => null,
 }));
@@ -101,6 +118,8 @@ beforeEach(() => {
   globalThis.document.body.appendChild(container);
   root = createRoot(container);
   mockState.language = "en";
+  mockState.asked.length = 0;
+  mockState.failureTurns.length = 0;
 });
 
 afterEach(async () => {
@@ -151,5 +170,85 @@ describe("NoteConversationBody working fallback without trail", () => {
     const status = container.querySelector('[data-testid="note-column-working"]');
     expect(status?.textContent).toBe(expected);
     expect(status?.textContent).not.toContain("{agent}");
+  });
+
+  // protects=Send again, Ask again, not-sent Send, and FailureLine on a stored Write notes turn all carry purpose: meeting-notes through to core.askInNote (#4267); fails_when=any NoteColumn re-ask drops purpose
+  test("Send again, Ask again, not-sent Send, and FailureLine carry stored Write notes purpose", async () => {
+    const purpose = { kind: "meeting-notes" } as const;
+    const baseTurn: NoteTurn = {
+      ...workingTurn,
+      request: "Write the notes from the call",
+      outcome: "stopped",
+      purpose,
+    };
+    const renderTurns = async (turns: NoteTurn[]) => {
+      await act(async () => {
+        root?.render(
+          createElement(NoteConversationBody, {
+            mindId: "m1",
+            pairingId: "p1",
+            conversationId: "c1",
+            editor: {},
+            agent: "Claude Code",
+            turns,
+            className: "note-ask-panel-body",
+          }),
+        );
+      });
+    };
+    const clickButton = async (testId: string) => {
+      const btn = container.querySelector(`[data-testid="${testId}"]`) as HTMLButtonElement | null;
+      if (!btn) throw new Error(`Missing button ${testId}`);
+      await act(async () => {
+        btn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    };
+
+    // 1. Send again on a stopped Write notes turn.
+    await renderTurns([{ ...baseTurn, id: "t-stopped" }]);
+    await clickButton("note-column-send-again");
+    expect(mockState.asked.at(-1)).toMatchObject({
+      mindId: "m1",
+      conversationId: "c1",
+      words: "Write the notes from the call",
+      purpose,
+    });
+
+    // 2. Ask again on a stopped turn with closed actions.
+    await renderTurns([
+      {
+        ...baseTurn,
+        id: "t-closed",
+        closed: [{ kind: "read", value: "Transcript" }],
+      },
+    ]);
+    await clickButton("own-ask-again");
+    expect(mockState.asked.at(-1)).toMatchObject({
+      mindId: "m1",
+      conversationId: "c1",
+      words: "Write the notes from the call",
+      purpose,
+    });
+
+    // 3. Not-sent Send on an unsent Write notes turn.
+    await renderTurns([{ ...baseTurn, id: "t-unsent", outcome: "unsent" }]);
+    await clickButton("note-column-send");
+    expect(mockState.asked.at(-1)).toMatchObject({
+      mindId: "m1",
+      conversationId: "c1",
+      words: "Write the notes from the call",
+      purpose,
+    });
+
+    // 4. Failed turn passes the full turn (including purpose) to FailureLine.
+    mockState.failureTurns.length = 0;
+    await renderTurns([{ ...baseTurn, id: "t-failed", outcome: "failed", problem: "failed" }]);
+    expect(mockState.failureTurns.at(-1)).toMatchObject({
+      id: "t-failed",
+      request: "Write the notes from the call",
+      purpose,
+    });
   });
 });

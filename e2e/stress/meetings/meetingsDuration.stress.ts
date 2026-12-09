@@ -416,7 +416,8 @@ test("M3 + M6: 60-minute meeting (both sides, 3600s real speech) + memory/disk c
     expect(comparison.doubledCues).toEqual([]);
     expect(comparison.nonMonotonicCount).toBe(0);
     expect(comparison.keywordRecall).toBeGreaterThanOrEqual(0.8);
-    expect(citationCount).toBe(101);
+    // Grounded runMeetingFill emits exactly targetCitations (100) cited bullets with no ungrounded follow-up line.
+    expect(citationCount).toBe(100);
     expect(editorChars).toBeGreaterThanOrEqual(5000);
   } finally {
     await closeMeetingApp(app, dataDir);
@@ -498,7 +499,8 @@ test("M6-short: short Transcript Write notes & Check on User's own AI (en & zh-C
         editorChars,
         checkState: await checkBtn.getAttribute("data-state"),
       };
-      expect(citationCount).toBe(41);
+      // Grounded runMeetingFill emits exactly targetCitations (40) cited bullets with no ungrounded follow-up line.
+      expect(citationCount).toBe(40);
     } finally {
       await closeMeetingApp(app, dataDir);
       await removeStressFolder(binDir);

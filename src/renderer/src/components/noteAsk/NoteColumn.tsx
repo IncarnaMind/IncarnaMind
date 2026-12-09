@@ -20,6 +20,7 @@ import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
+  askedFromTurn,
   askFromStoredTurn,
   discardUnsentInNote,
   editRequest,
@@ -819,13 +820,14 @@ function Turn({
                   <button
                     type="button"
                     data-testid="own-ask-again"
-                    onClick={() =>
-                      void askAgainInNote(
-                        mindId,
-                        { words: turn.request, quote: "", selection: null },
-                        conversationId,
-                      ).catch(useAppStore.getState().reportError)
-                    }
+                    onClick={() => {
+                      const reask = askedFromTurn(turn);
+                      if (reask) {
+                        void askAgainInNote(mindId, reask, conversationId).catch(
+                          useAppStore.getState().reportError,
+                        );
+                      }
+                    }}
                     className="note-ask-pill-action"
                   >
                     {t("ownAsk.askAgain")}
@@ -846,7 +848,7 @@ function Turn({
             ask={failed}
             mindId={mindId}
             className="note-column-interrupted"
-            turn={{ request: turn.request, quote: turn.quote }}
+            turn={turn}
           />
         ) : (
           <p className="note-column-interrupted">
@@ -920,13 +922,10 @@ function SentActions({
           data-testid="note-column-send-again"
           aria-label={t("noteColumn.sendAgain")}
           title={t("noteColumn.sendAgain")}
-          onClick={() =>
-            void askAgainInNote(
-              mindId,
-              { words: turn.request, quote: "", selection: null },
-              conversationId,
-            ).catch(report)
-          }
+          onClick={() => {
+            const reask = askedFromTurn(turn);
+            if (reask) void askAgainInNote(mindId, reask, conversationId).catch(report);
+          }}
           className="note-column-icon"
         >
           <RetryLineIcon />
