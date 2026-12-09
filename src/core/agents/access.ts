@@ -123,6 +123,7 @@ import {
   type Effect,
   GENERATED_MARK,
   type HandedFile,
+  type KeptCitationText,
   type LibrarySource,
   MIND_CONTENT_FIELD,
   type Mind,
@@ -185,6 +186,7 @@ import {
   citeTag,
   isEditDistanceOne,
   randomCiteCode,
+  unlinkedReplyCitationEntry,
 } from "./citations";
 import type { FileCiting } from "./citedFiles";
 import {
@@ -1712,6 +1714,8 @@ export interface AgentAccessDeps {
   allOpenDocumentCount?(): number | null;
   /** Every live Transcript that belongs to a Note (#2528). */
   noteTranscripts(): readonly NoteTranscript[];
+  /** Quoted text kept from unlinked Linked folders so Citations still stand (#4256). */
+  keptCitationTexts?(): readonly KeptCitationText[];
   /** Indexes confirmed words in these live Meeting Transcripts, returning any whose text changed; undefined when none are live. */
   refreshLiveTranscripts(
     documentIds: readonly string[],
@@ -11097,6 +11101,7 @@ export function createAgentAccess(
       const pairing = deps.reachOf(pairingId);
       const inScope = new Set(scopeOf(pairing, undefined));
       const live = deps.liveDocuments();
+      const keptTexts = deps.keptCitationTexts?.() ?? [];
       const liveById = new Map(live.map((document) => [document.id, document]));
       const hashes = new Map(live.map((document) => [document.id, document.contentHash]));
       const recheck = (kept: AgentCitation) => {
@@ -11255,34 +11260,13 @@ export function createAgentAccess(
           // A deleted Document keeps its stored quote as not-found ("Document removed"), whereas a
           // live Document moved outside this connection's Folders stays hidden (#3889).
           if (!liveById.has(kept.documentId)) {
-            return {
-              report: {
-                cite: citeTag(token),
-                check: "cant-check" as const,
-                document: kept.documentName,
-                location: label(
-                  kept.location,
-                  kept.pageFrom,
-                  kept.pageTo,
-                  kept.documentId,
-                  kept.quote,
-                ),
-                quote: kept.quote,
-                changed: false,
-              },
-              citation: {
-                passageId: kept.passageId,
-                documentId: kept.documentId,
-                documentName: kept.documentName,
-                contentHash: kept.contentHash,
-                pageFrom: kept.pageFrom,
-                pageTo: kept.pageTo,
-                location: kept.location,
-                quote: kept.quote,
-                check: "cant-check" as const,
-                checkReason: "document-removed" as const,
-              },
-            };
+            return unlinkedReplyCitationEntry(
+              token,
+              kept,
+              kept.documentName,
+              label(kept.location, kept.pageFrom, kept.pageTo, kept.documentId, kept.quote),
+              keptTexts,
+            );
           }
           return {
             report: {
@@ -11394,27 +11378,20 @@ export function createAgentAccess(
             };
           }
           if (!replacement && !liveById.has(citation.documentId)) {
-            return {
-              report: {
-                cite: citeTag(token),
-                check: "cant-check" as const,
-                document: citation.documentName ?? saved.documentName,
-                location: label(
-                  citation.location,
-                  citation.pageFrom,
-                  citation.pageTo,
-                  citation.documentId,
-                  saved.quote,
-                ),
-                quote: saved.quote,
-                changed: false,
-              },
-              citation: {
-                ...citation,
-                check: "cant-check" as const,
-                checkReason: "document-removed" as const,
-              },
-            };
+            return unlinkedReplyCitationEntry(
+              token,
+              { ...citation, quote: saved.quote },
+              citation.documentName ?? saved.documentName,
+              label(
+                citation.location,
+                citation.pageFrom,
+                citation.pageTo,
+                citation.documentId,
+                saved.quote,
+              ),
+              keptTexts,
+              citation.check === "found",
+            );
           }
         }
         return {
