@@ -141,6 +141,18 @@ export async function writeOwnAiScenario(
   await writeFile(target, JSON.stringify(scenario));
 }
 
+/** Opens the Note's own-AI conversation drawer/column if a reply is currently folded. */
+export async function ensureReplyOpen(window: Page): Promise<void> {
+  const reply = window.getByTestId("note-column-reply");
+  if ((await reply.count()) > 0 && (await reply.last().isVisible())) return;
+  const opener = window
+    .getByTestId("note-ask-pill-open")
+    .or(window.getByTestId("note-ask-handle-toggle"))
+    .first();
+  if ((await opener.count()) > 0) await opener.click();
+  await expect(reply.last()).toBeVisible({ timeout: 15_000 });
+}
+
 /** Sends a request through the Note's own-AI input and waits for the turn to settle. */
 export async function askNoteOwnAi(
   window: Page,
@@ -177,15 +189,5 @@ export async function askNoteOwnAi(
     .toBe("landed");
   const stop = window.getByTestId("note-ask-stop");
   await expect(stop).toHaveCount(0, { timeout: 15_000 });
-  if (options?.openReply) {
-    const reply = window.getByTestId("note-column-reply");
-    if ((await reply.count()) === 0) {
-      const opener = window
-        .getByTestId("note-ask-pill-open")
-        .or(window.getByTestId("note-ask-handle-toggle"))
-        .first();
-      await opener.click();
-    }
-    await expect(reply.last()).toBeVisible({ timeout: 15_000 });
-  }
+  if (options?.openReply) await ensureReplyOpen(window);
 }

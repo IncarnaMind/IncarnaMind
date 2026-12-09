@@ -5,6 +5,7 @@ import { buildPdf } from "../tests/helpers/pdf";
 import { allPage, documentInAll, openAll, openAllItemMenu, showAllAs } from "./all";
 import {
   addDocuments,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -13,9 +14,12 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * A Document the User keeps as their own workings (#897): "Don't cite this
@@ -86,8 +90,9 @@ async function labelBoxes(row: Locator) {
 }
 
 test("Don't cite this Document in All: the label shows in its row, Undo and ⌘Z take it back, and the menu says Cite this Document again", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await addReportAndWorkings(window);
+  await assertNoBuiltInChatModel(window);
   await showList(window);
   const workings = documentInAll(window, "Workings");
   const report = documentInAll(window, "Annual report");
@@ -128,8 +133,9 @@ test("Don't cite this Document in All: the label shows in its row, Undo and ⌘Z
 });
 
 test("In Chinese, at a narrow window: the same menu item and label, and one Undo for several Documents", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await addReportAndWorkings(window);
+  await assertNoBuiltInChatModel(window);
   await setLanguage(window, "zh-CN");
   await setWindowSize(app, window, 900, 720);
   await showList(window);
@@ -166,8 +172,9 @@ test("In Chinese, at a narrow window: the same menu item and label, and one Undo
 });
 
 test("In All, marking the first Document moves no column", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await addReportAndWorkings(window);
+  await assertNoBuiltInChatModel(window);
   await showList(window);
   const workings = documentInAll(window, "Workings");
   const report = documentInAll(window, "Annual report");
@@ -192,10 +199,11 @@ test("In All, marking the first Document moves no column", async () => {
 });
 
 test("A long name gives way before the label, with an ellipsis, in All", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   const long = `Harbour sediment survey, east basin transects, combined field notes and the committee's comments on the revised method, final version for the board`;
   await writeFile(join(sources, `${long}.txt`), "Spring tides come twice a month.\n");
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await addDocuments(window, [join(sources, `${long}.txt`)]);
   await setWindowSize(app, window, 900, 720);
   await showList(window);
@@ -212,36 +220,45 @@ test("A long name gives way before the label, with an ellipsis, in All", async (
 });
 
 test("A sentence only the marked file states is Unsupported, and its card says so, in English and Chinese", async () => {
-  const { window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await useLocalChatModel(window);
-  await addReportAndWorkings(window);
-  await showList(window);
-  const notes = documentInAll(window, "Field notes");
-  await pointAndClick(window, await fromMenu(window, notes, "document.dontCite"));
-  await expect(notes.getByTestId("document-not-cited")).toBeVisible();
+  const binDir = await createDataFolder();
+  const scenarioDir = await createDataFolder();
+  try {
+    const claudeBin = await installOwnAiDriverShim(binDir);
+    const { window } = await launchApp(dataDir, {
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    await addReportAndWorkings(window);
+    await connectOwnAiStandIn(window);
+    await showList(window);
+    const notes = documentInAll(window, "Field notes");
+    await pointAndClick(window, await fromMenu(window, notes, "document.dontCite"));
+    await expect(notes.getByTestId("document-not-cited")).toBeVisible();
 
-  await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await window.keyboard.type(FIGURE);
-  const line = editor.locator(":scope > p").first();
-  await expect(line).toHaveText(FIGURE);
-  await slideSelect(window, line, "Penguins", { line, words: "cliffs." });
-  const menu = window.getByTestId("selection-menu");
-  await pointAndClick(window, menu.getByTestId("selection-action-check-against-documents"));
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await editor.click();
+    await window.keyboard.type(FIGURE);
+    const line = editor.locator(":scope > p").first();
+    await expect(line).toHaveText(FIGURE);
+    await checkNote(window);
 
-  const mark = window.getByTestId("claim-mark");
-  await expect(mark).toHaveAttribute("data-check", "unsupported");
-  await pointAndClick(window, mark);
-  const card = window.getByTestId("claim-card");
-  await expect(card.getByTestId("claim-badge")).toHaveText("Needs a look · Unsupported");
-  await expect(card.getByTestId("claim-own-workings")).toHaveText(
-    "Only your own working file says this.",
-  );
-  await expect(card.getByTestId("claim-nothing")).toHaveCount(0);
-  await screenshot(window, "not-cited-card-en");
+    const mark = window.getByTestId("claim-mark");
+    await expect(mark).toHaveAttribute("data-check", "unsupported");
+    await pointAndClick(window, mark);
+    const card = window.getByTestId("claim-card");
+    await expect(card.getByTestId("claim-badge")).toHaveText("Needs a look · Unsupported");
+    await expect(card.getByTestId("claim-own-workings")).toHaveText(
+      "Only your own working file says this.",
+    );
+    await expect(card.getByTestId("claim-nothing")).toHaveCount(0);
+    await screenshot(window, "not-cited-card-en");
 
-  await setLanguage(window, "zh-CN");
-  await expect(card.getByTestId("claim-own-workings")).toHaveText("只有你自己的工作文件这样写。");
-  await screenshot(window, "not-cited-card-zh");
+    await setLanguage(window, "zh-CN");
+    await expect(card.getByTestId("claim-own-workings")).toHaveText("只有你自己的工作文件这样写。");
+    await screenshot(window, "not-cited-card-zh");
+  } finally {
+    await removeDataFolder(binDir);
+    await removeDataFolder(scenarioDir);
+  }
 });

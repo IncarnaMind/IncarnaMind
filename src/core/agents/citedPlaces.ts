@@ -1,0 +1,94 @@
+import { parseLocation } from "../../shared/locations";
+import type { Citation, CitationRecheck } from "../api";
+import type { CitedPlace } from "../citedPages";
+import type { AgentCitation } from "./citations";
+import { extractCitationTokens } from "./inlineCitations";
+import type { CitedToken } from "./proposals";
+
+const unitNumber = (value: unknown): number | null =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null;
+
+/** Extracts a `CitedPlace` from raw Citation node attributes so `citedPages.citationsMade` can queue its page image. */
+export function citedPlaceOf(attributes: Readonly<Record<string, unknown>>): CitedPlace | null {
+  const documentId = typeof attributes.documentId === "string" ? attributes.documentId : "";
+  const contentHash = typeof attributes.contentHash === "string" ? attributes.contentHash : "";
+  if (!documentId || !contentHash) return null;
+  return {
+    documentId,
+    contentHash,
+    pageFrom: unitNumber(attributes.pageFrom),
+    pageTo: unitNumber(attributes.pageTo),
+    location: parseLocation(attributes.location),
+  };
+}
+
+/** Records `CitedPlace` entries from resolved `tokensIn` entries that landed in a Note. */
+export function recordLandedCitations(
+  tokens: ReadonlyMap<string, { cited: CitedToken | null }>,
+  citationsMade: ((citations: readonly CitedPlace[]) => void) | undefined,
+): void {
+  if (!citationsMade) return;
+  const places: CitedPlace[] = [];
+  for (const entry of tokens.values()) {
+    if (!entry.cited) continue;
+    const place = citedPlaceOf(entry.cited.attributes);
+    if (place) places.push(place);
+  }
+  if (places.length > 0) citationsMade(places);
+}
+
+/** Records emitted and pre-minted Citations in a persisted own-AI reply (#4256). */
+export function recordReplyCitations(
+  emitted: readonly CitedPlace[],
+  rewritten: string,
+  pairingId: string,
+  getKept: (pairingId: string, token: string) => AgentCitation | null,
+  citationsMade: ((citations: readonly CitedPlace[]) => void) | undefined,
+): void {
+  if (!citationsMade) return;
+  const all: CitedPlace[] = [...emitted];
+  for (const tok of extractCitationTokens(rewritten)) {
+    if (!/^[a-z0-9]{8}$/.test(tok)) continue;
+    const kept = getKept(pairingId, tok);
+    if (kept) all.push(kept);
+  }
+  if (all.length > 0) citationsMade(all);
+}
+
+/** A minted Citation as its Document holds it now; null unless its quote is found there. */
+export function foundCitationNow(kept: AgentCitation, now: CitationRecheck): Citation | null {
+  if (now.check !== "found" || now.contentHash === null) return null;
+  return {
+    passageId: now.passageId ?? kept.passageId,
+    documentId: kept.documentId,
+    documentName: kept.documentName,
+    contentHash: now.contentHash,
+    pageFrom: now.pageFrom,
+    pageTo: now.pageTo,
+    location: now.location ?? kept.location,
+    quote: kept.quote,
+    ...(now.yourNoteAt && { yourNoteAt: now.yourNoteAt }),
+    check: "found",
+    checkReason: null,
+  };
+}
+
+export function unverifiedReplyCitation(
+  check: "not-found" | "cant-check",
+  quote: string,
+  documentId = "",
+  documentName = "",
+): Citation {
+  return {
+    passageId: "",
+    documentId,
+    documentName,
+    contentHash: "",
+    pageFrom: null,
+    pageTo: null,
+    location: null,
+    quote,
+    check,
+    checkReason: null,
+  };
+}

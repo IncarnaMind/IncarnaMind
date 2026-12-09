@@ -22,6 +22,7 @@ import {
   setWindowSize,
   widthOf,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const DOI = "10.1038/s41586-020-2649-2";
 
@@ -66,11 +67,12 @@ async function citeAs(window: Page, name: string): Promise<Locator> {
 }
 
 test("Cite as… is in a Document's ⋯ in All, and opens beside the item (#286)", async () => {
-  const session = await launchApp(dataDir, { fakeChat: true });
+  const session = await launchApp(dataDir);
   try {
     const { app, window } = session;
     await setWindowSize(app, window, 1400, 800);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await addDocuments(window, await writeSources());
     const panel = await citeAs(window, "s41586-020-2649-2");
     const item = await row(window, "s41586-020-2649-2").boundingBox();

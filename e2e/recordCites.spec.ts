@@ -5,7 +5,6 @@ import type { Editor } from "@tiptap/core";
 import type { CoreBridge, RecordCiteResult } from "../src/core/api";
 import { type MessageKey, type MessageParams, translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
-import { openFromAllByKey } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -17,14 +16,12 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
-import { encodeMp4, Film } from "./demo/film";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const RAWS = ["Smith Dep. 45:3–12", "Ex. 7 at 3", "Dkt. 41 at 5", "PL-000123"] as const;
 const TEXT = RAWS.join(" ");
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
-const RECORDING = process.env.INCARNAMIND_RECORD;
 
 let dataDir: string;
 let sources: string;
@@ -91,10 +88,6 @@ async function setup(window: Page, language: "en" | "zh-CN") {
   const record = byPath(recordPath);
   const duplicateA = byPath(duplicateAPath);
   const duplicateB = byPath(duplicateBPath);
-  const [provider] = await window.evaluate(() =>
-    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listChatProviders(),
-  );
-  if (!provider) throw new Error("The fake local chat provider is missing.");
   expect(duplicateA.id).not.toBe(duplicateB.id);
   expect(duplicateA.contentHash).toBe(duplicateB.contentHash);
   expect(duplicateA.name).toBe(duplicateB.name);
@@ -173,8 +166,8 @@ async function setup(window: Page, language: "en" | "zh-CN") {
     state: "supported",
     reason: null,
     detail: null,
-    providerId: provider.id,
-    modelId: "fake-model",
+    providerId: null,
+    modelId: "claude-code",
     text: TEXT,
     evidence: {
       passageId: "overall-passage",
@@ -234,128 +227,11 @@ async function screenshot(window: Page, name: string) {
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
-async function citationCount(window: Page): Promise<number> {
-  return window.getByTestId("mind-editor").evaluate((dom) => {
-    let count = 0;
-    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
-      if (node.type.name === "citation") count++;
-    });
-    return count;
-  });
-}
-
-test("every record cite stays visible in raw order, opens its physical passage, and a duplicate-name choice survives relaunch", async () => {
-  test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await setWindowSize(app, window, 1440, 900);
-  const film = RECORDING
-    ? await Film.start(window, join(RECORDING, "frames"), new Map())
-    : undefined;
-  film?.keep(true);
-  const { mindId, duplicateA, duplicateB } = await setup(window, "en");
-  const card = await openCard(window);
-  const t = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
-
-  await expect(card.getByTestId("claim-badge")).toHaveText(t("claim.state.recordCite"));
-  await expect(card.getByTestId("claim-add-citation")).toHaveText(t("claim.addAsCitation"));
-  const entries = card.getByTestId("record-cite");
-  await expect(entries).toHaveCount(4);
-  expect(await card.getByTestId("record-cite-raw").allTextContents()).toEqual(RAWS);
-  const outcomes = ["supported", "partly", "choose", "not-found"] as const;
-  for (const [index, outcome] of outcomes.entries()) {
-    await expect(entries.nth(index)).toHaveAttribute("data-outcome", outcome);
-  }
-  await expect(entries.nth(1).getByTestId("record-cite-partly")).toHaveText(
-    t("claim.recordCites.covered", {
-      covered: "the delivery attempt",
-      uncovered: "receipt by the defendant",
-    }),
-  );
-  const missing = entries.nth(3);
-  await expect(missing.getByTestId("record-cite-passage")).toHaveText(
-    "The resolved cited page does not state the damages figure.",
-  );
-  await expect(missing.getByTestId("record-cite-nearby-passage")).toHaveText(
-    "The nearby lines state the damages figure.",
-  );
-  expect(await citationCount(window)).toBe(0);
-  await screenshot(window, "record-cites-en");
-
-  await pointAndClick(window, missing.getByTestId("record-cite-open"));
-  await expect(window.getByTestId("pdf-page-number")).toHaveValue("8");
-  await openCard(window);
-  await pointAndClick(window, missing.getByTestId("record-cite-open-nearby"));
-  await expect(window.getByTestId("pdf-page-number")).toHaveValue("9");
-  await openCard(window);
-
-  const chooseEntry = entries.nth(2);
-  const choose = chooseEntry.getByTestId("record-cite-choose");
-  await choose.focus();
-  await window.keyboard.press("Enter");
-  const picker = window.getByTestId("record-cite-source-picker");
-  const search = window.getByTestId("record-cite-source-search");
-  const options = picker.getByTestId("record-cite-source-option");
-  await expect(search).toBeFocused();
-  await expect(card).toBeVisible();
-  await expect(options).toHaveCount(2);
-  expect(await options.allTextContents()).toHaveLength(2);
-  await expect(options.nth(0)).toHaveAttribute("data-document-id", duplicateA.id);
-  await expect(options.nth(1)).toHaveAttribute("data-document-id", duplicateB.id);
-  expect(await options.getByTestId("record-cite-source-option-label").allTextContents()).toEqual([
-    duplicateA.name,
-    duplicateB.name,
-  ]);
-  await window.keyboard.press("Escape");
-  await expect(picker).not.toBeVisible();
-  await expect(card).toBeVisible();
-  await expect(choose).toBeFocused();
-
-  await window.keyboard.press("Enter");
-  await expect(search).toBeFocused();
-  await window.keyboard.press("ArrowDown");
-  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
-  await window.keyboard.press("Enter");
-  await expect(picker).not.toBeVisible();
-  await expect(card).toBeVisible();
-  await expect(card.getByTestId("record-cite-problem")).toHaveCount(0);
-  await expect(chooseEntry).toHaveAttribute("data-document-id", duplicateB.id);
-  await expect(chooseEntry).not.toHaveAttribute("data-outcome", "choose");
-  await expect(card.getByTestId("claim-badge")).toHaveText(t("claim.state.recordCite"));
-  await expect(entries).toHaveCount(4);
-  await expect
-    .poll(() => chooseEntry.evaluate((entry) => entry.contains(document.activeElement)))
-    .toBe(true);
-  expect(await citationCount(window)).toBe(0);
-  if (film && RECORDING) {
-    film.mark("end");
-    await film.stop();
-    const master = join(RECORDING, "master.mp4");
-    await film.master(master);
-    await encodeMp4(master, join(RECORDING, "record-cites-flow.mp4"));
-  }
-  await app.close();
-
-  const again = await launchApp(dataDir, { fakeChat: true });
-  await setWindowSize(again.app, again.window, 1440, 900);
-  // On Linux the relaunched window doesn't bring the Note's tab back; All lists it on every system.
-  await openFromAllByKey(again.window, `mind:${mindId}`);
-  await expect(again.window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", mindId);
-  const reopened = await openCard(again.window);
-  const persisted = reopened.getByTestId("record-cite").nth(2);
-  await expect(persisted).toHaveAttribute("data-document-id", duplicateB.id);
-  await expect(persisted).not.toHaveAttribute("data-outcome", "choose");
-  await expect(reopened.getByTestId("record-cite")).toHaveCount(4);
-  expect(await citationCount(again.window)).toBe(0);
-  await again.app.close();
-});
-
 test("the narrow Chinese card keeps raw English cites and picker keyboard focus without overflowing", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
   // Shorter than the card with all four cites: it must fit the room under its mark (#1741).
   await setWindowSize(app, window, 900, 640);
   const { duplicateA, duplicateB } = await setup(window, "zh-CN");

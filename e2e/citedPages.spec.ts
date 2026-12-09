@@ -1,6 +1,6 @@
 /**
- * The cited page, saved when a Citation is made (#133), in the built app: the
- * scripted model cites a PDF's page, a slide, a sheet's rows, a CSV's rows and
+ * The cited page, saved when a Citation is made (#133, #4256), in the built app: the
+ * User's own AI cites a PDF's page, a slide, a sheet's rows, a CSV's rows and
  * a Word section. The PDF's page is drawn by the page-image worker, the rest
  * by their viewer in a hidden window, and each is kept in the data folder,
  * after its file is deleted, until nothing cites it.
@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { LOG_FILE } from "../src/main/log";
@@ -22,9 +23,15 @@ import {
   dismissChatSetup,
   launchApp,
   linkFolderFromSidebar,
+  newMind,
   removeDataFolder,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 const FIXTURES = join(__dirname, "..", "tests", "fixtures", "formats");
 const WORD = "Coastal Flood Risk Review.docx";
@@ -35,13 +42,20 @@ const QUESTION =
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await realpath(await createDataFolder());
+  scenarioDir = await realpath(await createDataFolder());
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
-  await removeDataFolder(dataDir);
-  await removeDataFolder(sources);
+  for (const dir of [dataDir, sources, binDir, scenarioDir]) {
+    await removeDataFolder(dir);
+  }
 });
 
 interface SavedPage {
@@ -93,8 +107,17 @@ function pictureOf(app: ElectronApplication, file: string) {
 const bridge = (window: Page) =>
   window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
 
+const docIdNamed = async (window: Page, partial: string): Promise<string> => {
+  const id = await window.evaluate(async (needle) => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await core.listDocuments()).find((each) => each.name.includes(needle))?.id ?? null;
+  }, partial);
+  if (!id) throw new Error(`No Document named ${partial}`);
+  return id;
+};
+
 test("each cited page is saved as drawn, kept after its file is deleted, and goes once nothing cites it", async () => {
-  // Three launches, two Answers and five pages drawn: more than one launch's time on a slow runner.
+  // Three launches, two own-AI turns and five pages drawn: more than one launch's time on a slow runner.
   test.setTimeout(120_000);
   const library = join(await realpath(sources), "Library");
   await mkdir(library, { recursive: true });
@@ -108,20 +131,39 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
     ]),
   );
 
-  let { app, window } = await launchApp(dataDir, { fakeChat: true });
+  let { app, window } = await launchApp(dataDir, {
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await linkFolderFromSidebar(app, window, library);
   await expectDocumentCount(window, FILES.length);
   await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
 
-  // A section, a slide and two sheets' rows, cited in one Answer.
-  const core = await bridge(window);
-  const asked = await core.evaluate(
-    (incarnamind, text) => incarnamind.askInConversation({ text }),
-    QUESTION,
-  );
-  if (!asked.asked) throw new Error("The Question wasn't asked.");
+  await newMind(window);
+  const mindId = await window.getByTestId("mind-pane").first().getAttribute("data-mind-id");
+  if (!mindId) throw new Error("No Mind id.");
+
+  const [wordId, pptxId, xlsxId, csvId] = await Promise.all([
+    docIdNamed(window, "Coastal Flood Risk Review"),
+    docIdNamed(window, "Quarterly Research Update"),
+    docIdNamed(window, "Regional Revenue"),
+    docIdNamed(window, "Orders"),
+  ]);
+
+  // A section, a slide and two sheets' rows, cited in one own-AI Note write.
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      { docId: wordId, quoteMatch: "barrier", text: "Barrier crest note {{H}}." },
+      { docId: pptxId, quoteMatch: "fastest growth", text: "Growth update {{H}}." },
+      { docId: xlsxId, quoteMatch: "£350,200", rowSpan: 1, text: "Revenue row {{H}}." },
+      { docId: csvId, quoteMatch: "West", rowSpan: 1, text: "Orders row {{H}}." },
+    ],
+  });
+  await askNoteOwnAi(window, QUESTION);
   const pageNames = () => savedPages().map((page) => page.name);
   await expect
     .poll(pageNames, { timeout: 60_000 })
@@ -132,16 +174,19 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
       "Regional Revenue",
     ]);
 
-  // A PDF's page, cited in the next.
+  // A PDF's page, cited in the next turn.
+  const core = await bridge(window);
   await core.evaluate((incarnamind, path) => incarnamind.addDocuments([path]), pdf);
   await expectDocumentCount(window, FILES.length + 1);
   await expectDocumentStatus(window, "Tide Gauges", "ready", { timeout: 30_000 });
-  const next = await core.evaluate(
-    (incarnamind, { text, conversationId }) =>
-      incarnamind.askInConversation({ text, conversationId }),
-    { text: "Which gauges recorded the highest readings?", conversationId: asked.conversation.id },
-  );
-  if (!next.asked) throw new Error("The Question wasn't asked.");
+  const pdfId = await docIdNamed(window, "Tide Gauges");
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    paragraph: "¶end+",
+    entries: [{ docId: pdfId, quoteMatch: "Felixstowe", text: "Highest gauge readings {{H}}." }],
+  });
+  await askNoteOwnAi(window, "Which gauges recorded the highest readings?");
   await expect.poll(pageNames, { timeout: 60_000 }).toContain("Tide Gauges");
 
   const pages = savedPages();
@@ -156,13 +201,18 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
   }
   expect(pages.find((page) => page.name === "Tide Gauges")?.image_type).toBe("image/jpeg");
   // Each Citation's quote is found in the text drawn on its page, where it can be highlighted.
-  const { messages } = await core.evaluate(
-    (incarnamind, id) => incarnamind.getConversation(id),
-    asked.conversation.id,
-  );
-  const citations = messages.flatMap((message) =>
-    message.kind === "answer" ? message.citations : [],
-  );
+  const citations = await window.getByTestId("mind-editor").evaluate((dom) => {
+    const found: { documentName: string; quote: string }[] = [];
+    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+      if (node.type.name === "citation") {
+        found.push({
+          documentName: String(node.attrs.documentName ?? ""),
+          quote: String(node.attrs.quote ?? ""),
+        });
+      }
+    });
+    return found;
+  });
   expect(citations).toHaveLength(5);
   const textOf = (name: string): PageText[] =>
     JSON.parse(pages.find((page) => page.name === name)?.text ?? "[]");
@@ -178,19 +228,20 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
   // The Word file is deleted: its page stays, after a restart too.
   await rm(join(library, WORD));
   await app.close();
-  ({ app, window } = await launchApp(dataDir, { fakeChat: true }));
+  ({ app, window } = await launchApp(dataDir, { ownAi: claudeBin }));
   expect(savedPages().map((page) => page.id)).toEqual(pages.map((page) => page.id));
   for (const page of pages) expect(existsSync(pictureFile(page))).toBe(true);
 
-  // Deleted for good, the conversation cites nothing: its pages go at the next start.
+  // Deleted for good, the Note cites nothing: its pages go at the next start.
   await (await bridge(window)).evaluate(async (incarnamind, id) => {
-    await incarnamind.deleteConversation(id);
-    await incarnamind.deletePermanently([{ kind: "conversation", id }]);
-  }, asked.conversation.id);
+    await incarnamind.deleteMind(id);
+    await incarnamind.deletePermanently([{ kind: "mind", id }]);
+  }, mindId);
   await app.close();
   ({ app, window } = await launchApp(dataDir));
   expect(savedPages()).toEqual([]);
   expect(readdirSync(join(dataDir, "Cited pages"))).toEqual([]);
+  await app.close();
 });
 
 test("a picture the compositor drops is asked for again on the next frame, and the page is saved", async () => {
@@ -198,9 +249,12 @@ test("a picture the compositor drops is asked for again on the next frame, and t
   const library = join(await realpath(sources), "Library");
   await mkdir(library, { recursive: true });
   for (const file of FILES) await copyFile(join(FIXTURES, file), join(library, file));
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   // The first cited page's first picture is asked for as its hidden window grows by a pixel, as
   // on GitHub's macOS runner (#2161), until Chromium drops one: a real UnknownVizError.
   await app.evaluate(({ BaseWindow, WebContentsView, webContents }) => {
@@ -235,12 +289,25 @@ test("a picture the compositor drops is asked for again on the next frame, and t
   await linkFolderFromSidebar(app, window, library);
   await expectDocumentCount(window, FILES.length);
   await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
+  await newMind(window);
 
-  const asked = await (await bridge(window)).evaluate(
-    (incarnamind, text) => incarnamind.askInConversation({ text }),
-    QUESTION,
-  );
-  if (!asked.asked) throw new Error("The Question wasn't asked.");
+  const [wordId, pptxId, xlsxId, csvId] = await Promise.all([
+    docIdNamed(window, "Coastal Flood Risk Review"),
+    docIdNamed(window, "Quarterly Research Update"),
+    docIdNamed(window, "Regional Revenue"),
+    docIdNamed(window, "Orders"),
+  ]);
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      { docId: wordId, quoteMatch: "barrier", text: "Barrier crest note {{H}}." },
+      { docId: pptxId, quoteMatch: "fastest growth", text: "Growth update {{H}}." },
+      { docId: xlsxId, quoteMatch: "£350,200", rowSpan: 1, text: "Revenue row {{H}}." },
+      { docId: csvId, quoteMatch: "West", rowSpan: 1, text: "Orders row {{H}}." },
+    ],
+  });
+  await askNoteOwnAi(window, QUESTION);
   await expect
     .poll(() => savedPages().map((page) => page.name), { timeout: 60_000 })
     .toEqual([
@@ -260,6 +327,7 @@ test("a picture the compositor drops is asked for again on the next frame, and t
   ).toHaveLength(1);
   expect(log).toMatch(/citedPage\.drawing kind=\w+ outcome=drawn .*pictures=2 failed=1/);
   expect(log).not.toContain("citedPage.notSaved");
+  await app.close();
 });
 
 const cell = (ref: string, value: string) =>
@@ -294,25 +362,42 @@ test("a sheet's cited row with something in it far right of the window is saved 
       return path;
     }),
   );
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   try {
     const core = await bridge(window);
     await core.evaluate((incarnamind, given) => incarnamind.addDocuments(given), paths);
     await expectDocumentCount(window, paths.length);
     await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
+    await newMind(window);
+    const [dredgingId, ballastId] = await Promise.all([
+      docIdNamed(window, "Dredging"),
+      docIdNamed(window, "Ballast"),
+    ]);
     // Each quotes the clause in the row's far cell, past the columns drawn in view.
-    for (const question of [
-      "In quotation marks: when are the dredging arrears payable within thirty ledger days?",
-      "In quotation marks: what ballast tonnage, twelve barges?",
-    ]) {
-      const asked = await core.evaluate(
-        (incarnamind, text) => incarnamind.askInConversation({ text }),
-        question,
-      );
-      if (!asked.asked) throw new Error("The Question wasn't asked.");
-    }
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId: dredgingId,
+          quoteMatch: "Dredging: arrears payable",
+          rowSpan: 1,
+          text: "Dredging arrears {{H}}.",
+        },
+        {
+          docId: ballastId,
+          quoteMatch: "Ballast: tonnage",
+          rowSpan: 1,
+          text: "Ballast tonnage {{H}}.",
+        },
+      ],
+    });
+    await askNoteOwnAi(window, "What do Dredging and Ballast say?");
     await expect
       .poll(() => savedPages().map((page) => page.name), { timeout: 60_000 })
       .toEqual(["Ballast", "Dredging"]);
