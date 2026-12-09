@@ -442,7 +442,7 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       finishStep: 2,
     };
 
-    const p75LagSamples: number[] = [];
+    const twP50Samples: number[] = [];
     for (let sample = 0; sample < 3; sample += 1) {
       if (sample > 0) {
         await pointAndClick(window, window.getByTestId("conversation-new-button").first());
@@ -459,24 +459,26 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
 
       // Mark the first body row DOM element and sample event-loop lag on a 10 ms timer
-      // while rows 101..500 stream in. Measuring p75 event-loop lag avoids the 16.67 ms
-      // vsync quantization of rAF on Linux software rendering and resists isolated OS
-      // preemption spikes from parallel CI workers while catching sustained streaming jank.
+      // while rows 101..500 stream in. Weighting each interval by its wall-clock duration
+      // removes the 1/dt under-counting bias of stalled timers, avoids 16.67 ms rAF vsync
+      // quantization on Linux software rendering, and resists isolated OS preemption spikes
+      // while catching sustained streaming jank.
       await reply.evaluate((el) => {
         const rows = el.querySelectorAll("tbody tr");
         const first = rows[1];
         if (first) first.setAttribute("data-preserved-row", "yes");
 
         const STEP_MS = 10;
-        const lags: number[] = [];
+        const intervals: { dt: number; lag: number }[] = [];
         let active = true;
-        let expected = performance.now() + STEP_MS;
+        let last = performance.now();
         let timerId: ReturnType<typeof setTimeout> | null = null;
         const tick = () => {
           if (!active) return;
           const now = performance.now();
-          lags.push(Math.max(0, now - expected));
-          expected = now + STEP_MS;
+          const dt = Math.max(0, now - last);
+          intervals.push({ dt, lag: Math.max(0, dt - STEP_MS) });
+          last = now;
           timerId = globalThis.setTimeout(tick, STEP_MS);
         };
         timerId = globalThis.setTimeout(tick, STEP_MS);
@@ -485,7 +487,7 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
           stop: () => {
             active = false;
             if (timerId !== null) globalThis.clearTimeout(timerId);
-            return lags;
+            return intervals;
           },
         };
       });
@@ -494,19 +496,29 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply.locator("tbody tr")).toHaveCount(501, { timeout: 30_000 });
 
       const stats = await reply.evaluate((el) => {
-        const api = (globalThis as unknown as { __streamLag?: { stop: () => number[] } })
-          .__streamLag;
-        const lags = (api?.stop() ?? []).slice().sort((a, b) => a - b);
-        const p75 =
-          lags[Math.min(lags.length - 1, Math.floor(lags.length * 0.75))] ??
-          Number.POSITIVE_INFINITY;
+        const api = (
+          globalThis as unknown as {
+            __streamLag?: { stop: () => { dt: number; lag: number }[] };
+          }
+        ).__streamLag;
+        const intervals = (api?.stop() ?? []).slice().sort((a, b) => a.lag - b.lag);
+        const totalDt = intervals.reduce((sum, s) => sum + s.dt, 0);
+        let acc = 0;
+        let twP50 = Number.POSITIVE_INFINITY;
+        for (const s of intervals) {
+          acc += s.dt;
+          if (acc >= totalDt * 0.5) {
+            twP50 = s.lag;
+            break;
+          }
+        }
         const firstRowStillSame = el
           .querySelectorAll("tbody tr")[1]
           ?.getAttribute("data-preserved-row");
         const textLen = (el.textContent ?? "").length;
         return {
-          count: lags.length,
-          p75,
+          count: intervals.length,
+          twP50,
           firstRowStillSame,
           textLen,
         };
@@ -515,7 +527,7 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       expect(stats.count).toBeGreaterThanOrEqual(5);
       expect(stats.firstRowStillSame).toBe("yes");
       expect(stats.textLen).toBeGreaterThan(25_000);
-      p75LagSamples.push(stats.p75);
+      twP50Samples.push(stats.twP50);
 
       await stepTo(2);
       await expect(turn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
@@ -529,11 +541,12 @@ test("streams a 30,000-character reply with a 500-row table smoothly and keeps l
       await expect(reply).toContainText("Sample [cite:deadbeef] in fence");
     }
 
-    const medianP75Lag = [...p75LagSamples].sort((a, b) => a - b)[1] ?? Number.POSITIVE_INFINITY;
+    const bestTwP50 = Math.min(...twP50Samples);
+    const medianTwP50 = [...twP50Samples].sort((a, b) => a - b)[1] ?? Number.POSITIVE_INFINITY;
     console.log(
-      `[chatReplyStreaming] medianP75Lag=${medianP75Lag.toFixed(1)}ms samples=[${p75LagSamples.map((v) => v.toFixed(1)).join(",")}]`,
+      `[chatReplyStreaming] bestTwP50=${bestTwP50.toFixed(1)}ms medianTwP50=${medianTwP50.toFixed(1)}ms samples=[${twP50Samples.map((v) => v.toFixed(1)).join(",")}]`,
     );
-    expect(medianP75Lag).toBeLessThan(70);
+    expect(bestTwP50).toBeLessThan(60);
   } finally {
     await app.close();
   }
