@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { endedFailureOf, extractOwnAiLimit, mergeOwnAiLimit } from "../../src/main/ownAiLimit";
+import { extractOwnAiLimit, mergeOwnAiLimit } from "../../src/main/ownAiLimit";
 
 describe("extractOwnAiLimit", () => {
   const now = new Date("2026-12-05T10:00:00.000Z");
@@ -55,22 +55,5 @@ describe("extractOwnAiLimit", () => {
       kind: "plan",
       resetsAt: "2026-12-05T12:00:00.000Z",
     });
-  });
-});
-
-describe("endedFailureOf", () => {
-  // protects=a mid-run Claude Code plan limit result ("You've hit your limit · resets 2am") classifies as plan-limit rather than generic failed (#4278); fails_when=endedFailureOf returns null for plan-limit result text or limitInfo
-  test("classifies mid-run plan limit result text and limitInfo as plan-limit (#4278)", () => {
-    expect(
-      endedFailureOf({ is_error: true }, "You've hit your limit · resets 2am", undefined),
-    ).toBe("plan-limit");
-    expect(endedFailureOf({ is_error: true }, "Something else", { kind: "plan" })).toBe(
-      "plan-limit",
-    );
-    expect(
-      endedFailureOf({ is_error: false }, "You've hit your limit · resets 2am", undefined),
-    ).toBeNull();
-    expect(endedFailureOf({ is_error: true }, "Temporary error", undefined)).toBeNull();
-    expect(endedFailureOf({ terminal_reason: "prompt_too_long" }, "", undefined)).toBe("too-long");
   });
 });

@@ -210,6 +210,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     return;
   }
   if (cfg0.mode === "limit") {
+    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
     finish("You've hit your limit · resets 2am", true);
     return;
   }
