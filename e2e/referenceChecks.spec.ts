@@ -20,6 +20,11 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * Checking a checked file's reference list: the line under its
@@ -80,34 +85,37 @@ const PAPER = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 let services: ReferenceServices;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
   services = await startReferenceServices({ works: [LSTM, DEEP], openalex: [FEW_SHOT] });
 });
 test.afterEach(async () => {
   await services.close();
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
-/** Launches with the scripted model and the Crossref stand-in, and checks the paper. */
+/** Launches with the own-AI stand-in and the Crossref stand-in, and checks the paper. */
 async function verifyPaper(width: number) {
   await writeFile(join(sources, "Memory paper.pdf"), PAPER);
+  const claude = await installOwnAiDriverShim(ownBin);
   const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     referenceLookup: services.url,
   });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
-  // The scripted model, as the Ollama model the setup screen would save, finds the claims.
-  await window.evaluate(async () => {
-    await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveChatProvider({
-      kind: "ollama",
-      modelId: "fake-model",
-    });
-  });
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   // A note of the User's own to check the paper against.
   await writeFile(
     join(sources, "Reading notes.md"),
