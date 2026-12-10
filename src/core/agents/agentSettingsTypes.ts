@@ -49,6 +49,8 @@ export interface AgentSettings {
   tickedOnly?: string[];
   /** Live pairings whose outside or hosted permission was taken back in Settings › Privacy (#4275). */
   consentTakenBack?: string[];
+  /** True when the local agent listener could not open so installed AIs cannot be reached (#4292). */
+  listenerUnavailable?: true;
   /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
   disconnectedNames?: Record<string, string>;
   /** Saved command for "Another program…" (custom ACP v1 CLI) on this device (#4049). */

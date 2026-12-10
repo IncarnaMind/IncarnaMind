@@ -1,37 +1,101 @@
 import { isUserLibraryCheck } from "../../../shared/claimChecks";
+import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { mindScopeIn } from "../../../shared/mindScope";
 import type { CheckRow } from "../../../shared/noteHealth";
 import type { ClaimCheckAttributes, ClaimCheckScope, SearchScope } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
+import type { MindContent } from "../../mindContent";
 import { readsWithin, type Searched } from "./judgedOutside";
 
 export type ChosenScopeCovered = (chosen: SearchScope) => boolean;
 
+/** Chosen Documents dropped from a Note's Search scope because they were deleted or walled (#4292). */
+export interface OmittedChosenDocuments {
+  deleted: number;
+  walled: number;
+}
+
 /**
- * Whether every Document in a check mark's chosen Search scope lies within `reach` (#4275).
- * An empty or unresolved chosen scope stays outside reach so marks on deleted or unshared
- * Folders never leak.
+ * Whether every live Document a check mark's chosen Search scope actually searched lies within
+ * `reach` (#4275, #4292). A deleted or walled Document in `chosen.documentIds` was never searched,
+ * so it does not mask verdicts made from the remaining reachable Documents; an empty or unresolved
+ * chosen scope still stays outside reach.
  */
 export function isChosenScopeWithinReach(
-  chosen: SearchScope,
+  _chosen: SearchScope,
   resolvedIds: readonly string[] | null,
   reach: ReadonlySet<string>,
 ): boolean {
   if (resolvedIds === null || resolvedIds.length === 0) return false;
-  if (chosen.documentIds.some((id) => !reach.has(id))) return false;
   return resolvedIds.every((id) => reach.has(id));
 }
 
-/** Whether a check mark's scope lies beyond an outside agent's reach (#4275). */
+/** Counts Documents named in `chosen.documentIds` that were dropped as deleted or walled (#4292). */
+export function classifyOmittedChosenDocuments(
+  chosen: SearchScope | null,
+  resolvedIds: readonly string[] | null,
+  liveDocumentIds: ReadonlySet<string>,
+  walledOutsideNote: (documentId: string) => boolean,
+): OmittedChosenDocuments {
+  if (!chosen || chosen.documentIds.length === 0) return { deleted: 0, walled: 0 };
+  const resolved = new Set(resolvedIds ?? []);
+  let deleted = 0;
+  let walled = 0;
+  for (const id of chosen.documentIds) {
+    if (resolved.has(id)) continue;
+    if (!liveDocumentIds.has(id)) deleted += 1;
+    else if (walledOutsideNote(id)) walled += 1;
+  }
+  return { deleted, walled };
+}
+
+/** Builds `chosenScopeWithin` and `chosenScopeOmitted` for `createAgentAccess` (#4275, #4292). */
+export function chosenScopeAccess(
+  content: Pick<MindContent, "readSettings">,
+  resolveScope: (scope: SearchScope, mindId: string) => readonly string[] | null,
+  documents: { ids(filter: { ids: string[] }): string[] },
+  wall: {
+    walledFolder(mindId: string): string | null;
+    walledDocument(documentId: string): string | null;
+  },
+): {
+  chosenScopeWithin(mindId: string, chosen: SearchScope, reach: ReadonlySet<string>): boolean;
+  chosenScopeOmitted(mindId: string): OmittedChosenDocuments;
+} {
+  return {
+    chosenScopeWithin: (mindId, chosen, reach) =>
+      isChosenScopeWithinReach(chosen, resolveScope(chosen, mindId), reach),
+    chosenScopeOmitted: (mindId) => {
+      const chosen = content.readSettings(mindId, mindScopeIn);
+      if (!chosen || chosen.documentIds.length === 0) return { deleted: 0, walled: 0 };
+      const liveIds = new Set(documents.ids({ ids: chosen.documentIds }));
+      const ownWall = wall.walledFolder(mindId);
+      return classifyOmittedChosenDocuments(chosen, resolveScope(chosen, mindId), liveIds, (id) => {
+        const docWall = wall.walledDocument(id);
+        return docWall !== null && docWall !== ownWall;
+      });
+    },
+  };
+}
+
+/** Plain line telling the AI that chosen Documents in a Note's Search scope weren't searched (#4292). */
+export function omittedChosenNotices(
+  omitted: OmittedChosenDocuments | undefined,
+  t: (key: MessageKey, params?: MessageParams) => string,
+  allGone: boolean,
+): string[] {
+  if (!omitted || (omitted.deleted === 0 && omitted.walled === 0)) return [];
+  return [t(allGone ? "agents.check.chosenOmitted.all" : "agents.check.chosenOmitted")];
+}
+
+/** Whether a check mark's scope lies beyond an outside agent's reach (#4275, #4292). */
 export function isMarkScopeBeyondReach(
   scope: ClaimCheckScope,
   userLibrary: boolean,
   chosenCovered?: ChosenScopeCovered,
 ): boolean {
-  return (
-    scope.widened ||
-    userLibrary ||
-    (scope.chosen != null && !(chosenCovered?.(scope.chosen) ?? false))
-  );
+  const subset = scope.chosen ?? scope.searched;
+  return scope.widened || userLibrary || (subset != null && !(chosenCovered?.(subset) ?? false));
 }
 
 /** Picks `theUsers` for a User-made check mark and `theAgents` for one inside `reach` (#4275). */
@@ -52,22 +116,66 @@ export function markReaderFor<T>(
 }
 
 /**
- * Admits a Note check's scope for an outside agent with `reach` (#4275).
- * Returns the narrowed Document ids to search, or the `NotAskedReason` to refuse with.
+ * Admits a Note check's Documents for an outside agent with `reach` (#4275, #4292).
+ * A Note in no Folder with no chosen scope checks against everything the AI was given.
  */
-export function admitOutsideCheckDocuments(
-  found: { scope: EvidenceScope; marked: { widened: boolean; chosen?: SearchScope } },
+export function admitReachDocuments<
+  TCheck extends { scope: EvidenceScope; marked: ClaimCheckScope },
+>(
+  check: TCheck,
+  reach: ReadonlySet<string>,
+  searched: Searched,
+  allDocuments = false,
+):
+  | { ok: true; documentIds: Set<string>; check: TCheck }
+  | { ok: false; reason: "beyond-reach" | "no-documents" } {
+  const { scope, marked } = check;
+  if (!allDocuments && marked.folderId === null && !marked.chosen && !marked.widened) {
+    const all = [...searched(scope.documentIds)];
+    const admitted = all.filter((id) => reach.has(id));
+    if (admitted.length === 0) return { ok: false, reason: "no-documents" };
+    const nextMarked: ClaimCheckScope =
+      admitted.length < all.length
+        ? { ...marked, searched: { folderIds: [], tagIds: [], documentIds: admitted } }
+        : marked;
+    return {
+      ok: true,
+      documentIds: new Set(admitted),
+      check: { ...check, scope: { ...scope, documentIds: admitted }, marked: nextMarked },
+    };
+  }
+  const admitted = readsWithin(scope, reach, searched, Boolean(marked.chosen));
+  if (admitted === null) {
+    return {
+      ok: false,
+      reason: !allDocuments && marked.widened ? "no-documents" : "beyond-reach",
+    };
+  }
+  return {
+    ok: true,
+    documentIds: new Set(admitted),
+    check: { ...check, scope: { ...scope, documentIds: admitted } },
+  };
+}
+
+/**
+ * Admits a Note check's scope for an outside agent with `reach` (#4275, #4292).
+ * Returns the narrowed Document ids and check scope to search, or the `NotAskedReason` to refuse with.
+ */
+export function admitOutsideCheckDocuments<
+  TCheck extends { scope: EvidenceScope; marked: ClaimCheckScope },
+>(
+  found: TCheck,
   reach: ReadonlySet<string>,
   searched: Searched,
   sent: { widened: ReadonlySet<unknown>; userOwned: ReadonlySet<unknown> },
-): { ok: true; documentIds: string[] } | { ok: false; reason: "beyond-reach" | "no-documents" } {
+):
+  | { ok: true; documentIds: Set<string>; check: TCheck }
+  | { ok: false; reason: "beyond-reach" | "no-documents" } {
   if (sent.widened.size > 0 || sent.userOwned.size > 0)
     return { ok: false, reason: "beyond-reach" };
   if (found.marked.widened) return { ok: false, reason: "no-documents" };
-  const admitted = readsWithin(found.scope, reach, searched, Boolean(found.marked.chosen));
-  return admitted === null
-    ? { ok: false, reason: "beyond-reach" }
-    : { ok: true, documentIds: admitted };
+  return admitReachDocuments(found, reach, searched, false);
 }
 
 /** Told as not checked when the mark's scope lies beyond the agent's reach (#4275). */

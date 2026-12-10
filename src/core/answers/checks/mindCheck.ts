@@ -795,7 +795,7 @@ export function createMindCheck(options: MindCheckOptions) {
     if (reach) {
       const admitted = admitOutsideCheckDocuments(found, reach, options.searched, sent);
       if (!admitted.ok) throw new NotAsked(admitted.reason);
-      scope = { ...found, scope: { ...found.scope, documentIds: admitted.documentIds } };
+      scope = admitted.check;
     }
     const wide = widened.size > 0 ? options.scopeOf(mindId, true).check : scope;
     const scopeFor = (claim: SelectedSentence) => (widened.has(claim) ? wide : scope);

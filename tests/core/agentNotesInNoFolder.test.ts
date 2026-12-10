@@ -357,7 +357,8 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
 
   // protects=Documents in a Folder the agent wasn't given stay unknown to it, through a list, a check task or a refusal; fails_when=a count, a name or a passage of such a Document reaches the agent
   it("learns nothing of a Document in a Folder it wasn't given", async () => {
-    const { core, add, connect } = await fresh();
+    const calls: ModelCall[] = [];
+    const { core, add, connect } = await fresh(calls);
     await add("Tides.md", TIDES);
     const budget = await add("Budget.md", BUDGET);
     const { agent } = await connect([NOT_IN_A_FOLDER_ID]);
@@ -382,13 +383,17 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
         await agent.callTool({ name: "read_passages", arguments: { documentId: budget.id } }),
       ),
     ).not.toMatch(/Budget|Finance/);
-    // The Note in no Folder is checked against every Document, Budget among them: the agent
-    // isn't given its sentences to judge, and the refusal names no Document or Folder.
+    // A Note in no Folder with no chosen scope checks against everything the agent was given
+    // (Tides only, #4292): Budget and Finance stay completely outside the check and never leak.
     for (const name of ["check_mind_yourself", "check_mind"] as const) {
-      const said = refusal(await agent.callTool({ name, arguments: { mindId: made.mindId } }));
-      expect(said).toMatch(/outside the Folders shared with this agent/);
-      expect(said).not.toMatch(/Budget|Finance|dredging/);
+      const result = structured<Record<string, unknown>>(
+        await agent.callTool({ name, arguments: { mindId: made.mindId } }),
+      );
+      const text = JSON.stringify(result);
+      expect(text).not.toMatch(/Budget|Finance|dredging/);
+      expect(text).not.toContain(budget.id);
     }
+    expect(JSON.stringify(calls)).not.toMatch(/Budget|Finance|dredging/);
     expect(
       refusal(
         await agent.callTool({

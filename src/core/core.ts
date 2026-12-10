@@ -136,7 +136,7 @@ import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
 import { dispatchNarrowOwnAiCheck } from "./answers/checks/checkAnywayPolicy";
 import { createCheckItems } from "./answers/checks/checkItems";
-import { isChosenScopeWithinReach } from "./answers/checks/chosenScopeReach";
+import { chosenScopeAccess } from "./answers/checks/chosenScopeReach";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
 import {
   checkedVersionOf,
@@ -7696,8 +7696,7 @@ export function createCore(adapters: CoreAdapters): Core {
           content.readSettings(mindId, mindScopeIn),
           resolveScope,
         ),
-      chosenScopeWithin: (mindId, chosen, reach) =>
-        isChosenScopeWithinReach(chosen, resolveScope(chosen, mindId), reach),
+      ...chosenScopeAccess(content, resolveScope, documents, wall),
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
         answers.answerOutside(question, documentIds, signal),

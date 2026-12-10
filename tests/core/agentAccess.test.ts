@@ -201,6 +201,57 @@ describe("check_this_note (#4036)", () => {
     const access = accessChecking(vi.fn());
     await expect(access.checkThisNote()).rejects.toMatchObject({ problem: "invalid" });
   });
+
+  it("appends the omission notice on landed check_this_note only when chosen Documents were omitted (#4292)", async () => {
+    let omitted = { deleted: 1, walled: 0 };
+    const landed = {
+      kind: "complete" as const,
+      pairing: {
+        id: "pairing",
+        name: "Codex",
+        client: "codex" as const,
+        folderIds: ["coast"],
+        createdAt: AT,
+        lastUsedAt: null,
+        propose: true,
+      },
+      end: { mindId: "note", pairingId: "pairing", outcome: "landed" as const, problem: null },
+    };
+    const makeCheck = () => ({
+      startedBy: "conversation" as const,
+      result: Promise.resolve(landed),
+      progress: () => undefined,
+      watch: () => () => undefined,
+      stop: () => undefined,
+    });
+    const access = accessChecking(
+      vi.fn(),
+      () => 0,
+      { chosenScopeOmitted: () => omitted },
+      {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "note", selection: null, words: "Check this Note.", folder: null },
+        calling: () => ({
+          own: new Set(),
+          asked: () => undefined,
+          called: () => undefined,
+          stopped: () => false,
+          ended: () => undefined,
+          checkThisNote: makeCheck,
+        }),
+      },
+    );
+    const withOmitted = await access.checkThisNote();
+    expect(withOmitted).toMatchObject({
+      status: "checked",
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
+    omitted = { deleted: 0, walled: 0 };
+    const withoutOmitted = await access.checkThisNote();
+    expect(withoutOmitted.status).toBe("checked");
+    expect("message" in withoutOmitted ? withoutOmitted.message : undefined).toBeUndefined();
+  });
 });
 
 const CHECKED: OutsideCheck = {
@@ -218,11 +269,20 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
           finish = resolve;
         }),
     );
-    const access = accessChecking(checkNote);
-    expect(await access.checkMind({ mindId: "note" })).toMatchObject({ status: "running" });
+    const access = accessChecking(checkNote, () => 0, {
+      chosenScopeOmitted: () => ({ deleted: 1, walled: 0 }),
+    });
+    const running = await access.checkMind({ mindId: "note" });
+    expect(running).toMatchObject({ status: "running" });
+    // Running guard (#4292): never emit the omission notice while the check is still running.
+    expect(running.message).toBeUndefined();
     const second = access.checkMind({ mindId: "note" });
     finish(CHECKED);
-    expect(await second).toMatchObject({ status: "checked", stopped: null });
+    expect(await second).toMatchObject({
+      status: "checked",
+      stopped: null,
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
     expect(checkNote).toHaveBeenCalledTimes(1);
     // Once it has ended, the next call starts a check of what changed since.
     await access.checkMind({ mindId: "note" });

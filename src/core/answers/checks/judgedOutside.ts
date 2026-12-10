@@ -64,6 +64,7 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
+import { admitReachDocuments } from "./chosenScopeReach";
 import { explanationLanguage } from "./explanations";
 import {
   inValueCell,
@@ -1326,11 +1327,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading") return { ok: false, reason: "reading" } as const;
     if (empty) return { ok: false, reason: "no-documents" } as const;
-    // A chosen scope is checkable by the agent when every Document it names is within `reach` (#4275).
-    const read = readsWithin(check.scope, reach, options.searched, Boolean(check.marked.chosen));
-    const reason: NotJudgedReason =
-      !allDocuments && check.marked.widened ? "no-documents" : "beyond-reach";
-    if (read === null) return { ok: false as const, reason };
+    const admitted = admitReachDocuments(check, reach, options.searched, allDocuments);
+    if (!admitted.ok) return admitted;
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),
       folderId,
@@ -1338,7 +1336,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       reach,
       title: options.titleOf?.(mindId) ?? "",
     };
-    return { ok: true as const, check, documentIds: new Set(read), reader };
+    return { ...admitted, reader };
   };
 
   const skippedOf = (mindId: string) =>
