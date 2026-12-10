@@ -22,7 +22,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const words = {
     en: {
       queued: "Queued…",
-      queuedLine: "The check starts when Antigravity finishes its current request.",
+      queuedLine: "Starts after Antigravity’s current request.",
       checking: "Checking…",
     },
     "zh-CN": {
