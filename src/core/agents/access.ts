@@ -223,7 +223,7 @@ import {
   sentenceRefTag,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
-import * as meetingGuard from "./meetingNotesGuard";
+import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
 import {
   type ChangeEnd,
   changeEndOf,
@@ -13547,17 +13547,10 @@ export function createAgentAccess(
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
-          const rewrittenBefore = meetingGuard.prepareMeetingWrite(
-            madeFor?.meetingNotes,
-            blocks,
-            note,
-            placed,
-            t,
-          );
           return {
             note,
             placed,
-            rewrittenBefore,
+            rewrittenBefore: prepareMeetingWrite(madeFor?.meetingNotes, blocks, note, placed, t),
             read,
             prevKnown,
             prevMovedFrom,
@@ -13901,7 +13894,7 @@ export function createAgentAccess(
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
-        meetingGuard.reportMeetingWrite(
+        reportMeetingWrite(
           madeFor?.meetingNotes,
           hears,
           written,
