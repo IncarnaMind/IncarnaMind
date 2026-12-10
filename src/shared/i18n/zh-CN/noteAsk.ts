@@ -203,6 +203,7 @@ export const messages = {
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.tools-unavailable": "{agent} 无法连接 IncarnaMind 的工具，没有发送任何内容。",
   "noteAsk.problem.unmoved": "这个对话的文件仍在数据文件夹中，无法移出，没有发送任何内容。",
+  "noteAsk.problem.unreachable": "暂时无法连接 {agent}。",
   "noteAsk.problem.unreadable": "{agent} 未完成就停止了。",
   "noteAsk.problem.unsafe-settings":
     "{agent} 未启动：这个对话文件夹中的设置文件是链接或无法安全替换。",
