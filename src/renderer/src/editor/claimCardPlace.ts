@@ -240,6 +240,12 @@ export function clearOfNoteAsk(
   };
 }
 
+function makeRect(x: number, y: number, width: number, height: number): DOMRect {
+  if (typeof DOMRect === "function") return new DOMRect(x, y, width, height);
+  const rect = { x, y, left: x, top: y, right: x + width, bottom: y + height, width, height };
+  return { ...rect, toJSON: () => rect };
+}
+
 function expandToLineHeight(top: number, bottom: number, lineHeight: number): [number, number] {
   const height = bottom - top;
   const pad = Number.isFinite(lineHeight) && lineHeight > height ? (lineHeight - height) / 2 : 0;
@@ -279,10 +285,10 @@ function lineBoxOf(marker: Element): DOMRect {
   const lineHeight = Number.parseFloat(getComputedStyle(block).lineHeight);
   if (Number.isFinite(textTop) && Number.isFinite(textBottom)) {
     const [top, bottom] = expandToLineHeight(textTop, textBottom, lineHeight);
-    return new DOMRect(markerRect.left, top, markerRect.width, bottom - top);
+    return makeRect(markerRect.left, top, markerRect.width, bottom - top);
   }
   if (Number.isFinite(lineHeight) && lineHeight > 0) {
-    return new DOMRect(
+    return makeRect(
       markerRect.left,
       markerRect.top - lineHeight * 0.75,
       markerRect.width,
@@ -319,7 +325,7 @@ export function citedRangeAnchor(
         top = Math.min(top, expandedTop);
         bottom = Math.max(bottom, expandedBottom);
       }
-      return new DOMRect(markerRect.left, top, markerRect.width, Math.max(0, bottom - top));
+      return makeRect(markerRect.left, top, markerRect.width, Math.max(0, bottom - top));
     },
   };
 }
