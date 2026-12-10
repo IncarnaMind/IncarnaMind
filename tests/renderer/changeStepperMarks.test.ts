@@ -1,6 +1,7 @@
 import { Editor } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { TextSelection } from "@tiptap/pm/state";
+import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -302,5 +303,124 @@ describe("changeStepper and ProposalBars card-mark transitions (#4243)", () => {
     });
     expect(currentTexts()).toEqual(["AAA"]);
     expect(shortcutProposalIdsIn(editor.state)).toEqual(["a"]);
+  });
+
+  // protects=Prev from the first of three adjacent touching changes in narrow layout wraps to the third (3/3), highlights C, and targets C for Accept/Reject (#4263); fails_when=Prev lands on the middle change (2/3) at the B|C boundary
+  test("Prev from the first of three touching changes wraps to the last in narrow layout (#4263)", () => {
+    const mindId = "mind-prev-touching-narrow";
+    const doc = new Y.Doc();
+    onTestFinished(() => {
+      setChangeCardsLayoutInfo(mindId, null);
+      doc.destroy();
+    });
+    setChangeCardsLayoutInfo(mindId, { beside: false, waitingCardCount: 3, hasApplied: false });
+    const editor = openEditor(doc);
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposalInsert mark missing");
+
+    const tr = editor.state.tr
+      .insert(1, editor.schema.text("AAA", [insertMark.create({ id: "a", request: "req-a" })]))
+      .insert(4, editor.schema.text("BBB", [insertMark.create({ id: "b", request: "req-b" })]))
+      .insert(7, editor.schema.text("CCC", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 2)));
+
+    mountProposalControls(editor, mindId, doc);
+
+    const position = () =>
+      mountedHost?.querySelector('[data-testid="changes-foot-position"]')?.textContent ?? "";
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+
+    expect(position()).toBe("1/3");
+    expect(currentTexts()).toEqual(["AAA"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a"]);
+
+    const prevBtn = mountedHost?.querySelector<HTMLButtonElement>(
+      '[data-testid="changes-foot-prev"]',
+    );
+    if (!prevBtn) throw new Error("changes-foot-prev missing");
+    act(() => {
+      prevBtn.click();
+    });
+
+    expect(position()).toBe("3/3");
+    expect(currentTexts()).toEqual(["CCC"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
+  });
+
+  // protects=whenever the wide margin foot bar shows a position (including after Undo of own typing or after the AI withdraws the current change), the change at that position is drawn as `.proposal-current` (#4263); fails_when=wide margin shows "2 of 4" or "2 of 3" with no `.proposal-current` in the Note
+  test("wide margin with a position counter keeps the change at that position highlighted after Undo of typing and after AI withdraws current (#4263)", () => {
+    const mindId = "mind-wide-counter-current";
+    const doc = new Y.Doc();
+    onTestFinished(() => {
+      setChangeCardsLayoutInfo(mindId, null);
+      doc.destroy();
+    });
+    setChangeCardsLayoutInfo(mindId, { beside: true, waitingCardCount: 4, hasApplied: false });
+    const editor = openEditor(doc, { wide: true });
+    const insertMark = editor.schema.marks.proposalInsert;
+    const paragraph = editor.schema.nodes.paragraph;
+    if (!insertMark || !paragraph) throw new Error("proposalInsert mark or paragraph node missing");
+
+    const p = (text: string, id?: string, req?: string) =>
+      paragraph.create(
+        null,
+        id && req
+          ? editor.schema.text(text, [insertMark.create({ id, request: req })])
+          : editor.schema.text(text),
+      );
+    const body = [
+      p("First", "p1", "req-1"),
+      p("Second", "p2", "req-2"),
+      p("Third", "p3", "req-3"),
+      p("Fourth", "p4", "req-4"),
+      p("Plain own paragraph"),
+    ];
+    const seedTr = editor.state.tr.replaceWith(0, editor.state.doc.content.size, body);
+    editor.view.dispatch(seedTr.setSelection(TextSelection.create(seedTr.doc, 2)));
+    yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
+
+    mountProposalControls(editor, mindId, doc);
+
+    const position = () =>
+      mountedHost?.querySelector('[data-testid="changes-foot-position"]')?.textContent ?? "";
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+
+    // Step to "2 of 4" ("Second").
+    const nextBtn = mountedHost?.querySelector<HTMLButtonElement>(
+      '[data-testid="changes-foot-next"]',
+    );
+    if (!nextBtn) throw new Error("changes-foot-next missing");
+    act(() => {
+      nextBtn.click();
+    });
+    expect(position()).toBe("2 of 4");
+    expect(currentTexts()).toEqual(["Second"]);
+
+    // 1. Move to plain paragraph, type, and Undo own typing -> still "2 of 4" and "Second" stays highlighted.
+    act(() => {
+      const endPos = editor.state.doc.content.size - 1;
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, endPos)),
+      );
+    });
+    act(() => {
+      editor.commands.insertContent(" extra");
+    });
+    act(() => {
+      editor.commands.undo();
+    });
+    expect(position()).toBe("2 of 4");
+    expect(currentTexts()).toEqual(["Second"]);
+
+    // 2. AI withdraws the current change ("Second" / p2) -> counter moves to "2 of 3" ("Third") and "Third" is drawn current.
+    act(() => {
+      const second = pendingIn(editor.state).find((each) => each.id === "p2");
+      if (!second) throw new Error("p2 missing");
+      editor.view.dispatch(editor.state.tr.delete(second.from, second.to));
+    });
+    expect(position()).toBe("2 of 3");
+    expect(currentTexts()).toEqual(["Third"]);
   });
 });
