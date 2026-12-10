@@ -63,13 +63,9 @@ export type ConflictCaseId =
 
 function buildNeighbourBestDoc(lang: PromptLang): FixtureDocument {
   if (lang === "en") {
-    const filler = Array.from({ length: 8 }, (_, i) => {
+    const filler = Array.from({ length: 4 }, (_, i) => {
       const n = i + 1;
       return `Structural maintenance section ${n}: concrete ring foundations, roof ventilation louvres, humidity gauges, dust collection cyclones, fire suppression risers, access ladders, lightning conductors, and perimeter storm drains undergo quarterly engineering sign-off. Inspectors log bearing temperatures, motor insulation resistance, cable tray integrity, and acoustic vibration readings across auxiliary plant rooms to verify long-term compliance with port authority civil standards and maritime insurance schedules.`;
-    });
-    const tail = Array.from({ length: 6 }, (_, i) => {
-      const n = i + 9;
-      return `Archive compliance record ${n}: electrical switchboards, standby transformer bays, weighbridge load cells, and perimeter security lighting passed annual calibration checks with zero outstanding maintenance notices on file.`;
     });
     return {
       filename: "West-Quay-Silo-Specification.md",
@@ -82,18 +78,12 @@ function buildNeighbourBestDoc(lang: PromptLang): FixtureDocument {
         "## Intake and Handling Systems",
         "",
         "The West Quay grain silo runs twin automated intake belts from the northern rail siding.",
-        "",
-        ...tail.flatMap((p) => [p, ""]),
       ].join("\n"),
     };
   }
-  const fillerZh = Array.from({ length: 8 }, (_, i) => {
+  const fillerZh = Array.from({ length: 4 }, (_, i) => {
     const n = i + 1;
     return `结构运维记录第${n}项：钢筋混凝土基础环梁、屋面通风百叶、温湿度传感探头、旋风除尘器、消防立管、检修爬梯、避雷引下线与外围雨水沟槽均按季度开展工程复核。巡检人员逐项记录轴承温升、电机绝缘阻值、电缆桥架状态及辅助机房振动监测数据，确保设施持续满足港务土木标准与海事保险条款的长期合规要求。`;
-  });
-  const tailZh = Array.from({ length: 6 }, (_, i) => {
-    const n = i + 9;
-    return `归档合规记录第${n}项：配电柜、备用变压器室、地磅称重传感器与周界安防照明均已通过年度校准检定，现场无未关闭的维保整改事项。`;
   });
   return {
     filename: "西码头粮仓技术规范.md",
@@ -106,8 +96,6 @@ function buildNeighbourBestDoc(lang: PromptLang): FixtureDocument {
       "## 进料与输送系统",
       "",
       "西码头粮仓配备双线自动进料输送带，直连北侧铁路专用线。",
-      "",
-      ...tailZh.flatMap((p) => [p, ""]),
     ].join("\n"),
   };
 }

@@ -106,6 +106,8 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       expect(oneNeighbour?.state).toBe("supported");
       expect(oneNeighbour?.searchCalls).toBe(0);
       expect(oneNeighbour?.readPassagesCalls).toBe(0);
+      expect(run.wholeNoteSearchCalls).toBe(0);
+      expect(run.wholeNoteReadPassagesCalls).toBe(0);
       for (const caseId of ["disagree", "disagree-long"] as const) {
         const disagreeWhole = run.cases.find(
           (c) => c.scope === "whole-note" && c.caseId === caseId,
@@ -136,6 +138,12 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       for (const c of run.cases) {
         expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
       }
+      const oneNeighbour = run.cases.find(
+        (c) => c.scope === "one-sentence" && c.caseId === "control-neighbour",
+      );
+      expect(oneNeighbour?.state).toBe("supported");
+      expect(oneNeighbour?.searchCalls).toBe(0);
+      expect(oneNeighbour?.readPassagesCalls).toBe(0);
     }
   }, 120_000);
 
