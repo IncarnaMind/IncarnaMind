@@ -993,33 +993,72 @@ test("the page menu keeps the place it opened in when its counts come in", async
   await window.keyboard.press("Escape");
   await expect(first).toBeHidden();
 
-  // A window where the menu without its counts fits under its button and with them it does not.
   const button = await pageMenuButton(window).boundingBox();
   if (!button) throw new Error("The page's menu button isn't drawn.");
   const below = button.y + button.height + 4;
-  await setWindowSize(app, window, 1440, Math.round(below + 8 + height - 1));
 
-  // Every place the menu is given, from before it opens until its counts are in.
-  await window.evaluate(() => {
-    const popover = document.querySelector<HTMLElement>('[data-testid="page-actions"]');
-    if (!popover) throw new Error("No page menu.");
-    const recorded = window as unknown as { __menuTops: string[] };
-    recorded.__menuTops = [popover.style.top];
-    new MutationObserver(() => recorded.__menuTops.push(popover.style.top)).observe(popover, {
-      attributes: true,
-      attributeFilter: ["style"],
+  // Check both a tight window (1 px shorter than below + height) and one with room under the
+  // button: with the count line reserving its height from the first frame, neither the menu's top
+  // nor "Plain note" inside it moves when the counts finish arriving.
+  for (const [windowHeight, expectedTop] of [
+    [Math.round(below + 8 + height - 1), 8],
+    [Math.round(below + 8 + height + 16), below],
+  ] as const) {
+    await setWindowSize(app, window, 1440, windowHeight);
+    await window.evaluate(() => {
+      const popover = document.querySelector<HTMLElement>('[data-testid="page-actions"]');
+      if (!popover) throw new Error("No page menu.");
+      const recorded = window as unknown as {
+        __menuTops: string[];
+        __plainYs: number[];
+        __menuStop?: () => void;
+      };
+      recorded.__menuStop?.();
+      recorded.__menuTops = [];
+      recorded.__plainYs = [];
+      const sample = () => {
+        if (!popover.matches(":popover-open")) return;
+        if (popover.style.top) recorded.__menuTops.push(popover.style.top);
+        const plain = popover.querySelector<HTMLElement>('[data-testid="look-plain"]');
+        if (plain) recorded.__plainYs.push(Math.round(plain.getBoundingClientRect().top));
+      };
+      const observer = new MutationObserver(sample);
+      observer.observe(popover, {
+        attributes: true,
+        attributeFilter: ["style"],
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      popover.addEventListener("toggle", sample);
+      recorded.__menuStop = () => {
+        observer.disconnect();
+        popover.removeEventListener("toggle", sample);
+      };
     });
-  });
-  const menu = await openPageMenu(window);
-  await expect(menu.getByTestId("page-counts")).toBeVisible();
-  const tops = await window.evaluate(() =>
-    [...new Set((window as unknown as { __menuTops: string[] }).__menuTops)].filter(
-      (top) => top !== "",
-    ),
-  );
-  // A menu that moves while the User is on their way to an item runs the item that took the
-  // aimed one's place: here "Plain note" went and the original Document opened instead.
-  expect(tops, "the menu's top as its counts came in").toHaveLength(1);
-  expect(Math.abs(Number.parseFloat(tops[0] ?? "0") - below)).toBeLessThanOrEqual(1);
+    const menu = await openPageMenu(window);
+    await expect(menu.getByTestId("page-counts")).toBeVisible();
+    const { tops, plainYs } = await window.evaluate(() => {
+      const recorded = window as unknown as {
+        __menuTops: string[];
+        __plainYs: number[];
+        __menuStop?: () => void;
+      };
+      recorded.__menuStop?.();
+      return {
+        tops: [...new Set(recorded.__menuTops)].filter((top) => top !== ""),
+        plainYs: [...new Set(recorded.__plainYs)],
+      };
+    });
+    expect(tops, `the menu's top at height ${windowHeight}`).toHaveLength(1);
+    expect(Math.abs(Number.parseFloat(tops[0] ?? "0") - expectedTop)).toBeLessThanOrEqual(1);
+    expect(plainYs.length, `Plain note's y at height ${windowHeight}`).toBeGreaterThanOrEqual(1);
+    expect(
+      Math.max(...plainYs) - Math.min(...plainYs),
+      `Plain note moved as counts arrived: ${plainYs.join(", ")}`,
+    ).toBeLessThanOrEqual(1);
+    await window.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
   await app.close();
 });

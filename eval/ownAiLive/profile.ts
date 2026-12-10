@@ -14,6 +14,12 @@ import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
 import { openAppHost } from "./appHost";
+import {
+  type CheckConflictReport,
+  type ConflictLangRun,
+  renderCheckConflictMarkdown,
+  runCheckConflictRepeat,
+} from "./checkConflict";
 import { renderCheckOneMarkdown, runCheckOne } from "./checkOne";
 import {
   LIVE_CASES,
@@ -240,6 +246,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
             v === "summary" ||
             v === "check" ||
             v === "check-one" ||
+            v === "check-conflict" ||
             v === "scoped" ||
             v === "update-citation",
         );
@@ -250,7 +257,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
   if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
       throw new Error(
-        "--shapes must include at least one of: question, summary, check, check-one, scoped, update-citation",
+        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped, update-citation",
       );
     }
     if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
@@ -1532,7 +1539,7 @@ async function main() {
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
-        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,scoped,update-citation (default: question,summary,check)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped,update-citation (default: question,summary,check)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1607,6 +1614,7 @@ async function main() {
     }
 
     const isCheckOne = !customRequests && args.shapes.includes("check-one");
+    const isCheckConflict = !customRequests && args.shapes.includes("check-conflict");
     const isUpdateCitation = !customRequests && args.shapes.includes("update-citation");
 
     let targetCommand: string;
@@ -1615,7 +1623,10 @@ async function main() {
     const envOverrides: Record<string, string> = {};
     if (args.dryRun) {
       targetCommand = process.execPath;
-      if ((isCheckOne && spec.sealedCheck) || (isUpdateCitation && spec.id === "claude-code")) {
+      if (
+        ((isCheckOne || isCheckConflict) && spec.sealedCheck) ||
+        (isUpdateCitation && spec.id === "claude-code")
+      ) {
         const scenarioDir = join(workspaceDir, "driver-scenario");
         await mkdir(scenarioDir, { recursive: true });
         prefixArgs = [OWN_AI_CHECK_DRIVER];
@@ -1624,6 +1635,13 @@ async function main() {
         prefixArgs = [DRY_RUN_FAKE, "--claude-cli"];
       } else {
         prefixArgs = [DRY_RUN_FAKE];
+      }
+      if (isCheckConflict) {
+        envOverrides.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS = "1";
+      }
+      if (process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE) {
+        envOverrides.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE =
+          process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE;
       }
       if (spec.id === "custom-acp") standaloneArgs = [];
     } else if (spec.id === "custom-acp") {
@@ -1774,6 +1792,68 @@ async function main() {
         }
       } finally {
         await host.close().catch(() => {});
+      }
+      return;
+    }
+
+    if (isCheckConflict) {
+      const runs: ConflictLangRun[] = [];
+      for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
+        const runDataDir = join(workspaceDir, `data-check-conflict-r${repeat}`);
+        const runAppHome = join(workspaceDir, `app-home-check-conflict-r${repeat}`);
+        const host = args.appPath
+          ? await openAppHost({
+              appPath: args.appPath,
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapBinDir,
+              tapCommand: tapShim,
+            })
+          : await openSourceHost({
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapCommand: tapShim,
+              timeoutMs,
+            });
+        try {
+          const repeatRuns = await runCheckConflictRepeat({
+            repeat,
+            host,
+            programId: spec.id,
+            sealedCheck: Boolean(spec.sealedCheck),
+            docsDir,
+            runDataDir,
+            wireOut,
+            langs: args.langs,
+            ...(args.mode && { mode: args.mode }),
+            ...(args.model && { model: args.model }),
+            timeoutMs,
+          });
+          runs.push(...repeatRuns);
+        } finally {
+          await host.close().catch(() => {});
+        }
+      }
+      const report: CheckConflictReport = {
+        program: spec.id,
+        title: spec.title,
+        host: args.appPath ? "app" : "source",
+        dryRun: args.dryRun,
+        ...(args.mode && { mode: args.mode }),
+        repeats: args.repeats,
+        langs: args.langs,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        runs,
+      };
+      const markdown = renderCheckConflictMarkdown(report);
+      await writeFile(outPath, markdown, "utf8");
+      await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+      process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+      if (runs.some((run) => run.errors.length > 0 || run.cases.some((c) => !c.passed))) {
+        process.exitCode = 1;
       }
       return;
     }

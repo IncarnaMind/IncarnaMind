@@ -259,6 +259,7 @@ export type PromptShape =
   | "summary"
   | "check"
   | "check-one"
+  | "check-conflict"
   | "scoped"
   | "update-citation";
 
