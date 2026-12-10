@@ -378,15 +378,27 @@ export async function runResultLimitProbe(
   const kinds = options.kinds ?? ALL_PROBE_KINDS;
   const formats: readonly ProbeFormat[] =
     options.formats ?? (mode === "assert-bound" ? ["structured"] : ALL_PROBE_FORMATS);
+  const effectiveMaxBytes =
+    mode === "assert-bound" ? (options.maxBytes ?? ANTIGRAVITY_RESULT_BYTES) : options.maxBytes;
+  if (mode === "assert-bound" && options.sizes !== undefined) {
+    if (options.sizes.length === 0 || !options.sizes.includes(effectiveMaxBytes ?? 0)) {
+      throw new Error(
+        `Conflicting assert-bound options: --sizes (${options.sizes.join(",")}) must include --max-bytes (${effectiveMaxBytes}).`,
+      );
+    }
+  }
   const sizes =
     options.sizes ??
     (mode === "assert-bound"
-      ? [options.maxBytes ?? ANTIGRAVITY_RESULT_BYTES]
+      ? [effectiveMaxBytes ?? ANTIGRAVITY_RESULT_BYTES]
       : DEFAULT_PROBE_SIZES);
   const chineseExtraSizes =
     options.chineseExtraSizes ?? (mode === "measure" ? DEFAULT_CHINESE_EXTRA_SIZES : []);
 
   const cases = buildProbeCases({ sizes, chineseExtraSizes, kinds, formats });
+  if (cases.length === 0) {
+    throw new Error("No probe cases configured; check --sizes, --kinds, and --formats.");
+  }
   const workDir = await realpath(await mkdtemp(join(tmpdir(), "im-result-limit-")));
   const convDir = join(workDir, "conv");
   await mkdir(convDir, { recursive: true });
@@ -510,15 +522,27 @@ export async function runResultLimitProbe(
         await closeClient();
       }
 
+      const expectedTool =
+        probeCase.format === "structured" ? "probe_result_structured" : "probe_result_text";
       const afterEvents = await readMcpLog(mcpLogFile);
       const sentMatches = afterEvents.filter(
-        (each) => each.kind === "tool.sent" && each.caseId === probeCase.caseId,
+        (each) =>
+          each.kind === "tool.sent" &&
+          each.caseId === probeCase.caseId &&
+          each.tool === expectedTool,
       );
       const sent = sentMatches.length > priorSentCount ? sentMatches.at(-1) : undefined;
       const toolCalled = sent !== undefined;
       const wire = inspectWireOutput(wireOutput, probeCase);
       const model = parseModelProbeReply(replyText, probeCase);
-      const verdict = classifyProbeVerdict(toolCalled, wire, model, extraTools, errorText);
+      const verdict = classifyProbeVerdict(
+        toolCalled,
+        wire,
+        model,
+        extraTools,
+        errorText,
+        probeCase.payloadBytes,
+      );
       const elapsedSec = (Date.now() - startedAt) / 1000;
 
       const row: ProbeCaseResult = {
@@ -654,6 +678,6 @@ if (isEntryPoint) {
   process.stdout.write(renderProbeMarkdown(summary));
   if (summary.mode === "assert-bound") {
     const failed = summary.results.filter((each) => each.verdict !== "whole");
-    if (failed.length > 0) process.exit(1);
+    if (summary.results.length === 0 || failed.length > 0) process.exit(1);
   }
 }

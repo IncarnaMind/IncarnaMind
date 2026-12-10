@@ -41,9 +41,13 @@ export function splitRulesAtParagraphs<T extends object>(
   const paragraphs = rules.split("\n");
   const parts: string[] = [];
   let current: string[] = [];
+  const partFits = (candidate: string, isFirst: boolean): boolean =>
+    isFirst
+      ? fits(buildPart(candidate, 1, 99))
+      : fits(buildPart(candidate, 98, 99)) && fits(buildPart(candidate, 99, 99));
   for (const paragraph of paragraphs) {
     const candidate = current.length === 0 ? paragraph : `${current.join("\n")}\n${paragraph}`;
-    if (current.length > 0 && !fits(buildPart(candidate, 99, 99))) {
+    if (current.length > 0 && !partFits(candidate, parts.length === 0)) {
       parts.push(current.join("\n"));
       current = [paragraph];
     } else {
@@ -70,16 +74,27 @@ export function deliverRulesAlone<T extends object, R>(params: {
     };
   }
   const existing = params.pending.get(params.mindId);
-  const reuse =
+  const canReuse =
     existing !== undefined &&
     existing.rules === params.rules &&
     existing.nextIndex < existing.parts.length;
-  const parts = reuse
+  let parts = canReuse
     ? existing.parts
     : splitRulesAtParagraphs(params.rules, params.buildPart, params.fits);
-  const index = reuse ? existing.nextIndex : 0;
-  const partText = parts[index] ?? params.rules;
-  const result = params.buildPart(partText, index + 1, parts.length);
+  const index = canReuse ? existing.nextIndex : 0;
+  let result = params.buildPart(parts[index] ?? params.rules, index + 1, parts.length);
+  if (canReuse && !params.fits(result)) {
+    const tail = parts.slice(index).join("\n");
+    const prefixParts = parts.slice(0, index);
+    const resplitTail = splitRulesAtParagraphs(
+      tail,
+      (how, part, total) =>
+        params.buildPart(how, prefixParts.length + part, prefixParts.length + total),
+      params.fits,
+    );
+    parts = [...prefixParts, ...resplitTail];
+    result = params.buildPart(parts[index] ?? tail, index + 1, parts.length);
+  }
   if (index + 1 < parts.length) {
     return {
       result,

@@ -11,9 +11,9 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const cutLimit = Number(process.env.PROBE_FAKE_CUT_LIMIT ?? "10240");
+const cutLimit = Number(process.env.PROBE_FAKE_CUT_LIMIT ?? "10000");
 const cutUnit = process.env.PROBE_FAKE_CUT_UNIT === "chars" ? "chars" : "bytes";
-const countStructured = process.env.PROBE_FAKE_COUNT_STRUCTURED !== "0";
+const countStructured = process.env.PROBE_FAKE_COUNT_STRUCTURED === "1";
 const keepAmount = Number(process.env.PROBE_FAKE_KEEP ?? String(Math.max(1024, cutLimit - 240)));
 
 const sessions = new Map();

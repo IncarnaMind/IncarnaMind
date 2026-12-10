@@ -40,6 +40,7 @@ import {
   type OwnAiCheckProgress,
 } from "../../src/core/api";
 import { buildAgentShim, captureLog, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { drawPastRuleParts } from "../helpers/checkRuleParts";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -388,16 +389,20 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
         const cites = new Map<string, string>();
         checkMindCalls += 1;
-        const first = structured<DrawnTaskResult>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        const { page: first, ruleParts } = await drawPastRuleParts(async () =>
+          structured<DrawnTaskResult>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          ),
         );
+        expect(ruleParts.length > 0).toBe(client === "antigravity");
+        const rules = ruleParts.length > 0 ? ruleParts.join("\n") : (first.how ?? "");
         expect(first.sentences.length).toBeGreaterThan(70);
         expect(first.sentences.length).toBeLessThan(260);
         expect(first.passages).toBeUndefined();
         expect(first.sentences[0]?.passages).toBeUndefined();
-        expect(first.how).toContain("search");
-        expect(first.how).not.toContain("read first the Passages its");
-        if (/ask again|call check_mind_yourself again/i.test(first.how ?? "")) {
+        expect(rules).toContain("search");
+        expect(rules).not.toContain("read first the Passages its");
+        if (/ask again|call check_mind_yourself again/i.test(`${rules}\n${first.how ?? ""}`)) {
           sawAskAgainInstruction = true;
         }
         let task = first.task;
@@ -462,8 +467,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     const { adapter, runs } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
       const cites = new Map<string, string>();
-      const first = structured<DrawnTaskResult>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      const { page: first } = await drawPastRuleParts(async () =>
+        structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        ),
       );
       let task = first.task;
       let sentences = first.sentences;
@@ -518,8 +525,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     const { adapter, runs } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
       const cites = new Map<string, string>();
-      const first = structured<DrawnTaskResult>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      const { page: first } = await drawPastRuleParts(async () =>
+        structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        ),
       );
       expect(first.sentences.length).toBeGreaterThanOrEqual(16);
       const partialCount = 8;
@@ -868,8 +877,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       const isCheckButton = request.prompt.includes("The User pressed Check");
       const cites = new Map<string, string>();
       if (!isCheckButton) {
-        const first = structured<DrawnTaskResult>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        const { page: first } = await drawPastRuleParts(async () =>
+          structured<DrawnTaskResult>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          ),
         );
         const reported = await reportBatch(
           agent,
@@ -889,8 +900,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         });
         return { kind: "failed", reason: "other" };
       }
-      const first = structured<DrawnTaskResult>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      const { page: first } = await drawPastRuleParts(async () =>
+        structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        ),
       );
       let task = first.task;
       let sentences = first.sentences;
@@ -951,8 +964,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     const { adapter, runs } = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
       const cites = new Map<string, string>();
-      const first = structured<DrawnTaskResult>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      const { page: first } = await drawPastRuleParts(async () =>
+        structured<DrawnTaskResult>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        ),
       );
       for (const s of first.sentences) seen.set(s.text, (seen.get(s.text) ?? 0) + 1);
       const firstReported = await reportBatch(

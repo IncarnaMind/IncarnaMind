@@ -57,6 +57,18 @@ function handleCase(toolName, structured, caseId) {
       isError: true,
     };
   }
+  const expectedStructured = entry.format === "structured";
+  if (structured !== expectedStructured) {
+    return {
+      content: [
+        {
+          type: "text",
+          text: `Format mismatch for ${caseId}: call ${expectedStructured ? "probe_result_structured" : "probe_result_text"} instead of ${toolName}.`,
+        },
+      ],
+      isError: true,
+    };
+  }
   const text = entry.payloadJson;
   const result = structured
     ? {

@@ -198,8 +198,8 @@ export function buildProbeCase(
   format: ProbeFormat,
   targetBytes: number,
 ): ProbeCase {
-  const kLabel = `${Math.round(targetBytes / 1000)}k`;
-  const caseId = `${kind}-${format}-${kLabel}`;
+  const sizeLabel = targetBytes % 1000 === 0 ? `${targetBytes / 1000}k` : `${targetBytes}b`;
+  const caseId = `${kind}-${format}-${sizeLabel}`;
   const tag = markerToken(`${caseId}:${targetBytes}`);
   const start = `START_${caseId.toUpperCase().replaceAll("-", "_")}_${tag}`;
   const end = `END_${caseId.toUpperCase().replaceAll("-", "_")}_${tag}`;
@@ -428,11 +428,28 @@ export function classifyProbeVerdict(
   model: ModelReplyInspection,
   extraTools: readonly string[],
   error?: string,
+  expectedPayloadBytes?: number,
 ): "whole" | "cut" | "error" {
   if (error || !toolCalled) return "error";
   if (wire.hasTruncationNotice || model.modelReportedTruncated) return "cut";
   if (wire.hasOutput && !wire.wireSawEnd) return "cut";
-  if (!model.modelSawEnd) return "cut";
+  if (
+    wire.hasOutput &&
+    expectedPayloadBytes !== undefined &&
+    (wire.keptPayloadBytes === null || wire.keptPayloadBytes < expectedPayloadBytes)
+  ) {
+    return "cut";
+  }
+  const wireComplete =
+    wire.hasOutput &&
+    wire.wireSawStart &&
+    wire.wireSawEnd &&
+    (expectedPayloadBytes === undefined || wire.keptPayloadBytes === expectedPayloadBytes);
+  if (!model.modelSawEnd) {
+    // Wire delivered the complete payload with no truncation notice: a bad/empty model echo is
+    // a measurement error, never a host truncation.
+    return wireComplete ? "error" : "cut";
+  }
   if (extraTools.length > 0 && !wire.wireSawEnd) return "cut";
   return "whole";
 }

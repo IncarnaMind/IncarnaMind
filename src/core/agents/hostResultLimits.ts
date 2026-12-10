@@ -145,8 +145,9 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
     parts: { tokens: Number.POSITIVE_INFINITY, bytes: 48_000 },
     started: OPENCODE_STARTED_PART_BOUND,
   },
-  // Antigravity truncates long MCP tool results to ~10.3 kB (#4339); keep both single-call
-  // results and multi-Document parts inside `ANTIGRAVITY_RESULT_BYTES`.
+  // Antigravity keeps MCP tool results whole up to 10,000 UTF-8 bytes of result text and cuts
+  // larger results to ~4,848 bytes (#4339); keep both single-call results and parts inside
+  // `ANTIGRAVITY_RESULT_BYTES`.
   antigravity: {
     result: ANTIGRAVITY_RESULT_BOUND,
     parts: ANTIGRAVITY_RESULT_BOUND,
