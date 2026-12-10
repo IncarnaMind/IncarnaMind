@@ -127,7 +127,16 @@ function useAsked(
           ...(lookElsewhere && { lookElsewhere }),
         })
         .then((result) => {
-          cacheRecheck(key, result);
+          // Never cache temporary "no-text" results: a later OCR retry replaces page text without changing the file hash.
+          if (
+            !(
+              "check" in result &&
+              result.check === "cant-check" &&
+              result.checkReason === "no-text"
+            )
+          ) {
+            cacheRecheck(key, result);
+          }
           return result;
         })
         .finally(() => {

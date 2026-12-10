@@ -156,5 +156,34 @@ describe("citationVersion cache, deduplication, and lazy whole-version looks (#4
     } finally {
       errSpy.mockRestore();
     }
+
+    // Temporary cant-check / no-text result is NOT cached so an OCR retry with the same hash is picked up.
+    resetCitationRecheckCache();
+    const noText: RecheckResult = {
+      check: "cant-check",
+      checkReason: "no-text",
+      contentHash: "v2",
+      passageId: null,
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+      changed: null,
+      elsewhere: null,
+    };
+    recheckCitation.mockResolvedValueOnce(noText).mockResolvedValueOnce(notAtPlace);
+    let ocrResult: RecheckResult | "failed" | null = null;
+    const OcrProbe = () => {
+      ocrResult = useCitationRecheck(sampleCite, true, "v2", "mind-1", null);
+      return null;
+    };
+    const m1 = mount(OcrProbe, {});
+    await act(async () => {});
+    expect(ocrResult).toEqual(noText);
+    m1.unmount();
+    const m2 = mount(OcrProbe, {});
+    await act(async () => {});
+    expect(ocrResult).toEqual(notAtPlace);
+    expect(recheckCitation).toHaveBeenCalledTimes(5);
+    m2.unmount();
   });
 });

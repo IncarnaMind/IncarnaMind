@@ -1736,6 +1736,40 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       );
       expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationTargetGone" });
     }
+    // Deleting the cited copy while another uncited copy of the same sentence remains + shifting
+    // the prefix must STILL refuse: target Citation identity is verified even on a single text match.
+    {
+      const duplicateTarget: UpdateCitationTarget = {
+        blockId: "p-dup",
+        before: "Intro. ",
+        sentence: "Notice is sixty days.",
+        after: " Middle. Notice is sixty days. End.",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      const afterUserDeletedFirst: JSONContent[] = [
+        {
+          type: "paragraph",
+          attrs: { id: "p-dup" },
+          content: [{ type: "text", text: "Added. Intro. Middle. Notice is sixty days. End." }],
+        },
+      ];
+      const { doc, blocks } = makeNote(afterUserDeletedFirst);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Added. Intro. Middle. Notice is forty-five days[cite:v2tok]. End.",
+          },
+        ],
+        duplicateTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationTargetGone" });
+    }
   });
 
   test("handles >20,000-character Blocks via clipped context and keeps updateCitationRequestWords within MAX_NOTE_ASK_CHARS", () => {

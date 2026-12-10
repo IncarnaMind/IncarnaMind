@@ -31,6 +31,17 @@ const ABBREVIATION =
 
 /** A dotted initialism the segmenter ends a sentence at before a capitalized word: "U.S. Treasury". */
 const INITIALISM = /(?:^|[\s(])(?:[A-Za-z]\.){2,}$/u;
+const INITIALISM_CONTINUATION =
+  /^(?:[\p{Lu}]{2,}\b|(?:Treasury|Department|Dept\.?|Supreme|District|Federal|Reserve|Senate|Congress|House|Court|Code|Dollar|Dollars|Government|Securities|Bank|Patent|Trademark|Customs|Constitution|Attorney|Postal|Census|Copyright|Citizenship|Immigration|GAAP)\b)/u;
+const TITLE_ONLY_TAIL =
+  /^(?:[\p{Lu}\d][\p{L}\d.'’-]*(?:\s+(?:of|the|and|for|&))?\s*)+[.!?]["'”’)）\]]*$/u;
+
+function continuesAfterInitialism(before: string, next: string): boolean {
+  if (!/^\p{Lu}/u.test(next)) return true;
+  const lead = before.replace(INITIALISM, "").trim();
+  if (lead === "" || !/\s/u.test(lead)) return true;
+  return INITIALISM_CONTINUATION.test(next) || TITLE_ONLY_TAIL.test(next);
+}
 
 /**
  * A page reference the segmenter ends a sentence at: "at p. 4" is one
@@ -285,7 +296,9 @@ export function sentenceSpans(text: string, figures: readonly number[] = []): Se
     const joined =
       before !== undefined &&
       ((ABBREVIATION.test(before) && !(startsDecision && COMPANY_ABBREVIATION.test(before))) ||
-        (INITIALISM.test(before) && !startsDecision) ||
+        (INITIALISM.test(before) &&
+          !startsDecision &&
+          continuesAfterInitialism(before, text.slice(from, to))) ||
         (PAGE_REFERENCE.test(before) && /^\d/u.test(text.slice(from, to))) ||
         (englishStop !== null && goesOnPast(englishStop)));
     if (previous && joined && from < to) previous.to = to;

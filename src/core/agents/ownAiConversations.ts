@@ -5595,10 +5595,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const at = options.now();
       let discarded: { id: string } | undefined;
       try {
-        discarded = db.get<{ id: string }>(
+        discarded = db.all<{ id: string }>(
           `UPDATE own_ai_turns SET request = '', selection = '', reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
           [at, at, turnId, conversationId, wasHeld ? "waiting" : "unsent"],
-        );
+        )[0];
       } catch (error) {
         options.log.warn("agents.ownAiConversation.notDiscarded", {
           turnId,

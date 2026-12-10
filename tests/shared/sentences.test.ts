@@ -153,6 +153,19 @@ describe("The sentences of a paragraph", () => {
     expect(sentences("Rules follow the U.S. Treasury schedule.")).toEqual([
       "Rules follow the U.S. Treasury schedule.",
     ]);
+    expect(sentences("The funds come from the U.S. Treasury.")).toEqual([
+      "The funds come from the U.S. Treasury.",
+    ]);
+    expect(sentences("The U.S. Treasury pays quarterly.")).toEqual([
+      "The U.S. Treasury pays quarterly.",
+    ]);
+    expect(sentences("We operate in the U.S. Next sentence is unchanged.")).toEqual([
+      "We operate in the U.S.",
+      "Next sentence is unchanged.",
+    ]);
+    expect(sentences("The agency moved to Washington, D.C. Last year it hired ten staff.")).toEqual(
+      ["The agency moved to Washington, D.C.", "Last year it hired ten staff."],
+    );
     expect(sentences("Delivery begins Jan. Fifteenth for the port.")).toEqual([
       "Delivery begins Jan. Fifteenth for the port.",
     ]);

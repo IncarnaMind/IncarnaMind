@@ -83,23 +83,21 @@ function resolveCurrentAffixes(
     if (beforeOk && afterOk) candidates.push(idx);
     from = idx + 1;
   }
-  let chosen = candidates;
-  if (chosen.length > 1) {
-    const matched = chosen.filter((idx) => {
-      const leading = idx === 0 || beforeState.prose[idx - 1] === "\n";
-      const end = idx + expectedSentence.length;
-      return beforeState.citations.some(
-        (cite) =>
-          citationBelongsToSpan(cite, idx, end, leading) &&
-          (guard.citationId
-            ? cite.id === guard.citationId
-            : cite.documentId === guard.documentId && cite.contentHash !== guard.newContentHash),
-      );
-    });
-    if (matched.length > 0) chosen = matched;
-  }
-  if (chosen.length !== 1) return null;
-  const idx = chosen[0];
+  // Always validate that the matched sentence still carries the original target Citation
+  // (even when only one text match remains, so deleting the cited copy can't redirect to another).
+  const matched = candidates.filter((idx) => {
+    const leading = idx === 0 || beforeState.prose[idx - 1] === "\n";
+    const end = idx + expectedSentence.length;
+    return beforeState.citations.some(
+      (cite) =>
+        citationBelongsToSpan(cite, idx, end, leading) &&
+        (guard.citationId
+          ? cite.id === guard.citationId
+          : cite.documentId === guard.documentId && cite.contentHash !== guard.newContentHash),
+    );
+  });
+  if (matched.length !== 1) return null;
+  const idx = matched[0];
   if (idx === undefined) return null;
   return {
     before: beforeState.prose.slice(0, idx),
