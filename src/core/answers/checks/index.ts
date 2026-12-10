@@ -1980,7 +1980,8 @@ export function createChecks(given: ChecksOptions) {
     sheetDeliveryOutside: judgedOutside.sheetDelivery,
     landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) => {
       const landed = withScopeMind(args[0], () => judgedOutside.land(...args));
-      return recordOutsideCheckUse(landed, args[0], args[2], args[10], options.recordAiUse);
+      const { recordAiUse, watch } = options;
+      return recordOutsideCheckUse(landed, args[0], args[2], args[10], recordAiUse, watch.log);
     },
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),

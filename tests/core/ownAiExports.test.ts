@@ -788,17 +788,27 @@ describe("Exports with the User's own AI (#4303)", () => {
       // 1. Delete the conversation
       const a = await runOneAsk("Delete Conv Note");
       await core.deleteNoteConversation(a.conversationId);
+      expect((await core.listNoteConversations()).filter((e) => e.mindId === a.mind.id)).toEqual(
+        [],
+      );
       expect((await statementTables(core, a.mind.id))[0]).toEqual(a.before);
       await core.disconnectAgent(a.pairing.id);
 
       // 2. Disconnect the AI
       const b = await runOneAsk("Disconnect Note");
       await core.disconnectAgent(b.pairing.id);
+      expect((await core.listNoteConversations()).filter((e) => e.mindId === b.mind.id)).toEqual(
+        [],
+      );
       expect((await statementTables(core, b.mind.id))[0]).toEqual(b.before);
 
-      // 3. Take the agreement (consent) back
-      const c = await runOneAsk("Revoke Consent Note");
-      await core.revokeConsent("hosted-agents", "claude-code");
+      // 3. Take consent back and Disconnect (Disconnect actually forgets the conversation)
+      const c = await runOneAsk("Revoke And Disconnect Note");
+      await core.revokeConsent("hosted-agents", `agent:${c.pairing.id}`);
+      await core.disconnectAgent(c.pairing.id);
+      expect((await core.listNoteConversations()).filter((e) => e.mindId === c.mind.id)).toEqual(
+        [],
+      );
       expect((await statementTables(core, c.mind.id))[0]).toEqual(c.before);
     } finally {
       core.close();
@@ -1085,6 +1095,47 @@ describe("Exports with the User's own AI (#4303)", () => {
       }).map((r) => r.kind),
     ).toEqual(["search-documents"]);
 
+    // Checked turn (via report_check step or checkedThisNote) emits searches only, never answer
+    expect(
+      ownAiTurnUses({
+        mindId: "mind-1",
+        agent: "Claude Code",
+        modelId: "claude-sonnet-5-5",
+        outcome: "landed",
+        reply: "Checked both sentences.",
+        changedThisNote: false,
+        steps: [
+          { kind: "call", tool: "search", summary: "ferry", done: true },
+          { kind: "call", tool: "report_check", summary: "checked", done: true },
+        ],
+      }).map((r) => r.kind),
+    ).toEqual(["search-documents"]);
+    expect(
+      ownAiTurnUses({
+        mindId: "mind-1",
+        agent: "Claude Code",
+        modelId: "claude-sonnet-5-5",
+        outcome: "landed",
+        reply: "Checked the note.",
+        changedThisNote: false,
+        checkedThisNote: true,
+        steps: [],
+      }),
+    ).toEqual([]);
+    expect(
+      ownAiTurnUses({
+        mindId: "mind-1",
+        agent: "Claude Code",
+        modelId: "claude-sonnet-5-5",
+        outcome: "landed",
+        reply: "Checked another note.",
+        changedThisNote: false,
+        steps: [
+          { kind: "call", tool: "report_check", summary: "checked", done: true, mindId: "mind-2" },
+        ],
+      }).map((r) => r.kind),
+    ).toEqual(["answer"]);
+
     // recordOutsideCheckUse: clamps modelId, maps not_checked -> sentence-asked, skips nothing_to_check & reply checks
     const recorded: RecordAiUseInput[] = [];
     recordOutsideCheckUse(
@@ -1107,6 +1158,27 @@ describe("Exports with the User's own AI (#4303)", () => {
     expect(recorded.map((r) => [r.kind, r.checkRequest, r.modelId?.length])).toEqual([
       ["sentence-checked", "chk-req-9", 200],
       ["sentence-asked", "chk-req-9", 200],
+    ]);
+
+    // recordOutsideCheckUse: write failure is isolated and never fails the Check result
+    const checkWarnings: [string, Record<string, unknown>][] = [];
+    const checkPayload = {
+      ok: true,
+      value: { request: "chk-req-err", verdicts: [{ id: "c1", verdict: "supported" as const }] },
+    };
+    const returned = recordOutsideCheckUse(
+      checkPayload,
+      "mind-1",
+      "Claude Code",
+      "claude-sonnet-5-5",
+      () => {
+        throw new Error("ai_use write failed");
+      },
+      { warn: (event, data) => void checkWarnings.push([event, data]) },
+    );
+    expect(returned).toBe(checkPayload);
+    expect(checkWarnings).toEqual([
+      ["checks.outsideAiUse.failed", { mindId: "mind-1", request: "chk-req-err", error: "Error" }],
     ]);
 
     const replyRecorded: RecordAiUseInput[] = [];
@@ -1139,4 +1211,227 @@ describe("Exports with the User's own AI (#4303)", () => {
     ).not.toThrow();
     expect(reported).toHaveLength(1);
   });
+
+  // protects=deleting a Note for good (directly or with its Folder) removes its ai_use rows in the same transaction while keeping other Notes' rows across restart (#4303 B2); fails_when=ai_use rows outlive permanent deletion of their Note
+  test("deleting a Note for good (directly or with its Folder) drops its ai_use rows while keeping other Notes' rows", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    let keptMindId = "";
+    let folderKeptMindId = "";
+    let deletedMindId = "";
+    let deletedFolderMindId = "";
+    try {
+      const mindDeleted = await core.createMind({ title: "Doomed Note" });
+      const mindKept = await core.createMind({ title: "Kept Note" });
+      const folder = await core.createLibraryGroup({ name: "Archive", description: "" });
+      const folderMindDeleted = await core.createMind({
+        title: "Doomed Folder Note",
+        folderId: folder.id,
+      });
+      const folderMindKept = await core.createMind({
+        title: "Live Folder Note",
+        folderId: folder.id,
+      });
+      deletedMindId = mindDeleted.id;
+      keptMindId = mindKept.id;
+      deletedFolderMindId = folderMindDeleted.id;
+      folderKeptMindId = folderMindKept.id;
+
+      const makeRow = (mindId: string, kind: RecordAiUseInput["kind"]): RecordAiUseInput => ({
+        mindId,
+        kind,
+        providerId: null,
+        modelId: "claude-sonnet-5-5",
+        agent: "Claude Code",
+        characters: 0,
+        blockIds: [],
+      });
+      await core.recordAiUse([
+        makeRow(mindDeleted.id, "answer"),
+        makeRow(mindDeleted.id, "search-documents"),
+        makeRow(mindDeleted.id, "search-web"),
+        makeRow(mindDeleted.id, "sentence-checked"),
+        makeRow(mindDeleted.id, "outside-agent-change-accepted"),
+        makeRow(mindKept.id, "answer"),
+        makeRow(mindKept.id, "search-documents"),
+        makeRow(folderMindDeleted.id, "answer"),
+        makeRow(folderMindDeleted.id, "search-documents"),
+        makeRow(folderMindKept.id, "answer"),
+      ]);
+      expect((await core.getAiUseStatus()).entries).toBe(10);
+
+      // 1. Delete mindDeleted for good -> its 5 rows go immediately, mindKept & folder Notes stay.
+      await core.deleteMind(mindDeleted.id);
+      await core.deletePermanently([{ kind: "mind", id: mindDeleted.id }]);
+      expect((await core.listAiUse()).filter((e) => e.mindId === mindDeleted.id)).toEqual([]);
+      expect((await core.listAiUse()).filter((e) => e.mindId === mindKept.id)).toHaveLength(2);
+      expect((await core.getAiUseStatus()).entries).toBe(5);
+
+      // 2. Delete a Note in a Folder and delete the Folder too, then delete both for good:
+      //    the deleted Note's rows go, while the live Note that left the Folder stays.
+      await core.deleteMind(folderMindDeleted.id);
+      await core.deleteLibraryGroup(folder.id);
+      await core.deletePermanently([
+        { kind: "folder", id: folder.id },
+        { kind: "mind", id: folderMindDeleted.id },
+      ]);
+      expect((await core.listAiUse()).filter((e) => e.mindId === folderMindDeleted.id)).toEqual([]);
+      expect((await core.listAiUse()).filter((e) => e.mindId === folderMindKept.id)).toHaveLength(
+        1,
+      );
+      expect((await core.getAiUseStatus()).entries).toBe(3);
+    } finally {
+      core.close();
+    }
+
+    // 3. Restart core: deleted Notes' rows stay gone and kept Notes' rows survive.
+    const restarted = startCore(dataDir);
+    try {
+      const rows = await restarted.listAiUse();
+      expect(rows.filter((e) => e.mindId === deletedMindId)).toEqual([]);
+      expect(rows.filter((e) => e.mindId === deletedFolderMindId)).toEqual([]);
+      expect(rows.filter((e) => e.mindId === keptMindId)).toHaveLength(2);
+      expect(rows.filter((e) => e.mindId === folderKeptMindId)).toHaveLength(1);
+      expect((await restarted.getAiUseStatus()).entries).toBe(3);
+    } finally {
+      restarted.close();
+    }
+  });
+
+  // protects=a Check asked for in the Note's conversation counts as checks and searches, never also as an Answer, and a failing ai_use write never fails report_check (#4303); fails_when=conversation check emits an extra Answer row or ai_use write failure breaks report_check
+  test("a Check in the conversation counts as checks and searches without an Answer row, and report_check survives an ai_use write failure", async () => {
+    let checkRun = 0;
+    let targetMindId = "";
+    const makeRunner = (): OwnAiRunner => ({
+      installed: async () => true,
+      purge: async () => true,
+      choosesModes: (c) => c === "claude-code",
+      status: async () => ({ kind: "ready" }),
+      async run(request: RunRequest): Promise<RunEnd> {
+        request.started?.();
+        request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          checkRun += 1;
+          const { passages } = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({ name: "search", arguments: { query: "212,000" } }),
+          );
+          const { citations } = structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: {
+                citations: passages.map(({ passageId }) => ({
+                  passageId,
+                  quote: "the ferry carried 212,000 passengers",
+                })),
+              },
+            }),
+          );
+          const cite = citations.find((c) => c.cite !== null)?.cite ?? "";
+          expect(cite).not.toBe("");
+          const task = structured<{ task: string; sentences: { n: number }[] }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: targetMindId, again: checkRun > 1 },
+            }),
+          );
+          structured(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: targetMindId,
+                task: task.task,
+                results: task.sentences.map((s) => ({
+                  n: s.n,
+                  verdict: "supported",
+                  cites: [cite],
+                })),
+              },
+            }),
+          );
+          return { kind: "finished", reply: "Checked the sentence: supported." };
+        } finally {
+          await agent.close();
+        }
+      },
+    });
+
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: makeRunner() },
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      await addAndProcess(core, [
+        await writeSourceFile(
+          sources,
+          "Ferry.md",
+          "# Ferry\n\nIn 2025, the ferry carried 212,000 passengers.\n",
+        ),
+      ]);
+      await core.setAgentsEnabled(true);
+      core.on("consent.requested", (req) => {
+        void core.respondToConsent(req.requestId, true);
+      });
+      const claude = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const mind = await core.createMind({ title: "Conversation Check" });
+      targetMindId = mind.id;
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note("In 2025, the ferry carried 212,000 passengers.")]);
+      await client.settled();
+
+      const waitTurn = () =>
+        new Promise<string>((resolve) => {
+          const off = core.on("agents.noteTurn", (ev) => {
+            if (ev.mindId === mind.id && ev.state !== "working") {
+              off();
+              resolve(ev.state);
+            }
+          });
+        });
+
+      const firstDone = waitTurn();
+      const started = await core.askInNote({
+        mindId: mind.id,
+        words: "Check this note.",
+        pairingId: claude.pairing.id,
+      });
+      expect(started.kind).toBe("started");
+      expect(await firstDone).toBe("landed");
+
+      const [uses] = await statementTables(core, mind.id);
+      expect(uses).toEqual([
+        usesHeader("en"),
+        ["Searches of the author’s own Documents", "Claude Sonnet 5.5 (Claude Code)", "1"],
+        ["Sentences checked against the Documents", "Claude Sonnet 5.5 (Claude Code)", "1"],
+      ]);
+
+      // Block inserts into ai_use via a trigger: report_check still lands cleanly without failing.
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        db.run(
+          "CREATE TRIGGER block_ai_use BEFORE INSERT ON ai_use BEGIN SELECT RAISE(ABORT, 'ai_use_blocked'); END;",
+        );
+      } finally {
+        db.close();
+      }
+      const secondDone = waitTurn();
+      const second = await core.askInNote({
+        mindId: mind.id,
+        words: "Check this note again.",
+        pairingId: claude.pairing.id,
+      });
+      expect(second.kind).toBe("started");
+      expect(await secondDone).toBe("landed");
+      expect(checkRun).toBe(2);
+    } finally {
+      core.close();
+    }
+  }, 60_000);
 });

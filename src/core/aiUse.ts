@@ -369,6 +369,16 @@ export function createAiUse(options: AiUseOptions) {
       return status();
     },
 
+    /** Drops in-memory tracking and notifies listeners after a Mind's `ai_use` rows are purged. */
+    forget(mindIds: readonly string[]): void {
+      if (mindIds.length === 0) return;
+      for (const id of mindIds) {
+        followed.delete(id);
+        dirty.delete(id);
+      }
+      announce();
+    },
+
     /** Compares what is waiting, then stops: nothing runs after the core closes. */
     close(): void {
       stopTimer();

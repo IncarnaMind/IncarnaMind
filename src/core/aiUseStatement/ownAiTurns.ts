@@ -46,14 +46,15 @@ export interface OwnAiTurnUseInput {
   reply: string;
   steps: readonly NoteStep[];
   changedThisNote: boolean;
+  checkedThisNote?: boolean;
 }
 
 const OWN_NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
 
 /**
  * Durable `ai_use` rows for one finished own-AI turn (#4303): one request counts once —
- * a turn that changed this Note counts under its accepted change, a reply-only turn counts
- * as an answer, and completed Document or web searches count separately.
+ * a turn that changed or checked this Note counts under its change or check rows, a reply-only
+ * turn counts as an answer, and completed Document or web searches count separately.
  */
 export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
   const { mindId, agent, outcome, reply, steps, changedThisNote } = input;
@@ -61,6 +62,16 @@ export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
   const cleanAgent = agent.trim();
   if (!cleanAgent) return [];
   const modelId = input.modelId?.trim().slice(0, 200) || null;
+  const checkedThisNote =
+    input.checkedThisNote === true ||
+    steps.some(
+      (step) =>
+        step.kind === "call" &&
+        step.tool === "report_check" &&
+        step.done === true &&
+        !step.stopped &&
+        (step.mindId === undefined || step.mindId === mindId),
+    );
   const rows: RecordAiUseInput[] = [];
   const push = (kind: "answer" | "search-documents" | "search-web") => {
     rows.push({
@@ -75,6 +86,7 @@ export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
   };
   if (
     !changedThisNote &&
+    !checkedThisNote &&
     (outcome === "landed" || outcome === "stopped") &&
     reply.trim().length > 0
   ) {
@@ -112,6 +124,7 @@ export function recordOwnAiTurnUses(
   changedCount: number,
   noteChanges: readonly NoteTurnChange[],
   onError?: (error: unknown) => void,
+  checkedThisNote = false,
 ): void {
   if (!recordAiUse) return;
   const changedThisNote =
@@ -129,6 +142,7 @@ export function recordOwnAiTurnUses(
     reply,
     steps: rest.steps ?? [],
     changedThisNote,
+    checkedThisNote,
   });
   if (rows.length === 0) return;
   try {

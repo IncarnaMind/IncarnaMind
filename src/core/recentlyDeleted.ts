@@ -141,6 +141,7 @@ function purge(
   const list = JSON.stringify(ids);
   const IN = "IN (SELECT value FROM json_each(?))";
   if (kind === "mind") {
+    db.run(`DELETE FROM ai_use WHERE mind_id ${IN}`, [list]);
     db.run(`DELETE FROM mind_updates WHERE mind_id ${IN}`, [list]);
     // Its Checkpoints hold its content too, and no longer keep the Document versions they quote.
     db.run(
@@ -240,13 +241,8 @@ export function purgeExpired(db: Database, now: string, documentText: DocumentTe
         `SELECT id FROM ${TABLES[kind]} WHERE deleted_at < ? AND purged_at IS NULL`,
         [before],
       );
-      purge(
-        db,
-        kind,
-        ids.map((row) => row.id),
-        now,
-        documentText,
-      );
+      const list = ids.map((row) => row.id);
+      purge(db, kind, list, now, documentText);
     }
   });
 }

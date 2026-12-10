@@ -5155,7 +5155,10 @@ export function createCore(adapters: CoreAdapters): Core {
       if (reopen) layouts.reopenClosed(canvasIds);
       else layouts.forgetClosed(canvasIds);
     },
-    forgotten: (ids) => layouts.forgetClosed(ids),
+    forgotten: (ids) => {
+      layouts.forgetClosed(ids);
+      aiUse.forget(ids);
+    },
     foldersRestored: (folderIds) => {
       const live = library.folders();
       const bound: string[] = [];

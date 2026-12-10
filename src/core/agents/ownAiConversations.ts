@@ -1561,6 +1561,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     waitingRequests?: ReadonlySet<string>,
     recordLastEnded = true,
     meetingWrite?: noteAskPurpose.MeetingWriteAccumulator,
+    checkedThisNote = false,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -1655,6 +1656,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.log.warn("agents.ownAiConversation.aiUseFailed", {
             error: error instanceof Error ? error.name : "unknown",
           }),
+        checkedThisNote,
       );
       noteAskPurpose.notifyMeetingNotesTurnEnd(
         db,
@@ -3573,6 +3575,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         of.waitingRequests,
         true,
         of.meetingWrite,
+        of.landedOnNote === "checked",
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());

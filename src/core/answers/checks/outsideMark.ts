@@ -59,6 +59,7 @@ export function recordOutsideCheckUse<
   agent: string,
   reportedModel: string | null | undefined,
   record: (inputs: RecordAiUseInput[]) => void,
+  log?: { warn(event: string, data: Readonly<Record<string, string | null>>): void },
 ): T {
   const verdicts = result.ok && replyTurnIdOf(mindId) === null ? result.value?.verdicts : undefined;
   if (!verdicts?.length) return result;
@@ -76,6 +77,16 @@ export function recordOutsideCheckUse<
       characters: 0,
       blockIds: [],
     }));
-  if (inputs.length > 0) record(inputs);
+  if (inputs.length > 0) {
+    try {
+      record(inputs);
+    } catch (error) {
+      log?.warn("checks.outsideAiUse.failed", {
+        mindId,
+        request: checkRequest,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
   return result;
 }
