@@ -415,7 +415,7 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
     expect(await runner.installed("kimi-code")).toBe(true);
     expect(await runner.status("kimi-code")).toEqual({ kind: "ready" });
 
-    // Non-conversation tools: "all" fails closed; background check surfaces signed-out cleanly.
+    // Default VERIFIED_ACP_CHECK_CLIENTS is empty: background Check fails closed as unsupported.
     expect(
       await runner.run({
         client: "kimi-code",
@@ -426,7 +426,29 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
         signal: AbortSignal.timeout(5_000),
       }),
     ).toEqual({ kind: "failed", reason: "unsupported" });
-    const checkEnd = await runner.run({
+    expect(
+      await runner.run({
+        client: "kimi-code",
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself"],
+        instructions: "Check.",
+        prompt: "Check.",
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
+
+    // When kimi-code is explicitly verified, background check surfaces signed-out cleanly.
+    const verifiedRunner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: cli,
+      conversations,
+      acpScratchRoot: dir,
+      verifiedAcpCheckClients: ["kimi-code"],
+    });
+    const checkEnd = await verifiedRunner.run({
       client: "kimi-code",
       server: DUMMY_SERVER,
       tools: ["check_mind_yourself"],

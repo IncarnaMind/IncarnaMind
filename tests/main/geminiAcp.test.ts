@@ -550,7 +550,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     expect(await runner.installed("gemini-cli")).toBe(true);
     expect(await runner.status("gemini-cli")).toEqual({ kind: "ready" });
 
-    // Background whole-Note Check runs with check tools; tools: "all" without conversation fails closed.
+    // Default VERIFIED_ACP_CHECK_CLIENTS is empty: background Check fails closed as unsupported.
     expect(
       await runner.run({
         client: "gemini-cli",
@@ -563,6 +563,39 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     ).toEqual({ kind: "failed", reason: "unsupported" });
     expect(
       await runner.run({
+        client: "gemini-cli",
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: "Check.",
+        prompt: "Check.",
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
+
+    // When gemini-cli is explicitly verified, background Check runs with check tools; tools: "all" still fails closed.
+    const verifiedRunner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      geminiCommand: cli,
+      conversations,
+      acpScratchRoot: dir,
+      verifiedAcpCheckClients: ["gemini-cli"],
+    });
+    expect(
+      await verifiedRunner.run({
+        client: "gemini-cli",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Check.",
+        prompt: "Check.",
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(
+      await verifiedRunner.run({
         client: "gemini-cli",
         server: DUMMY_SERVER,
         tools: ["check_mind_yourself", "report_check"],
