@@ -1366,7 +1366,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return;
     }
     const preflight = preflighting.get(conversationId);
-    if (preflight) {
+    if (preflight && !preflight.stop.signal.aborted) {
       if (!options.lifetime.aborted) {
         try {
           options.turned(preflightEvent(preflight));

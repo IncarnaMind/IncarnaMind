@@ -86,10 +86,12 @@ const text = (value: unknown): string | null => (typeof value === "string" ? val
 export function readClaimScope(value: unknown): ClaimCheckScope {
   if (!isRecord(value)) return { folderId: null, widened: false };
   const chosen = storedSearchScope(value.chosen);
+  const searched = storedSearchScope(value.searched);
   return {
     folderId: text(value.folderId),
     widened: value.widened === true,
     ...(chosen && hasSearchScope(chosen) && { chosen }),
+    ...(searched && hasSearchScope(searched) && { searched }),
   };
 }
 

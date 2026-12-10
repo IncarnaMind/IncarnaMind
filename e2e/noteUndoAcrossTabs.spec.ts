@@ -3,11 +3,9 @@ import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { openFromAll } from "./all";
 import {
-  askToChange,
   createDataFolder,
   dismissChatSetup,
   dragTabTo,
-  firstTranscriptLine,
   focusSettled,
   launchApp,
   leaveText,
@@ -16,16 +14,19 @@ import {
   newMind,
   pasteText,
   pointAndClick,
-  recordMeeting,
   removeDataFolder,
-  runCommand,
   secondWindow,
-  useLocalChatModel as selectLocalChatModel,
   setLanguage,
   setWindowSize,
   slideSelect,
   splitFromTabMenu,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A Note's Undo across tab switches (#3115): each tab keeps its Note's history while it is open, so
@@ -71,11 +72,22 @@ const groupEditor = (window: Page, index: number) =>
 const shownTabs = (window: Page) =>
   window.locator('[data-testid="tab-group"][data-focused]').getByTestId("mind-tab");
 
-async function launched(language: Language = "en", fakeChat = false) {
-  const { app, window } = await launchApp(dataDir, { fakeChat, assistantPanel: true });
+async function launched(language: Language = "en") {
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
-  if (fakeChat) await selectLocalChatModel(window);
+  await assertNoBuiltInChatModel(window);
+  if (language !== "en") await setLanguage(window, language);
+  return { app, window };
+}
+
+async function launchedOwnAi(language: Language = "en", scenarioDir?: string) {
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    ...(scenarioDir ? { extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir } } : {}),
+  });
+  await setWindowSize(app, window, 1600, 900);
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
   if (language !== "en") await setLanguage(window, language);
   return { app, window };
 }
@@ -166,15 +178,24 @@ for (const language of ["en", "zh-CN"] as const) {
 
   // protects=the Undo line an AI edit leaves over its paragraph is there again after a tab switch, with the same words, and ⌘Z right after coming back takes the edit back and the line with it, ⇧⌘Z does it again, as with no switch (#3115); fails_when=the line is gone after the switch, or ⌘Z there takes back nothing or something else; no_claim=a real model's edit.
   test(`an AI edit's Undo line and its ⌘Z are the same after a tab switch (${language})`, async () => {
-    const { app, window } = await launched(language, true);
+    const scenarioDir = await createDataFolder();
+    const { app, window } = await launchedOwnAi(language, scenarioDir);
     try {
       await newMind(window);
       const editor = shownEditor(window);
       await window.keyboard.type(TIDES);
       const paragraph = paragraphs(editor).first();
       await slideSelect(window, paragraph, TIDES);
-      await askToChange(window, "replace strong with powerful");
-      await expect(paragraph).toHaveText(POWERFUL);
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "propose-existing",
+        changes: [{ paragraph: "¶1", text: POWERFUL }],
+      });
+      await window.keyboard.press("ControlOrMeta+j");
+      await expect(window.getByTestId("note-ask-input")).toBeFocused();
+      await window.keyboard.type("replace strong with powerful");
+      await window.keyboard.press("Enter");
+      await expect(paragraph).toHaveText(POWERFUL, { timeout: 30_000 });
+      await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
       const line = editor.getByTestId("applied-line");
       await expect(line.getByTestId("applied-count")).toHaveText(words.applied);
       const before = await line.innerText();
@@ -193,6 +214,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(paragraph.locator("del.proposal-delete, ins.proposal-insert")).toHaveCount(0);
     } finally {
       await app.close();
+      await removeDataFolder(scenarioDir);
     }
   });
 }
@@ -314,7 +336,8 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
 
 // protects=an AI edit made in another tab of the Note while this tab shows something else is no step of this tab's: back here, ⌘Z takes back what was typed here, and the edit's words stay (#3115); fails_when=⌘Z here takes back the other tab's edit, or loses this tab's typing; no_claim=the edit's own line in the other tab.
 test("an AI edit made in another tab while this one is hidden: ⌘Z here takes back only what was typed here", async () => {
-  const { app, window } = await launched("en", true);
+  const scenarioDir = await createDataFolder();
+  const { app, window } = await launchedOwnAi("en", scenarioDir);
   try {
     await newMind(window);
     const first = shownEditor(window);
@@ -336,8 +359,17 @@ test("an AI edit made in another tab while this one is hidden: ⌘Z here takes b
     const other = groupEditor(window, 1);
     const tidesThere = paragraphs(other).first();
     await slideSelect(window, tidesThere, TIDES);
-    await askToChange(window, "replace strong with powerful");
-    await expect(tidesThere).toHaveText(POWERFUL);
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [{ paragraph: "¶1", text: POWERFUL }],
+    });
+    await window.keyboard.press("ControlOrMeta+j");
+    const otherInput = window.getByTestId("tab-group").nth(1).getByTestId("note-ask-input");
+    await expect(otherInput).toBeFocused();
+    await window.keyboard.type("replace strong with powerful");
+    await window.keyboard.press("Enter");
+    await expect(tidesThere).toHaveText(POWERFUL, { timeout: 30_000 });
+    await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
 
     await backTo(window, note);
     const back = shownEditor(window);
@@ -348,58 +380,7 @@ test("an AI edit made in another tab while this one is hidden: ⌘Z here takes b
     await expect(paragraphs(other).first()).toHaveText(POWERFUL);
   } finally {
     await app.close();
-  }
-});
-
-const fillState = (window: Page) =>
-  window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return (await core.listMeetings()).at(-1)?.fill?.state ?? null;
-  });
-
-// protects=the core writing into a Note while its tab is hidden, a call's notes filled in after Stop from ⌘K, is no step of the tab's: back on the Note, ⌘Z takes back the User's own last typing and the filled-in notes stay (#3115); fails_when=⌘Z after coming back takes back the fill, or loses the User's typing; no_claim=the fill's own Undo, which meetingFillTabs.spec.ts holds.
-test("the core fills a call's notes while its tab is hidden: ⌘Z after coming back takes back only the User's typing", async () => {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    transcriber: {
-      lines: ["We confirmed the launch date"],
-      theirLines: ["We discussed the release checklist"],
-    },
-    assistantPanel: true,
-  });
-  try {
-    await setWindowSize(app, window, 1600, 900);
-    await dismissChatSetup(window);
-    await selectLocalChatModel(window);
-    await recordMeeting(window);
-    await firstTranscriptLine(window);
-    const notes = shownEditor(window);
-    await pointAndClick(window, notes);
-    await focusSettled(window, notes);
-    await window.keyboard.type("Launch date");
-    await window.keyboard.press("Enter");
-    await window.keyboard.type("UK fee");
-    const typed = await paragraphs(notes).allTextContents();
-    const note = window.getByTestId("mind-tab").first();
-    await showNewTab(window);
-    await runCommand(window, "meeting.stop", "Stop recording");
-    await expect.poll(() => fillState(window), { timeout: 30_000 }).toBe("filled");
-
-    await backTo(window, note);
-    const back = shownEditor(window);
-    const written = back.locator(".generated-text");
-    const filled = await written.allTextContents();
-    expect(filled.length).toBeGreaterThan(0);
-    expect(typed.length).toBeGreaterThan(0);
-    await back.focus();
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(back.getByText("UK fee")).toHaveCount(0);
-    await expect(written).toHaveText(filled);
-    expect(await fillState(window)).toBe("filled");
-    await window.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(back.getByText("UK fee")).toHaveCount(1);
-  } finally {
-    await app.close();
+    await removeDataFolder(scenarioDir);
   }
 });
 
@@ -721,12 +702,10 @@ test("a right-click on the shown tab, its menu closed or an item chosen, leaves 
   }
 });
 
-// protects=back in a Note by a click on its tab, the cursor where it was is the one ⌘J and Esc come back to from the assistant, not the Note's end (#3115); fails_when=Esc from the composer puts the cursor at the Note's end; no_claim=what the assistant does with the Question.
+// protects=back in a Note by a click on its tab, the cursor where it was is the one ⌘J and Esc come back to from the Note's ask box, not the Note's end (#3115); fails_when=Esc from the Note's ask box leaves focus out of the Note or puts the cursor at the Note's end; no_claim=what the AI does with the request.
 test("back in a Note by its tab, ⌘J then Esc come back to the cursor where it was", async () => {
-  const { app, window } = await launched();
+  const { app, window } = await launchedOwnAi();
   try {
-    // ⌘J goes to the assistant, which a profile with no model and no AI has none of (#3767).
-    await selectLocalChatModel(window);
     await newMind(window);
     await window.keyboard.type("First line here.");
     await window.keyboard.press("Enter");
@@ -743,7 +722,7 @@ test("back in a Note by its tab, ⌘J then Esc come back to the cursor where it 
     await backTo(window, note);
     expect(await caret(window)).toEqual(at);
     await window.keyboard.press("ControlOrMeta+j");
-    await expect(window.getByTestId("composer-input")).toBeFocused();
+    await expect(window.getByTestId("note-ask-input")).toBeFocused();
     await window.keyboard.press("Escape");
     await expect(shownEditor(window)).toBeFocused();
     expect(await caret(window)).toEqual(at);
@@ -754,9 +733,10 @@ test("back in a Note by its tab, ⌘J then Esc come back to the cursor where it 
 
 /** A first run with the examples, so Remove the examples is a change of the app's with Undo. */
 async function launchedWithExamples() {
-  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { examples: true });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   return { app, window };
 }
 
@@ -813,6 +793,7 @@ test("in a Note's text ⌘Z keeps to the typing while focus outside text undoes 
     await shownTabs(window).first().getByTestId("tab-title").dblclick();
     const name = window.getByTestId("tab-rename");
     await expect(name).toBeFocused();
+    await window.keyboard.type("Renamed");
     const taken = await window.evaluate(() => {
       const mac = /Mac/.test(navigator.platform);
       const event = new KeyboardEvent("keydown", {

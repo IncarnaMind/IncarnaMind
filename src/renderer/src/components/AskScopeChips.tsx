@@ -147,6 +147,7 @@ export function AskScopeChips({
           data-testid={`${testIdPrefix}-chip`}
           data-scope-kind={item.kind}
           data-scope-id={item.id}
+          data-deleted={item.deleted ? "" : undefined}
           data-walled={item.walled ? "" : undefined}
           title={item.title}
           className={`note-ask-input-quote ask-scope-chip ${item.deleted ? "ask-scope-chip--deleted" : ""}`}
@@ -218,12 +219,29 @@ export function NoteScopeChip({
 
   const only = items.length === 1;
   const allDocuments = items.every((each) => each.kind === "document");
+  const deletedCount = items.filter((each) => each.deleted).length;
+  const allDeleted = deletedCount === items.length;
+  const someDeleted = deletedCount > 0 && !allDeleted;
   const sep = language === "zh-CN" ? "、" : ", ";
-  const label = only
+  const baseLabel = only
     ? first.name
     : allDocuments
       ? t("scope.chip.count.documents", { count: items.length })
       : t("scope.chip.count.items", { count: items.length });
+  const label = only
+    ? baseLabel
+    : allDeleted
+      ? t(deletedCount === 1 ? "scope.chip.count.deleted.one" : "scope.chip.count.deleted", {
+          count: deletedCount,
+        })
+      : someDeleted
+        ? t(
+            deletedCount === 1
+              ? "scope.chip.count.withDeleted.one"
+              : "scope.chip.count.withDeleted",
+            { label: baseLabel, count: deletedCount },
+          )
+        : baseLabel;
   const tooltip = only ? first.title : items.map((each) => each.name).join(sep);
   const walled = only && first.walled;
   const removeLabel = only ? t("scope.chip.remove", { name: first.name }) : t("scope.chip.clear");
@@ -233,9 +251,11 @@ export function NoteScopeChip({
       data-testid="note-ask-scope-chip"
       data-scope-kind={only ? first.kind : allDocuments ? "documents" : "mixed"}
       data-scope-count={items.length}
+      data-deleted={allDeleted ? "" : undefined}
+      data-has-deleted={someDeleted ? "" : undefined}
       data-walled={walled ? "" : undefined}
       title={tooltip}
-      className={`note-ask-input-quote note-ask-scope-chip ${only && first.deleted ? "ask-scope-chip--deleted" : ""}`}
+      className={`note-ask-input-quote note-ask-scope-chip ${allDeleted ? "ask-scope-chip--deleted" : ""}`}
     >
       <ScopeIcon
         item={allDocuments ? { kind: "document", documentKind: first.documentKind } : first}

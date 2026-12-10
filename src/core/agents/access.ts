@@ -85,6 +85,8 @@ import {
   type ChosenScopeCovered,
   countNoteCheckRows,
   isMarkScopeBeyondReach,
+  type OmittedChosenDocuments,
+  omittedChosenNotices,
   summarizeCheckEnd,
   toldCheckRow,
 } from "../answers/checks/chosenScopeReach";
@@ -997,6 +999,7 @@ export interface AgentMindCheck extends AgentCheckedNote {
    */
   status: "checked" | "running" | "stopped";
   stopped: string | null;
+  message?: string;
 }
 
 /** Deduplicated structural frame shared by sentences in a check response (#3973). */
@@ -1869,6 +1872,8 @@ export interface AgentAccessDeps {
   noteSearchScope?(mindId: string): readonly string[] | null;
   /** Whether every Document named by a check mark's chosen Search scope lies within `reach` (#4275). */
   chosenScopeWithin?(mindId: string, chosen: SearchScope, reach: ReadonlySet<string>): boolean;
+  /** Counts chosen Documents dropped from a Note's Search scope as deleted or walled (#4292). */
+  chosenScopeOmitted?(mindId: string): OmittedChosenDocuments;
   /** A new, empty Mind in a Folder, or in none; with no `title`, its text names it. */
   createMind(title: string, folderId: string | null): Mind;
   /** How many Notes the pairing wrote since `since` (ISO 8601, UTC). */
@@ -9109,12 +9114,20 @@ export function createAgentAccess(
     return run;
   };
 
-  /** Nothing to check a Note against: none in its Folder, or none at all for a Note in no Folder. */
-  const noDocuments = (mind: Mind) =>
-    new AgentRefusedError(
+  /** Nothing to check a Note against: deleted/walled chosen Documents, empty Folder, or none at all. */
+  const noDocuments = (mind: Mind) => {
+    const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, true);
+    return new AgentRefusedError(
       "invalid",
-      t(mind.folderId === null ? "agents.check.noDocuments.unfiled" : "agents.check.noDocuments"),
+      omitted.length > 0
+        ? omitted.join(" ")
+        : t(
+            mind.folderId === null
+              ? "agents.check.noDocuments.unfiled"
+              : "agents.check.noDocuments",
+          ),
     );
+  };
   /** The Documents are there, only not read yet (#3906): the agent may try again in a while. */
   const stillReading = () => new AgentRefusedError("invalid", t("agents.check.reading"));
 
@@ -14234,12 +14247,17 @@ export function createAgentAccess(
             : stopped
               ? ("stopped" as const)
               : ("checked" as const);
+        const omitted =
+          status === "running"
+            ? []
+            : omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false);
         return {
           result: fitChecked(note, listed, (fitted) => ({
             mindId: mind.id,
             title: mindName(mind),
             status,
             stopped,
+            ...(omitted.length > 0 && { message: omitted.join(" ") }),
             ...fitted,
           })),
           count: listed,
@@ -14305,7 +14323,14 @@ export function createAgentAccess(
         const { counts, ...results } = checkEnd(record, chosenCovered);
         const { canBeCited, supported, ...otherCounts } = counts;
         const end = { ...results, counts: { ...otherCounts, supported: supported + canBeCited } };
-        if (settled.end.outcome === "landed") return done({ status: "checked", ...end });
+        const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false);
+        if (settled.end.outcome === "landed") {
+          return done({
+            status: "checked",
+            ...end,
+            ...(omitted.length > 0 && { message: omitted.join(" ") }),
+          });
+        }
         return done({ status: settled.end.outcome, message, ...end });
       });
     },
@@ -14476,19 +14501,22 @@ export function createAgentAccess(
               sentences: [] as AgentCheckTask["sentences"],
               ...(checkNotRead !== null && { notRead: checkNotRead }),
             };
-            const doneHow = nothingLeftHow(
-              tooLongNotice,
-              () =>
-                sentencesNow(
-                  pairing,
-                  mind.id,
-                  true,
-                  scopeMindId,
-                  reportRunScopeFor(pairing.id, mind.id),
-                ),
-              joinLeft,
-              t,
-            );
+            const doneHow = [
+              nothingLeftHow(
+                tooLongNotice,
+                () =>
+                  sentencesNow(
+                    pairing,
+                    mind.id,
+                    true,
+                    scopeMindId,
+                    reportRunScopeFor(pairing.id, mind.id),
+                  ),
+                joinLeft,
+                t,
+              ),
+              ...omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false),
+            ].join(" ");
             const doneWith =
               (checked?: AgentCheckedNote) =>
               (
@@ -15825,8 +15853,11 @@ export function createAgentAccess(
           const marksTooLong =
             page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : drawnTooLong;
           const after = marksTooLong !== undefined ? [...lines, marksTooLong] : lines;
+          const omittedScope = end
+            ? omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false)
+            : [];
           const result = end
-            ? reportOf([...after, countedLine, ...standsLine], end)
+            ? reportOf([...after, countedLine, ...standsLine, ...omittedScope], end)
             : next && share
               ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
               : shown

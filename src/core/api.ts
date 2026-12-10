@@ -8794,6 +8794,8 @@ export interface ClaimCheckScope {
   folderId: string | null;
   widened: boolean;
   chosen?: SearchScope;
+  /** Subset actually searched when an outside AI checked an unfiled, unscoped Note within its reach (#4292). */
+  searched?: SearchScope;
 }
 
 /**

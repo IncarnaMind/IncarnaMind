@@ -6,6 +6,7 @@ import type { AgentNoteSearchScope } from "./noteRequestPrompt";
 import {
   liveDocumentsWithTags,
   type NoteScopeOutsideReader,
+  noteHasTranscript,
   noteStartResult,
   resolveNoteScopeOutside,
 } from "./noteScopeReach";
@@ -50,7 +51,9 @@ export interface ResolveNoteSearchScopeDeps {
   folders(): readonly { id: string; name: string }[];
   tags(): readonly { id: string; name: string }[];
   documents(ids: readonly string[]): readonly { id: string; name: string }[];
+  tagDocuments?(tagIds: readonly string[]): readonly string[];
   folderParts(folderId: string): AgentNoteFolderParts | null;
+  hasTranscript?(): boolean;
 }
 
 /**
@@ -84,7 +87,14 @@ export function resolveNoteSearchScope(
   });
   // Preserve an empty chosen scope object so callers don't fall back to the Note's Folder when every chosen item became unreachable (#4275).
   if (folders.length === 0 && tags.length === 0 && documents.length === 0) {
-    return { folders: [], documents: [] };
+    let narrowed = false;
+    if (deps.hasTranscript?.()) {
+      const tagDocs = chosen.tagIds.length > 0 ? (deps.tagDocuments?.(chosen.tagIds) ?? []) : [];
+      const readable =
+        tagDocs.length > 0 ? deps.reads({ folderIds: [], documentIds: tagDocs }).documentIds : [];
+      narrowed = readable.length === 0;
+    }
+    return { folders: [], documents: [], ...(narrowed && { narrowed: true as const }) };
   }
   const singleFolder = oneFolderOf(chosen);
   const folderParts =
@@ -196,8 +206,10 @@ export function createNoteScopeCallbacks(deps: {
         folders: () => deps.library.folders(),
         tags: deps.tags,
         documents: deps.documents,
+        tagDocuments: (tagIds) => liveDocumentsWithTags(deps.db, tagIds),
         folderParts: (folderId) =>
           deps.agents.folderParts(pairingId, folderId, startedVersion, deliveryVerified),
+        hasTranscript: () => noteHasTranscript(deps.db, mindId),
       }),
     noteScopeOutside: (pairingId: string, mindId: string) =>
       resolveNoteScopeOutside({

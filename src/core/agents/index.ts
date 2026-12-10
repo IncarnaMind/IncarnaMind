@@ -548,6 +548,7 @@ export function createAgents(options: AgentsOptions) {
       checksOnly: checksOnly.filter((id) => !hostedEnabled.includes(id)),
       tickedOnly: pairings.filter((each) => tickedOnly.has(each.id)).map((each) => each.id),
       ...(consentTakenBack.length > 0 && { consentTakenBack }),
+      ...(listenProblem !== null && { listenerUnavailable: true as const }),
       ...(disconnectedNames && { disconnectedNames }),
       customAcpCommand,
     };
@@ -1211,6 +1212,7 @@ export function createAgents(options: AgentsOptions) {
   const syncListening = (): Promise<void> => {
     listening = listening.then(async () => {
       if (closed) return;
+      const hadProblem = listenProblem !== null;
       if (shouldListen() && !listener) {
         try {
           const opened = await listenForAgents(options.socketPath, serve, {
@@ -1246,6 +1248,7 @@ export function createAgents(options: AgentsOptions) {
         listenProblemPath = null;
         await stopListening();
       }
+      if ((listenProblem !== null) !== hadProblem) changed();
     });
     return listening;
   };
