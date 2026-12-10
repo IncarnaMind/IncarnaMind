@@ -13,7 +13,7 @@
 
 <p align="center"><b>The artifact layer for any agent: what your AI writes, checked against your files.</b></p>
 
-<p align="center">A free, open-source desktop app for macOS, Windows and Linux.<br>Your files in one Library, sorted and searchable, your meetings with them.<br>The AI you already use writes here. Then check every sentence and figure against the page it came from.</p>
+<p align="center">A free, open-source desktop app for macOS, Windows and Linux.<br>Your own AI writes here—notes, pages, decks, workbooks and Word files—kept in one place with your files and meetings.<br>Check every sentence and figure against the page it came from, and keep every version.</p>
 
 <p align="center">No IncarnaMind account needed. Connect Claude Code or <a href="docs/agents.md">another AI you already use</a>.</p>
 
@@ -70,22 +70,13 @@ npm install && npm run dev
 
 | | |
 |---|---|
-| **Your AI writes here** | Connect [Claude Code](docs/claude-code.md) or [another agent](docs/agents.md) to all your Documents, or the Folders you choose. What it writes opens here as a Note. A Note is a notebook for one topic. A change you ask your AI for is written into your Note at once, and ⌘Z takes it back. |
-| **Check** | Check a Note, or a PDF, Word file, deck or workbook someone sent you, against your files, sentence by sentence. Only what needs a look is marked, with the page that decides it, and one click hands the sentence to your AI to fix. Figures over a whole sheet are worked out again on your computer, with the working shown. |
-| **Library** | Your files, read where they are: PDF, Word, PowerPoint, Excel and more. Ask them all at once, every page cited. |
-| **Sort** | Link your folders. Organize suggests Folders and Tags for you to accept. |
-| **Meet** | A live transcript made on your computer, help during the call, and notes that cite who said what. Your AI can find and cite a meeting too. |
-| **Write and analyse** | No agent? IncarnaMind's own assistant drafts, charts spreadsheets and asks many documents the same questions, every input cited. |
-| **Word** | Edit a Word file and export it as Word again: the parts you didn't touch stay exactly as they were, and your edits can go in as tracked changes. Or export a Note to Word with footnotes in eight citation styles. |
-
-<details>
-<summary><b>More</b></summary>
-
-- Search OpenAlex, arXiv and PubMed for papers, save web pages, and import references from Zotero, BibTeX, RIS or CSL JSON.
-- Add MCP servers and `SKILL.md` Skills. Anything that could change something asks you first.
-- The whole app is in English and Chinese.
-
-</details>
+| **Your AI makes it here** | Connect [Claude Code](docs/claude-code.md), [Codex](docs/codex.md), OpenCode or [another AI you already use](docs/agents.md) to all your Documents, or the Folders you choose. What it makes lands here: a Note, a page, a deck, a workbook or a Word file. A Note is a notebook for one topic. Changes you ask for write into your Note at once, and ⌘Z takes them back. |
+| **All in one list** | Your own files (PDF, Word, PowerPoint, Excel and more, read where they sit on disk), everything your AI made and your meetings sit in one searchable list, **All**, filtered by Documents, Made by AI, Meetings or any Folder. |
+| **Open as a tab** | Click any item—a Note, a page, a deck, a workbook, a Word file, a PDF or a meeting—and it opens in a tab, ready to read, edit or check beside your files. |
+| **One Check for every item** | One press checks a Note, page, deck, workbook, Word file, PDF or saved web page against your files, sentence by sentence and figure by figure. Only what needs a look is marked, with the page that decides it, and the result stays with that item and version; one click hands a sentence back to your AI to fix. |
+| **One version list** | Every item keeps one version list beside its title: who changed it, when, and word-by-word comparison for text. Put back any earlier version in one step, undoable with ⌘Z; external files keep their older versions read-only. |
+| **Meetings** | Record a call and transcribe it on your computer, with a live transcript and a Note that cites who said what. Your AI can search and cite meetings alongside your files. |
+| **Word in and out** | Import a Word file as a Note and export it back as Word—the untouched parts stay as they were, and your edits can go in as tracked changes—or export a checked Word file with only the sentences that need a look marked as Word comments. |
 
 ## How the check works
 
