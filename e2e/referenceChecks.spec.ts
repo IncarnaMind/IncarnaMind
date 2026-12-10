@@ -131,7 +131,7 @@ async function verifyPaper(width: number) {
   // One press checks the paper (#4170); its card holds the references line.
   const check = window.getByTestId("file-check").getByTestId("note-check");
   await pointAndClick(window, check);
-  await expect(check).not.toHaveAttribute("data-state", /check|checking/, { timeout: 60_000 });
+  await expect(check).not.toHaveAttribute("data-state", /^(check|checking)$/, { timeout: 60_000 });
   if (!(await window.getByTestId("file-check-card").isVisible()))
     await pointAndClick(window, check);
   await expect(window.getByTestId("references-line")).toBeVisible();

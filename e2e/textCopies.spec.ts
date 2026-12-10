@@ -108,7 +108,9 @@ for (const each of CASES) {
       const check = window.getByTestId("file-check").getByTestId("note-check");
       await expect(check).toHaveAttribute("data-state", "check");
       await pointAndClick(window, check);
-      await expect(check).not.toHaveAttribute("data-state", /check|checking/, { timeout: 60_000 });
+      await expect(check).not.toHaveAttribute("data-state", /^(check|checking)$/, {
+        timeout: 60_000,
+      });
 
       // Its own PDF never supports the file's claims: none is supported, and each is unsupported.
       const marks = window.getByTestId("file-check-marks").getByTestId("claim-mark");

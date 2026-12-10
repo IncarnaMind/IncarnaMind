@@ -1431,7 +1431,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // other sentences are left to go with the question (#4244).
         const asking =
           draw && !narrow && draw.taskSuffix === undefined
-            ? referenceAskIn(note.references(), draw.share.references, lines, new Set(unheld))
+            ? referenceAskIn(note.references(), draw.share.references, open, new Set(unheld))
             : null;
         const besideAsk = asking ? notHeld.filter((each) => !asking.waiting.has(each)) : notHeld;
         const sentences = draw
@@ -1498,7 +1498,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               questions.byTask.set(task, ask);
               const askedBlocks = new Set(ask.map((each) => each.blockId));
               for (const id of askedBlocks) questions.asked.add(id);
-              for (const line of lines) {
+              for (const line of unheld) {
                 if (!askedBlocks.has(line.blockId)) continue;
                 share.held.set(lineId(line), task);
                 askedLines += 1;

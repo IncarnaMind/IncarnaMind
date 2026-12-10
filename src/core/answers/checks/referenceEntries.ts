@@ -77,21 +77,24 @@ export interface ReferenceAsk extends ReferenceAsked {
 
 /**
  * The proposed Blocks a page asks about: whole entries, in order, each Block of which `waiting`
- * holds, as many as fit beside the page's sentences.
+ * holds or has nothing left to judge (`settled`, and not shown), as many as fit beside the page's
+ * sentences.
  */
-export function nextReferenceAsk(
+function nextReferenceAsk(
   list: ReferenceList,
   proposed: ReadonlySet<string>,
   waiting: (blockId: string) => boolean,
+  settled: (blockId: string) => boolean,
 ): ReferenceAsk[] {
   const asks: ReferenceAsk[] = [];
   const taken = new Set<string>();
   let tokens = 0;
   for (const entry of list.entries) {
-    if (!entry.blockIds.every((id) => proposed.has(id) && (taken.has(id) || waiting(id)))) {
-      continue;
-    }
-    const fresh = entry.blockIds.filter((id) => !taken.has(id));
+    const askable = entry.blockIds.every(
+      (id) => proposed.has(id) && (taken.has(id) || waiting(id) || settled(id)),
+    );
+    const fresh = entry.blockIds.filter((id) => !taken.has(id) && waiting(id));
+    if (!askable || fresh.length === 0) continue;
     const texts = fresh.map((id) => shown(list.texts.get(id) ?? ""));
     const more = texts.reduce((sum, text) => sum + estimateTokens(text), 0);
     if (asks.length > 0 && tokens + more > ASKED_TOKENS) break;
@@ -142,26 +145,35 @@ export interface ReferenceQuestions {
 }
 
 /**
- * What a draw asks about the reference list: the next proposed Blocks no page asked about yet,
- * each of whose lines `free` holds, and the lines of every such Block, which wait for a page
- * that asks about them. Null when none is left to ask about.
+ * What a draw asks about the reference list: the next proposed Blocks no page asked about yet
+ * whose lines still to judge (`open`) are all `free`, and the lines of every such Block, which
+ * wait for a page that asks about them. Null when none is left to ask about.
  */
 export function referenceAskIn<L extends { blockId: string }>(
   proposal: ReferenceProposal | null,
   questions: ReferenceQuestions | undefined,
-  lines: readonly L[],
+  open: readonly L[],
   free: ReadonlySet<L>,
 ): { ask: ReferenceAsk[]; waiting: ReadonlySet<L> } | null {
   if (!proposal) return null;
   const byBlock = new Map<string, L[]>();
-  for (const line of lines) {
+  for (const line of open) {
     if (proposal.proposed.has(line.blockId)) {
       byBlock.set(line.blockId, [...(byBlock.get(line.blockId) ?? []), line]);
     }
   }
-  const isWaiting = (blockId: string) =>
-    !questions?.asked.has(blockId) && (byBlock.get(blockId) ?? []).every((line) => free.has(line));
-  const ask = nextReferenceAsk(proposal.list, proposal.proposed, isWaiting);
+  // A line is skipped by its words, so leaving one entry out can skip a line of another that
+  // reads the same; that entry is still asked about for the lines it has left.
+  const isWaiting = (blockId: string) => {
+    const ofBlock = byBlock.get(blockId) ?? [];
+    return (
+      !questions?.asked.has(blockId) &&
+      ofBlock.length > 0 &&
+      ofBlock.every((line) => free.has(line))
+    );
+  };
+  const isSettled = (blockId: string) => !byBlock.has(blockId);
+  const ask = nextReferenceAsk(proposal.list, proposal.proposed, isWaiting, isSettled);
   if (ask.length === 0) return null;
   const waiting = [...proposal.proposed].filter(isWaiting).flatMap((id) => byBlock.get(id) ?? []);
   return { ask, waiting: new Set(waiting) };

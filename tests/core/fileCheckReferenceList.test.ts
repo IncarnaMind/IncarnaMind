@@ -50,13 +50,18 @@ beforeAll(async () => {
   await buildAgentShim();
 }, 60_000);
 
-/** Checks a file of `paragraphs` on the User's own AI, answering each page's ask with `answer`. */
-async function checkFile(paragraphs: readonly string[], answer: Answer = reader) {
+/**
+ * Checks a file of `paragraphs` on the User's own AI, answering each page's ask with `answer`;
+ * with `apart`, each run after the first starts that many milliseconds late.
+ */
+async function checkFile(paragraphs: readonly string[], answer: Answer = reader, apart = 0) {
   const steps: unknown[] = [];
   const asked: string[] = [];
   const drawn: string[] = [];
+  let started = 0;
   const own = runner(async (agent, request) => {
     const mindId = mindIdOf(request);
+    if (started++ > 0 && apart > 0) await new Promise((resolve) => setTimeout(resolve, apart));
     const take = async (name: string, args: Record<string, unknown>) => {
       const result = (await agent.callTool({ name, arguments: args })) as {
         structuredContent?: unknown;
@@ -244,30 +249,37 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(beyond.leftOut).toBe(3);
   });
 
-  // protects=a list longer than one page's question is asked over the pages that follow, every entry left out once and counted once; fails_when=entries past the first question are judged as sentences or counted twice
-  test("a long list is asked over several pages, each entry counted once", async () => {
-    const entries = Array.from(
-      { length: 120 },
-      (_, at) =>
-        `[${at + 1}] Aldridge, A. (${2000 + (at % 24)}). Coastal Sediment Record ${at + 1}. Maritime Press, 14(2), 45-62.`,
-    );
-    const prose = Array.from(
-      { length: 40 },
-      (_, at) => `Berth ${at + 1} handled ${500 + at} vessels in 2025.`,
-    );
-    const { steps, checked, leftOut } = await checkFile([
-      "# Harbour report",
-      ...prose,
-      "# References",
-      ...entries,
-    ]);
-    const asking = steps.filter(
-      (step) => ((step as { given?: Page }).given?.references ?? []).length > 0,
-    );
-    expect(asking.length).toBeGreaterThan(1);
-    expect(checked).toEqual(prose);
-    expect(leftOut).toBe(120);
-  });
+  // protects=a list longer than one page's question is asked over the pages that follow, every entry left out once and counted once, whether the runs start together or one after another, though its entries share lines word for word; fails_when=entries past the first question are judged as sentences, asked twice or counted twice
+  test.each([
+    ["together", 0],
+    ["one after another", 2_000],
+  ])(
+    "a long list is asked over several pages, each entry counted once (runs start %s)",
+    async (_, apart) => {
+      const entries = Array.from(
+        { length: 120 },
+        (_, at) =>
+          `[${at + 1}] Aldridge, A. (${2000 + (at % 24)}). Coastal Sediment Record ${at + 1}. Maritime Press, 14(2), 45-62.`,
+      );
+      const prose = Array.from(
+        { length: 40 },
+        (_, at) => `Berth ${at + 1} handled ${500 + at} vessels in 2025.`,
+      );
+      const { steps, asked, checked, leftOut } = await checkFile(
+        ["# Harbour report", ...prose, "# References", ...entries],
+        reader,
+        apart,
+      );
+      const asking = steps.filter(
+        (step) => ((step as { given?: Page }).given?.references ?? []).length > 0,
+      );
+      expect(asking.length).toBeGreaterThan(1);
+      expect([...asked].sort()).toEqual([...entries].sort());
+      expect(checked).toEqual(prose);
+      expect(leftOut).toBe(120);
+    },
+    60_000,
+  );
 
   // protects=a Chinese reference list is left out and counted as an English one is; fails_when=Chinese entries are judged as sentences
   test("a Chinese reference list is left out and counted", async () => {
