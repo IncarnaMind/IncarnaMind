@@ -969,5 +969,175 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     revokeOnSecondAdmit = true;
     const revokingAccess = makeAccess(async () => []);
     await expect(revokingAccess.preloadCheckTask?.("mind-1")).rejects.toThrow(AgentRefusedError);
+
+    // #4253 item 2: if access is revoked after preloadCheckTask, deliverPreloadedCheckTask returns null cleanly without throwing or reporting an unexpected error.
+    admitCalls = 0;
+    revokeOnSecondAdmit = false;
+    reported.length = 0;
+    const deliverRevoked = makeAccess(() => Promise.resolve([]));
+    const preloaded = await deliverRevoked.preloadCheckTask?.("mind-1");
+    expect(preloaded).toBeTruthy();
+    revokeOnSecondAdmit = true;
+    admitCalls = 1;
+    expect(deliverRevoked.deliverPreloadedCheckTask?.(true)).toBeNull();
+    expect(reported).toEqual([]);
+  });
+
+  // protects=editing a Document between preloadCheckTask and deliverPrompt drops stale Passage text and falls back to the plain offer before sending (#4253 item 1); fails_when=deliverPrompt still ships pre-edit Passage text or records disclosure activity for stale Passages
+  it("drops stale Passage text at deliverPrompt when an offered Document is edited after draw (#4253)", async () => {
+    const docAText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
+    let sourcesDir = "";
+    let docId = "";
+    let deliveredPrompt = "";
+
+    const { core, sources, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
+      [{ name: "Northwind-Q3.md", content: docAText }],
+      async (_agent, request) => {
+        expect(request.deliverPrompt).toBeDefined();
+        const beforeHash = (await core.listDocuments()).find((d) => d.id === docId)?.contentHash;
+        await writeSourceFile(
+          sourcesDir,
+          "Northwind-Q3.md",
+          "# Northwind Q3\n\nNorthwind reported Q3 revenue of $99.9 million after restatement.\n",
+        );
+        await core.reconcileDocuments();
+        await waitForDocuments(core, (current) => {
+          const updated = current.find((d) => d.id === docId);
+          expect(updated?.status).toBe("ready");
+          expect(updated?.contentHash).not.toBe(beforeHash);
+        });
+        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Checked after edit." };
+      },
+      "antigravity",
+      { autoDeliver: false },
+    );
+
+    sourcesDir = sources;
+    const docA = docs[0];
+    if (!docA) throw new Error("Expected docA");
+    docId = docA.id;
+
+    writeMind(mindClient, [
+      citedParagraph("Northwind reported Q3 revenue of $48.2 million.", [
+        await citationOf(core, docA, "Northwind reported Q3 revenue of $48.2 million."),
+      ]),
+    ]);
+    await mindClient.settled();
+
+    await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
+    await waitDone(1);
+
+    const offer = extractPreloadedOffer(deliveredPrompt);
+    expect(offer.passages).toBeUndefined();
+    expect(offer.sentences).toHaveLength(1);
+    expect(offer.sentences[0]?.passages).toBeUndefined();
+    expect(offer.sentences[0]?.cited).toBeUndefined();
+    expect(offer.how).toContain("For each sentence: search the Documents with `search`");
+    expect(deliveredPrompt).not.toContain(
+      "Its `passages` holds the cited and closest Passages for these sentences",
+    );
+    expect(deliveredPrompt).not.toContain("Northwind-Q3.md");
+
+    const activity = await core.listAgentActivity(pairingId);
+    expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
+  });
+
+  // protects=a refusal from liveReach during deliverPrompt sends the request cleanly without <preloaded-check-data> instead of throwing or falling back to stale preloadedCheckTask (#4253 item 2); fails_when=deliverPrompt throws or ships <preloaded-check-data> after pairing access is revoked
+  it("delivers the request without <preloaded-check-data> when pairing access is revoked before deliverPrompt (#4253)", async () => {
+    const docAText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
+    let deliveredPrompt = "";
+
+    const { core, docs, mindId, mindClient, pairingId, events } = await setupHarness(
+      [{ name: "Northwind-Q3.md", content: docAText }],
+      async (_agent, request) => {
+        expect(request.deliverPrompt).toBeDefined();
+        await core.setLocalOnly(true);
+        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Delivered without preload." };
+      },
+      "antigravity",
+      { autoDeliver: false },
+    );
+
+    const docA = docs[0];
+    if (!docA) throw new Error("Expected docA");
+    writeMind(mindClient, [
+      citedParagraph("Northwind reported Q3 revenue of $48.2 million.", [
+        await citationOf(core, docA, "Northwind reported Q3 revenue of $48.2 million."),
+      ]),
+    ]);
+    await mindClient.settled();
+
+    await core.askInNote({ mindId, pairingId, words: "Check this note against the documents." });
+    await expect
+      .poll(() => events.filter((event) => event.state !== "working").length, { timeout: 10_000 })
+      .toBe(1);
+
+    expect(deliveredPrompt).toContain("Check this note against the documents.");
+    expect(deliveredPrompt).not.toContain("<preloaded-check-data>");
+    expect(deliveredPrompt).not.toContain("Northwind-Q3.md");
+
+    const activity = await core.listAgentActivity(pairingId);
+    expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
+  });
+
+  // protects=when a Document is edited between Passage search and offer completion so deps.passage returns null, delivery drops the stale Passage instead of matching the current Document hash (#4253); fails_when=drawnVersions keeps the current Document hash when a drawn Passage is already gone
+  it("drops drawn Passages when a drawn Passage is no longer live before offer completion (#4253)", async () => {
+    const { createPreloadOfferState } = await import("../../src/core/agents/preloadOfferState");
+    const disclosed: string[][] = [];
+    const activity: unknown[] = [];
+    const state = createPreloadOfferState({
+      pairingId: "p1",
+      readDocumentsEffect: { action: "read", scope: { kind: "documents" } },
+      clipSummary: (title) => title,
+      liveReach: () => new Set(["doc-1"]),
+      documentsNamed: () => [{ id: "doc-1", contentHash: "hash-new" }],
+      passage: () => null,
+      recordDisclosure: (ids) => disclosed.push([...ids]),
+      recordActivity: (entry) => activity.push(entry),
+      reportError: () => {},
+    });
+
+    await state.preload("mind-1", undefined, async () => {
+      const silent = state.takeSilent();
+      if (!silent) throw new Error("Expected silent preload state");
+      silent.offerShare.all.add("s1");
+      silent.offerShare.held.set("s1", "t1");
+      silent.offerShare.tasks.set("t1", { lines: ["s1"], numbers: [1], givenBack: false });
+      const plainTask: AgentCheckTask = {
+        mindId: "mind-1",
+        title: "Northwind Brief",
+        task: "t1",
+        sentences: [{ n: 1, text: "Revenue was $48.2 million." }],
+        how: "For each sentence: search the Documents with `search`.",
+      };
+      silent.setPlainFallback?.(plainTask, undefined);
+      const taskWithPassages: AgentCheckTask = {
+        ...plainTask,
+        passages: [
+          {
+            ref: "P1",
+            passageId: "gone-passage-id",
+            documentId: "doc-1",
+            document: "Northwind-Q3.md",
+            location: "Page 1",
+            text: "Stale passage drawn before edit.",
+          },
+        ],
+      };
+      if (silent.accept(taskWithPassages)) {
+        silent.onAccepted?.(taskWithPassages, { disclosedDocumentIds: ["doc-1"] });
+      }
+      return taskWithPassages;
+    });
+
+    const delivered = state.deliver(true);
+    expect(delivered).not.toBeNull();
+    const parsed = JSON.parse(delivered ?? "{}") as AgentCheckTask;
+    expect(parsed.passages).toBeUndefined();
+    expect(delivered).not.toContain("Stale passage drawn before edit.");
+    expect(disclosed).toEqual([]);
+    expect(activity).toEqual([]);
   });
 });

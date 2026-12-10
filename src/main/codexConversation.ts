@@ -356,6 +356,19 @@ export async function runCodexConversation(
     return { kind: "failed", reason: "service" };
   };
 
+  const deliveredPrompt = (): string => {
+    if (!run.deliverPrompt) return run.prompt;
+    try {
+      return run.deliverPrompt();
+    } catch (error) {
+      console.warn("Could not deliver Codex turn prompt:", error);
+      return run.prompt.replace(
+        /\nIn case the User is asking to check this whole Note[\s\S]*?<preloaded-check-data>[\s\S]*?<\/preloaded-check-data>/u,
+        "\nFor a request to check the whole Note they are in, check in the conversation with check_mind_yourself and report_check. Follow the order the User asks for if the request also includes edits.",
+      );
+    }
+  };
+
   const opened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
     const result = object(message.result);
     const id = object(result.thread).id;
@@ -379,14 +392,14 @@ export async function runCodexConversation(
         mode,
         sandboxed: asking.sandboxed,
       });
-      void run.kept(id).then(
-        () => startTurn(run.deliverPrompt ?? run.prompt, null),
-        (error: unknown) => {
+      void run
+        .kept(id)
+        .then(() => startTurn(deliveredPrompt(), null))
+        .catch((error: unknown) => {
           console.warn("Could not keep the id of Codex's thread:", error);
           if (warm) void warm.close();
           else tree?.end();
-        },
-      );
+        });
       return undefined;
     });
     return undefined;
@@ -416,7 +429,7 @@ export async function runCodexConversation(
       asking.sandboxed = alreadyOpen.sandboxed;
       if (alreadyOpen.mode) progress?.({ kind: "mode", mode: alreadyOpen.mode });
       if (alreadyOpen.model !== "") progress?.({ kind: "model", model: alreadyOpen.model });
-      startTurn(run.prompt, null);
+      startTurn(deliveredPrompt(), null);
       return;
     }
     // The id comes from a file of IncarnaMind's: a thread of another folder is never resumed here.

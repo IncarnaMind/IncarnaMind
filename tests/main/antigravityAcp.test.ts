@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -516,7 +516,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
 
     const sessionNew = frames.find((f) => f.method === "session/new");
     expect(sessionNew?.params).toMatchObject({
-      cwd,
+      cwd: realpathSync(cwd),
       mcpServers: [{ name: ANTIGRAVITY_NOTE_SERVER, command: DUMMY_SERVER.command }],
     });
     const setModel = frames.find((f) => f.method === "session/set_config_option");
@@ -2471,6 +2471,148 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
       expect(spawns).toEqual([["acp", "--dangerously-skip-permissions"]]);
     } finally {
       await pool.close();
+    }
+  }, 30_000);
+
+  // protects=launching Antigravity through a symlinked conversation folder resolves cwd with realpath before spawn and session/new so Antigravity sees one canonical workspace root (#4253 item 4); fails_when=Antigravity receives the symlink path in session/new while its process cwd is the real path
+  it("canonicalizes a symlinked conversation cwd with realpath on both direct and pooled Antigravity launches (#4253)", async () => {
+    const dir = await makeTempDir("incarnamind-agy-symlink-");
+    const realConvDir = join(dir, "real-conv");
+    const linkConvDir = join(dir, "link-conv");
+    await mkdir(realConvDir, { recursive: true });
+    await symlink(realConvDir, linkConvDir, process.platform === "win32" ? "junction" : "dir");
+    const canonical = realpathSync(realConvDir);
+    expect(linkConvDir).not.toBe(canonical);
+
+    const cwdLog = join(dir, "cwds.jsonl");
+    const cli = await writeFakeCli(
+      dir,
+      "fake-agy-cwd.mjs",
+      `
+      import { appendFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("1.5.20"); process.exit(0); }
+      const log = (entry) => appendFileSync(${JSON.stringify(cwdLog)}, JSON.stringify(entry) + "\\n");
+      log({ kind: "spawn", processCwd: process.cwd() });
+      const rl = createInterface({ input: process.stdin });
+      let seq = 0;
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        const send = (payload) => process.stdout.write(JSON.stringify(payload) + "\\n");
+        if (msg.method === "initialize") {
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: 1,
+              agentInfo: { name: "Antigravity ACP Server", version: "1.5.20" },
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {} } },
+            },
+          });
+        } else if (msg.method === "session/new") {
+          log({ kind: "session/new", cwd: msg.params?.cwd, processCwd: process.cwd() });
+          send({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { sessionId: "agy-sym-" + (++seq), modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] } },
+          });
+        } else if (msg.method === "session/prompt") {
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } },
+          });
+          send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    // 1. Direct non-pooled launch
+    const direct = await runAntigravityConversation({
+      path: cli,
+      version: "1.5.20",
+      cwd: linkConvDir,
+      server: DUMMY_SERVER,
+      instructions: "Be brief.",
+      prompt: "Hello direct",
+      session: null,
+      kept: async () => undefined,
+      own: { ask: async () => "deny" },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(direct).toEqual({ kind: "finished", reply: "ok" });
+
+    // 2. Pooled prewarm + turn 1 + turn 2 (warm reuse)
+    const pool = createAcpSharedServerPool({ idleMs: 60_000 });
+    try {
+      const prewarmed = await pool.prewarm({
+        client: "antigravity",
+        path: cli,
+        cwd: linkConvDir,
+        server: DUMMY_SERVER,
+        leaseKey: "lease-sym",
+        conversationKey: "conv-sym",
+        instructions: "Be brief.",
+        version: "1.5.20",
+      });
+      expect(prewarmed).toEqual({ kind: "ready", version: "1.5.20" });
+      let keptId = "";
+      const pooled1 = await pool.run("antigravity", ANTIGRAVITY_ACP_PROGRAM, {
+        path: cli,
+        version: "1.5.20",
+        cwd: linkConvDir,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "Hello pooled 1",
+        session: null,
+        kept: async (id) => {
+          keptId = id;
+        },
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-sym",
+        conversationKey: "conv-sym",
+      });
+      expect(pooled1).toEqual({ kind: "finished", reply: "ok" });
+      const pooled2 = await pool.run("antigravity", ANTIGRAVITY_ACP_PROGRAM, {
+        path: cli,
+        version: "1.5.20",
+        cwd: linkConvDir,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "Hello pooled 2",
+        session: keptId,
+        kept: async () => undefined,
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-sym",
+        conversationKey: "conv-sym",
+      });
+      expect(pooled2).toEqual({ kind: "finished", reply: "ok" });
+    } finally {
+      await pool.close();
+    }
+
+    const entries = (await readFile(cwdLog, "utf8"))
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { kind: string; cwd?: string; processCwd: string });
+    const spawns = entries.filter((e) => e.kind === "spawn");
+    const sessionNews = entries.filter((e) => e.kind === "session/new");
+    expect(spawns).toHaveLength(2);
+    expect(sessionNews).toHaveLength(2);
+    for (const s of spawns) expect(s.processCwd).toBe(canonical);
+    for (const sn of sessionNews) {
+      expect(sn.cwd).toBe(canonical);
+      expect(sn.cwd).toBe(sn.processCwd);
     }
   }, 30_000);
 });

@@ -3602,6 +3602,8 @@ export function createAgentAccess(
     readDocumentsEffect: READ_DOCUMENTS,
     clipSummary: (title) => clip(title, SUMMARY_CHARS),
     liveReach: () => checkReach(deps.admit(pairingId)),
+    documentsNamed: deps.documentsNamed,
+    passage: deps.passage,
     recordDisclosure: (documentIds) =>
       recordToolDisclosure(
         "check_mind_yourself",
