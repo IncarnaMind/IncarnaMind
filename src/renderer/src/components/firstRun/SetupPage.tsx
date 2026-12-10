@@ -4,6 +4,7 @@ import type { FirstRunStep, WorkKind } from "../../../../core/api";
 import { useAgentClients, useAgentPairings } from "../../agentNote";
 import { core } from "../../core";
 import { useAppStore } from "../../store";
+import { useTranscriptionServicesRead } from "../../transcriptionServices";
 import { ConsentDialog } from "../ConsentDialog";
 import { ErrorNotices } from "../ErrorNotices";
 import { PanelBoundary } from "../PanelBoundary";
@@ -42,9 +43,10 @@ function SetupSteps({
   workRef.current = work;
   const [sent, setSent] = useState(first.picksSent);
   const [ending, setEnding] = useState(false);
-  // Read on the first step shown, so Your AI has its agents as it opens.
+  // Read on the first step shown, so Your AI and Meetings have their lists as they open.
   useAgentClients();
   useAgentPairings();
+  useTranscriptionServicesRead();
   const persist = (nextAt: number, nextWork: readonly WorkKind[]) => {
     const step = steps[nextAt];
     if (step === "work" || step === "ai" || step === "meetings") {
