@@ -85,6 +85,8 @@ import {
   type ChosenScopeCovered,
   countNoteCheckRows,
   isMarkScopeBeyondReach,
+  type OmittedChosenDocuments,
+  omittedChosenNotices,
   summarizeCheckEnd,
   toldCheckRow,
 } from "../answers/checks/chosenScopeReach";
@@ -398,6 +400,7 @@ import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
+import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
 import {
@@ -996,6 +999,7 @@ export interface AgentMindCheck extends AgentCheckedNote {
    */
   status: "checked" | "running" | "stopped";
   stopped: string | null;
+  message?: string;
 }
 
 /** Deduplicated structural frame shared by sentences in a check response (#3973). */
@@ -1868,6 +1872,8 @@ export interface AgentAccessDeps {
   noteSearchScope?(mindId: string): readonly string[] | null;
   /** Whether every Document named by a check mark's chosen Search scope lies within `reach` (#4275). */
   chosenScopeWithin?(mindId: string, chosen: SearchScope, reach: ReadonlySet<string>): boolean;
+  /** Counts chosen Documents dropped from a Note's Search scope as deleted or walled (#4292). */
+  chosenScopeOmitted?(mindId: string): OmittedChosenDocuments;
   /** A new, empty Mind in a Folder, or in none; with no `title`, its text names it. */
   createMind(title: string, folderId: string | null): Mind;
   /** How many Notes the pairing wrote since `since` (ISO 8601, UTC). */
@@ -1924,6 +1930,7 @@ export interface AgentAccessDeps {
     runKey?: string,
     sessionReadIds?: readonly string[] | null,
     narrow?: SingleSentenceCheckScope,
+    reportedModel?: string | null,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -3785,6 +3792,7 @@ export function createAgentAccess(
           ),
         );
       }
+      assertUpdateCitationScope(grant, effects, t);
       pairing = deps.admit(pairingId);
     } catch (error) {
       // A pairing that no longer exists has no activity list to keep this in.
@@ -9106,12 +9114,20 @@ export function createAgentAccess(
     return run;
   };
 
-  /** Nothing to check a Note against: none in its Folder, or none at all for a Note in no Folder. */
-  const noDocuments = (mind: Mind) =>
-    new AgentRefusedError(
+  /** Nothing to check a Note against: deleted/walled chosen Documents, empty Folder, or none at all. */
+  const noDocuments = (mind: Mind) => {
+    const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, true);
+    return new AgentRefusedError(
       "invalid",
-      t(mind.folderId === null ? "agents.check.noDocuments.unfiled" : "agents.check.noDocuments"),
+      omitted.length > 0
+        ? omitted.join(" ")
+        : t(
+            mind.folderId === null
+              ? "agents.check.noDocuments.unfiled"
+              : "agents.check.noDocuments",
+          ),
     );
+  };
   /** The Documents are there, only not read yet (#3906): the agent may try again in a while. */
   const stillReading = () => new AgentRefusedError("invalid", t("agents.check.reading"));
 
@@ -13174,6 +13190,7 @@ export function createAgentAccess(
         }
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
+        assertUpdateCitationScope(grant, mind.id, t);
         const madeFor =
           grant?.kind === "conversation" && grant.front.mindId === mind.id
             ? { ...grant.front }
@@ -13554,6 +13571,14 @@ export function createAgentAccess(
           neutralSettled: settledOf(blocks, pairing.id, () => false).version,
           waitingInNote: waitingChanges(blocks, forUser),
         });
+        const proposeBase = {
+          request,
+          cited: (token: string) => tokens.get(token)?.cited ?? null,
+          notFound: t("agents.answer.notFound"),
+          visuals,
+          newId: deps.newId,
+          updateCitation: madeFor?.purpose,
+        };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
         if (immediate && resolvedAsked.some((each) => each.kind !== "add")) {
@@ -13566,7 +13591,7 @@ export function createAgentAccess(
                 Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
                 const copyBlocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
                 proposeNamed(copyBlocks, note, placed, {
-                  request,
+                  ...proposeBase,
                   made: {
                     source: "outside-agent",
                     agent: pairing.name,
@@ -13578,10 +13603,6 @@ export function createAgentAccess(
                         instruction: madeFor.words,
                       }),
                   },
-                  cited: (token) => tokens.get(token)?.cited ?? null,
-                  notFound: t("agents.answer.notFound"),
-                  visuals,
-                  newId: deps.newId,
                   allowEmptyTab: true,
                 });
                 return waitsForUser(copy, new Set([request]), mind.id);
@@ -13634,7 +13655,7 @@ export function createAgentAccess(
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
-            request,
+            ...proposeBase,
             made: revise.outsideAgentMade(
               pairing,
               deps.now(),
@@ -13643,11 +13664,8 @@ export function createAgentAccess(
                 : undefined,
               mode,
               fromFixAsk,
+              grant?.reportedModel?.() ?? null,
             ),
-            cited: (token) => tokens.get(token)?.cited ?? null,
-            notFound: t("agents.answer.notFound"),
-            visuals,
-            newId: deps.newId,
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
             ...((askedHere || reviseTarget !== null) && {
@@ -13655,16 +13673,14 @@ export function createAgentAccess(
             }),
           });
           const kinds = changeKinds(blocks, mine);
-          const summary: ProposalSummary | null =
-            mode === "core-accept" || mode === "editor-stage"
-              ? summarizeProposalChanges(blocks, mine)
-              : null;
-          const resolved =
-            mode === "core-accept"
-              ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
-              : [];
+          const isAccept = mode === "core-accept";
+          const isStage = mode === "editor-stage";
+          const summary = isAccept || isStage ? summarizeProposalChanges(blocks, mine) : null;
+          const resolved = isAccept
+            ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
+            : [];
           const aiUse =
-            mode === "core-accept" && blocks.doc && resolved.length > 0
+            isAccept && blocks.doc && resolved.length > 0
               ? aiUseOfAccepted(blocks.doc, mind.id, resolved, deps.now())
               : [];
           if (askedHere) {
@@ -13672,9 +13688,7 @@ export function createAgentAccess(
             requestOwn.add(request);
           }
           const stateVector =
-            mode === "editor-stage" && blocks.doc
-              ? Y.encodeStateVector(blocks.doc)
-              : new Uint8Array();
+            isStage && blocks.doc ? Y.encodeStateVector(blocks.doc) : new Uint8Array();
           // The line adds up what each change reports: this one reports what it moved the count of
           // the run's changes still waiting here by, read before and after it in this one write,
           // so one that rewrites or takes out its own is never counted twice, and one the window
@@ -14229,12 +14243,17 @@ export function createAgentAccess(
             : stopped
               ? ("stopped" as const)
               : ("checked" as const);
+        const omitted =
+          status === "running"
+            ? []
+            : omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false);
         return {
           result: fitChecked(note, listed, (fitted) => ({
             mindId: mind.id,
             title: mindName(mind),
             status,
             stopped,
+            ...(omitted.length > 0 && { message: omitted.join(" ") }),
             ...fitted,
           })),
           count: listed,
@@ -14300,7 +14319,14 @@ export function createAgentAccess(
         const { counts, ...results } = checkEnd(record, chosenCovered);
         const { canBeCited, supported, ...otherCounts } = counts;
         const end = { ...results, counts: { ...otherCounts, supported: supported + canBeCited } };
-        if (settled.end.outcome === "landed") return done({ status: "checked", ...end });
+        const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false);
+        if (settled.end.outcome === "landed") {
+          return done({
+            status: "checked",
+            ...end,
+            ...(omitted.length > 0 && { message: omitted.join(" ") }),
+          });
+        }
         return done({ status: settled.end.outcome, message, ...end });
       });
     },
@@ -14471,19 +14497,22 @@ export function createAgentAccess(
               sentences: [] as AgentCheckTask["sentences"],
               ...(checkNotRead !== null && { notRead: checkNotRead }),
             };
-            const doneHow = nothingLeftHow(
-              tooLongNotice,
-              () =>
-                sentencesNow(
-                  pairing,
-                  mind.id,
-                  true,
-                  scopeMindId,
-                  reportRunScopeFor(pairing.id, mind.id),
-                ),
-              joinLeft,
-              t,
-            );
+            const doneHow = [
+              nothingLeftHow(
+                tooLongNotice,
+                () =>
+                  sentencesNow(
+                    pairing,
+                    mind.id,
+                    true,
+                    scopeMindId,
+                    reportRunScopeFor(pairing.id, mind.id),
+                  ),
+                joinLeft,
+                t,
+              ),
+              ...omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false),
+            ].join(" ");
             const doneWith =
               (checked?: AgentCheckedNote) =>
               (
@@ -15210,6 +15239,7 @@ export function createAgentAccess(
                   reportRunKey,
                   reportedReadIds,
                   narrowCheck.narrowOf(grant),
+                  grant?.reportedModel?.() ?? null,
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
@@ -15819,8 +15849,11 @@ export function createAgentAccess(
           const marksTooLong =
             page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : drawnTooLong;
           const after = marksTooLong !== undefined ? [...lines, marksTooLong] : lines;
+          const omittedScope = end
+            ? omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false)
+            : [];
           const result = end
-            ? reportOf([...after, countedLine, ...standsLine], end)
+            ? reportOf([...after, countedLine, ...standsLine, ...omittedScope], end)
             : next && share
               ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
               : shown

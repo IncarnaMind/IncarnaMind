@@ -138,6 +138,7 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
+import { checkedUpdateCitation, type UpdateCitationGuard } from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -1532,6 +1533,8 @@ export interface ProposeOptions {
   checkpoint?(): void;
   /** True when the change will apply at once even though its Checkpoint is saved on the editor thread (#3839). */
   allowEmptyTab?: boolean;
+  /** Enforces Update-the-sentence constraints on `propose_changes` (#4285). */
+  updateCitation?: UpdateCitationGuard;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
@@ -1553,6 +1556,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
+      | "agents.propose.updateCitationNoDelete"
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
       | "agents.propose.visualKept"
@@ -1871,10 +1875,9 @@ export function newBlocks(
     const at = attributes ? cited.indexOf(attributes) : -1;
     if (at >= 0) cited.splice(at, 1);
   }
-  const parsedNodes = placed.blocks;
   const { nodes, refused } = options.visuals
-    ? placeVisuals(parsedNodes, pictures, options.visuals, before)
-    : { nodes: parsedNodes, refused: [] };
+    ? placeVisuals(placed.blocks, pictures, options.visuals, before)
+    : { nodes: placed.blocks, refused: [] };
   // A token the parse took into a formula or a link's address is neither a Citation nor words:
   // it never came back, or its held place is still there.
   const kept = JSON.stringify(nodes);
@@ -2057,9 +2060,8 @@ export function proposeNamed(
   options: ProposeOptions,
 ): Written {
   const doc = blocks.doc;
-  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks) {
+  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks)
     throw new Error("The Note's Blocks aren't in its document.");
-  }
   // This one Note, already in the caller's transaction: any id names it.
   const notes: Pick<MindContent, "read" | "edit"> = {
     read: (_mindId, look) => look(blocks),
@@ -2072,7 +2074,11 @@ export function proposeNamed(
     made,
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
-  const outcome = change.write((copy) => writeNamed(copy, note, changes, options));
+  const outcome = change.write((copy) =>
+    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, () => {
+      throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
+    }),
+  );
   switch (outcome.kind) {
     case "written":
       return outcome.value;

@@ -240,7 +240,7 @@ async function marks(
       folderId,
       scope: null,
     }).state,
-    by: checkedWith(span.check)?.models.map((model) => model.modelId) ?? [],
+    by: checkedWith(span.check)?.models.map((model) => model.modelId ?? model.agent ?? null) ?? [],
     workedOut: span.check.parts?.[0]?.workedOut ?? null,
     working: span.check.parts?.[0]?.working?.title ?? null,
     quotes: span.check.parts?.[0]?.evidence.map((each) => each.quote) ?? [],

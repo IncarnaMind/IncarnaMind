@@ -38,6 +38,9 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "that Document",
   "agents.check.changedCites.one":
     "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.chosenOmitted": "Some Documents in this note’s Search scope weren’t searched.",
+  "agents.check.chosenOmitted.all":
+    "None of the Documents in this note’s Search scope could be searched here.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":

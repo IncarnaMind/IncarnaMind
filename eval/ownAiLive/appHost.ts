@@ -166,7 +166,10 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
       const result = await callBridge<{ documents: { id: string }[] }>("addDocuments", [paths]);
       return result.documents.map((doc) => doc.id);
     },
+    addLinkedFolder: (path) => callBridge("addLinkedFolder", [path]),
     listDocuments: () => callBridge<Document[]>("listDocuments"),
+    readDocumentText: (documentId) => callBridge("readDocumentText", [documentId]),
+    recheckCitation: (input) => callBridge("recheckCitation", [input]),
     async createFolder(name) {
       const folder = await callBridge<{ id: string }>("createLibraryGroup", [
         { name, description: "Northwind live eval" },

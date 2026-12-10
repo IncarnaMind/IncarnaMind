@@ -763,17 +763,28 @@ async function runTurn(message) {
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
     let version = read?.version;
     const handles = scenario.docIds?.length ? await collectHandles(scenario.docIds, 5) : [];
-    const changes = (scenario.changes ?? []).map((c, idx) => ({
-      ...c,
-      ...(typeof c.text === "string"
-        ? {
-            text: c.text.replaceAll(
-              "{{H}}",
-              handles[idx % Math.max(1, handles.length)]?.handle ?? "",
-            ),
-          }
-        : {}),
-    }));
+    const resolveParagraph = (c) => {
+      if (c.paragraph || !c.matchText) return c.paragraph;
+      const line = String(read?.markdown ?? "")
+        .split("\n")
+        .find((l) => l.includes(c.matchText));
+      return line?.match(/^(¶\d+)/)?.[1] ?? "¶1";
+    };
+    const changes = (scenario.changes ?? []).map((c, idx) => {
+      const { matchText: _matchText, ...rest } = c;
+      return {
+        ...rest,
+        paragraph: resolveParagraph(c),
+        ...(typeof c.text === "string"
+          ? {
+              text: c.text.replaceAll(
+                "{{H}}",
+                handles[idx % Math.max(1, handles.length)]?.handle ?? "",
+              ),
+            }
+          : {}),
+      };
+    });
     const handleMap = new Map(handles.map((h) => [h.handle, h]));
     writeExpectedManifest({
       changes: changes.map((c) => ({
@@ -973,6 +984,251 @@ async function runTurn(message) {
     return;
   }
 
+  // Update the sentence for a stale Citation (#4285): triggered automatically by the update prompt
+  // (or explicitly via scenario.mode === "update-citation"), supporting noop/fail/gate modes.
+  const isUpdateCitation =
+    scenario.mode === "update-citation" ||
+    /The Document cited by this sentence in my note changed\.|我笔记里这句话引用的文档已更新。/.test(
+      prompt,
+    );
+  if (isUpdateCitation) {
+    const dryModeFile = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
+    let fileUpdateMode = "";
+    if (!scenario.updateMode && dryModeFile) {
+      try {
+        fileUpdateMode = readFileSync(dryModeFile, "utf8").trim();
+      } catch {
+        fileUpdateMode = "";
+      }
+    }
+    const updateMode = scenario.updateMode || fileUpdateMode || "update";
+    if (updateMode === "fail") {
+      await agent.close();
+      finish("Update citation request failed (simulated).", true);
+      return;
+    }
+    if (updateMode === "noop") {
+      const msg = scenario.lang === "zh" ? "未修改笔记。" : "No change made to the Note.";
+      sayText(msg);
+      await agent.close();
+      finish(msg);
+      return;
+    }
+    if (updateMode === "gate") {
+      markStage(key, "update-waiting");
+      await waitGate(key, 1);
+      await agent.close();
+      finish("Released after gate.");
+      return;
+    }
+    if (updateMode === "other-note" && scenario.otherMindId) {
+      const otherRead = await callTool("read_mind", {
+        mindId: scenario.otherMindId,
+        named: true,
+      });
+      let refusedText = "";
+      try {
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: scenario.otherMindId,
+            version: otherRead.version,
+            changes: [{ paragraph: "¶0+", text: "Hijacked other Note during update-citation." }],
+          },
+        });
+        if (res.isError) {
+          refusedText = (res.content ?? [])
+            .map((part) => (typeof part.text === "string" ? part.text : ""))
+            .join(" ");
+        }
+      } catch (err) {
+        refusedText = String(err instanceof Error ? err.message : err);
+      }
+      const msg = refusedText || "Other-note write was not refused.";
+      sayText(msg);
+      await agent.close();
+      finish(msg);
+      return;
+    }
+    if (updateMode === "gate-recite-only") {
+      markStage(key, "update-waiting");
+      await waitGate(key, 1);
+    }
+    const zhPrompt = /我笔记里这句话引用的文档已更新。/.test(prompt);
+    const docMatch = prompt.match(/new version of [“"]([^”"]+)[”"]|新版《([^》]+)》/);
+    const docName = (docMatch?.[1] ?? docMatch?.[2] ?? "").trim();
+    const quoteMatch = prompt.match(/(?:The new version says:|新版本写的是：)\s*[“"]([^”"]+)[”"]/);
+    const newQuote = quoteMatch?.[1]?.trim() ?? null;
+    const afterPrompt = prompt.split(
+      /The Document cited by this sentence in my note changed\.[^\n]*\n+|我笔记里这句话引用的文档已更新。[^\n]*\n+/,
+    )[1];
+    const firstBlock = (afterPrompt ?? "").split(/\n\n/)[0]?.trim() ?? "";
+    const oldSentence = firstBlock.replace(/^[“"]|[”"]$/g, "").trim();
+
+    const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+    const markdown = String(read?.markdown ?? "");
+    const lines = markdown.split("\n");
+    const stripCiteTokens = (s) =>
+      s
+        .replace(/\[(?:cite|kept|note|figure):[^\]]*\]/g, "")
+        .replace(/\[:[^\]]+\]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const norm = (s) => stripCiteTokens(s).replace(/\s+([.,;!?。！？，；])/g, "$1");
+    const wantedNorm = norm(oldSentence);
+
+    let matchedPara = null;
+    let matchedBody = "";
+    for (const line of lines) {
+      const m = line.match(/^(¶\d+)\s+(.*)$/);
+      if (!m) continue;
+      const bodyNorm = norm(m[2]);
+      if (
+        wantedNorm &&
+        (bodyNorm.includes(wantedNorm) ||
+          (wantedNorm.length >= 16 && bodyNorm.includes(wantedNorm.slice(0, 24))))
+      ) {
+        matchedPara = m[1];
+        matchedBody = m[2];
+        break;
+      }
+    }
+
+    if (!matchedPara) {
+      const msg = "Could not locate the sentence to update.";
+      sayText(msg);
+      await agent.close();
+      finish(msg);
+      return;
+    }
+
+    let handle = "";
+    if (newQuote) {
+      const found = await callTool("search", { query: newQuote, cited: true });
+      const passages = Array.isArray(found?.passages) ? found.passages : [];
+      const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+      for (const p of passages) {
+        const text = String(p.text ?? "");
+        if (text.includes(newQuote)) {
+          const before = text.slice(0, text.indexOf(newQuote));
+          const allBefore = before.match(handleRe);
+          handle = allBefore?.at(-1) ?? "";
+          if (handle) break;
+        }
+      }
+      if (!handle && passages[0]) {
+        const readDoc = await callTool("read_passages", {
+          documentId: passages[0].documentId,
+          cited: true,
+        });
+        for (const p of readDoc?.passages ?? []) {
+          const text = String(p.text ?? "");
+          if (text.includes(newQuote)) {
+            const before = text.slice(0, text.indexOf(newQuote));
+            handle = before.match(handleRe)?.at(-1) ?? "";
+            if (handle) break;
+          }
+        }
+      }
+    }
+
+    if (updateMode === "delete" || scenario.mode === "update-citation-delete") {
+      let refusedText = "";
+      try {
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetMindId,
+            version: read.version,
+            changes: [{ paragraph: matchedPara, remove: true }],
+          },
+        });
+        if (res.isError) {
+          refusedText = (res.content ?? [])
+            .map((part) => (typeof part.text === "string" ? part.text : ""))
+            .join(" ");
+        }
+      } catch (err) {
+        refusedText = String(err instanceof Error ? err.message : err);
+      }
+      const refusedMsg = refusedText || (zhPrompt ? "删除未被拒绝。" : "Delete was not refused.");
+      sayText(refusedMsg);
+      await agent.close();
+      finish(refusedMsg);
+      return;
+    }
+
+    // Replace only the targeted sentence (allowing inline citation tokens right before or after
+    // its closing punctuation) when the paragraph holds other sentences.
+    const citeSeq = "(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*";
+    const oldEndMatch = oldSentence.match(/([.!?。！？])$/);
+    const sentencePattern = oldEndMatch
+      ? `${oldSentence.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}${oldEndMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`
+      : `${oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`;
+    const sentenceWithCites = new RegExp(sentencePattern);
+
+    let updatedBody;
+    if (updateMode === "gate-recite-only") {
+      updatedBody = handle
+        ? matchedBody.replace(/\[(?:kept|cite):[^\]]*\]/, () => handle)
+        : matchedBody;
+    } else if (updateMode === "recite-only") {
+      const recited = handle
+        ? oldSentence.endsWith(".")
+          ? `${oldSentence.slice(0, -1)}${handle}.`
+          : `${oldSentence}${handle}`
+        : oldSentence;
+      updatedBody = sentenceWithCites.test(matchedBody)
+        ? matchedBody.replace(sentenceWithCites, () => recited)
+        : recited;
+    } else {
+      let replacementText = newQuote
+        ? newQuote
+        : (scenario.removedReplacement ??
+          (zhPrompt
+            ? `新版《${docName || "文档"}》已不再包含该条款。`
+            : `The new version of ${docName || "the document"} no longer includes this clause.`));
+      if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
+        replacementText += ".";
+      }
+      const replacement = handle
+        ? replacementText.endsWith(".")
+          ? `${replacementText.slice(0, -1)}${handle}.`
+          : `${replacementText}${handle}`
+        : replacementText;
+      updatedBody = sentenceWithCites.test(matchedBody)
+        ? matchedBody.replace(sentenceWithCites, () => replacement)
+        : replacement;
+      if (updateMode === "neighbor-rewrite") {
+        updatedBody = updatedBody.includes("England and Wales")
+          ? updatedBody.replace("England and Wales", "Scotland")
+          : updatedBody.includes("Either party may end it in writing.")
+            ? updatedBody.replace(
+                "Either party may end it in writing.",
+                "Neither party may end it in writing.",
+              )
+            : `Altered neighbour. ${updatedBody}`;
+      }
+    }
+
+    await callTool("propose_changes", {
+      mindId: targetMindId,
+      version: read.version,
+      changes: [{ paragraph: matchedPara, text: updatedBody }],
+    });
+    if (updateMode === "gate-after-propose") {
+      markStage(key, "after-propose");
+      await waitGate(key, 1);
+    }
+    const doneMsg = zhPrompt
+      ? "已根据新版本更新这句话。"
+      : "Updated the sentence to the new version.";
+    sayText(doneMsg);
+    await agent.close();
+    finish(doneMsg);
+    return;
+  }
+
   // Generic scripted citation writer / replier for #4256 e2e specs
   if (scenario.mode === "cite-script") {
     const entries = Array.isArray(scenario.entries) ? scenario.entries : [];
@@ -994,6 +1250,12 @@ async function runTurn(message) {
       }
       return out;
     };
+    const needsMind = entries.some(
+      (entry) => typeof entry.text === "string" && entry.text.includes("{{MIND}}"),
+    );
+    const mindMarkdown = needsMind
+      ? String((await callTool("read_mind", { mindId: targetMindId }))?.markdown ?? "")
+      : "";
     const parts = [];
     for (const entry of entries) {
       let token = "";
@@ -1039,7 +1301,7 @@ async function runTurn(message) {
         }
       }
       if (typeof entry.text === "string") {
-        parts.push(entry.text.replaceAll("{{H}}", token));
+        parts.push(entry.text.replaceAll("{{H}}", token).replaceAll("{{MIND}}", mindMarkdown));
       } else {
         parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
       }

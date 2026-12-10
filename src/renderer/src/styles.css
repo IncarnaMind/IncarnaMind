@@ -3572,9 +3572,13 @@
     &[data-walled] {
       padding-right: 10px;
     }
+    &[data-deleted],
+    &[data-has-deleted] {
+      max-width: min(220px, 55%);
+    }
   }
   .ask-scope-chip--deleted {
-    color: var(--color-ink-placeholder);
+    color: var(--color-ink-meta);
     text-decoration: line-through;
   }
   .ask-scope-more {

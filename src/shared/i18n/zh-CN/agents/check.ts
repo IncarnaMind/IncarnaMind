@@ -38,6 +38,8 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "该文档",
   "agents.check.changedCites.one":
     "第 {sentences} 句未标记，因为读取之后{documents}的该段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.chosenOmitted": "这篇笔记搜索范围中的部分文档未参与搜索。",
+  "agents.check.chosenOmitted.all": "这篇笔记搜索范围中的文档无法在这里搜索。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",

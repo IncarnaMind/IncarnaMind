@@ -12,7 +12,16 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../../core/api";
 import { APPLIED_CHANGE_KEY, appliedChangeRecordOf } from "../../../shared/appliedChangeRecord";
-import { groupChangeCards } from "./changeCards";
+import { type ChangeCardGroup, groupChangeCards } from "./changeCards";
+import {
+  allLockedCardsOf,
+  EMPTY_CARD_IDS as EMPTY_IDS,
+  EMPTY_LOCKED_CARDS,
+  resolveCardLocks,
+  resolveCurrentHighlightIds,
+  sameCardLockList,
+  sameIdSet,
+} from "./changeCardTargets";
 import {
   type PendingProposal,
   pendingAtSelection,
@@ -26,6 +35,8 @@ interface CardMarksState {
   selectedIds: ReadonlySet<string>;
   steppedIds: ReadonlySet<string>;
   shortcutTargetIds: ReadonlySet<string>;
+  lockedIds: ReadonlySet<string>;
+  frozenCards: readonly ReadonlySet<string>[];
   currentIds: ReadonlySet<string>;
   decorations: DecorationSet;
 }
@@ -38,68 +49,8 @@ type CardMarksMeta =
 
 export const changeCardMarksKey = new PluginKey<CardMarksState>("changeCardMarks");
 
-const EMPTY_IDS: ReadonlySet<string> = new Set();
-
 function yDocOf(state: EditorState): Y.Doc | null {
   return ySyncPluginKey.getState(state)?.binding?.doc ?? null;
-}
-
-function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a === b) return true;
-  if (a.size !== b.size) return false;
-  for (const id of a) {
-    if (!b.has(id)) return false;
-  }
-  return true;
-}
-
-function liveIdsOf(
-  proposals: readonly PendingProposal[],
-  preferred: ReadonlySet<string>,
-): ReadonlySet<string> | null {
-  if (preferred.size === 0) return null;
-  for (const proposal of proposals) {
-    if (preferred.has(proposal.id)) return preferred;
-  }
-  return null;
-}
-
-function cardIdsForProposal(
-  state: EditorState,
-  proposals: readonly PendingProposal[],
-  proposalId: string,
-): ReadonlySet<string> {
-  const card = groupChangeCards(state.doc, proposals).find((each) => each.ids.includes(proposalId));
-  return new Set(card ? card.ids : [proposalId]);
-}
-
-/**
- * Single source of truth for `.proposal-current` (#4243, #4263): for a non-empty selection
- * touching changes, every change the shortcut will resolve is drawn current; otherwise at most one
- * Change Card is drawn as current, matching what a boundary shortcut resolves and what the margin
- * opens.
- */
-function resolveCurrentHighlightIds(
-  state: EditorState,
-  proposals: readonly PendingProposal[],
-  selectedIds: ReadonlySet<string>,
-  steppedIds: ReadonlySet<string>,
-  shortcutTargetIds: ReadonlySet<string>,
-): ReadonlySet<string> {
-  if (proposals.length === 0) return EMPTY_IDS;
-  const atSel = proposalsAt(proposals, state.selection);
-  if (!state.selection.empty && atSel.length > 0) {
-    return new Set(atSel.map((each) => each.id));
-  }
-  const explicit = liveIdsOf(proposals, selectedIds) ?? liveIdsOf(proposals, steppedIds);
-  if (explicit) return explicit;
-  if (atSel.length === 0) return EMPTY_IDS;
-  if (shortcutTargetIds.size > 0) {
-    const targeted = atSel.find((each) => shortcutTargetIds.has(each.id));
-    if (targeted) return cardIdsForProposal(state, proposals, targeted.id);
-  }
-  const first = atSel[0];
-  return first ? cardIdsForProposal(state, proposals, first.id) : EMPTY_IDS;
 }
 
 function buildDecorations(
@@ -148,17 +99,32 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
       init: (_config, state) => {
         const review = proposalReviewKey.getState(state);
         const proposals = review ? review.proposals : proposalsIn(state.doc);
+        const { activeLocked: lockedIds, frozenCards } = resolveCardLocks(
+          state,
+          proposals,
+          EMPTY_IDS,
+          EMPTY_LOCKED_CARDS,
+          EMPTY_IDS,
+          EMPTY_IDS,
+          EMPTY_IDS,
+          review?.hovered ?? null,
+        );
+        const lockedCards = allLockedCardsOf(lockedIds, frozenCards);
         const currentIds = resolveCurrentHighlightIds(
           state,
           proposals,
           EMPTY_IDS,
           EMPTY_IDS,
           EMPTY_IDS,
+          lockedIds,
+          lockedCards,
         );
         return {
           selectedIds: EMPTY_IDS,
           steppedIds: EMPTY_IDS,
           shortcutTargetIds: EMPTY_IDS,
+          lockedIds,
+          frozenCards,
           currentIds,
           decorations: buildDecorations(state, proposals, currentIds),
         };
@@ -182,18 +148,41 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
             }
           }
         }
+        const reviewMeta = tr.getMeta(proposalReviewKey) as { hovered?: string | null } | undefined;
+        const hoveredId =
+          reviewMeta && "hovered" in reviewMeta
+            ? (reviewMeta.hovered ?? null)
+            : tr.selectionSet
+              ? null
+              : (review?.hovered ?? null);
+        const { activeLocked: lockedIds, frozenCards } = resolveCardLocks(
+          state,
+          proposals,
+          value.lockedIds,
+          value.frozenCards,
+          selectedIds,
+          steppedIds,
+          shortcutTargetIds,
+          hoveredId,
+        );
+        const lockedCards = allLockedCardsOf(lockedIds, frozenCards);
         const currentIds = resolveCurrentHighlightIds(
           state,
           proposals,
           selectedIds,
           steppedIds,
           shortcutTargetIds,
+          lockedIds,
+          lockedCards,
         );
         const currentUnchanged = sameIdSet(currentIds, value.currentIds);
+        const lockedUnchanged =
+          sameIdSet(lockedIds, value.lockedIds) && sameCardLockList(frozenCards, value.frozenCards);
         if (
           !meta &&
           !tr.docChanged &&
           currentUnchanged &&
+          lockedUnchanged &&
           selectedIds === value.selectedIds &&
           steppedIds === value.steppedIds &&
           shortcutTargetIds === value.shortcutTargetIds
@@ -204,6 +193,8 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
           selectedIds,
           steppedIds,
           shortcutTargetIds,
+          lockedIds,
+          frozenCards,
           currentIds,
           decorations:
             !tr.docChanged && currentUnchanged && !(meta && "refresh" in meta)
@@ -285,6 +276,17 @@ export const steppedCardIdsIn = (state: EditorState): ReadonlySet<string> =>
 export const shortcutTargetIdsIn = (state: EditorState): ReadonlySet<string> =>
   changeCardMarksKey.getState(state)?.shortcutTargetIds ?? EMPTY_IDS;
 
+export const lockedCardsIn = (state: EditorState): readonly ReadonlySet<string>[] => {
+  const marks = changeCardMarksKey.getState(state);
+  return marks ? allLockedCardsOf(marks.lockedIds, marks.frozenCards) : EMPTY_LOCKED_CARDS;
+};
+
+/** Groups waiting proposals in `state`, keeping the card currently under review from absorbing new arrivals (#4263). */
+export const groupChangeCardsIn = (
+  state: EditorState,
+  proposals: readonly PendingProposal[] = pendingIn(state),
+): ChangeCardGroup[] => groupChangeCards(state.doc, proposals, lockedCardsIn(state));
+
 /**
  * Proposal ids targeted by a keyboard Accept/Reject shortcut at the current selection:
  * - For a non-empty selection, every proposal the selection touches (range review).
@@ -303,6 +305,7 @@ export function shortcutProposalIdsIn(state: EditorState): string[] {
     marks?.selectedIds ?? EMPTY_IDS,
     marks?.steppedIds ?? EMPTY_IDS,
     marks?.shortcutTargetIds ?? EMPTY_IDS,
+    marks?.lockedIds ?? EMPTY_IDS,
   ]) {
     if (preferred.size === 0) continue;
     const matched = atSel.filter((each) => preferred.has(each.id));
@@ -310,9 +313,7 @@ export function shortcutProposalIdsIn(state: EditorState): string[] {
   }
   const first = atSel[0];
   if (!first) return [];
-  const card = groupChangeCards(state.doc, pendingIn(state)).find((each) =>
-    each.ids.includes(first.id),
-  );
+  const card = groupChangeCardsIn(state).find((each) => each.ids.includes(first.id));
   if (card) {
     const matched = atSel.filter((each) => card.ids.includes(each.id));
     if (matched.length > 0) return matched.map((each) => each.id);
