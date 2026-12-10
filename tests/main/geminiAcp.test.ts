@@ -550,17 +550,27 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     expect(await runner.installed("gemini-cli")).toBe(true);
     expect(await runner.status("gemini-cli")).toEqual({ kind: "ready" });
 
-    // No sealed Check: asks in the Note's conversation instead.
+    // Background whole-Note Check runs with check tools; tools: "all" without conversation fails closed.
     expect(
       await runner.run({
         client: "gemini-cli",
         server: DUMMY_SERVER,
-        tools: ["read_mind"],
+        tools: "all",
         instructions: "Check.",
         prompt: "Check.",
         signal: AbortSignal.timeout(5_000),
       }),
     ).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(
+      await runner.run({
+        client: "gemini-cli",
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: "Check.",
+        prompt: "Check.",
+        signal: AbortSignal.timeout(10_000),
+      }),
+    ).toEqual({ kind: "finished", reply: "OK" });
 
     const convKey = "conv-gem-1";
     expect(

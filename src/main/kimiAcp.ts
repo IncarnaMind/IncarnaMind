@@ -18,11 +18,16 @@ import { SERVER_KEY } from "../core/agents/clients";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
+  type AcpPreparedSealedCheck,
   type AcpProgram,
+  type AcpSealedCheckProgram,
+  type AcpSealedCheckRun,
   acpStdioMcpServer,
   defaultAcpFailure,
   runAcpConversation,
+  runAcpSealedCheck,
 } from "./acpAdapter";
+import { createAcpCheckScratch } from "./acpCheckScratch";
 import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import { KIMI_ACP_ASKS } from "./kimiAsks";
@@ -96,4 +101,37 @@ export const KIMI_ACP_PROGRAM: AcpProgram = {
 /** Runs a Note conversation turn on the User's own Kimi Code CLI over ACP v1. */
 export function runKimiConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
   return runAcpConversation(KIMI_ACP_PROGRAM, run);
+}
+
+async function prepareKimiCheck(run: AcpSealedCheckRun): Promise<AcpPreparedSealedCheck> {
+  const { cwd, cleanup } = await createAcpCheckScratch("incarnamind-kimi-check-", run.scratchRoot);
+  const written = await writeNoteWorkspaceMcp(cwd);
+  if (!written.ok) {
+    await cleanup();
+    return { kind: "failed", reason: "unsafe-settings" };
+  }
+  return {
+    kind: "ready",
+    args: ["acp"],
+    env: { KIMI_CODE_TRUST_WORKSPACE: "1" },
+    cwd,
+    mcpServers: [acpStdioMcpServer(KIMI_NOTE_SERVER, run.server)],
+    replaceEnv: false,
+    instructionsInPrompt: true,
+    allowOurToolsInPermission: true,
+    cleanup,
+  };
+}
+
+export const KIMI_CHECK_PROGRAM: AcpSealedCheckProgram = {
+  agent: "Kimi Code",
+  serverName: KIMI_NOTE_SERVER,
+  asks: KIMI_ACP_ASKS,
+  classifyError: classifyKimiError,
+  prepareCheck: prepareKimiCheck,
+};
+
+/** Runs one parallel whole-Note Check worker on Kimi Code CLI over ACP v1 (#4213). */
+export function runKimiCheck(run: AcpSealedCheckRun): Promise<OwnAiEnd> {
+  return runAcpSealedCheck(KIMI_CHECK_PROGRAM, run);
 }

@@ -87,8 +87,8 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
     }
   }, 120_000);
 
-  // protects=the check-one live profiler shape also runs offline for an ACP-only program (Antigravity) through the narrowed preloaded check offer; fails_when=Antigravity fails any of the five check-one steps or sends more than 1 sentence in a one-sentence step
-  it("runs all five check-one steps for an ACP program (antigravity) against dryRunFake with no network", async () => {
+  // protects=the check-one live profiler shape runs whole-Note Check on ACP programs in parallel workers (2 for 30 sentences) and single-sentence steps through the narrowed preloaded check offer; fails_when=Antigravity runs whole-note serially in 1 worker, fails any step, or sends more than 1 sentence in a one-sentence step
+  it("runs all five check-one steps for an ACP program (antigravity) with parallel whole-Note workers against dryRunFake", async () => {
     const temp = await mkdtemp(join(tmpdir(), "im-co-acp-"));
     const outMd = join(temp, "report.md");
     const outJson = join(temp, "report.json");
@@ -132,28 +132,46 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
         expect(step.errors, `${step.id} errors`).toEqual([]);
         expect(step.aiRequests, `${step.id} aiRequests`).toBeGreaterThanOrEqual(1);
         expect(step.mark, `${step.id} mark`).not.toBe("unmarked");
-        expect(step.profile, `${step.id} profile`).toBeDefined();
-        const profile = step.profile;
-        if (profile) {
+        const stepProfiles =
+          step.workerProfiles && step.workerProfiles.length > 0
+            ? step.workerProfiles
+            : step.profile
+              ? [step.profile]
+              : [];
+        expect(stepProfiles.length, `${step.id} profiles`).toBeGreaterThan(0);
+        for (const profile of stepProfiles) {
           expect(profile.stretches.length, `${step.id} stretches`).toBeGreaterThan(0);
           expect(profile.accountedPct, `${step.id} accountedPct`).toBeGreaterThanOrEqual(99);
           expect(profile.accountedPct, `${step.id} accountedPct`).toBeLessThanOrEqual(101);
           expect(profile.totals.modelTurns, `${step.id} modelTurns`).toBeGreaterThanOrEqual(1);
           expect(profile.totals.tools, `${step.id} tools`).toBeGreaterThanOrEqual(1);
           expect(
-            profile.stretches.some((s) => s.meta?.toolName === "report_check"),
-            `${step.id} report_check stretch`,
+            profile.stretches.some(
+              (s) =>
+                s.meta?.toolName === "check_mind_yourself" || s.meta?.toolName === "report_check",
+            ),
+            `${step.id} check tool stretch`,
           ).toBe(true);
-          expect(profile.resultOnScreenMs, `${step.id} resultOnScreenMs`).not.toBeNull();
         }
+        expect(
+          stepProfiles.some((p) => p.stretches.some((s) => s.meta?.toolName === "report_check")),
+          `${step.id} report_check stretch`,
+        ).toBe(true);
+        expect(
+          stepProfiles.some((p) => p.resultOnScreenMs !== null),
+          `${step.id} resultOnScreenMs`,
+        ).toBe(true);
       }
       const byId = Object.fromEntries(report.steps.map((step) => [step.id, step]));
+      expect(byId["whole-note"]?.workerRuns).toBe(2);
+      expect(byId["whole-note"]?.workerProfiles).toHaveLength(2);
       expect(byId["whole-note"]?.markDetails.total).toBe(30);
-      expect(byId["whole-note"]?.profile?.checkCounts?.total).toBe(30);
+      expect(byId["whole-note"]?.workerProfiles?.[0]?.checkCounts?.total).toBe(30);
       expect(markdown).toContain("## Per-stretch summary");
       expect(markdown).toContain("## Per-request stretch tables");
       expect(markdown).toContain("report_check");
-      expect(markdown.match(/\| \| \*\*TOTAL\*\* \|/g)).toHaveLength(5);
+      // 2 parallel whole-note workers + 4 single-sentence steps = 6 stretch tables.
+      expect(markdown.match(/\| \| \*\*TOTAL\*\* \|/g)).toHaveLength(6);
       expect(byId["check-now"]?.markDetails.state).toBe("supported");
       expect(byId["search-all"]?.markDetails.state).toBe("supported");
       expect(byId["search-all"]?.markDetails.widened).toBe(true);
@@ -165,6 +183,50 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
         );
         expect(byId[id]?.prompt?.checkTaskSentences, `${id} checkTaskSentences`).toHaveLength(1);
       }
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  // protects=check-one --check-sentences 120 spawns 4 parallel ACP workers (MOST_RUNS) and lands all 120 verdicts; fails_when=120-sentence Note spawns fewer than 4 workers or drops verdicts
+  it("spawns 4 parallel ACP workers for --check-sentences 120 in --dry-run", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "im-co-120-"));
+    const outMd = join(temp, "report.md");
+    const outJson = join(temp, "report.json");
+    try {
+      await execFileAsync(
+        process.execPath,
+        [
+          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+          "--import",
+          "./eval/ownAiLive/tsLoader.mjs",
+          "eval/ownAiLive/profile.ts",
+          "--program",
+          "antigravity",
+          "--mode",
+          "acts",
+          "--shapes",
+          "check-one",
+          "--check-sentences",
+          "120",
+          "--dry-run",
+          "--data-dir",
+          temp,
+          "--out",
+          outMd,
+        ],
+        { cwd: REPO_ROOT, timeout: 120_000, maxBuffer: 10 * 1024 * 1024 },
+      );
+
+      const report = JSON.parse(await readFile(outJson, "utf8")) as CheckOneReport;
+      expect(report.noteSentenceCount).toBe(120);
+      const whole = report.steps.find((s) => s.id === "whole-note");
+      expect(whole?.errors).toEqual([]);
+      expect(whole?.workerRuns).toBe(4);
+      expect(whole?.workerProfiles).toHaveLength(4);
+      expect(whole?.markDetails.total).toBe(120);
+      // 119 factual sentences judged; the 1 opinion sentence stays unchecked until Step 4 (Check anyway).
+      expect(whole?.markDetails.notChecked).toBe(1);
     } finally {
       await rm(temp, { recursive: true, force: true });
     }

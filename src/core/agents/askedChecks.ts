@@ -22,7 +22,7 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
-import { isSealedCheckClient } from "./clients";
+import { isNoteConversationClient } from "./clients";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
@@ -130,13 +130,13 @@ export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
 );
 
 /**
- * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
- * sealed background checks so they never spend a turn calling a tool that always answers unavailable.
+ * Conversation tools tailored to `client`: omits `check_this_note` only for clients that cannot
+ * run background whole-Note checks so they never spend a turn calling a tool that answers unavailable.
  */
 export const conversationToolsFor = (
   client: string | null | undefined,
 ): readonly AgentToolName[] =>
-  client && !isSealedCheckClient(client as AgentClientId)
+  client && !isNoteConversationClient(client as AgentClientId)
     ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
     : CONVERSATION_TOOLS;
 

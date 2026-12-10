@@ -14,16 +14,22 @@
  */
 import { isAbsolute } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
+import { CHECK_RUN_TOOLS } from "../core/agents/askedChecks";
 import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
+  type AcpPreparedSealedCheck,
   type AcpProgram,
+  type AcpSealedCheckProgram,
+  type AcpSealedCheckRun,
   acpStdioMcpServer,
   defaultAcpFailure,
   runAcpConversation,
+  runAcpSealedCheck,
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
+import { createAcpCheckScratch } from "./acpCheckScratch";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { normalizeAcpConversationMode } from "./acpPermissionMode";
 import { object } from "./agentCommand";
@@ -32,8 +38,36 @@ import { object } from "./agentCommand";
 export const ANTIGRAVITY_NOTE_SERVER = NOTE_SESSION_SERVER;
 
 const AGY_SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions";
+const CHECK_TOOL_SET = new Set<string>(CHECK_RUN_TOOLS);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/**
+ * Recognizes our per-session Check Tools in Antigravity 1.5.20 check workers, where `agy acp`
+ * emits `kind: "other"` and `title: "Run mcp_<server>_<tool>"` without `name` or `_meta`.
+ * Used ONLY in background check runs (never in Note conversations, where asks remain cards).
+ */
+export function antigravityCheckTool(
+  toolCall: Record<string, unknown>,
+  server: string,
+): string | null {
+  const direct = GENERAL_ACP_ASKS.directOurTool(toolCall, server);
+  if (direct !== null) return direct;
+  const kind = text(toolCall.kind);
+  if (kind !== "" && kind !== "other") return null;
+  const input = object(toolCall.rawInput);
+  if (text(input.CommandLine) !== "" || text(input.command) !== "" || text(input.cmd) !== "") {
+    return null;
+  }
+  const title = text(toolCall.title).trim();
+  for (const prefix of [`Run mcp_${server}_`, `mcp_${server}_`]) {
+    if (title.startsWith(prefix)) {
+      const tool = title.slice(prefix.length);
+      return CHECK_TOOL_SET.has(tool) ? tool : null;
+    }
+  }
+  return null;
+}
 
 export function classifyAntigravityError(error: unknown): OwnAiFailure {
   const base = defaultAcpFailure(error);
@@ -89,4 +123,40 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
 /** Runs a Note conversation turn on the User's own Antigravity CLI over ACP v1. */
 export function runAntigravityConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
   return runAcpConversation(ANTIGRAVITY_ACP_PROGRAM, run);
+}
+
+async function prepareAntigravityCheck(run: AcpSealedCheckRun): Promise<AcpPreparedSealedCheck> {
+  if (!isAbsolute(run.path)) {
+    return { kind: "failed", reason: "missing" };
+  }
+  const { cwd, cleanup } = await createAcpCheckScratch(
+    "incarnamind-antigravity-check-",
+    run.scratchRoot,
+  );
+  return {
+    kind: "ready",
+    // Never pass `--dangerously-skip-permissions` to a background check worker: every non-check
+    // tool hits `session/request_permission` and is cancelled + stopped as `"isolation"`.
+    args: ["acp"],
+    env: {},
+    cwd,
+    mcpServers: [acpStdioMcpServer(ANTIGRAVITY_NOTE_SERVER, run.server)],
+    replaceEnv: false,
+    instructionsInPrompt: true,
+    allowOurToolsInPermission: true,
+    cleanup,
+  };
+}
+
+export const ANTIGRAVITY_CHECK_PROGRAM: AcpSealedCheckProgram = {
+  agent: "Antigravity",
+  serverName: ANTIGRAVITY_NOTE_SERVER,
+  asks: { ...GENERAL_ACP_ASKS, directOurTool: antigravityCheckTool },
+  classifyError: classifyAntigravityError,
+  prepareCheck: prepareAntigravityCheck,
+};
+
+/** Runs one parallel whole-Note Check worker on Antigravity CLI over ACP v1 (#4213). */
+export function runAntigravityCheck(run: AcpSealedCheckRun): Promise<OwnAiEnd> {
+  return runAcpSealedCheck(ANTIGRAVITY_CHECK_PROGRAM, run);
 }

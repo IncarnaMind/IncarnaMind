@@ -164,7 +164,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     expect(looksLikeWholeNoteCheck("Write a 3-point summary into this note")).toBe(false);
   });
 
-  it("preloads check_mind_yourself for non-sealed clients, omits check_this_note, and lands verdicts on turn 1", async () => {
+  it("preloads check_mind_yourself for short Notes on ACP clients and lands verdicts on turn 1", async () => {
     let toolsListed: string[] = [];
     const reportState: { result: Record<string, unknown> | null } = { result: null };
     const checkDoingSeen: (NoteDoing | null)[] = [];
@@ -240,7 +240,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     await core.askInNote({ mindId, words: "Check this note against the documents." });
     await waitDone(1);
 
-    expect(toolsListed).not.toContain("check_this_note");
+    expect(toolsListed).toContain("check_this_note");
     expect(toolsListed).toContain("report_check");
     expect(runs[0]?.prompt).toContain(
       "In case the User is asking to check this whole Note against their Documents",
@@ -1023,10 +1023,10 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       expect(view.health.unexamined.length + view.health.unchecked.length).toBe(0);
     }
 
-    // Part B: 40-sentence Note — button holds batch 1 while AI reports on its offer; each sentence marked once
+    // Part B: 10-sentence Note — button holds batch 1 (3) while AI reports on its preloaded offer; each sentence marked once
     {
       const paragraphs = Array.from(
-        { length: 40 },
+        { length: 10 },
         (_, i) => `Northwind Logistics Q3 hub ${i + 1} reported revenue of $48.2 million.`,
       );
       const offerArrived = gate();
@@ -1088,7 +1088,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
             task: string;
             sentences: { n: number }[];
           };
-          expect(preloaded.sentences.length).toBe(40);
+          expect(preloaded.sentences.length).toBe(10);
           offerArrived.reached();
           await buttonHeldBatch1.at;
           const res = structured<{
@@ -1137,11 +1137,11 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
 
       expect(btnMarked).toBeGreaterThan(0);
       expect(convMarked).toBeGreaterThan(0);
-      expect(btnMarked + convMarked).toBe(40);
+      expect(btnMarked + convMarked).toBe(10);
       await mindClient.settled();
       const view = await noteCheckView(core, mindId);
       view.client.doc.destroy();
-      expect(view.health.supported).toBe(40);
+      expect(view.health.supported).toBe(10);
       expect(view.health.unexamined.length + view.health.unchecked.length).toBe(0);
     }
   });
@@ -1195,15 +1195,12 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
           }
           return { kind: "finished", reply: "Button took what was left." };
         }
-        const match = request.prompt.match(
-          /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
-        );
-        const preloaded = JSON.parse(match?.[1] ?? "{}") as {
+        const drawn = structured<{
           task: string;
           sentences: { n: number }[];
-        };
-        expect(preloaded.sentences.length).toBe(90);
-        // Report batch 1 on the offer -> claims 1..90, lands 90, and draws batch 2 (91..180)
+        }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+        expect(drawn.sentences.length).toBe(90);
+        // Report batch 1 -> claims 1..90, lands 90, and draws batch 2 (91..180)
         const batch1 = structured<{
           marked: number;
           task?: string;
@@ -1213,8 +1210,8 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
             name: "report_check",
             arguments: {
               mindId,
-              task: preloaded.task,
-              results: preloaded.sentences.map((s) => ({
+              task: drawn.task,
+              results: drawn.sentences.map((s) => ({
                 n: s.n,
                 verdict: "supported",
                 cites: [handle],

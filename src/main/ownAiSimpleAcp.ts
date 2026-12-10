@@ -11,6 +11,7 @@ import {
   customAcpStatus,
   probeCustomAcp,
   resolveCustomAcpLaunch,
+  runCustomAcpCheck,
   runCustomAcpConversation,
 } from "./customAcp";
 import { workingTime } from "./ownAiWorkingTime";
@@ -141,7 +142,7 @@ export async function executeSimpleAcpOwn(
 
 export async function executeSimpleAcpCheck(
   runtime: SimpleAcpRuntime,
-  agent: "Qwen Code" | "OpenCode",
+  agent: string,
   runnerFn: (run: AcpSealedCheckRun) => RunResult,
   request: RunRequest,
   path: string,
@@ -193,9 +194,18 @@ export async function executeCustomAcpOwn(
   extraFolders: (() => Promise<readonly string[]>) | undefined,
   request: RunRequest,
 ): RunResult {
-  if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
   const resolved = await resolveCustomAcpLaunch(command, extraFolders);
   if (resolved.kind === "failed") return resolved;
+  if (!request.conversation && !request.own) {
+    return executeSimpleAcpCheck(
+      runtime,
+      resolved.program,
+      (run) => runCustomAcpCheck(resolved.program, resolved.args, run),
+      request,
+      resolved.path,
+    );
+  }
+  if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
   return executeSimpleAcpOwn(
     runtime,
     resolved.program,
@@ -211,7 +221,7 @@ export async function executeCustomAcpOwn(
   );
 }
 
-/** Runs a Note-only ACP client (Kimi, Antigravity, Goose) with cached version lookup. */
+/** Runs an ACP client (Kimi, Antigravity, Gemini, Goose) for Note conversations and parallel Checks. */
 export async function executeNoteOnlyAcp(
   runtime: SimpleAcpRuntime,
   options: {
@@ -226,9 +236,16 @@ export async function executeNoteOnlyAcp(
     versionOf: (client: OwnAiClient) => string | null;
     rememberVersion: (client: OwnAiClient, version: string) => void;
     runConversation: Parameters<typeof executeSimpleAcpOwn>[4];
+    runCheck?: (run: AcpSealedCheckRun) => RunResult;
   },
   request: RunRequest,
 ): RunResult {
+  if (!request.conversation && !request.own) {
+    if (!options.runCheck) return { kind: "failed", reason: "unsupported" };
+    const path = await options.findPath();
+    if (path === null) return { kind: "failed", reason: "missing" };
+    return executeSimpleAcpCheck(runtime, options.agent, options.runCheck, request, path);
+  }
   if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
   const path = await options.findPath();
   if (path === null) return { kind: "failed", reason: "missing" };

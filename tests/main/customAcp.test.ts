@@ -450,16 +450,25 @@ describe("Another program… (custom ACP v1 program, #4049)", () => {
       ).rejects.toThrow();
       expect((await core1.getAgents()).customAcpCommand).toBe(command);
 
-      // Sealed Check is always unsupported for custom-acp.
-      const sealed = await runner1.run({
+      // Background Check runs with check tools; tools: "all" without conversation fails closed.
+      const allToolsCheck = await runner1.run({
         client: "custom-acp",
         server: FAKE_SERVER,
-        tools: ["read_mind"],
+        tools: "all",
         instructions: "",
         prompt: "Check",
         signal: new AbortController().signal,
       });
-      expect(sealed).toEqual({ kind: "failed", reason: "unsupported" });
+      expect(allToolsCheck).toEqual({ kind: "failed", reason: "unsupported" });
+      const checkRun = await runner1.run({
+        client: "custom-acp",
+        server: FAKE_SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: "Check.",
+        prompt: "Check",
+        signal: AbortSignal.timeout(10_000),
+      });
+      expect(checkRun).toMatchObject({ kind: "finished", reply: "Reply from MyTool." });
 
       // Note conversation works and stores .custom-acp-sessions, cleaned on purge.
       const noteRun = await runner1.run({

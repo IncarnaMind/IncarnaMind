@@ -29,6 +29,7 @@ import {
   replyTargetId,
   type SingleSentenceCheckScope,
 } from "./askedChecks";
+import { isAcpCheckClient } from "./clientDefinitions";
 import { clientDefinition, clientWaitsForToolsListed } from "./clients";
 import {
   monotonicProgress,
@@ -45,7 +46,7 @@ import {
   HALTING_FAILURES,
   type OwnAiNoteCheck,
   observeCheck,
-  ownAiClientOf,
+  ownAiCheckClientOf,
   runNarrowedAttempt,
   SINGLE_RUN_INSTRUCTIONS,
   WHOLE_NOTE_INSTRUCTIONS,
@@ -61,7 +62,7 @@ import {
 } from "./requestTrace";
 
 /** About as many sentences as one run judges in good time; the most runs one check starts. */
-const SENTENCES_A_RUN = 15;
+export const SENTENCES_A_RUN = 15;
 const MOST_RUNS = 4;
 /** How long a Note's check may take, all its runs together: as long as the User is told one may. */
 const CHECK_MS = 15 * 60_000;
@@ -202,7 +203,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     for (const pairing of options.askable(target.scopeMindId)) {
       if (pairingId !== undefined && pairing.id !== pairingId) continue;
       if (tried.has(pairing.id)) continue;
-      const client = ownAiClientOf(pairing);
+      const client = ownAiCheckClientOf(pairing, target.kind === "note" && !target.narrow);
       if (!client) continue;
       // An agent that isn't on this computer can't run: no consent to ask for.
       if (!(await runner.installed(client))) continue;
@@ -712,9 +713,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         if (!runGrants.delete(runGrant)) return;
         await endGrant(runGrant);
       };
-      const waitForToolsListed = clientWaitsForToolsListed(client)
-        ? runGrant.waitForToolsListed
-        : undefined;
+      const waitForToolsListed =
+        clientWaitsForToolsListed(client) || isAcpCheckClient(client)
+          ? runGrant.waitForToolsListed
+          : undefined;
       void runner
         .run({
           client,

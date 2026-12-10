@@ -177,7 +177,11 @@ function extractPromptText(prompt) {
 }
 
 function detectShape(text) {
-  if (/Check every claim|核对这篇笔记里的每一条说法|对照这篇笔记的搜索范围核对|核对你刚才写的三点摘要/i.test(text)) {
+  if (
+    /The User pressed Check|Check every claim|核对这篇笔记里的每一条说法|对照这篇笔记的搜索范围核对|核对你刚才写的三点摘要/i.test(
+      text,
+    )
+  ) {
     return "check";
   }
   if (/Tacoma|塔科马|gantry crane|龙门吊/i.test(text)) {
@@ -345,14 +349,46 @@ function judgeSentenceFromHandles(sentenceText, handles) {
   };
 }
 
-async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply) {
+async function callWiredTool(session, sessionId, name, args, emitWire) {
+  if (!emitWire) return session.mcp.callTool(name, args);
+  const serverName = session.serverName || "incarnamind_note";
+  const toolCallId = `tc-dry-${nextReqId++}`;
+  const wireName = `mcp_${serverName}_${name}`;
+  sendUpdate(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    name: wireName,
+    kind: "other",
+    title: `Run ${wireName}`,
+    status: "in_progress",
+    rawInput: args,
+  });
+  try {
+    const result = await session.mcp.callTool(name, args);
+    sendUpdate(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "completed",
+    });
+    return result;
+  } catch (error) {
+    sendUpdate(sessionId, {
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "failed",
+    });
+    throw error;
+  }
+}
+
+async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply, emitWire = false) {
   const mindId = preloaded.mindId;
   let task = preloaded.task;
   let sentences = preloaded.sentences ?? [];
   let passages = preloaded.passages ?? [];
   let totalMarked = 0;
   let turns = 0;
-  while (sentences.length > 0 && task && turns < 20) {
+  while (sentences.length > 0 && task && turns < 40) {
     turns += 1;
     const byRef = new Map(passages.map((p) => [p.ref, p]));
     const allHandles = extractHandles(passages);
@@ -362,15 +398,25 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
       const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
       let judged = judgeSentenceFromHandles(s.text, handles);
       if (judged.verdict === "not found") {
-        const found = await session.mcp
-          .callTool("search", { query: s.text.slice(0, 80), cited: true })
-          .catch(() => null);
+        const found = await callWiredTool(
+          session,
+          sessionId,
+          "search",
+          { query: s.text.slice(0, 80), cited: true },
+          emitWire,
+        ).catch(() => null);
         const extra = extractHandles(found?.passages ?? []);
         if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, extra);
       }
       results.push({ n: s.n, ...judged });
     }
-    const reported = await session.mcp.callTool("report_check", { mindId, task, results });
+    const reported = await callWiredTool(
+      session,
+      sessionId,
+      "report_check",
+      { mindId, task, results },
+      emitWire,
+    );
     totalMarked += reported.marked ?? 0;
     task = reported.task ?? "";
     sentences = reported.sentences ?? [];
@@ -680,6 +726,28 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
   const mindMatch = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
   const mindId = mindMatch?.[1] ?? session.lastMindId ?? "";
   if (mindId) session.lastMindId = mindId;
+
+  if (shape === "check" && /The User pressed Check/i.test(promptText)) {
+    const emitWire = !customEmit;
+    const checked = await callWiredTool(session, sessionId, "check_mind_yourself", { mindId }, emitWire);
+    await handlePreloadedCheckPrompt(session, sessionId, { ...checked, mindId }, emitReply, emitWire);
+    return;
+  }
+
+  if (shape === "check" && /call check_this_note\b/i.test(promptText)) {
+    const emitWire = !customEmit;
+    let res = await callWiredTool(session, sessionId, "check_this_note", {}, emitWire);
+    for (let i = 0; i < 60 && res?.status === "running"; i += 1) {
+      res = await callWiredTool(session, sessionId, "check_this_note", {}, emitWire);
+    }
+    const c = res?.counts;
+    emitReply(
+      c
+        ? `Check complete: ${(c.supported ?? 0) + (c.canBeCited ?? 0)} supported, ${c.needLook ?? 0} needing a look, ${c.notChecked ?? 0} not checked.`
+        : "Check complete.",
+    );
+    return;
+  }
 
   if (shape === "scoped-folder") {
     const found = await scopedSearch(
@@ -1085,7 +1153,12 @@ async function onMessage(msg) {
         mcp = new StdioMcpClient(mcpServer);
         await mcp.start();
       }
-      sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+      sessions.set(sessionId, {
+        cwd: msg.params?.cwd ?? process.cwd(),
+        mcp,
+        serverName: typeof mcpServer?.name === "string" ? mcpServer.name : "incarnamind_note",
+        lastMindId: "",
+      });
       sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
       return;
     }
@@ -1101,7 +1174,12 @@ async function onMessage(msg) {
           mcp = new StdioMcpClient(mcpServer);
           await mcp.start();
         }
-        sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+        sessions.set(sessionId, {
+          cwd: msg.params?.cwd ?? process.cwd(),
+          mcp,
+          serverName: typeof mcpServer?.name === "string" ? mcpServer.name : "incarnamind_note",
+          lastMindId: "",
+        });
       }
       sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
       return;

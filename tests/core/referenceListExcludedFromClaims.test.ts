@@ -203,13 +203,16 @@ describe("prose around reference headings stays checked (guard for #4244)", () =
   });
 });
 
-describe("non-sealed own-AI clients omit check_this_note so they do not waste a round-trip (#4226)", () => {
-  test("conversationToolsFor omits check_this_note for non-sealed clients and keeps it for sealed clients", () => {
-    expect(conversationToolsFor("goose")).not.toContain("check_this_note");
-    expect(conversationToolsFor("gemini-cli")).not.toContain("check_this_note");
+describe("conversationToolsFor includes check_this_note for Note-conversation clients (#4226, #4213)", () => {
+  test("conversationToolsFor includes check_this_note for Note-conversation clients and omits it for others", () => {
+    expect(conversationToolsFor("goose")).toContain("check_this_note");
+    expect(conversationToolsFor("gemini-cli")).toContain("check_this_note");
+    expect(conversationToolsFor("antigravity")).toContain("check_this_note");
     expect(conversationToolsFor("claude-code")).toContain("check_this_note");
     expect(conversationToolsFor("codex")).toContain("check_this_note");
     expect(conversationToolsFor("opencode")).toContain("check_this_note");
+    expect(conversationToolsFor("claude-desktop")).not.toContain("check_this_note");
+    expect(conversationToolsFor("other")).not.toContain("check_this_note");
   });
 
   test("promptOf instructs check_this_note only when wholeNoteCheck is enabled", () => {

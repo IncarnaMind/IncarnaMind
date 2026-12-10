@@ -19,7 +19,6 @@ import {
 } from "../../src/core/agents/access";
 import {
   AGENT_CLIENT_DEFINITIONS,
-  isSealedCheckClient,
   NOTE_CONVERSATION_CLIENTS,
   type NoteConversationClientId,
 } from "../../src/core/agents/clients";
@@ -904,7 +903,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       }
       return { kind: "finished", reply: "Checked the rest." };
     });
-    const { core, folderId, mindId, checkEnds, ended, counts, cleanup } = await setupNote(adapter, {
+    const { core, mindId, checkEnds, ended, counts, cleanup } = await setupNote(adapter, {
       sentenceCount: 260,
       client,
     });
@@ -918,15 +917,6 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       const mid = await counts();
       expect(mid.supported).toBe(completed.size);
       expect(mid.notChecked).toBe(260 - mid.supported);
-      if (!isSealedCheckClient(client)) {
-        expect(await core.checkWithOwnAi(mindId)).toEqual({ kind: "link" });
-        await core.connectAgent({
-          name: "Claude Code",
-          client: "claude-code",
-          folderIds: [folderId],
-          propose: true,
-        });
-      }
       const started = await core.checkWithOwnAi(mindId);
       expect(started.kind).toBe("started");
       await expect.poll(() => checkEnds.length, { timeout: 15_000 }).toBe(1);

@@ -22,14 +22,19 @@ import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
+  type AcpPreparedSealedCheck,
   type AcpProgram,
+  type AcpSealedCheckProgram,
+  type AcpSealedCheckRun,
   type AcpToolAsks,
   acpStdioMcpServer,
   defaultAcpFailure,
   missingAcpSession,
   runAcpConversation,
+  runAcpSealedCheck,
 } from "./acpAdapter";
 import { actionOfAcpTool, directOurAcpTool, GENERAL_ACP_ASKS, questionOfAcp } from "./acpAsks";
+import { createAcpCheckScratch } from "./acpCheckScratch";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { geminiCliMcpMetaOf } from "./acpToolNames";
 import { object } from "./agentCommand";
@@ -173,4 +178,52 @@ export const GEMINI_ACP_PROGRAM: AcpProgram = {
 /** Runs a Note conversation turn on the User's own Gemini CLI over ACP v1. */
 export function runGeminiConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
   return runAcpConversation(GEMINI_ACP_PROGRAM, run);
+}
+
+async function prepareGeminiCheck(
+  run: AcpSealedCheckRun,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<AcpPreparedSealedCheck> {
+  if (environment.GEMINI_RESTRICTED_MODE === "true") {
+    return { kind: "failed", reason: "restricted-mode" };
+  }
+  const { cwd, cleanup } = await createAcpCheckScratch(
+    "incarnamind-gemini-check-",
+    run.scratchRoot,
+  );
+  return {
+    kind: "ready",
+    args: [
+      "--acp",
+      "--allowed-tools",
+      `mcp_${GEMINI_NOTE_SERVER}_*`,
+      "--allowed-mcp-server-names",
+      GEMINI_NOTE_SERVER,
+    ],
+    env: {
+      GEMINI_CLI_TRUST_WORKSPACE: "true",
+      NO_BROWSER: "true",
+    },
+    cwd,
+    mcpServers: [acpStdioMcpServer(GEMINI_NOTE_SERVER, run.server)],
+    replaceEnv: false,
+    instructionsInPrompt: true,
+    allowOurToolsInPermission: true,
+    cleanup,
+  };
+}
+
+export const GEMINI_CHECK_PROGRAM: AcpSealedCheckProgram = {
+  agent: "Gemini CLI",
+  serverName: GEMINI_NOTE_SERVER,
+  asks: GEMINI_ACP_ASKS,
+  classifyError: classifyGeminiError,
+  isMissingSession: isMissingGeminiSession,
+  ignoreMessageChunk: (chunk) => GEMINI_MODE_UPDATE_CHUNK.test(chunk),
+  prepareCheck: prepareGeminiCheck,
+};
+
+/** Runs one parallel whole-Note Check worker on Gemini CLI over ACP v1 (#4213). */
+export function runGeminiCheck(run: AcpSealedCheckRun): Promise<OwnAiEnd> {
+  return runAcpSealedCheck(GEMINI_CHECK_PROGRAM, run);
 }

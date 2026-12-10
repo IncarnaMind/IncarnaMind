@@ -415,16 +415,26 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
     expect(await runner.installed("kimi-code")).toBe(true);
     expect(await runner.status("kimi-code")).toEqual({ kind: "ready" });
 
-    // Background check is not offered on Kimi Code 2.3.1 -> returns unsupported cleanly.
+    // Non-conversation tools: "all" fails closed; background check surfaces signed-out cleanly.
+    expect(
+      await runner.run({
+        client: "kimi-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Check.",
+        prompt: "Check.",
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
     const checkEnd = await runner.run({
       client: "kimi-code",
       server: DUMMY_SERVER,
       tools: ["check_mind_yourself"],
       instructions: "Check.",
       prompt: "Check.",
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(10_000),
     });
-    expect(checkEnd).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(checkEnd).toEqual({ kind: "failed", reason: "signed-out" });
 
     // Note conversation surfaces signed-out cleanly when Kimi returns -32000 Authentication required.
     const convKey = "11111111-1111-4111-8111-111111111111";

@@ -15,11 +15,15 @@ import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
+  type AcpPreparedSealedCheck,
   type AcpProgram,
+  type AcpSealedCheckProgram,
+  type AcpSealedCheckRun,
   type AcpToolAsks,
   acpStdioMcpServer,
   defaultAcpFailure,
   runAcpConversation,
+  runAcpSealedCheck,
 } from "./acpAdapter";
 import {
   actionOfAcpTool,
@@ -28,6 +32,7 @@ import {
   mergeAcpToolCall,
   questionOfAcp,
 } from "./acpAsks";
+import { createAcpCheckScratch } from "./acpCheckScratch";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 
@@ -178,4 +183,32 @@ export const GOOSE_ACP_PROGRAM: AcpProgram = {
 /** Runs a Note conversation turn on the User's own Goose CLI over ACP v1. */
 export function runGooseConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
   return runAcpConversation(GOOSE_ACP_PROGRAM, run);
+}
+
+async function prepareGooseCheck(run: AcpSealedCheckRun): Promise<AcpPreparedSealedCheck> {
+  const { cwd, cleanup } = await createAcpCheckScratch("incarnamind-goose-check-", run.scratchRoot);
+  return {
+    kind: "ready",
+    args: ["acp"],
+    env: { GOOSE_MODE: "approve" },
+    cwd,
+    mcpServers: [acpStdioMcpServer(GOOSE_NOTE_SERVER, run.server)],
+    replaceEnv: false,
+    instructionsInPrompt: true,
+    allowOurToolsInPermission: true,
+    cleanup,
+  };
+}
+
+export const GOOSE_CHECK_PROGRAM: AcpSealedCheckProgram = {
+  agent: "Goose",
+  serverName: GOOSE_NOTE_SERVER,
+  asks: GOOSE_ACP_ASKS,
+  classifyError: classifyGooseError,
+  prepareCheck: prepareGooseCheck,
+};
+
+/** Runs one parallel whole-Note Check worker on Goose CLI over ACP v1 (#4213). */
+export function runGooseCheck(run: AcpSealedCheckRun): Promise<OwnAiEnd> {
+  return runAcpSealedCheck(GOOSE_CHECK_PROGRAM, run);
 }

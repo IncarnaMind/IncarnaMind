@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
+import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
 import {
   AGENT_CLIENT_DEFINITIONS,
   isCommandInstalled,
@@ -21,7 +22,9 @@ import {
 import {
   ANTIGRAVITY_ACP_PROGRAM,
   ANTIGRAVITY_NOTE_SERVER,
+  antigravityCheckTool,
   classifyAntigravityError,
+  runAntigravityCheck,
   runAntigravityConversation,
 } from "../../src/main/antigravityAcp";
 import { ANTIGRAVITY_SESSIONS } from "../../src/main/conversationsFolder";
@@ -683,17 +686,27 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     expect(await runner.installed("antigravity")).toBe(true);
     expect(await runner.status("antigravity")).toEqual({ kind: "ready" });
 
-    // No sealed background Check: a non-conversation request returns unsupported.
+    // Background whole-Note Check runs on check tools, while tools: "all" without conversation fails closed.
     expect(
       await runner.run({
         client: "antigravity",
         server: DUMMY_SERVER,
-        tools: ["read_mind"],
+        tools: "all",
         instructions: "Check.",
         prompt: "Check.",
         signal: AbortSignal.timeout(5_000),
       }),
     ).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(
+      await runner.run({
+        client: "antigravity",
+        server: DUMMY_SERVER,
+        tools: CHECK_RUN_TOOLS,
+        instructions: "Check.",
+        prompt: "Check.",
+        signal: AbortSignal.timeout(10_000),
+      }),
+    ).toEqual({ kind: "finished", reply: "OK" });
 
     // Note conversation works and stores session in .antigravity-sessions, purged on delete.
     const convKey = "conv-agy-1";
@@ -2473,6 +2486,266 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
       await pool.close();
     }
   }, 30_000);
+});
+
+describe("runAntigravityCheck (#4213)", () => {
+  it("runs without --dangerously-skip-permissions, approves only CHECK_RUN_TOOLS asks, and ignores passive updates", async () => {
+    const dir = await makeTempDir("incarnamind-agy-chk-");
+    const argvFile = join(dir, "argv.json");
+    const logFile = join(dir, "frames.jsonl");
+    const cli = await writeFakeCli(
+      dir,
+      "agy-check.mjs",
+      `
+      import { appendFileSync, writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let promptId = null;
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(msg) + "\\n");
+        if (msg.method === "initialize") {
+          send({ id: msg.id, result: { protocolVersion: 1 } });
+        } else if (msg.method === "session/new") {
+          send({ id: msg.id, result: { sessionId: "agy-chk-1" } });
+        } else if (msg.method === "session/prompt") {
+          promptId = msg.id;
+          send({
+            method: "session/update",
+            params: { sessionId: "agy-chk-1", update: { sessionUpdate: "current_mode_update", currentModeId: "default" } },
+          });
+          send({
+            method: "session/update",
+            params: { sessionId: "agy-chk-1", update: { sessionUpdate: "plan", entries: [] } },
+          });
+          // Real agy 1.5.20 shape: kind "other" + title "Run mcp_incarnamind_note_<tool>", no name/_meta.
+          send({
+            id: 501,
+            method: "session/request_permission",
+            params: {
+              sessionId: "agy-chk-1",
+              toolCall: {
+                toolCallId: "tc-1",
+                kind: "other",
+                title: "Run mcp_${ANTIGRAVITY_NOTE_SERVER}_check_mind_yourself",
+                rawInput: { mindId: "m1" },
+              },
+              options: [
+                { optionId: "allow-once", kind: "allow_once", name: "Allow once" },
+                { optionId: "reject-once", kind: "reject_once", name: "Reject once" },
+              ],
+            },
+          });
+        } else if (msg.id === 501) {
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "agy-chk-1",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "tc-1",
+                kind: "other",
+                title: "Run mcp_${ANTIGRAVITY_NOTE_SERVER}_check_mind_yourself",
+                status: "in_progress",
+                rawInput: { mindId: "m1" },
+              },
+            },
+          });
+          send({
+            method: "session/update",
+            params: { sessionId: "agy-chk-1", update: { sessionUpdate: "tool_call_update", toolCallId: "tc-1", status: "completed" } },
+          });
+          send({
+            id: 502,
+            method: "session/request_permission",
+            params: {
+              sessionId: "agy-chk-1",
+              toolCall: {
+                toolCallId: "tc-2",
+                kind: "other",
+                title: "Run mcp_${ANTIGRAVITY_NOTE_SERVER}_report_check",
+                rawInput: { mindId: "m1", task: "t1", results: [] },
+              },
+              options: [{ optionId: "allow-once", kind: "allow_once", name: "Allow once" }],
+            },
+          });
+        } else if (msg.id === 502) {
+          send({
+            method: "session/update",
+            params: { sessionId: "agy-chk-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checked." } } },
+          });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const end = await runAntigravityCheck({
+      path: cli,
+      server: DUMMY_SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: "Use only check tools.",
+      prompt: "Check note m1.",
+      scratchRoot: dir,
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+
+    expect(end).toEqual({ kind: "finished", reply: "Checked." });
+    const argv = JSON.parse(await readFile(argvFile, "utf8")) as string[];
+    expect(argv).toEqual(["acp"]);
+    expect(argv).not.toContain("--dangerously-skip-permissions");
+
+    const frames = (await readFile(logFile, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const promptReq = frames.find((f) => f.method === "session/prompt");
+    const promptText = String(
+      ((promptReq?.params as Record<string, unknown>)?.prompt as { text?: string }[])?.[0]?.text ??
+        "",
+    );
+    expect(promptText).toContain("Use only check tools.");
+    expect(promptText).toContain("Check note m1.");
+    expect(frames.find((f) => f.id === 501)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow-once" },
+    });
+    expect(frames.find((f) => f.id === 502)?.result).toEqual({
+      outcome: { outcome: "selected", optionId: "allow-once" },
+    });
+  });
+
+  it("antigravityCheckTool rejects shell commands, standing server, and non-check tools", () => {
+    expect(
+      antigravityCheckTool(
+        { kind: "other", title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_report_check`, rawInput: {} },
+        ANTIGRAVITY_NOTE_SERVER,
+      ),
+    ).toBe("report_check");
+    expect(
+      antigravityCheckTool(
+        { kind: "execute", title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_search`, rawInput: {} },
+        ANTIGRAVITY_NOTE_SERVER,
+      ),
+    ).toBeNull();
+    expect(
+      antigravityCheckTool(
+        {
+          kind: "other",
+          title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_search`,
+          rawInput: { CommandLine: "whoami" },
+        },
+        ANTIGRAVITY_NOTE_SERVER,
+      ),
+    ).toBeNull();
+    expect(
+      antigravityCheckTool(
+        { kind: "other", title: "Run mcp_incarnamind_read_passages", rawInput: {} },
+        ANTIGRAVITY_NOTE_SERVER,
+      ),
+    ).toBeNull();
+    expect(
+      antigravityCheckTool(
+        {
+          kind: "other",
+          title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_propose_changes`,
+          rawInput: {},
+        },
+        ANTIGRAVITY_NOTE_SERVER,
+      ),
+    ).toBeNull();
+  });
+
+  it.each([
+    {
+      label: "shell command",
+      toolCall: {
+        toolCallId: "bad-1",
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: "echo hi" },
+      },
+      options: [{ optionId: "allow-once", kind: "allow_once", name: "Allow once" }],
+    },
+    {
+      label: "standing incarnamind server",
+      toolCall: {
+        toolCallId: "bad-2",
+        kind: "other",
+        title: "Run mcp_incarnamind_read_passages",
+        rawInput: {},
+      },
+      options: [{ optionId: "allow-once", kind: "allow_once", name: "Allow once" }],
+    },
+    {
+      label: "non-check tool on session server",
+      toolCall: {
+        toolCallId: "bad-3",
+        kind: "other",
+        title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_propose_changes`,
+        rawInput: {},
+      },
+      options: [{ optionId: "allow-once", kind: "allow_once", name: "Allow once" }],
+    },
+    {
+      label: "ask without allow_once option",
+      toolCall: {
+        toolCallId: "bad-4",
+        kind: "other",
+        title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_search`,
+        rawInput: {},
+      },
+      options: [{ optionId: "allow-always", kind: "allow_always", name: "Always" }],
+    },
+  ])("cancels and fails closed with isolation on $label", async ({ toolCall, options }) => {
+    const dir = await makeTempDir("incarnamind-agy-chk-iso-");
+    const replyFile = join(dir, "reply.json");
+    const cli = await writeFakeCli(
+      dir,
+      "agy-check.mjs",
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "agy-bad" } });
+        else if (msg.method === "session/prompt") {
+          send({
+            id: 777,
+            method: "session/request_permission",
+            params: {
+              sessionId: "agy-bad",
+              toolCall: ${JSON.stringify(toolCall)},
+              options: ${JSON.stringify(options)},
+            },
+          });
+        } else if (msg.id === 777) {
+          writeFileSync(${JSON.stringify(replyFile)}, JSON.stringify(msg.result));
+        }
+      });
+      `,
+    );
+
+    const end = await runAntigravityCheck({
+      path: cli,
+      server: DUMMY_SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: "Check.",
+      prompt: "Check.",
+      scratchRoot: dir,
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+
+    expect(end).toEqual({ kind: "failed", reason: "isolation" });
+  });
 });
 
 describe("Real installed Antigravity CLI wire test (initialize only, no model call)", () => {

@@ -20,6 +20,11 @@ import {
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
+  acpCheckPromptText,
+  allowCheckToolPermission,
+  isCheckPassiveUpdate,
+} from "./acpCheckScratch";
+import {
   type AcpBackgroundSupport,
   acpConfigOf,
   defaultAcpFailure,
@@ -298,6 +303,13 @@ export type AcpPreparedSealedCheck =
       mcpServers: readonly Record<string, unknown>[];
       /** True (default) to spawn with ONLY `env`; false to merge `env` onto the login-shell environment. */
       replaceEnv?: boolean;
+      /** When true, prepends `run.instructions` to the first `session/prompt` via `formatAcpFirstPrompt`. */
+      instructionsInPrompt?: true;
+      /**
+       * When true, `session/request_permission` approves `allow_once` ONLY for IncarnaMind's own
+       * Tools listed in `run.tools`; any other ask is still cancelled and fails closed as `"isolation"`.
+       */
+      allowOurToolsInPermission?: true;
       /** When set, `session/new` and every mode update must stay on this exact mode id, else fail closed as `"isolation"`. */
       expectedMode?: string;
       /** When true, deletes the ephemeral check session via `session/delete` once `session/prompt` finishes. */
@@ -312,6 +324,7 @@ export interface AcpSealedCheckProgram {
   asks: Pick<AcpToolAsks, "mergeToolCall" | "directOurTool" | "allowOnce" | "refusal">;
   classifyError?(error: unknown): OwnAiFailure;
   isMissingSession?(error: unknown): boolean;
+  ignoreMessageChunk?(text: string): boolean;
   prepareCheck(
     run: AcpSealedCheckRun,
     environment: Readonly<Record<string, string | undefined>>,
@@ -2059,17 +2072,14 @@ export async function runAcpSealedCheck(
         rpc.respond(id, { outcome: { outcome: "cancelled" } });
         return stray("a permission ask outside this check session");
       }
-      // Nobody can answer in a sealed background Check; our server is trusted in run settings,
-      // so any permission ask that reaches IncarnaMind is cancelled and stops the Check.
+      if (prepared.allowOurToolsInPermission) {
+        const allow = allowCheckToolPermission(asks, toolCalls, serverName, run.tools, params);
+        if (allow !== null) return void rpc.respond(id, allow);
+      }
+      // Nobody can answer in a background Check; any ask outside our check Tools is cancelled and stops the Check.
       rpc.respond(id, { outcome: { outcome: "cancelled" } });
       return stray("a permission ask during a sealed check");
     };
-
-    const SEALED_PASSIVE_UPDATES = new Set([
-      "available_commands_update",
-      "usage_update",
-      "session_info_update",
-    ]);
 
     const handleSessionUpdate = (params: Record<string, unknown>): OwnAiEnd | undefined => {
       if (sessionId === null) return undefined;
@@ -2086,6 +2096,7 @@ export async function runAcpSealedCheck(
       if (kind === "agent_message_chunk") {
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return undefined;
+        if (program.ignoreMessageChunk?.(content.text)) return undefined;
         if (resetPart) {
           partText = "";
           kept.hold("partText", 0);
@@ -2106,7 +2117,7 @@ export async function runAcpSealedCheck(
         progress?.({ kind: "thinking" });
         return undefined;
       }
-      if (SEALED_PASSIVE_UPDATES.has(kind)) return undefined;
+      if (isCheckPassiveUpdate(kind, prepared)) return undefined;
       if (
         prepared.expectedMode !== undefined &&
         (kind === "current_mode_update" || kind === "config_option_update")
@@ -2180,7 +2191,7 @@ export async function runAcpSealedCheck(
           "session/prompt",
           {
             sessionId: openedId,
-            prompt: [{ type: "text", text: run.prompt }],
+            prompt: [{ type: "text", text: acpCheckPromptText(prepared, run) }],
           },
           (message) => {
             turning = false;

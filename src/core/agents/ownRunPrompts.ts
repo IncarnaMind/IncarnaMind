@@ -2,7 +2,7 @@ import type { OwnAiClient, OwnAiFailure } from "../adapters";
 import type { OwnAiNarrowOutcome } from "../answers/checks/narrowCheck";
 import type { AgentPairing, OwnAiCheckEnd, OwnAiCheckStart } from "../api";
 import type { SingleSentenceCheckScope } from "./askedChecks";
-import { isSealedCheckClient } from "./clients";
+import { isAcpCheckClient, isSealedCheckClient } from "./clientDefinitions";
 import type { ProgressFloor } from "./noteCheckShares";
 
 export type CheckTarget =
@@ -64,6 +64,15 @@ export const failureRank = (reason: OwnAiFailure): number => {
 /** The command line a pairing's agent runs on, if IncarnaMind can start it for a sealed check. */
 export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
   isSealedCheckClient(pairing.client) ? pairing.client : null;
+
+/** The command line a pairing's agent runs on for this check target, including parallel ACP whole-Note Checks (#4213). */
+export const ownAiCheckClientOf = (
+  pairing: AgentPairing,
+  wholeNote: boolean,
+): OwnAiClient | null =>
+  isSealedCheckClient(pairing.client) || (wholeNote && isAcpCheckClient(pairing.client))
+    ? pairing.client
+    : null;
 
 export function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
   const cancel = new AbortController();

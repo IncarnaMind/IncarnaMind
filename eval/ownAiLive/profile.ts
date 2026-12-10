@@ -91,6 +91,7 @@ interface ProfileArgs {
   repeats: number;
   langs: PromptLang[];
   shapes: PromptShape[];
+  checkSentences?: number;
   timeoutSec: number;
   dryRun: boolean;
   keepData: boolean;
@@ -237,6 +238,12 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
         .split(",")
         .map((v) => v.trim().toLowerCase())
         .filter((v): v is PromptLang => v === "en" || v === "zh");
+    } else if (arg === "--check-sentences") {
+      const value = Number(next());
+      if (!Number.isInteger(value) || value < 5) {
+        throw new Error(`--check-sentences must be an integer >= 5 (got "${value}")`);
+      }
+      out.checkSentences = value;
     } else if (arg === "--shapes") {
       out.shapes = next()
         .split(",")
@@ -1791,6 +1798,7 @@ async function main() {
           wireOut,
           ...(args.mode && { mode: args.mode }),
           ...(args.model && { model: args.model }),
+          ...(args.checkSentences !== undefined && { checkSentences: args.checkSentences }),
           timeoutMs,
         });
         const markdown = renderCheckOneMarkdown(report);

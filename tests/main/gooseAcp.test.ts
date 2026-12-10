@@ -681,7 +681,7 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
     }
   });
 
-  it("wires Goose through createOwnAi: Note conversation works, sealed Check is unsupported, purge cleans .goose-sessions", async () => {
+  it("wires Goose through createOwnAi: Check and Note conversation work, tools:all check fails closed, purge cleans .goose-sessions", async () => {
     const dir = await makeTempDir();
     const bin = await writeFakeGoose(dir, makeFakeGooseScript());
     const conversations = join(dir, "convs");
@@ -699,15 +699,25 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
     expect(await runner.installed("goose")).toBe(true);
     expect(await runner.status("goose")).toEqual({ kind: "ready" });
 
-    const sealed = await runner.run({
+    const allToolsCheck = await runner.run({
       client: "goose",
       server: FAKE_SERVER,
-      tools: ["read_mind"],
+      tools: "all",
       instructions: "",
       prompt: "Check this note",
       signal: new AbortController().signal,
     });
-    expect(sealed).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(allToolsCheck).toEqual({ kind: "failed", reason: "unsupported" });
+
+    const checkRun = await runner.run({
+      client: "goose",
+      server: FAKE_SERVER,
+      tools: ["check_mind_yourself", "report_check"],
+      instructions: "Check.",
+      prompt: "Check this note",
+      signal: AbortSignal.timeout(10_000),
+    });
+    expect(checkRun).toMatchObject({ kind: "finished", reply: "Answer from Goose." });
 
     const noteRun = await runner.run({
       client: "goose",

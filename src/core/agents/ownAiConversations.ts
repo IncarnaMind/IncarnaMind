@@ -136,7 +136,7 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
-import type { OwnAiNoteCheck } from "./ownRun";
+import { type OwnAiNoteCheck, SENTENCES_A_RUN } from "./ownRun";
 import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
@@ -437,6 +437,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
     mindId: string,
     share: CheckShare,
   ): { done: number; total: number; pending?: number };
+  /** About how many of the Note's sentences hold no result yet, for splitting ACP whole-Note checks (#4213). */
+  toJudge?(mindId: string): number;
   /** Marks sentences left unrepaired from unretainable evidence as not checked when a turn ends (#4057). */
   finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
   newId(): string;
@@ -3035,7 +3037,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         null,
         options.noteEmpty?.(mindId) ?? false,
-        isSealedCheckClient(client),
+        isSealedCheckClient(client) || (options.toJudge?.(mindId) ?? 0) > SENTENCES_A_RUN,
         undefined,
         s.searchScope,
       );
@@ -4842,7 +4844,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         s.folderParts,
         options.noteEmpty?.(mindId) ?? false,
-        sealedCheck,
+        sealedCheck || (!turn.narrow && (options.toJudge?.(mindId) ?? 0) > SENTENCES_A_RUN),
         preloadedCheckTask &&
           (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
         s.searchScope,
@@ -4862,7 +4864,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (
         !checkPreloadAttempted &&
-        !sealedCheck &&
+        !(sealedCheck || (!turn.narrow && (options.toJudge?.(mindId) ?? 0) > SENTENCES_A_RUN)) &&
         turn.quote === "" &&
         !turn.reviseProposal &&
         !(options.noteEmpty?.(mindId) ?? false) &&

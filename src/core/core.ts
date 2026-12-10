@@ -8479,6 +8479,7 @@ export function createCore(adapters: CoreAdapters): Core {
     acquireShare: noteCheckShares.acquire,
     peekShare: noteCheckShares.peek,
     checkProgress: checks.progressOutside,
+    toJudge: (mindId) => checks.toJudgeOutside(mindId),
     finalizeUnkept: checks.finalizeUnkeptOutside,
     newId: () => crypto.randomUUID(),
     now,

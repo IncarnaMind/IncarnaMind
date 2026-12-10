@@ -580,19 +580,23 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     ];
     let handedHow: string | undefined;
 
-    const { core, docs, mindId, mindClient, pairingId, waitDone } = await setupHarness(
+    const { core, docs, mindId, mindClient, pairingId } = await setupHarness(
       files,
-      async (agent, request) => {
-        const offer = extractPreloadedOffer(request.prompt);
-        expect(offer.passages?.length).toBeGreaterThan(0);
-        // Report all offered sentences; because the Note has more sentences than one page, report_check hands back the next page.
+      async (agent) => {
+        const first = structured<{
+          task: string;
+          passages?: unknown[];
+          sentences: AgentCheckSentence[];
+        }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+        expect(first.passages?.length).toBeGreaterThan(0);
+        // Report page 1 (FIRST_DRAW = 3); report_check hands back page 2 with the short rulesRepeated line.
         const reported = structured<{ how?: string; sentences?: AgentCheckSentence[] }>(
           await agent.callTool({
             name: "report_check",
             arguments: {
               mindId,
-              task: offer.task,
-              results: offer.sentences.map((s) => ({
+              task: first.task,
+              results: first.sentences.map((s) => ({
                 n: s.n,
                 verdict: "not found",
                 explanation: "Not verified in the single sample excerpt.",
@@ -607,7 +611,6 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
 
     const docA = docs[0];
     if (!docA) throw new Error("Expected docA");
-    // 95 short sentences exceeds CONVERSATION_CHECK_PAGE_SENTENCES (90), producing page 1 with Passages + handed page 2.
     const paragraphs: JSONContent[] = [
       citedParagraph("Northwind operated 12 regional depots across northern coastal routes.", [
         await citationOf(
@@ -616,15 +619,23 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
           "Northwind operated 12 regional depots across northern coastal routes in 2026.",
         ),
       ]),
-      ...Array.from({ length: 94 }, (_, i) =>
+      ...Array.from({ length: 9 }, (_, i) =>
         note(`Depot ${i + 2} logged ${200 + i} weekly sailings.`),
       ),
     ];
     writeMind(mindClient, paragraphs);
     await mindClient.settled();
 
-    await core.askInNote({ mindId, pairingId, words: "Check this note against my Documents." });
-    await waitDone(1);
+    const checkEnded = new Promise<void>((resolve) => {
+      const off = core.on("agents.ownCheck", (end) => {
+        if (end.mindId === mindId) {
+          off();
+          resolve();
+        }
+      });
+    });
+    expect((await core.checkWithOwnAi(mindId, pairingId)).kind).toBe("started");
+    await checkEnded;
 
     expect(handedHow).toBeDefined();
     expect(handedHow).toContain("These rules are the same as before");
@@ -718,9 +729,9 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
   it("falls back whole to the no-Passages offer when cited Passages exceed the result bound", async () => {
     const filler =
       "Detailed operational figures and regional audit commentary confirm steady quarterly volume across hubs. ".repeat(
-        14,
+        28,
       );
-    const files = Array.from({ length: 26 }, (_, i) => ({
+    const files = Array.from({ length: 14 }, (_, i) => ({
       name: `Region-${String(i + 1).padStart(2, "0")}.md`,
       content: `# Region ${i + 1}\n\nRegion ${i + 1} recorded quarterly output of ${100 + i} units in Q3 2026. ${filler}\n`,
     }));
@@ -752,7 +763,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
 
     expect(offerTask).not.toBeNull();
     const task = offerTask as unknown as AgentCheckTask;
-    expect(task.sentences.length).toBe(26);
+    expect(task.sentences.length).toBe(14);
     expect(task.passages).toBeUndefined();
     for (const sentence of task.sentences) {
       expect(sentence.passages).toBeUndefined();

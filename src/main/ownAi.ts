@@ -49,7 +49,7 @@ import {
   short,
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
-import { ANTIGRAVITY_ACP_PROGRAM } from "./antigravityAcp";
+import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityCheck } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -92,12 +92,12 @@ import {
   SESSION_RECORD_DIRS,
 } from "./conversationsFolder";
 import { findGemini, geminiStatus, geminiVersion } from "./gemini";
-import { GEMINI_ACP_PROGRAM, runGeminiConversation } from "./geminiAcp";
+import { GEMINI_ACP_PROGRAM, runGeminiCheck, runGeminiConversation } from "./geminiAcp";
 import { findGoose, gooseStatus, gooseVersion } from "./goose";
-import { GOOSE_ACP_PROGRAM, runGooseConversation } from "./gooseAcp";
+import { GOOSE_ACP_PROGRAM, runGooseCheck, runGooseConversation } from "./gooseAcp";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
-import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
+import { KIMI_ACP_PROGRAM, runKimiCheck, runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   mergeOpenCodeConfig,
@@ -1213,18 +1213,39 @@ export function createOwnAi({
   });
 
   const runNoteOnlyAcp = (
-    client: OwnAiClient,
-    agent: string,
-    records: string,
-    findPath: () => Promise<string | null>,
-    checkVersion: (
-      path: string,
-      signal: AbortSignal,
-    ) => Promise<{ kind: string; version?: string }>,
-    runConversation: typeof runKimiConversation,
+    client: "qwen-code" | "kimi-code" | "antigravity" | "gemini-cli" | "goose",
     request: Parameters<OwnAiRunner["run"]>[0],
-  ): ReturnType<OwnAiRunner["run"]> =>
-    executeNoteOnlyAcp(
+  ): ReturnType<OwnAiRunner["run"]> => {
+    const specs = {
+      "qwen-code": ["Qwen Code", QWEN_SESSIONS, qwen, qwenVersion, runQwenConversation, undefined],
+      "kimi-code": [
+        "Kimi Code",
+        KIMI_SESSIONS,
+        kimi,
+        kimiVersion,
+        runKimiConversation,
+        runKimiCheck,
+      ],
+      antigravity: [
+        "Antigravity",
+        ANTIGRAVITY_SESSIONS,
+        antigravity,
+        antigravityVersion,
+        antigravityConversationRunner(acpPool, request.leaseKey, request.conversation?.key),
+        runAntigravityCheck,
+      ],
+      "gemini-cli": [
+        "Gemini CLI",
+        GEMINI_SESSIONS,
+        gemini,
+        geminiVersion,
+        runGeminiConversation,
+        runGeminiCheck,
+      ],
+      goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation, runGooseCheck],
+    } as const;
+    const [agent, records, findPath, checkVersion, runConversation, runCheck] = specs[client];
+    return executeNoteOnlyAcp(
       simpleAcpRuntime(),
       {
         client,
@@ -1235,9 +1256,11 @@ export function createOwnAi({
         versionOf: (c) => preflight.versionOf(c),
         rememberVersion: (c, v) => preflight.rememberVersion(c, v),
         runConversation,
+        ...(runCheck && { runCheck }),
       },
       request,
     );
+  };
 
   const runSimpleAcpCheck = (
     agent: "Qwen Code" | "OpenCode",
@@ -1250,17 +1273,7 @@ export function createOwnAi({
   async function runOnQwen(
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
-    if (request.conversation && request.own) {
-      return runNoteOnlyAcp(
-        "qwen-code",
-        "Qwen Code",
-        QWEN_SESSIONS,
-        qwen,
-        qwenVersion,
-        runQwenConversation,
-        request,
-      );
-    }
+    if (request.conversation && request.own) return runNoteOnlyAcp("qwen-code", request);
     if (request.conversation) return { kind: "failed", reason: "unsupported" };
     const path = await qwen();
     if (path === null) return { kind: "failed", reason: "unsupported" };
@@ -1841,26 +1854,13 @@ export function createOwnAi({
       if (request.client === "codex") return runOnCodex(request);
       if (request.client === "opencode") return runOnOpenCode(request);
       if (request.client === "qwen-code") return runOnQwen(request);
-      const noteOnly = {
-        "kimi-code": ["Kimi Code", KIMI_SESSIONS, kimi, kimiVersion, runKimiConversation],
-        antigravity: [
-          "Antigravity",
-          ANTIGRAVITY_SESSIONS,
-          antigravity,
-          antigravityVersion,
-          antigravityConversationRunner(acpPool, request.leaseKey, request.conversation?.key),
-        ],
-        "gemini-cli": ["Gemini CLI", GEMINI_SESSIONS, gemini, geminiVersion, runGeminiConversation],
-        goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],
-      } as const;
       if (
         request.client === "kimi-code" ||
         request.client === "antigravity" ||
         request.client === "gemini-cli" ||
         request.client === "goose"
       ) {
-        const [agent, records, find, ver, runFn] = noteOnly[request.client];
-        return runNoteOnlyAcp(request.client, agent, records, find, ver, runFn, request);
+        return runNoteOnlyAcp(request.client, request);
       }
       if (request.client === "custom-acp")
         return customAcp.run(simpleAcpRuntime(), preflight.versionOf("custom-acp") ?? "", request);
