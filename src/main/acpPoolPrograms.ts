@@ -70,6 +70,21 @@ export const agentNameOf = (client: AcpPoolClient): string => ACP_POOL_PROGRAMS[
 export const poolCwdOf = (client: AcpPoolClient, cwd: string): Promise<string> =>
   client === "antigravity" ? canonicalAntigravityCwd(cwd) : Promise.resolve(cwd);
 
+export const poolSpawnCwdOf = (
+  client: AcpPoolClient,
+  cwd: string,
+  fallbackParent: (path: string) => string,
+): Promise<string> =>
+  client === "antigravity" ? canonicalAntigravityCwd(cwd) : Promise.resolve(fallbackParent(cwd));
+
+export const poolRequestWithCwd = async <TRun extends AcpConversationRun>(
+  client: AcpPoolClient,
+  request: TRun,
+): Promise<TRun> =>
+  client === "antigravity"
+    ? { ...request, cwd: await canonicalAntigravityCwd(request.cwd) }
+    : request;
+
 /**
  * Distinguishes pooled servers whose launch flags depend on permission mode (`actsUsesLaunchFlag`),
  * so a server started with `--dangerously-skip-permissions` is never reused for "Asks first".

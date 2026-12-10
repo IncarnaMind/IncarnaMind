@@ -38,9 +38,15 @@ export function createPreloadOfferState<R>(deps: {
   const drawnVersions = (passages: readonly { passageId: string; documentId: string }[]) => {
     const ids = [...new Set(passages.map((each) => each.documentId))];
     const versions = new Map(deps.documentsNamed(ids).map((doc) => [doc.id, doc.contentHash]));
+    const missing = new Set<string>();
     for (const each of passages) {
-      const hash = deps.passage(each.passageId)?.contentHash;
-      if (hash !== undefined) versions.set(each.documentId, hash);
+      const live = deps.passage(each.passageId);
+      if (live === null) {
+        missing.add(each.documentId);
+        versions.delete(each.documentId);
+      } else if (!missing.has(each.documentId) && live.contentHash !== undefined) {
+        versions.set(each.documentId, live.contentHash);
+      }
     }
     return versions;
   };

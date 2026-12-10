@@ -1824,6 +1824,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(unhandled).toEqual([]);
       const delivered = await readFile(promptLog, "utf8");
       expect(delivered).toContain("Check this note.");
+      expect(delivered).toContain("check_mind_yourself");
+      expect(delivered).toContain("report_check");
       expect(delivered).not.toContain("<preloaded-check-data>");
       expect(delivered).not.toContain("stale secret");
     } finally {

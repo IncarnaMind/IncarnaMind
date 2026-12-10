@@ -364,7 +364,7 @@ export async function runCodexConversation(
       console.warn("Could not deliver Codex turn prompt:", error);
       return run.prompt.replace(
         /\nIn case the User is asking to check this whole Note[\s\S]*?<preloaded-check-data>[\s\S]*?<\/preloaded-check-data>/u,
-        "",
+        "\nFor a request to check the whole Note they are in, check in the conversation with check_mind_yourself and report_check. Follow the order the User asks for if the request also includes edits.",
       );
     }
   };

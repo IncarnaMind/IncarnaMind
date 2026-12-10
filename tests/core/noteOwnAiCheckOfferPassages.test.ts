@@ -1081,4 +1081,63 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     const activity = await core.listAgentActivity(pairingId);
     expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
   });
+
+  // protects=when a Document is edited between Passage search and offer completion so deps.passage returns null, delivery drops the stale Passage instead of matching the current Document hash (#4253); fails_when=drawnVersions keeps the current Document hash when a drawn Passage is already gone
+  it("drops drawn Passages when a drawn Passage is no longer live before offer completion (#4253)", async () => {
+    const { createPreloadOfferState } = await import("../../src/core/agents/preloadOfferState");
+    const disclosed: string[][] = [];
+    const activity: unknown[] = [];
+    const state = createPreloadOfferState({
+      pairingId: "p1",
+      readDocumentsEffect: { action: "read", scope: { kind: "documents" } },
+      clipSummary: (title) => title,
+      liveReach: () => new Set(["doc-1"]),
+      documentsNamed: () => [{ id: "doc-1", contentHash: "hash-new" }],
+      passage: () => null,
+      recordDisclosure: (ids) => disclosed.push([...ids]),
+      recordActivity: (entry) => activity.push(entry),
+      reportError: () => {},
+    });
+
+    await state.preload("mind-1", undefined, async () => {
+      const silent = state.takeSilent();
+      if (!silent) throw new Error("Expected silent preload state");
+      silent.offerShare.all.add("s1");
+      silent.offerShare.held.set("s1", "t1");
+      silent.offerShare.tasks.set("t1", { lines: ["s1"], numbers: [1], givenBack: false });
+      const plainTask: AgentCheckTask = {
+        mindId: "mind-1",
+        title: "Northwind Brief",
+        task: "t1",
+        sentences: [{ n: 1, text: "Revenue was $48.2 million." }],
+        how: "For each sentence: search the Documents with `search`.",
+      };
+      silent.setPlainFallback?.(plainTask, undefined);
+      const taskWithPassages: AgentCheckTask = {
+        ...plainTask,
+        passages: [
+          {
+            ref: "P1",
+            passageId: "gone-passage-id",
+            documentId: "doc-1",
+            document: "Northwind-Q3.md",
+            location: "Page 1",
+            text: "Stale passage drawn before edit.",
+          },
+        ],
+      };
+      if (silent.accept(taskWithPassages)) {
+        silent.onAccepted?.(taskWithPassages, { disclosedDocumentIds: ["doc-1"] });
+      }
+      return taskWithPassages;
+    });
+
+    const delivered = state.deliver(true);
+    expect(delivered).not.toBeNull();
+    const parsed = JSON.parse(delivered ?? "{}") as AgentCheckTask;
+    expect(parsed.passages).toBeUndefined();
+    expect(delivered).not.toContain("Stale passage drawn before edit.");
+    expect(disclosed).toEqual([]);
+    expect(activity).toEqual([]);
+  });
 });

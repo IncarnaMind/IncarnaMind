@@ -32,7 +32,9 @@ import {
   agentNameOf,
   launchModeKeyOf,
   poolCwdOf,
+  poolRequestWithCwd,
   poolServerKey,
+  poolSpawnCwdOf,
   staticSpawnSpec,
 } from "./acpPoolPrograms";
 import { acpWriter } from "./acpWriter";
@@ -391,10 +393,8 @@ export function createAcpSharedServerPool(
     async run<TRun extends AcpConversationRun>(
       client: AcpPoolClient,
       program: AcpProgram<TRun>,
-      rawRequest: TRun & { leaseKey: string; conversationKey: string },
+      request: TRun & { leaseKey: string; conversationKey: string },
     ): Promise<OwnAiEnd> {
-      const cwd = await poolCwdOf(client, rawRequest.cwd);
-      const request = cwd === rawRequest.cwd ? rawRequest : { ...rawRequest, cwd };
       const launchKey = launchModeKeyOf(client, request.modes?.start);
       const key = poolServerKey(client, request.path, request.leaseKey, launchKey);
       const registerPending = (): PendingAcpStart => {
@@ -415,7 +415,7 @@ export function createAcpSharedServerPool(
       let replacementPending: PendingAcpStart | null = null;
       if (entry) {
         if (entry.busy) {
-          return runAcpConversation(program, request);
+          return runAcpConversation(program, await poolRequestWithCwd(client, request));
         }
         const warmMutated =
           request.modes?.start === undefined &&
@@ -486,7 +486,7 @@ export function createAcpSharedServerPool(
               leaseKey: request.leaseKey,
               client,
               path: request.path,
-              spawnCwd: client === "antigravity" ? request.cwd : dirname(request.cwd),
+              spawnCwd: await poolSpawnCwdOf(client, request.cwd, dirname),
               args,
               env,
               ...(preparedOwned !== undefined && { prepared: preparedOwned }),
@@ -540,6 +540,7 @@ export function createAcpSharedServerPool(
           program,
           {
             ...request,
+            ...(client === "antigravity" && { cwd: await poolCwdOf(client, request.cwd) }),
             ...(spawnedFresh && waitTools && { waitForToolsListed: (sig) => waitTools(sig, true) }),
             stopGraceMs: request.stopGraceMs ?? stopGraceMs,
           },

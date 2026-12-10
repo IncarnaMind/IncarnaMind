@@ -273,6 +273,7 @@ export function resolvePreparedPreloadDelivery<R>(
   const fresh = prepared.passageDocIds.every(
     (id) =>
       liveReach.has(id) &&
+      prepared.passageVersions.has(id) &&
       liveVersions.has(id) &&
       liveVersions.get(id) === prepared.passageVersions.get(id),
   );
