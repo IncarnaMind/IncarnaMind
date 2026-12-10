@@ -211,6 +211,7 @@ import {
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
+import { CHECK_PASSAGE_SEARCH_PARAMETERS, selectSearchedCheckPassages } from "./diversePassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -1515,8 +1516,6 @@ const FIRST_DRAW = 3;
 const NEXT_DRAW = 10;
 /** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
 export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
-/** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
-const SEARCHED_PASSAGES = 3;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
 /** The part plans one connection keeps (#3970). */
@@ -6242,6 +6241,11 @@ export function createAgentAccess(
     return t(unchecked === 1 ? one : more, { count: unchecked });
   };
 
+  const citeSentence = (passage: WindowedPassage, sentence: string | null) =>
+    sentence && !deps.notCited(passage.passageId)
+      ? deps.citing.citeQuote(passage.passageId, sentence)
+      : null;
+
   /**
    * A Passage as a search result: its text around `quote` when given and found there, else around
    * the sentence that best matches the search, and that sentence's Location when the check finds it
@@ -6255,19 +6259,15 @@ export function createAgentAccess(
     quote?: string,
     ownStart = 0,
   ): AgentPassage => {
-    const citeIn = (sentence: string | null) =>
-      sentence && !deps.notCited(passage.passageId)
-        ? deps.citing.citeQuote(passage.passageId, sentence)
-        : null;
     const trimmed = ownStart > 0 && ownStart < passage.text.length;
     const own = trimmed ? passage.text.slice(ownStart) : passage.text;
-    const quoted = quote === undefined ? null : citeIn(quote);
+    const quoted = quote === undefined ? null : citeSentence(passage, quote);
     const ownSentence = quoted?.check === "found" ? null : bestSentence(own, terms);
     const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
     const citation =
       quoted?.check === "found"
         ? quoted
-        : citeIn(ownMatch ? ownSentence : bestSentence(passage.text, terms));
+        : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
     const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
     const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
@@ -6336,11 +6336,11 @@ export function createAgentAccess(
       task.sentences.map((sentence) =>
         scope.length === 0
           ? []
-          : deps.search(searchTextForSentence(sentence, frameById), scope, {
-              maxPassages: SEARCHED_PASSAGES,
-              maxDocuments: SEARCHED_PASSAGES,
-              candidates: 30,
-            }),
+          : deps.search(
+              searchTextForSentence(sentence, frameById),
+              scope,
+              CHECK_PASSAGE_SEARCH_PARAMETERS,
+            ),
       ),
     );
     // What the agent reaches may have changed during the search: only what it reaches now is sent.
@@ -6356,11 +6356,10 @@ export function createAgentAccess(
     );
     return task.sentences.map((sentence, at) => {
       const terms = keywordTerms(searchTextForSentence(sentence, frameById));
-      const searched = (found[at] ?? [])
-        .filter((passage) => inScope.has(passage.documentId))
-        .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
-        .slice(0, SEARCHED_PASSAGES)
-        .map((passage) => asResult(pairing, passage, terms, true));
+      const searched = selectSearchedCheckPassages(found[at], inScope, terms, (passage) => {
+        const citation = citeSentence(passage, bestSentence(passage.text, terms));
+        return excerptWindow(passage.text, citation?.check === "found" ? citation.quote : null);
+      }).map((passage) => asResult(pairing, passage, terms, true));
       const entry = ofCitations[at];
       return {
         sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),
@@ -10683,7 +10682,7 @@ export function createAgentAccess(
     get partBound() {
       return currentPartBound();
     },
-    ...(grant && { allowedTools: grant.tools }),
+    ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;

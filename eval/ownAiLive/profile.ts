@@ -1876,6 +1876,7 @@ async function main() {
             host,
             programId: spec.id,
             sealedCheck: Boolean(spec.sealedCheck),
+            dryRun: args.dryRun,
             docsDir,
             runDataDir,
             wireOut,

@@ -258,7 +258,48 @@ async function tabOfNote(window: Page, mindId: string) {
   return { tab, id: await tab.getAttribute("data-tab-id") };
 }
 
-// protects=the history follows its tab inside the window: Move to new group, a drag into another group and its non-drag twin Move left, and the groups merging in a narrow window and splitting again keep the tab's id and its history, so ⌘Z after each takes back what was typed before it (#3115); fails_when=a move or the merge makes ⌘Z take back nothing; no_claim=a second window, which has its own.
+/**
+ * A pause this long between two keys starts an Undo step of its own: the history merges changes
+ * less than 500 ms apart, and the page sees a key a little before the history does.
+ */
+const STEP_PAUSE_MS = 450;
+
+/**
+ * Types as a person does and says how many Undo steps that may have made: one, and one more for
+ * each pause of STEP_PAUSE_MS between two keys. A busy runner can stall the page that long in the
+ * middle of a word, and the history then rightly starts a new step (#1741). A split with no such
+ * pause in the typing is not that, and `undoTyped` fails on it.
+ */
+async function typeInSteps(window: Page, text: string): Promise<number> {
+  await window.evaluate(() => {
+    const times: number[] = [];
+    const note = () => times.push(performance.now());
+    globalThis.addEventListener("keydown", note, true);
+    Object.assign(globalThis, { typedKeys: { times, note } });
+  });
+  await window.keyboard.type(text);
+  return window.evaluate((pause) => {
+    const { times, note } = (
+      globalThis as unknown as { typedKeys: { times: number[]; note: () => void } }
+    ).typedKeys;
+    globalThis.removeEventListener("keydown", note, true);
+    return (
+      1 + times.filter((at, index) => index > 0 && at - (times[index - 1] ?? at) >= pause).length
+    );
+  }, STEP_PAUSE_MS);
+}
+
+/** ⌘Z takes back what was typed, in no more presses than the steps it made. */
+async function undoTyped(window: Page, steps: number) {
+  const editor = shownEditor(window);
+  for (let pressed = 1; pressed <= steps; pressed++) {
+    await window.keyboard.press("ControlOrMeta+z");
+    if ((await paragraphs(editor).allTextContents()).join("") === "Moved.") return;
+  }
+  await expect(paragraphs(editor)).toHaveText(["Moved."]);
+}
+
+// protects=the history follows its tab inside the window: Move to new group, a drag into another group and its non-drag twin Move left, and the groups merging in a narrow window and splitting again keep the tab's id and its history, so ⌘Z after each takes back what was typed before it (#3115); fails_when=a move or the merge makes ⌘Z take back nothing, or typing with no pause of 450 ms between two keys takes more than one ⌘Z to take back; no_claim=a second window, which has its own, or how fast a busy machine types (a pause that long starts a step of its own, and the spec allows one more ⌘Z for each).
 test("the history follows its tab: Move to new group, a drag, Move left, and the groups merging and splitting", async () => {
   const { app, window } = await launched();
   try {
@@ -271,11 +312,12 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await showNewTab(window);
     const { tab, id } = await tabOfNote(window, mindId);
     await backTo(window, tab);
+    let steps = 1;
     const typeMore = async (typed: string) => {
       const editor = shownEditor(window);
       await expect(paragraphs(editor)).toHaveText(["Moved."]);
       await window.keyboard.press("ControlOrMeta+End");
-      await window.keyboard.type(typed);
+      steps = await typeInSteps(window, typed);
       await expect(paragraphs(editor)).toHaveText([`Moved.${typed}`]);
     };
 
@@ -285,8 +327,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(paragraphs(shownEditor(window))).toHaveText(["Moved."]);
+    await undoTyped(window, steps);
 
     await typeMore(" Before the drag.");
     const strip = window.getByTestId("tab-group").first().getByTestId("tab-strip");
@@ -296,8 +337,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(1);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(paragraphs(shownEditor(window))).toHaveText(["Moved."]);
+    await undoTyped(window, steps);
 
     menu = await menuOf(window, tab);
     await pointAndClick(window, menu.getByTestId("tab.moveRight"));
@@ -309,8 +349,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(1);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(paragraphs(shownEditor(window))).toHaveText(["Moved."]);
+    await undoTyped(window, steps);
 
     await typeMore(" Before the merge.");
     menu = await menuOf(window, tab);
@@ -327,8 +366,7 @@ test("the history follows its tab: Move to new group, a drag, Move left, and the
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
     expect((await tabOfNote(window, mindId)).id).toBe(id);
     await backTo(window, tab);
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect(paragraphs(shownEditor(window))).toHaveText(["Moved."]);
+    await undoTyped(window, steps);
   } finally {
     await app.close();
   }
