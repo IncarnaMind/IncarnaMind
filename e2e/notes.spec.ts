@@ -74,6 +74,15 @@ test("a heading and a formula inserted from the slash menu are still there, rend
   const formula = editor.locator('[data-type="block-math"]');
   await expect(formula).toHaveAttribute("data-latex", "E = mc^2");
   await expect(formula.locator(".katex")).toBeVisible();
+  // Reopening the math popover: both Escape and clicking elsewhere in the Note dismiss it.
+  await formula.click();
+  await expect(latexField).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(latexField).toHaveCount(0);
+  await formula.click();
+  await expect(latexField).toBeVisible();
+  await heading.click();
+  await expect(latexField).toHaveCount(0);
   await first.app.close();
 
   // After a restart: the same heading Block, and the formula rendered by KaTeX.

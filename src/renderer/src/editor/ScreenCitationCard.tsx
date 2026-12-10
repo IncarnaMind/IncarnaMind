@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { CitationLocation, SharedScreenFrame } from "../../../core/api";
 import type { CitationState } from "../../../shared/citations";
 import { formatTime } from "../../../shared/dates";
@@ -25,11 +25,13 @@ export function ScreenCitationCard({
   state,
   badgeText,
   menu,
+  pager,
 }: {
   location: ScreenLocation;
   state: CitationState;
   badgeText: string;
   menu?: { target: ObjectRef; here: CommandContext["here"] };
+  pager?: ReactNode;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -64,17 +66,22 @@ export function ScreenCitationCard({
       className={`citation-card citation-card--${state.check}`}
       contentEditable={false}
     >
-      <p data-testid="screen-citation-where" className="citation-screen-where">
-        <ScreenLineIcon className="citation-screen-icon" />
-        {kept?.window ? (
-          <>
-            <span className="text-ink">{t("citation.screen.window", { window: kept.window })}</span>
-            <span className="truncate"> · {where}</span>
-          </>
-        ) : (
-          <span className="text-ink">{where}</span>
-        )}
-      </p>
+      <div className="citation-card-top">
+        <p data-testid="screen-citation-where" className="citation-screen-where">
+          <ScreenLineIcon className="citation-screen-icon" />
+          {kept?.window ? (
+            <>
+              <span className="text-ink">
+                {t("citation.screen.window", { window: kept.window })}
+              </span>
+              <span className="truncate"> · {where}</span>
+            </>
+          ) : (
+            <span className="text-ink">{where}</span>
+          )}
+        </p>
+        {pager}
+      </div>
       {kept?.image && (
         <figure className="citation-screen-picture">
           <img
