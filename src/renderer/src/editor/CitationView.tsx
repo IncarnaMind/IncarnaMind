@@ -557,13 +557,8 @@ export function CitationView({
     offerEditorUndo(editor, (t) => t("citation.keptOld"));
     if (!groupsMerged()) editor.view.focus();
   };
-  const said = useQuoteLook(
-    attributes,
-    recheckAsked || cardShown ? recheck : null,
-    mindId,
-    conversationId,
-  );
-  const quoteGone = citationUpdate.citationQuoteGone(attributes, said, lookedAt);
+  const said = useQuoteLook(attributes, recheck, mindId, conversationId, cardShown);
+  const quoteGone = citationUpdate.citationQuoteGone(attributes, recheck, said, lookedAt);
   const updatingCitation = citationUpdate.useCitationUpdating(mindId, attributes);
   const wordsChanged =
     lookedAt !== null && recheck !== null && recheck !== "failed" && !!recheck.changed;

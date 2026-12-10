@@ -5590,18 +5590,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * Removes a request of the conversation that was never sent, or a message held for it, which
      * then is never sent, as a deletion to sync (#3765).
      */
-    discard(conversationId: string, turnId: string): void {
+    discard(conversationId: string, turnId: string): boolean {
       const wasHeld = (held.get(conversationId) ?? []).some((each) => each.turnId === turnId);
       const at = options.now();
+      let discarded: { id: string } | undefined;
       try {
-        db.run(
-          `UPDATE own_ai_turns
-           SET request = '', selection = '', reply = '', reply_citations = '[]',
-               check_doc = NULL, problem_detail = NULL, result_meta = NULL,
-               mind_title = '', steps = '[]', worked_ms = NULL,
-               reading = NULL, read_versions = '[]', compacted = 0,
-               deleted_at = ?, updated_at = ?
-           WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL`,
+        discarded = db.get<{ id: string }>(
+          `UPDATE own_ai_turns SET request = '', selection = '', reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
           [at, at, turnId, conversationId, wasHeld ? "waiting" : "unsent"],
         );
       } catch (error) {
@@ -5611,8 +5606,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         });
         throw new TranslatableError({ key: "error.noteAsk.notDiscarded" });
       }
+      if (!discarded) return false;
       options.changed?.(conversationId);
-      if (!wasHeld) return;
+      if (!wasHeld) return true;
       if (unhold(conversationId, turnId)) {
         askers.delete(turnId);
         windowless.delete(turnId);
@@ -5620,6 +5616,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
+      return true;
     },
 
     /**

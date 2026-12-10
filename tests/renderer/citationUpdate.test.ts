@@ -428,17 +428,59 @@ describe("Update the sentence… on the User's own AI with no model in the app (
   });
 });
 
-describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
-  test("counts gone only when whereQuoteStands says gone — never when a PDF or Word quote only moved", () => {
+describe("citationQuoteGone & live goneCitationPositions (#4285 B2, #4292)", () => {
+  test("stays needs-a-look while a whole-version look is pending or fails, and clears once moved", () => {
     const pdfCited = {
       pageFrom: 2,
       pageTo: 2,
       location: { kind: "page" as const, from: 2, to: 2 },
     };
+    const notAtPlace = {
+      check: "not-found" as const,
+      checkReason: "quote-not-on-pages" as const,
+      contentHash: "v2",
+      pageFrom: 2,
+      pageTo: 2,
+      location: null,
+      passageId: null,
+      changed: null,
+    };
+
+    // Pending look (said === null) or failed look (said === "failed") on a quote not at its place
+    // with no changed-words match: stays gone / needs-a-look (never drops to not-checked).
+    expect(citationQuoteGone(pdfCited, notAtPlace, null, "v2")).toBe(true);
+    expect(citationQuoteGone(pdfCited, notAtPlace, "failed", "v2")).toBe(true);
+
+    // Changed-words recheck (changed !== null) is NOT gone while look is pending or closed.
+    expect(
+      citationQuoteGone(
+        pdfCited,
+        {
+          ...notAtPlace,
+          changed: {
+            parts: [{ kind: "same", text: "days" }],
+            now: {
+              check: "found",
+              checkReason: null,
+              passageId: "p2",
+              contentHash: "v2",
+              pageFrom: 2,
+              pageTo: 2,
+              location: null,
+              quote: "forty-five days",
+            },
+          },
+        },
+        null,
+        "v2",
+      ),
+    ).toBe(false);
+
     // PDF: page added before it (moved to p. 3, checkReason: quoted-words-not-on-pages)
     expect(
       citationQuoteGone(
         pdfCited,
+        notAtPlace,
         {
           check: "not-found",
           checkReason: "quoted-words-not-on-pages",
@@ -456,6 +498,7 @@ describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
     expect(
       citationQuoteGone(
         pdfCited,
+        notAtPlace,
         {
           check: "not-found",
           checkReason: null,
@@ -480,6 +523,7 @@ describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
           pageTo: 1,
           location: { kind: "section", heading: "Section 2", paragraphs: { from: 4, to: 4 } },
         },
+        notAtPlace,
         {
           check: "not-found",
           checkReason: null,
@@ -496,27 +540,11 @@ describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
       ),
     ).toBe(false);
 
-    // Still looking (elsewhere undefined) -> NOT gone
-    expect(
-      citationQuoteGone(
-        pdfCited,
-        {
-          check: "not-found",
-          checkReason: null,
-          contentHash: "v2",
-          pageFrom: 2,
-          pageTo: 2,
-          location: null,
-          passageId: null,
-        },
-        "v2",
-      ),
-    ).toBe(false);
-
     // Truly gone (elsewhere === null, no changed wording) -> gone!
     expect(
       citationQuoteGone(
         pdfCited,
+        notAtPlace,
         {
           check: "not-found",
           checkReason: null,

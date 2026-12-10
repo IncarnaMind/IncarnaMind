@@ -17328,7 +17328,7 @@ export interface CoreApi extends VersionsApi {
    * Removes a request of the conversation that was never sent, or a message held for it, which
    * then is never sent (#3765); any other stays.
    */
-  discardInNote(conversationId: string, turnId: string): Promise<void>;
+  discardInNote(conversationId: string, turnId: string): Promise<boolean>;
   /**
    * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
    * Says whether it was restored, was already back, or can't be brought back because the

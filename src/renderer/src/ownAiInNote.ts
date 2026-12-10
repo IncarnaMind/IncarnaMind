@@ -1132,12 +1132,17 @@ const readAgain = () => useNoteColumns.setState((state) => ({ changed: state.cha
  * Removes a request of the conversation that was never sent, or a message held for it, and reads
  * the conversation again.
  */
-export async function discardInNote(conversationId: string, turnId: string): Promise<void> {
+export async function discardInNote(conversationId: string, turnId: string): Promise<boolean> {
   editingHere.delete(turnId);
-  await core.discardInNote(conversationId, turnId);
+  const discarded = await core.discardInNote(conversationId, turnId);
+  if (!discarded) {
+    readAgain();
+    return false;
+  }
   for (const map of [writingNow, sentHere, askedTab, askedHere]) map.delete(turnId);
   useNoteAsks.setState((state) => patchDiscardedTurn(state, conversationId, turnId));
   readAgain();
+  return true;
 }
 
 const discarding = new Set<string>();
@@ -1155,7 +1160,7 @@ export async function discardUnsentInNote(
     ([, id]) => id === conversationId,
   )?.[0];
   try {
-    await discardInNote(conversationId, turn.id);
+    if (!(await discardInNote(conversationId, turn.id))) return;
     useUndo.getState().push({
       said: (t) => t("noteColumn.discarded"),
       name: (t) => t("undo.name.discardMessage"),

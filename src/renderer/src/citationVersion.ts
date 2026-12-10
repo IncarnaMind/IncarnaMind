@@ -8,10 +8,55 @@ type Rechecked =
       Partial<Pick<CitationAttributes, "location">>)
   | null;
 
+const MAX_RECHECK_CACHE = 500;
+const recheckCache = new Map<string, RecheckResult>();
+const recheckInflight = new Map<string, Promise<RecheckResult>>();
+
+function cacheRecheck(key: string, result: RecheckResult): void {
+  recheckCache.delete(key);
+  recheckCache.set(key, result);
+  if (recheckCache.size > MAX_RECHECK_CACHE) {
+    const oldest = recheckCache.keys().next().value;
+    if (oldest !== undefined) recheckCache.delete(oldest);
+  }
+}
+
+function recheckKey(
+  documentId: string,
+  version: string | null,
+  currentVersion: string | null | undefined,
+  quote: string,
+  pageFrom: number | null,
+  pageTo: number | null,
+  location: CitationAttributes["location"] | undefined,
+  mindId: string | null,
+  conversationId: string | null,
+  lookElsewhere: boolean,
+): string {
+  return JSON.stringify([
+    documentId,
+    version,
+    currentVersion ?? null,
+    quote,
+    pageFrom,
+    pageTo,
+    location ?? null,
+    mindId,
+    conversationId,
+    lookElsewhere,
+  ]);
+}
+
+/** Clears cached citation recheck results (used by tests). */
+export function resetCitationRecheckCache(): void {
+  recheckCache.clear();
+  recheckInflight.clear();
+}
+
 /**
  * The core asked again about `citation` while `asked` is set, with what it gives once it answers:
- * null until then, and "failed" when it couldn't. A change of the Citation, the Document's current
- * version or the place it is shown in asks again.
+ * null until then, and "failed" when it couldn't. Settled results are cached and in-flight calls
+ * deduplicated per quote/version so reopening a Note or repeating a Citation avoids redundant IPC.
  */
 function useAsked(
   asked: boolean,
@@ -21,6 +66,7 @@ function useAsked(
   conversationId: string | null,
   lookElsewhere: boolean,
   failure: string,
+  readCachedWhenUnasked = false,
 ): RecheckResult | "failed" | null {
   const documentId = citation?.documentId ?? null;
   const quote = citation?.quote ?? "";
@@ -28,38 +74,83 @@ function useAsked(
   const pageTo = citation?.pageTo ?? null;
   const version = citation?.contentHash ?? null;
   const location = citation?.location;
-  const [answer, setAnswer] = useState<RecheckResult | "failed" | null>(null);
+  const key =
+    documentId !== null && quote !== ""
+      ? recheckKey(
+          documentId,
+          version,
+          currentVersion,
+          quote,
+          pageFrom,
+          pageTo,
+          location,
+          mindId,
+          conversationId,
+          lookElsewhere,
+        )
+      : null;
+  const cached =
+    key !== null && (asked || readCachedWhenUnasked) ? (recheckCache.get(key) ?? null) : null;
+  const [answer, setAnswer] = useState<{
+    key: string | null;
+    value: RecheckResult | "failed" | null;
+  }>(() => ({ key, value: cached }));
   // biome-ignore lint/correctness/useExhaustiveDependencies: checked again when the Document changes again.
   useEffect(() => {
-    setAnswer(null);
-    if (!asked || documentId === null || quote === "") return;
+    if (key === null) {
+      setAnswer({ key: null, value: null });
+      return;
+    }
+    const hit = recheckCache.get(key);
+    if (hit !== undefined && (asked || readCachedWhenUnasked)) {
+      setAnswer({ key, value: hit });
+      return;
+    }
+    if (!asked || documentId === null || quote === "") {
+      setAnswer({ key, value: null });
+      return;
+    }
+    setAnswer({ key, value: null });
     let current = true;
-    core
-      .recheckCitation({
-        documentId,
-        quote,
-        pageFrom,
-        pageTo,
-        contentHash: version,
-        mindId,
-        conversationId,
-        location,
-        ...(lookElsewhere && { lookElsewhere }),
-      })
-      .then(
-        (result) => {
-          if (current) setAnswer(result);
-        },
-        (error: unknown) => {
-          console.error(failure, error);
-          if (current) setAnswer("failed");
-        },
-      );
+    let pending = recheckInflight.get(key);
+    if (!pending) {
+      pending = core
+        .recheckCitation({
+          documentId,
+          quote,
+          pageFrom,
+          pageTo,
+          contentHash: version,
+          mindId,
+          conversationId,
+          location,
+          ...(lookElsewhere && { lookElsewhere }),
+        })
+        .then((result) => {
+          cacheRecheck(key, result);
+          return result;
+        })
+        .finally(() => {
+          recheckInflight.delete(key);
+        });
+      recheckInflight.set(key, pending);
+    }
+    pending.then(
+      (result) => {
+        if (current) setAnswer({ key, value: result });
+      },
+      (error: unknown) => {
+        console.error(failure, error);
+        if (current) setAnswer({ key, value: "failed" });
+      },
+    );
     return () => {
       current = false;
     };
   }, [
     asked,
+    readCachedWhenUnasked,
+    key,
     documentId,
     quote,
     pageFrom,
@@ -70,7 +161,8 @@ function useAsked(
     conversationId,
     location,
   ]);
-  return answer;
+  if (cached !== null) return cached;
+  return answer.key === key ? answer.value : null;
 }
 
 /**
@@ -111,16 +203,18 @@ export function useQuoteLook(
   recheck: RecheckResult | "failed" | null,
   mindId: string | null,
   conversationId: string | null = null,
+  fetch = true,
 ): RecheckResult | "failed" | null {
   const away = quoteNotAtItsPlace(recheck);
   const looked = useAsked(
-    away,
+    away && fetch,
     citation,
     away ? recheck.contentHash : null,
     mindId,
     conversationId,
     true,
     "Where a Citation's quote stands in its Document's new version couldn't be looked for.",
+    away,
   );
   return away ? looked : recheck;
 }

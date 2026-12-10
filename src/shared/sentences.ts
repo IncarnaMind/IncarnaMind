@@ -26,7 +26,11 @@ const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(c
 const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
 /** A title or an abbreviation the segmenter takes for a sentence's end: "Mr. Smith", "Fig. 2". */
-const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp)\.$/iu;
+const ABBREVIATION =
+  /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp|approx|dept|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|sec|art|ch|vol|rev|ed|est|min|max|gov|sen|rep|gen|col|capt|lt|sgt|assn|bros|div|natl|intl|misc|ref|par|para)\.$/iu;
+
+/** A dotted initialism the segmenter ends a sentence at before a capitalized word: "U.S. Treasury". */
+const INITIALISM = /(?:^|[\s(])(?:[A-Za-z]\.){2,}$/u;
 
 /**
  * A page reference the segmenter ends a sentence at: "at p. 4" is one
@@ -281,6 +285,7 @@ export function sentenceSpans(text: string, figures: readonly number[] = []): Se
     const joined =
       before !== undefined &&
       ((ABBREVIATION.test(before) && !(startsDecision && COMPANY_ABBREVIATION.test(before))) ||
+        (INITIALISM.test(before) && !startsDecision) ||
         (PAGE_REFERENCE.test(before) && /^\d/u.test(text.slice(from, to))) ||
         (englishStop !== null && goesOnPast(englishStop)));
     if (previous && joined && from < to) previous.to = to;

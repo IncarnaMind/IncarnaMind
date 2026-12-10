@@ -161,8 +161,18 @@ export const messages = {
   "agents.propose.tableWordsWithTable":
     "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，把文字连同其后的整张表格一起发送给 {name}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
   "agents.propose.text": "给出 {name} 的文字。",
-  "agents.propose.updateCitationNoDelete":
-    "更新引用时只能修改被引用的这句话并引用新版本，不能删去原句、保留原话不变或改动其他文字。",
+  "agents.propose.updateCitationEmpty":
+    "更新引用时不能删去原句或将其留空。请只改写这一句，使其与新版本一致。",
+  "agents.propose.updateCitationNeedNewCite":
+    "改写后的句子必须引用文档的新版本，并替换原有的旧引用。请带 cited: true 读取或搜索新版本，把它的 [:…] 标记放在这一句中。",
+  "agents.propose.updateCitationOtherNote":
+    "这次更新只能修改点击了引用的那篇笔记，不要改动其他笔记。",
+  "agents.propose.updateCitationOutside":
+    "这次修改改动了被引用句子之外的文字或格式。请保持笔记中其他段落、句子和引用不变，只改写被引用的这一句。",
+  "agents.propose.updateCitationTargetGone":
+    "点击“更新这句话”后，用户修改或删除了被引用的句子，这次改写未应用。请用 read_mind（named: true）重新读取笔记或告知用户。",
+  "agents.propose.updateCitationUnchanged":
+    "被引用句子的文字没有变化。请按新版本改写这句话的文字，而不要只替换引用。",
   "agents.propose.textTooLong":
     "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",

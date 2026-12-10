@@ -25,7 +25,7 @@ vi.mock("../../src/renderer/src/i18n", () => ({
 vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   editHeldInNote: calls.editHeldInNote,
   keepInInput: calls.keepInInput,
-  discardInNote: vi.fn(async () => undefined),
+  discardInNote: vi.fn(async () => true),
   sendNowInNote: vi.fn(async () => undefined),
 }));
 vi.mock("../../src/renderer/src/store", () => ({

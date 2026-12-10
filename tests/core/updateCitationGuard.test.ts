@@ -4,7 +4,10 @@ import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { AgentRefusedError } from "../../src/core/agents/access";
 import { CONVERSATION_TOOLS, type ConversationRun } from "../../src/core/agents/askedChecks";
-import type { UpdateCitationTarget } from "../../src/core/agents/noteAskPurpose";
+import {
+  parseNoteRequestPurpose,
+  type UpdateCitationTarget,
+} from "../../src/core/agents/noteAskPurpose";
 import {
   ChangeRefused,
   type CitedToken,
@@ -14,8 +17,15 @@ import {
 } from "../../src/core/agents/proposals";
 import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationGuard";
 import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import {
+  citationSentenceSpan,
+  sentenceAround,
+} from "../../src/renderer/src/editor/citationSentence";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
+import { updateCitationRequestWords } from "../../src/shared/fixRequest";
+import { translate } from "../../src/shared/i18n";
+import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const schema = getSchema(noteExtensions());
@@ -180,7 +190,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationUnchanged" });
     }
 
     // 2. Re-cite only with an added stray space before punctuation
@@ -198,7 +208,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationUnchanged" });
     }
 
     // 3. Rewrites another sentence in the same paragraph
@@ -216,7 +226,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
 
     // 4. Drops the user's space before the untouched Citation in the neighbouring sentence (B3)
@@ -234,7 +244,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
 
     // 5. Drops the untouched Citation in the neighbouring sentence
@@ -252,7 +262,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
 
     // 6. Touches another paragraph
@@ -271,7 +281,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
 
     // 7. Rewrites the cited sentence without citing the new version (no cite / v1 cite / other doc)
@@ -288,7 +298,7 @@ describe("Update the sentence core guard (#4285)", () => {
         [{ kind: "rewrite", at: 0, text: badText }],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNeedNewCite" });
     }
 
     // 8. Removes the paragraph or leaves the cited sentence empty
@@ -296,7 +306,7 @@ describe("Update the sentence core guard (#4285)", () => {
       const { doc, blocks } = makeNote(twoSentenceDoc());
       expect(runPropose(doc, blocks, [{ kind: "remove", at: 0 }], twoSentenceTarget)).toEqual({
         ok: false,
-        key: "agents.propose.updateCitationNoDelete",
+        key: "agents.propose.updateCitationEmpty",
       });
       expect(
         runPropose(
@@ -311,7 +321,7 @@ describe("Update the sentence core guard (#4285)", () => {
           ],
           twoSentenceTarget,
         ),
-      ).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationEmpty" });
     }
   });
 
@@ -580,7 +590,7 @@ describe("Update the sentence core guard (#4285)", () => {
           ],
           cellTarget,
         ),
-      ).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
 
       const { doc: d2, blocks: b2 } = makeNote(tableDoc);
       const n2 = namedNote(b2, { citation: () => null, waiting: "", busy: "" });
@@ -719,7 +729,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         twoSentenceTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationUnchanged" });
     }
 
     // Honest rewrite after the person edited inside the cited sentence: lands.
@@ -883,17 +893,43 @@ describe("Update the sentence core guard (#4285)", () => {
       expect(res.ok).toBe(true);
     }
 
-    // Adding U+2060 outside the cited sentence (not after "[") is refused, and a joiner-only
-    // edit inside the cited sentence is still refused as unchanged words.
-    for (const text of [
-      "Gov\u2060erning law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
-      "Governing law is England and Wales [kept:1]. Notice period is six\u2060ty days[cite:v2tok].",
-    ]) {
+    // Adding U+2060 outside the cited sentence is refused as outside-change, and a joiner-only
+    // edit inside the cited sentence is refused as unchanged words.
+    {
       const { doc, blocks } = makeNote(twoSentenceDoc());
-      const res = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], twoSentenceTarget);
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(
+        runPropose(
+          doc,
+          blocks,
+          [
+            {
+              kind: "rewrite",
+              at: 0,
+              text: "Gov\u2060erning law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
+            },
+          ],
+          twoSentenceTarget,
+        ),
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
-    // Mid-word U+2060 in a non-empty suffix is refused; core's own "[\u2060" bracket joiner is accepted.
+    {
+      const { doc, blocks } = makeNote(twoSentenceDoc());
+      expect(
+        runPropose(
+          doc,
+          blocks,
+          [
+            {
+              kind: "rewrite",
+              at: 0,
+              text: "Governing law is England and Wales [kept:1]. Notice period is six\u2060ty days[cite:v2tok].",
+            },
+          ],
+          twoSentenceTarget,
+        ),
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationUnchanged" });
+    }
+    // Mid-word U+2060 in a non-empty suffix and a bracket joiner after "[" on a non-pipe line are both refused (#4292).
     {
       const { doc, blocks } = makeNote([
         {
@@ -928,7 +964,7 @@ describe("Update the sentence core guard (#4285)", () => {
           ],
           target,
         ),
-      ).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
     {
       const { doc, blocks } = makeNote([
@@ -963,8 +999,8 @@ describe("Update the sentence core guard (#4285)", () => {
             },
           ],
           target,
-        ).ok,
-      ).toBe(true);
+        ),
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
   });
 
@@ -1188,7 +1224,7 @@ describe("Update the sentence core guard (#4285)", () => {
         ],
         noIdTarget,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNeedNewCite" });
     }
 
     // Replacing the id-less stale Citation while preserving docB ([kept:2]): accepted.
@@ -1224,7 +1260,7 @@ describe("Update the sentence core guard (#4285)", () => {
       { action: "write", scope: { kind: "output" } },
     ]) {
       expect(() => assertUpdateCitationScope(grant, [effect], t)).toThrow(
-        "agents.propose.updateCitationNoDelete",
+        "agents.propose.updateCitationOtherNote",
       );
     }
     // Writing the pressed Note itself or reading anywhere is allowed.
@@ -1300,7 +1336,7 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
     ).rejects.toMatchObject({
       name: AgentRefusedError.name,
       problem: "invalid",
-      message: /can’t delete the sentence/,
+      message: /only update the note whose citation was pressed/,
     });
     expect(spies.createMind).not.toHaveBeenCalled();
   });
@@ -1312,7 +1348,7 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
     ).rejects.toMatchObject({
       name: AgentRefusedError.name,
       problem: "invalid",
-      message: /can’t delete the sentence/,
+      message: /only update the note whose citation was pressed/,
     });
     expect(spies.sortingSubmit).not.toHaveBeenCalled();
   });
@@ -1323,7 +1359,7 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
       {
         name: AgentRefusedError.name,
         problem: "invalid",
-        message: /can’t delete the sentence/,
+        message: /only update the note whose citation was pressed/,
       },
     );
     expect(spies.saveWordFile).not.toHaveBeenCalled();
@@ -1336,7 +1372,7 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
     ).rejects.toMatchObject({
       name: AgentRefusedError.name,
       problem: "invalid",
-      message: /can’t delete the sentence/,
+      message: /only update the note whose citation was pressed/,
     });
     expect(spies.handOver).not.toHaveBeenCalled();
   });
@@ -1353,7 +1389,7 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
     ).rejects.toMatchObject({
       name: AgentRefusedError.name,
       problem: "invalid",
-      message: /can’t delete the sentence/,
+      message: /only update the note whose citation was pressed/,
     });
     expect(spies.publishCanvas).not.toHaveBeenCalled();
   });
@@ -1375,5 +1411,440 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
       meetingAccess.proposeSorting([{ documentId: "tides", folderId: "coast", version: "v1" }]),
     ).resolves.toMatchObject({ waiting: 1 });
     expect(meetingSpies.sortingSubmit).toHaveBeenCalledOnce();
+  });
+});
+
+describe("#4292 Part B Update-the-sentence follow-ups", () => {
+  const findCitationPos = (pmDoc: ReturnType<typeof schema.nodeFromJSON>, citeId: string) => {
+    let found: number | undefined;
+    pmDoc.descendants((node, pos) => {
+      if (node.type.name === CITATION_NODE && node.attrs.id === citeId) {
+        found = pos;
+        return false;
+      }
+      return true;
+    });
+    if (found === undefined) throw new Error(`Citation ${citeId} not found.`);
+    return found;
+  };
+
+  test("abbreviation rewrites (approx., U.S., Jan., Dept.) keep one span and land cleanly", () => {
+    const cases: [string, string, string][] = [
+      [
+        "The notice is approx. Sixty days after receipt",
+        "The notice is forty-five days after receipt[cite:v2tok].",
+        "p-abbr-1",
+      ],
+      [
+        "Payments follow the U.S. Treasury schedule",
+        "Payments follow the Treasury schedule[cite:v2tok].",
+        "p-abbr-2",
+      ],
+      [
+        "Delivery starts Jan. Fifteenth every year",
+        "Delivery starts January 30 every year[cite:v2tok].",
+        "p-abbr-3",
+      ],
+      [
+        "The Dept. Head approved the sixty-day notice",
+        "The Director approved the forty-five-day notice[cite:v2tok].",
+        "p-abbr-4",
+      ],
+    ];
+    for (const [text, rewritten, id] of cases) {
+      const content: JSONContent[] = [
+        {
+          type: "paragraph",
+          attrs: { id },
+          content: [
+            { type: "text", text: "Intro stays fixed. " },
+            { type: "text", text },
+            citeNode("c-stale", "docA", V1, `${text}.`),
+            { type: "text", text: ". Outro stays fixed." },
+          ],
+        },
+      ];
+      const pmDoc = schema.nodeFromJSON({ type: "doc", content });
+      const pos = findCitationPos(pmDoc, "c-stale");
+      const span = citationSentenceSpan(pmDoc, pos);
+      expect(span, id).toEqual({
+        blockId: id,
+        before: "Intro stays fixed. ",
+        sentence: `${text}.`,
+        after: " Outro stays fixed.",
+      });
+      if (!span) throw new Error(`Expected span for ${id}`);
+      const { doc, blocks } = makeNote(content);
+      const res = runPropose(
+        doc,
+        blocks,
+        [{ kind: "rewrite", at: 0, text: `Intro stays fixed. ${rewritten} Outro stays fixed.` }],
+        {
+          ...span,
+          documentId: "docA",
+          newContentHash: V2,
+          citationId: "c-stale",
+        },
+      );
+      expect(res.ok, id).toBe(true);
+    }
+  });
+
+  test("leading Citation in a paragraph, heading, list item, or hard-break line names its own sentence and accepts honest rewrites", () => {
+    const leadingParagraph: JSONContent[] = [
+      {
+        type: "paragraph",
+        attrs: { id: "p-lead" },
+        content: [
+          citeNode("c-lead", "docA", V1, "Notice is sixty days."),
+          { type: "text", text: " Notice is sixty days. Second sentence stays." },
+        ],
+      },
+    ];
+    const pmPara = schema.nodeFromJSON({ type: "doc", content: leadingParagraph });
+    const leadPos = findCitationPos(pmPara, "c-lead");
+    expect(sentenceAround(pmPara, leadPos)).not.toBeNull();
+    const leadSpan = citationSentenceSpan(pmPara, leadPos);
+    expect(leadSpan).toEqual({
+      blockId: "p-lead",
+      before: "",
+      sentence: " Notice is sixty days.",
+      after: " Second sentence stays.",
+    });
+    if (!leadSpan) throw new Error("Expected leadSpan");
+    for (const rewritten of [
+      "Notice is forty-five days[cite:v2tok]. Second sentence stays.",
+      "[cite:v2tok] Notice is forty-five days. Second sentence stays.",
+    ]) {
+      const { doc, blocks } = makeNote(leadingParagraph);
+      const res = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text: rewritten }], {
+        ...leadSpan,
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-lead",
+      });
+      expect(res.ok, rewritten).toBe(true);
+    }
+
+    // Heading and list item starting with a Citation also produce a non-null range and span.
+    const headingAndList: JSONContent[] = [
+      {
+        type: "heading",
+        attrs: { id: "h-lead", level: 2 },
+        content: [
+          citeNode("c-head", "docA", V1, "Sixty-day notice"),
+          { type: "text", text: " Sixty-day notice" },
+        ],
+      },
+      {
+        type: "bulletList",
+        content: [
+          {
+            type: "listItem",
+            content: [
+              {
+                type: "paragraph",
+                attrs: { id: "li-lead" },
+                content: [
+                  citeNode("c-list", "docA", V1, "Sixty days for Supplier."),
+                  { type: "text", text: " Sixty days for Supplier." },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    const pmHL = schema.nodeFromJSON({ type: "doc", content: headingAndList });
+    expect(sentenceAround(pmHL, findCitationPos(pmHL, "c-head"))).not.toBeNull();
+    expect(citationSentenceSpan(pmHL, findCitationPos(pmHL, "c-head"))?.blockId).toBe("h-lead");
+    expect(sentenceAround(pmHL, findCitationPos(pmHL, "c-list"))).not.toBeNull();
+    expect(citationSentenceSpan(pmHL, findCitationPos(pmHL, "c-list"))?.blockId).toBe("li-lead");
+
+    // Hard-break line starting with a Citation names line 2 (not line 1) and preserves line 1's Citation.
+    const hbDoc: JSONContent[] = [
+      {
+        type: "paragraph",
+        attrs: { id: "p-hb-lead" },
+        content: [
+          { type: "text", text: "Line one stays" },
+          citeNode("c-line1", "docB", OTHER_DOC_HASH, "Line one stays."),
+          { type: "text", text: "." },
+          { type: "hardBreak" },
+          citeNode("c-line2", "docA", V1, "Notice is sixty days."),
+          { type: "text", text: " Notice is sixty days." },
+        ],
+      },
+    ];
+    const pmHb = schema.nodeFromJSON({ type: "doc", content: hbDoc });
+    const hbPos = findCitationPos(pmHb, "c-line2");
+    const hbSpan = citationSentenceSpan(pmHb, hbPos);
+    expect(hbSpan).toEqual({
+      blockId: "p-hb-lead",
+      before: "Line one stays.\n",
+      sentence: " Notice is sixty days.",
+      after: "",
+    });
+    if (!hbSpan) throw new Error("Expected hbSpan");
+    {
+      const { doc, blocks } = makeNote(hbDoc);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Line one stays[kept:1].\nNotice is forty-five days[cite:v2tok].",
+          },
+        ],
+        {
+          ...hbSpan,
+          documentId: "docA",
+          newContentHash: V2,
+          citationId: "c-line2",
+        },
+      );
+      expect(res.ok).toBe(true);
+    }
+    // Altering line 1 while rewriting line 2 is still refused as outside-change.
+    {
+      const { doc, blocks } = makeNote(hbDoc);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Line one changed[kept:1].\nNotice is forty-five days[cite:v2tok].",
+          },
+        ],
+        {
+          ...hbSpan,
+          documentId: "docA",
+          newContentHash: V2,
+          citationId: "c-line2",
+        },
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
+    }
+
+    // Adjacent sentence-1 Citation at offset === start stays protected when updating sentence 2.
+    const zhAdjacentDoc: JSONContent[] = [
+      {
+        type: "paragraph",
+        attrs: { id: "p-zh-adj" },
+        content: [
+          { type: "text", text: "第一句。" },
+          citeNode("c-zh1", "docA", V1, "第一句。"),
+          { type: "text", text: "第二句六十天。" },
+          citeNode("c-zh2", "docA", V1, "第二句六十天。"),
+        ],
+      },
+    ];
+    {
+      const { doc, blocks } = makeNote(zhAdjacentDoc);
+      const res = runPropose(
+        doc,
+        blocks,
+        [{ kind: "rewrite", at: 0, text: "第一句。第二句四十五天。[cite:v2tok]" }],
+        {
+          blockId: "p-zh-adj",
+          before: "第一句。",
+          sentence: "第二句六十天。",
+          after: "",
+          documentId: "docA",
+          newContentHash: V2,
+        },
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
+    }
+  });
+
+  test("typing before or after the cited sentence after Update lands honest rewrites and still guards outside edits", () => {
+    const baseTarget: UpdateCitationTarget = {
+      blockId: "p-1",
+      before: "Governing law is England and Wales . ",
+      sentence: "Notice period is sixty days.",
+      after: "",
+      documentId: "docA",
+      newContentHash: V2,
+      citationId: "c-stale",
+    };
+    const typedBeforeDoc: JSONContent[] = [
+      {
+        type: "paragraph",
+        attrs: { id: "p-1" },
+        content: [
+          { type: "text", text: "User added prefix. Governing law is England and Wales " },
+          citeNode("c-other", "docB", OTHER_DOC_HASH, "Governing law is England and Wales."),
+          { type: "text", text: ". Notice period is sixty days" },
+          citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+          { type: "text", text: ". User added suffix." },
+        ],
+      },
+    ];
+    // Honest rewrite preserving the User's newly typed prefix and suffix: lands (works for Try again too).
+    {
+      const { doc, blocks } = makeNote(typedBeforeDoc);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "User added prefix. Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok]. User added suffix.",
+          },
+        ],
+        baseTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+    // Dropping the User's newly typed prefix is refused with updateCitationOutside.
+    {
+      const { doc, blocks } = makeNote(typedBeforeDoc);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Governing law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok]. User added suffix.",
+          },
+        ],
+        baseTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
+    }
+    // If the User deleted the cited sentence before Try again, guard refuses with updateCitationTargetGone.
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-1" },
+          content: [{ type: "text", text: "Completely different paragraph now." }],
+        },
+      ]);
+      const res = runPropose(
+        doc,
+        blocks,
+        [{ kind: "rewrite", at: 0, text: "Notice period is forty-five days[cite:v2tok]." }],
+        baseTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationTargetGone" });
+    }
+  });
+
+  test("handles >20,000-character Blocks via clipped context and keeps updateCitationRequestWords within MAX_NOTE_ASK_CHARS", () => {
+    const longPrefix = `${"Alpha sentence stays intact. ".repeat(800)}Unique before anchor. `;
+    const longSuffix = ` Unique after anchor.${" Omega sentence stays intact.".repeat(800)}`;
+    expect(longPrefix.length).toBeGreaterThan(20_000);
+    expect(longSuffix.length).toBeGreaterThan(20_000);
+
+    const clippedTarget: UpdateCitationTarget = {
+      blockId: "p-long",
+      before: longPrefix.slice(-2_000),
+      sentence: "Notice period is sixty days.",
+      after: longSuffix.slice(0, 2_000),
+      beforeClipped: true,
+      afterClipped: true,
+      documentId: "docA",
+      newContentHash: V2,
+      citationId: "c-stale",
+    };
+    expect(parseNoteRequestPurpose({ kind: "update-citation", target: clippedTarget })).toEqual({
+      kind: "update-citation",
+      target: clippedTarget,
+    });
+
+    const longDoc = (): JSONContent[] => [
+      {
+        type: "paragraph",
+        attrs: { id: "p-long" },
+        content: [
+          { type: "text", text: `${longPrefix}Notice period is sixty days` },
+          citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+          { type: "text", text: `.${longSuffix}` },
+        ],
+      },
+    ];
+    // Honest rewrite in a >45,000-char paragraph lands cleanly.
+    {
+      const { doc, blocks } = makeNote(longDoc());
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: `${longPrefix}Notice period is forty-five days[cite:v2tok].${longSuffix}`,
+          },
+        ],
+        clippedTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+    // Editing a single character at offset 0 of the 23,000-char prefix is still refused!
+    {
+      const { doc, blocks } = makeNote(longDoc());
+      const alteredPrefix = `X${longPrefix.slice(1)}`;
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: `${alteredPrefix}Notice period is forty-five days[cite:v2tok].${longSuffix}`,
+          },
+        ],
+        clippedTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
+    }
+
+    // A 25,000-char sentence itself passes parseNoteRequestPurpose and clips cleanly in the prompt.
+    const giantSentence = `${"Word ".repeat(5_000)}end.`;
+    expect(giantSentence.length).toBeGreaterThan(20_000);
+    expect(
+      parseNoteRequestPurpose({
+        kind: "update-citation",
+        target: {
+          blockId: "p-giant",
+          before: "",
+          sentence: giantSentence,
+          after: "",
+          documentId: "docA",
+          newContentHash: V2,
+        },
+      }),
+    ).toBeDefined();
+    for (const lang of ["en", "zh-CN"] as const) {
+      const words = updateCitationRequestWords(
+        { sentence: giantSentence, documentName: "Agreement.pdf", newQuote: giantSentence },
+        lang,
+      );
+      expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+    }
+  });
+
+  test("translates all six distinct Update-the-sentence refusal messages in en and zh-CN", () => {
+    const keys = [
+      "agents.propose.updateCitationEmpty",
+      "agents.propose.updateCitationNeedNewCite",
+      "agents.propose.updateCitationOtherNote",
+      "agents.propose.updateCitationOutside",
+      "agents.propose.updateCitationTargetGone",
+      "agents.propose.updateCitationUnchanged",
+    ] as const;
+    for (const lang of ["en", "zh-CN"] as const) {
+      const rendered = keys.map((key) => translate(lang, key));
+      expect(new Set(rendered).size).toBe(keys.length);
+      for (const line of rendered) expect(line.trim().length).toBeGreaterThan(10);
+    }
   });
 });

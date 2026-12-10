@@ -146,6 +146,21 @@ describe("The sentences of a paragraph", () => {
     ]);
   });
 
+  test("common abbreviations and initialisms do not split the cited sentence (#4292)", () => {
+    expect(sentences("The notice is approx. Sixty days after receipt.")).toEqual([
+      "The notice is approx. Sixty days after receipt.",
+    ]);
+    expect(sentences("Rules follow the U.S. Treasury schedule.")).toEqual([
+      "Rules follow the U.S. Treasury schedule.",
+    ]);
+    expect(sentences("Delivery begins Jan. Fifteenth for the port.")).toEqual([
+      "Delivery begins Jan. Fifteenth for the port.",
+    ]);
+    expect(sentences("The Dept. Head approved the fee.")).toEqual([
+      "The Dept. Head approved the fee.",
+    ]);
+  });
+
   test("a quotation never closed in a Chinese line ends at the line break (#3009)", () => {
     expect(sentences('他说“这句没有结束\nHe said "Stop." Then he left.')).toEqual([
       "他说“这句没有结束",
