@@ -5,7 +5,8 @@
  * - In a Note's foot (`!inColumn`), Stop belongs only to a run working in this Note and never
  *   stops another Note's run.
  */
-import { isGoing, type NoteAsk } from "../../ownAiInNote";
+import type { NoteTurn } from "../../../../core/api";
+import { isGoing, type NoteAsk, selectConversation } from "../../ownAiInNote";
 
 export interface NoteAskStopTarget {
   canStop: boolean;
@@ -90,7 +91,7 @@ export function resolveNoteAskFootState({
   const footTargetsThisNote = !inColumn && thisNoteRunningAsk !== undefined;
   const footAsk = footTargetsThisNote ? thisNoteRunningAsk : shownAsk;
   const footConversationId = footTargetsThisNote
-    ? (thisNoteRunningAsk.conversationId ?? conversationId)
+    ? thisNoteRunningAsk.conversationId
     : conversationId;
   const otherRunningAsk =
     footTargetsThisNote &&
@@ -101,4 +102,38 @@ export function resolveNoteAskFootState({
       ? shownAsk
       : null;
   return { ...stop, footAsk, footConversationId, otherRunningAsk };
+}
+
+export function cachedTurnsForFoot(
+  footConversationId: string | null,
+  selectedConversationId: string | null,
+  allTurns: readonly NoteTurn[] | null,
+  turnsCache: { conversationId: string; turns: readonly NoteTurn[] } | null,
+): readonly NoteTurn[] | null {
+  if (footConversationId === selectedConversationId) {
+    return (
+      allTurns ??
+      (selectedConversationId && turnsCache?.conversationId === selectedConversationId
+        ? turnsCache.turns
+        : null)
+    );
+  }
+  return footConversationId && turnsCache?.conversationId === footConversationId
+    ? turnsCache.turns
+    : null;
+}
+
+export function selectFootConversationIfNeeded(
+  footAsk: NoteAsk | undefined,
+  footConversationId: string | null,
+  selectedPairingId: string,
+  selectedConversationId: string | null,
+): void {
+  if (
+    footAsk &&
+    footConversationId &&
+    (footConversationId !== selectedConversationId || footAsk.pairingId !== selectedPairingId)
+  ) {
+    selectConversation(footAsk.pairingId, footConversationId);
+  }
 }

@@ -96,3 +96,34 @@ export function NoteAskOtherNotes({
     </>
   );
 }
+
+export function NoteAskQueuedStub({
+  count,
+  preview,
+  onClick,
+}: {
+  count: number;
+  preview: string;
+  onClick: () => void;
+}) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      data-testid="note-ask-queued-stub"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onClick}
+      className="note-ask-queued-stub"
+    >
+      <span className="note-ask-queued-count">{t("noteAsk.queuedStub", { count })}</span>
+      {preview !== "" && (
+        <>
+          <span aria-hidden="true" className="note-ask-queued-sep">
+            ·
+          </span>
+          <span className="note-ask-queued-preview">{preview}</span>
+        </>
+      )}
+    </button>
+  );
+}

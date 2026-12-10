@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import type { OwnAiClient, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { decideOwnAiPreflight } from "../../src/core/agents/ownAiPreflight";
-import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
+import { dispatchNarrowOwnAiCheck } from "../../src/core/answers/checks/checkAnywayPolicy";
+import { type AgentPairing, ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { DATABASE_FILE } from "../../src/core/core";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
@@ -26,8 +27,8 @@ function gate() {
 
 function makeRunner(
   act: (request: RunRequest) => Promise<RunEnd>,
-  status: () => Promise<OwnAiStatus> = async () => ({ kind: "ready" }),
-  installed: () => Promise<boolean> = async () => true,
+  status: (client: OwnAiClient) => Promise<OwnAiStatus> = async () => ({ kind: "ready" }),
+  installed: (client: OwnAiClient) => Promise<boolean> = async () => true,
 ) {
   const runs: RunRequest[] = [];
   const adapter: OwnAiRunner = {
@@ -584,28 +585,106 @@ describe("own-AI note conversation state lives in the core", () => {
       pairing: { id: opencodePairing?.id },
     });
 
-    // 6. Multi-pairing Check: when a seen-installed first pairing disappears, Check falls through to a ready second pairing.
+    // 6. Multi-pairing Check: when a seen-installed FIRST pairing disappears (either before
+    // installed() or between installed() and status()), Check probes it first and falls through to
+    // a ready second pairing rather than stopping early.
     let claudeInstalled = true;
+    let claudeDisappearsOnStatus = false;
+    const probedInstalled: OwnAiClient[] = [];
     const dualRun = makeRunner(
       async () => ({ kind: "finished", reply: "Checked." }),
-      async () => ({ kind: "ready" }),
+      async (client) => {
+        if (client === "claude-code" && claudeDisappearsOnStatus) {
+          claudeInstalled = false;
+          return { kind: "missing" };
+        }
+        return { kind: "ready" };
+      },
     );
     const dual = await setup({
       ...dualRun.adapter,
-      installed: async (client) =>
-        client === "claude-code" ? claudeInstalled : client === "codex",
+      installed: async (client) => {
+        probedInstalled.push(client);
+        return client === "claude-code" ? claudeInstalled : client === "codex";
+      },
     });
-    await dual.core.setOwnAiProgram("codex", true);
+    // Put Claude newest on the same Folder so askable orders Claude ahead of Codex.
+    await dual.core.disconnectAgent(dual.claude.id);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const reconnectedClaude = await dual.core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: dual.noteA.folderId ? [dual.noteA.folderId] : [],
+      propose: true,
+    });
     expect(await dual.core.ownAiRunsHere()).toEqual(
       expect.arrayContaining(["claude-code", "codex"]),
     );
+
+    // 6a. Claude disappears before initial installed() probe.
+    probedInstalled.length = 0;
     claudeInstalled = false;
     const dualCheck = await dual.core.checkWithOwnAi(dual.noteA.id);
+    expect(probedInstalled[0]).toBe("claude-code");
     expect(dualCheck).toMatchObject({
       kind: "started",
       pairing: { client: "codex" },
     });
     dual.core.stopOwnAiCheck(dual.noteA.id);
+
+    // 6b. Claude passes initial installed(), then disappears during status() preflight.
+    probedInstalled.length = 0;
+    claudeInstalled = true;
+    claudeDisappearsOnStatus = true;
+    const midPreflightCheck = await dual.core.checkWithOwnAi(dual.noteA.id);
+    expect(probedInstalled[0]).toBe("claude-code");
+    expect(midPreflightCheck).toMatchObject({
+      kind: "started",
+      pairing: { client: "codex" },
+    });
+    dual.core.stopOwnAiCheck(dual.noteA.id);
+
+    // 6c. Narrow single-sentence Check defers sealed `missing` until ACP fallback is tried, and
+    // preserves `missing` if ACP cannot run.
+    const narrowInput = {
+      mindId: dual.noteA.id,
+      narrow: { targets: [], allDocuments: false },
+      signal: new AbortController().signal,
+      onReady: () => true,
+    };
+    const sealedMissing: {
+      checkNarrowed: Parameters<typeof dispatchNarrowOwnAiCheck>[1]["checkNarrowed"];
+    } = {
+      checkNarrowed: async () => ({
+        kind: "problem",
+        pairing: reconnectedClaude.pairing,
+        problem: "missing",
+      }),
+    };
+    const acpReady: Parameters<typeof dispatchNarrowOwnAiCheck>[2] = {
+      checkNarrowed: async () => ({ kind: "done", landed: true, problem: null }),
+    };
+    const acpNone: Parameters<typeof dispatchNarrowOwnAiCheck>[2] = {
+      checkNarrowed: async () => ({ kind: "no-own-ai" }),
+    };
+    const fallbackToAcp = await dispatchNarrowOwnAiCheck(
+      narrowInput,
+      sealedMissing,
+      acpReady,
+      () => [] as readonly AgentPairing[],
+    );
+    expect(fallbackToAcp).toEqual({ kind: "done", landed: true, problem: null });
+    const preserveMissing = await dispatchNarrowOwnAiCheck(
+      narrowInput,
+      sealedMissing,
+      acpNone,
+      () => [] as readonly AgentPairing[],
+    );
+    expect(preserveMissing).toMatchObject({
+      kind: "problem",
+      pairing: { id: reconnectedClaude.pairing.id },
+      problem: "missing",
+    });
   });
 
   it("sends a queued follow-up when Stop interrupts the first turn during status preflight", async () => {

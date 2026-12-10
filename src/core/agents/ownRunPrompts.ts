@@ -193,6 +193,10 @@ export async function pickOwnAiCheckCandidate(input: {
     });
     if (decision.kind === "ready") return { pairing, client };
     if (decision.kind === "link") continue;
+    if (decision.problem === "missing" && pairingId === undefined) {
+      rememberedMissing ??= pairing;
+      continue;
+    }
     return {
       kind: "problem",
       pairing,

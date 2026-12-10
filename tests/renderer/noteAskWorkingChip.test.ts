@@ -651,4 +651,43 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       quote: "Selected sentence.",
     });
   });
+
+  // protects=a pending Note A placeholder keeps footConversationId null instead of leaking selected Note B's conversationId, and an expanded upward conversation targets the shown conversation; fails_when=pending Note A submits into Note B or expanded upward diverges from the displayed turns
+  it("preserves null footConversationId for pending Note A and keeps expanded upward aligned with shown conversation", async () => {
+    const { cachedTurnsForFoot, resolveNoteAskFootState } = await import(
+      "../../src/renderer/src/components/noteAsk/noteAskStop"
+    );
+    const pendingNoteA = {
+      ...workingAsk("conv-pending-a", NOTE_A.id),
+      conversationId: null,
+    };
+    const runningNoteB = workingAsk("conv-b", NOTE_B.id);
+
+    const folded = resolveNoteAskFootState({
+      inColumn: false,
+      mindId: NOTE_A.id,
+      conversationId: "conv-b",
+      shownAsk: runningNoteB,
+      thisNoteRunningAsk: pendingNoteA,
+    });
+    expect(folded.footAsk).toBe(pendingNoteA);
+    expect(folded.footConversationId).toBeNull();
+    expect(folded.otherRunningAsk).toBe(runningNoteB);
+
+    const expandedUpward = resolveNoteAskFootState({
+      inColumn: true,
+      mindId: NOTE_A.id,
+      conversationId: "conv-b",
+      shownAsk: runningNoteB,
+      thisNoteRunningAsk: pendingNoteA,
+    });
+    expect(expandedUpward.footAsk).toBe(runningNoteB);
+    expect(expandedUpward.footConversationId).toBe("conv-b");
+    expect(expandedUpward.otherRunningAsk).toBeNull();
+
+    // cachedTurnsForFoot never returns Note B's allTurns when foot targets Note A.
+    const fakeTurnsB = [{ id: "t-b" }] as unknown as import("../../src/core/api").NoteTurn[];
+    expect(cachedTurnsForFoot("conv-a", "conv-b", fakeTurnsB, null)).toBeNull();
+    expect(cachedTurnsForFoot("conv-b", "conv-b", fakeTurnsB, null)).toBe(fakeTurnsB);
+  });
 });

@@ -65,8 +65,13 @@ import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
-import { findThisNoteRunningAsk, resolveNoteAskFootState } from "./noteAskStop";
-import { NoteAskOtherNotes } from "./OtherNoteRunningLine";
+import {
+  cachedTurnsForFoot,
+  findThisNoteRunningAsk,
+  resolveNoteAskFootState,
+  selectFootConversationIfNeeded,
+} from "./noteAskStop";
+import { NoteAskOtherNotes, NoteAskQueuedStub } from "./OtherNoteRunningLine";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 import { useNoteSelectionQuote } from "./useNoteSelectionQuote";
@@ -149,7 +154,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // While the conversation column is open (including its narrow upward fallback), Stop and the
   // working chip belong to the conversation shown; in a Note's folded foot, they belong to this
   // Note's own run while another Note's run is named apart (#4230, #4243, #4260).
-  const followsColumn = place === "column" && columnOpenWindow;
+  const followsColumn = (place === "column" && columnOpenWindow) || (upward && open);
   const thisNoteRunningAsk = useNoteAsks((state) =>
     findThisNoteRunningAsk(state, mindId, pairingId, ask),
   );
@@ -225,9 +230,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.
   const shownOpen = open && (!upward || turns !== null);
-  const cachedTurns =
-    allTurns ??
-    (conversationId && turnsCache?.conversationId === conversationId ? turnsCache.turns : null);
+  const cachedTurns = cachedTurnsForFoot(footConversationId, conversationId, allTurns, turnsCache);
   const queuedItems = !shownOpen && going ? queuedPreviewOf(footAsk, cachedTurns) : [];
   const firstQueuedWords = firstWordsOf(queuedItems[0]?.words ?? "");
   const otherNotices = useOtherNoteNotices(mindId);
@@ -583,29 +586,21 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       }
       queued={
         queuedItems.length > 0 ? (
-          <button
-            type="button"
-            data-testid="note-ask-queued-stub"
-            onMouseDown={(event) => event.preventDefault()}
+          <NoteAskQueuedStub
+            count={queuedItems.length}
+            preview={firstQueuedWords}
             onClick={() => {
+              selectFootConversationIfNeeded(
+                footAsk,
+                footConversationId,
+                pairingId,
+                conversationId,
+              );
               focusNoteAsk(mindId);
               if (upward) toggle();
               else setColumnOpen(true);
             }}
-            className="note-ask-queued-stub"
-          >
-            <span className="note-ask-queued-count">
-              {t("noteAsk.queuedStub", { count: queuedItems.length })}
-            </span>
-            {firstQueuedWords !== "" && (
-              <>
-                <span aria-hidden="true" className="note-ask-queued-sep">
-                  ·
-                </span>
-                <span className="note-ask-queued-preview">{firstQueuedWords}</span>
-              </>
-            )}
-          </button>
+          />
         ) : null
       }
       panel={
