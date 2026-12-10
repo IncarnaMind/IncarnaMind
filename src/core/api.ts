@@ -10,6 +10,7 @@ import type {
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
+import type { OwnCheckInConversation } from "./agents/ownCheckInConversation";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -13740,14 +13741,10 @@ export type OwnAiCheckStart =
     };
 
 /** A check on the User's own AI started in the background (#3937). */
-export interface OwnAiCheckStarted {
+export interface OwnAiCheckStarted extends OwnCheckInConversation {
   mindId: string;
   pairing: AgentPairing;
   at: string;
-  /** The Note's conversation the Check asked in, on a program with no background Check (#4343). */
-  conversationId?: string;
-  /** Its request waits behind one running in that conversation; it is told again once it starts. */
-  queued?: true;
 }
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
