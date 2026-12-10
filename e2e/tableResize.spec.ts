@@ -474,6 +474,18 @@ for (const language of ["en", "zh-CN"] as const) {
     const savedTableWidths = await columnWidthsOf(table);
     const savedRowHeight = await rowHeightOf(table, 0);
 
+    // Escape and pressing back on the table itself (its virtual anchor's contextElement) dismiss Table size….
+    await openTableMenu();
+    await pointAndClick(window, menu.getByTestId("table.size"));
+    await expect(tablePopover).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(tablePopover).toHaveCount(0);
+    await openTableMenu();
+    await pointAndClick(window, menu.getByTestId("table.size"));
+    await expect(tablePopover).toBeVisible();
+    await pointAndClick(window, table.locator("td, th").first());
+    await expect(tablePopover).toHaveCount(0);
+
     // 10. Picture exact size typing in region units (Enter on handle -> popover), keeps proportions & clamps.
     await pointAndClick(window, editor.locator("p").last());
     await afterEditorFocus(window);
@@ -500,6 +512,19 @@ for (const language of ["en", "zh-CN"] as const) {
     const savedPicW = await image.evaluate((el) => Number(el.getAttribute("width")));
     const savedPicH = await image.evaluate((el) => Number(el.getAttribute("height")));
     expect(savedPicW / savedPicH).toBeCloseTo(360 / 140, 1);
+
+    // Escape and pressing elsewhere in the Note both dismiss Picture size….
+    await pointAndClick(window, image);
+    await seHandle.focus();
+    await window.keyboard.press("Enter");
+    await expect(picPopover).toBeVisible();
+    await window.keyboard.press("Escape");
+    await expect(picPopover).toHaveCount(0);
+    await seHandle.focus();
+    await window.keyboard.press("Enter");
+    await expect(picPopover).toBeVisible();
+    await pointAndClick(window, editor.locator("p").last());
+    await expect(picPopover).toHaveCount(0);
 
     // 11. Restart persistence: table column widths, row height, and picture size all survive restart.
     await app.close();

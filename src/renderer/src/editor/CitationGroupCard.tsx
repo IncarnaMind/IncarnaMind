@@ -28,6 +28,7 @@ export function CitationGroupCard({
   onOpenAll,
   onOpenOne,
   note,
+  pager,
   hint,
 }: {
   card: RefObject<HTMLDivElement | null>;
@@ -43,6 +44,8 @@ export function CitationGroupCard({
   onOpenOne(look: CitationLook): void;
   /** In a note style, the note the Citations are written in, as an export will write it. */
   note: readonly StyledRun[] | null;
+  /** Stepper when several Citations sit side by side (#4309). */
+  pager?: ReactNode;
   hint: ReactNode;
 }) {
   const t = useT();
@@ -56,19 +59,22 @@ export function CitationGroupCard({
       contentEditable={false}
     >
       <div data-testid="citation-card-head" className="citation-card-head">
-        <p
-          data-testid="citation-badge"
-          data-check={check}
-          data-recheck={recheck || undefined}
-          className="citation-badge"
-        >
-          {recheck ? (
-            <ClaimMarkIcon state="needs-recheck" className="citation-badge-icon" />
-          ) : (
-            <CheckStateIcon check={check} className="citation-badge-icon" />
-          )}
-          <span>{badge}</span>
-        </p>
+        <div className="citation-card-top">
+          <p
+            data-testid="citation-badge"
+            data-check={check}
+            data-recheck={recheck || undefined}
+            className="citation-badge"
+          >
+            {recheck ? (
+              <ClaimMarkIcon state="needs-recheck" className="citation-badge-icon" />
+            ) : (
+              <CheckStateIcon check={check} className="citation-badge-icon" />
+            )}
+            <span>{badge}</span>
+          </p>
+          {pager}
+        </div>
         {source && (
           <p data-testid="citation-source" title={source} className="citation-card-source">
             {source}

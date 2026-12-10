@@ -21,6 +21,8 @@ import { clearOfBadge, clearOfNoteAsk, noteAskBoxOf, noteCardPadding } from "./c
 interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   /** What the popover sits next to. It follows it as the Mind scrolls. */
   anchor: Element | VirtualElement;
+  /** The control that opened it when `anchor` is a `VirtualElement`; a press on it isn't outside. */
+  trigger?: Element | null;
   placement?: Placement;
   /** Where it goes, if not under (or over) `anchor`, called each time it is placed: a chart's value card (`chartCardPlace`). */
   middleware?: () => Middleware[];
@@ -45,7 +47,7 @@ interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   initialFocus?: RefObject<{ focus(): void } | null>;
   /** Esc puts the focus back on `anchor`, the control that opened it, when that is a control. */
   returnFocus?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 /** Records the height the popover was placed at. */
@@ -75,6 +77,7 @@ export function unregisterNativePopover(element: HTMLElement): void {
  */
 export function Popover({
   anchor,
+  trigger = null,
   placement = "bottom-start",
   middleware,
   follows,
@@ -102,6 +105,8 @@ export function Popover({
   following.current = follows;
   const returning = useRef(returnFocus);
   returning.current = returnFocus;
+  const triggerRef = useRef(trigger);
+  triggerRef.current = trigger;
   const dismissByEscape = useRef((from: Element | VirtualElement) => {
     if (returning.current && from instanceof HTMLElement) from.focus({ preventScroll: true });
     dismiss.current("escape");
@@ -204,8 +209,8 @@ export function Popover({
     const dismissOnPressOutside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || element.contains(target) || inLater(target)) return;
-      const anchorElement = anchor instanceof Element ? anchor : anchor.contextElement;
-      if (anchorElement?.contains(target)) return;
+      if (anchor instanceof Element && anchor.contains(target)) return;
+      if (triggerRef.current?.contains(target)) return;
       const dialog = target instanceof Element ? target.closest("dialog[open]") : null;
       if (dialog && !dialog.contains(element)) return;
       dismiss.current("outside");

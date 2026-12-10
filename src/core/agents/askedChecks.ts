@@ -170,6 +170,8 @@ export interface ConversationRun extends ConversationHears {
     folder: string | null;
     /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
     fixAsk?: true;
+    /** Explicit purpose carried from the control that sent the active request (#4267, #4285). */
+    purpose?: import("./noteAskPurpose").NoteRequestPurpose;
     /** True when the active request carries the meeting-notes purpose (#4270). */
     meetingNotes?: true;
     /** Waiting proposal being revised from its Change Card (#3655). */

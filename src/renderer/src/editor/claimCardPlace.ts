@@ -31,7 +31,21 @@ export function noteAskBoxOf(anchor: Element | VirtualElement): HTMLElement | nu
   return page.querySelector<HTMLElement>('[data-testid="note-ask"] > [data-testid="note-ask-box"]');
 }
 
-function paddingForBox(box: Rect | null | undefined): {
+/** Bottom edge of the tab strip above `anchor`, when inside a tab group and not a dialog (#4309). */
+function tabStripBottomOf(anchor: Element | VirtualElement): number {
+  const context = anchor instanceof Element ? anchor : anchor.contextElement;
+  if (!context || context.closest("dialog[open]")) return 0;
+  const strip = context
+    .closest('[data-testid="tab-group"]')
+    ?.querySelector<HTMLElement>('[data-testid="tab-strip"]');
+  const rect = strip?.getBoundingClientRect();
+  return rect && rect.bottom > rect.top ? Math.ceil(rect.bottom) : 0;
+}
+
+function paddingForBox(
+  box: Rect | null | undefined,
+  topEdge = GAP,
+): {
   top: number;
   right: number;
   bottom: number;
@@ -41,12 +55,12 @@ function paddingForBox(box: Rect | null | undefined): {
     box && box.bottom - box.top > 0 && typeof window !== "undefined"
       ? Math.max(GAP, Math.ceil(window.innerHeight - box.top) + GAP)
       : GAP;
-  return { top: GAP, right: GAP, bottom, left: GAP };
+  return { top: Math.max(GAP, topEdge), right: GAP, bottom, left: GAP };
 }
 
 /**
- * Viewport padding for cards anchored inside a Note: leaves `GAP` above the floating Note input
- * box at the bottom so `flip`, `size` and `shift` stay clear of it (#3919).
+ * Viewport padding for cards anchored inside a Note: leaves `GAP` below the tab strip (#4309) and
+ * above the floating Note input box at the bottom so `flip`, `size` and `shift` stay clear (#3919).
  */
 export function noteCardPadding(anchor: Element | VirtualElement): {
   top: number;
@@ -54,18 +68,60 @@ export function noteCardPadding(anchor: Element | VirtualElement): {
   bottom: number;
   left: number;
 } {
-  return paddingForBox(noteAskBoxOf(anchor)?.getBoundingClientRect());
+  const topEdge = Math.max(GAP, tabStripBottomOf(anchor) + GAP);
+  return paddingForBox(noteAskBoxOf(anchor)?.getBoundingClientRect(), topEdge);
 }
 
 /**
- * Where a sentence's check card goes: under its mark, flipped above when the
- * window or the Note's input leaves no room below, no taller than the room on
- * that side (a card of many rows scrolls within it, so its actions stay in the
- * window), and moved clear of the page's check badge (#1686) and Note input (#3919).
+ * Keeps a card sideways inside `column` (`.mind-measure`) when it fits there, else inside `page`
+ * (`.mind-tab-page`) with `GAP` on each side when it fits; otherwise leaves `x` for `shift` (#4309).
+ */
+export function clampedToColumn(
+  x: number,
+  width: number,
+  column: Rect | null | undefined,
+  page: Rect | null | undefined,
+): number | null {
+  if (column && column.right - column.left >= width) {
+    const clamped = Math.min(Math.max(x, column.left), column.right - width);
+    return clamped !== x ? clamped : null;
+  }
+  if (page && page.right - page.left >= width + GAP * 2) {
+    const clamped = Math.min(Math.max(x, page.left + GAP), page.right - GAP - width);
+    return clamped !== x ? clamped : null;
+  }
+  return null;
+}
+
+function stayInColumn(anchor: Element | VirtualElement): Middleware {
+  return {
+    name: "stayInColumn",
+    fn({ x, rects }) {
+      const context = anchor instanceof Element ? anchor : anchor.contextElement;
+      if (!context || context.closest("dialog[open]") || context.closest(".margin-checks")) {
+        return {};
+      }
+      const next = clampedToColumn(
+        x,
+        rects.floating.width,
+        context.closest(".mind-measure")?.getBoundingClientRect(),
+        context.closest(".mind-tab-page")?.getBoundingClientRect(),
+      );
+      return next !== null ? { x: next } : {};
+    },
+  };
+}
+
+/**
+ * Where a sentence's check card or Citation card goes: under its anchor, flipped above when the
+ * window or the Note's input leaves no room below, no taller than the room on that side (below the
+ * tab strip), inside the Note's column where it fits, and clear of the check badge (#1686) and Note
+ * input (#3919, #4309).
  */
 export function claimCardPlace(anchor: Element | VirtualElement): Middleware[] {
   const box = noteAskBoxOf(anchor)?.getBoundingClientRect() ?? null;
-  const padding = paddingForBox(box);
+  const topEdge = Math.max(GAP, tabStripBottomOf(anchor) + GAP);
+  const padding = paddingForBox(box, topEdge);
   return [
     offset(4),
     flip({ padding }),
@@ -78,9 +134,10 @@ export function claimCardPlace(anchor: Element | VirtualElement): Middleware[] {
         }
       },
     }),
+    stayInColumn(anchor),
     shift({ padding }),
-    clearOfBadge(anchor),
-    clearOfNoteAsk(anchor, box),
+    clearOfBadge(anchor, topEdge),
+    clearOfNoteAsk(anchor, box, topEdge),
   ];
 }
 
@@ -94,35 +151,37 @@ export function movedClearOfBadge(
   card: { x: number; y: number; width: number; height: number },
   markTop: number,
   badge: Rect,
+  topEdge = GAP,
 ): { x?: number; y?: number } | null {
   const { x, y, width, height } = card;
   const apart =
     x + width <= badge.left || x >= badge.right || y + height <= badge.top || y >= badge.bottom;
   if (apart) return null;
   const above = Math.min(markTop, badge.top) - GAP - height;
-  if (above >= GAP) return { y: above };
+  if (above >= topEdge) return { y: above };
   const aside = badge.left - GAP - width;
   if (aside >= GAP) return { x: aside };
   const lower = badge.top - GAP - height;
-  return lower >= GAP ? { y: lower } : null;
+  return lower >= topEdge ? { y: lower } : null;
 }
 
 /**
  * Where a card at `card` goes so it doesn't cover the Note's input box `box`, all in viewport
  * pixels, with `markTop` where its mark starts: above its mark (and `box`), else immediately above
- * `box`, clamped to `GAP` from the top edge. Null when already clear.
+ * `box`, clamped to `topEdge` from the top edge. Null when already clear.
  */
 export function movedClearOfNoteAsk(
   card: { x: number; y: number; width: number; height: number },
   markTop: number,
   box: Rect,
+  topEdge = GAP,
 ): { y: number } | null {
   const { x, y, width, height } = card;
   const apart = x + width <= box.left || x >= box.right || y + height <= box.top || y >= box.bottom;
   if (apart) return null;
   const above = Math.min(markTop, box.top) - GAP - height;
-  if (above >= GAP) return { y: above };
-  return { y: Math.max(GAP, box.top - GAP - height) };
+  if (above >= topEdge) return { y: above };
+  return { y: Math.max(topEdge, box.top - GAP - height) };
 }
 
 /**
@@ -151,14 +210,14 @@ export function badgeCorner(anchor: Element | VirtualElement): Element | null | 
 }
 
 /** Moves a card off the Note's Check, as `movedClearOfBadge` says. */
-export function clearOfBadge(anchor: Element | VirtualElement): Middleware {
+export function clearOfBadge(anchor: Element | VirtualElement, topEdge = GAP): Middleware {
   return {
     name: "clearOfBadge",
     fn({ x, y, rects }) {
       const badge = badgeCorner(anchor)?.querySelector(".note-check")?.getBoundingClientRect();
       if (!badge) return {};
       const { width, height } = rects.floating;
-      return movedClearOfBadge({ x, y, width, height }, rects.reference.y, badge) ?? {};
+      return movedClearOfBadge({ x, y, width, height }, rects.reference.y, badge, topEdge) ?? {};
     },
   };
 }
@@ -167,6 +226,7 @@ export function clearOfBadge(anchor: Element | VirtualElement): Middleware {
 export function clearOfNoteAsk(
   anchor: Element | VirtualElement,
   measuredBox?: DOMRect | null,
+  topEdge = GAP,
 ): Middleware {
   return {
     name: "clearOfNoteAsk",
@@ -175,22 +235,32 @@ export function clearOfNoteAsk(
         measuredBox !== undefined ? measuredBox : noteAskBoxOf(anchor)?.getBoundingClientRect();
       if (!box || box.height === 0) return {};
       const { width, height } = rects.floating;
-      return movedClearOfNoteAsk({ x, y, width, height }, rects.reference.y, box) ?? {};
+      return movedClearOfNoteAsk({ x, y, width, height }, rects.reference.y, box, topEdge) ?? {};
     },
   };
 }
 
+function makeRect(x: number, y: number, width: number, height: number): DOMRect {
+  if (typeof DOMRect === "function") return new DOMRect(x, y, width, height);
+  const rect = { x, y, left: x, top: y, right: x + width, bottom: y + height, width, height };
+  return { ...rect, toJSON: () => rect };
+}
+
+function expandToLineHeight(top: number, bottom: number, lineHeight: number): [number, number] {
+  const height = bottom - top;
+  const pad = Number.isFinite(lineHeight) && lineHeight > height ? (lineHeight - height) / 2 : 0;
+  return [top - pad, bottom + pad];
+}
+
 /**
- * The vertical box of the text line holding `marker`, for a hidden Citation whose chip is a 0×1
- * point on the baseline (#4302): measures the rendered text rects on that line inside the
- * enclosing text block and expands symmetrically to the block's computed line height so `Popover`
- * places the card clear above or below the whole line.
+ * The vertical box of the text line holding `marker`, expanded symmetrically to the enclosing text
+ * block's line height so a card opens clear above or below the whole line (#4302, #4309).
  */
 function lineBoxOf(marker: Element): DOMRect {
   const markerRect = marker.getBoundingClientRect();
   const block = marker.closest("p, h1, h2, h3, h4, h5, h6, td, th, li, blockquote");
   if (!block) return markerRect;
-  const baseline = markerRect.top;
+  const mid = (markerRect.top + markerRect.bottom) / 2;
   let textTop = Number.POSITIVE_INFINITY;
   let textBottom = Number.NEGATIVE_INFINITY;
   const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -206,7 +276,7 @@ function lineBoxOf(marker: Element): DOMRect {
     range.selectNodeContents(node);
     for (const rect of range.getClientRects()) {
       if (rect.width <= 0 || rect.height <= 0) continue;
-      if (baseline >= rect.top - 4 && baseline <= rect.bottom + 4) {
+      if (mid >= rect.top - 4 && mid <= rect.bottom + 4) {
         if (rect.top < textTop) textTop = rect.top;
         if (rect.bottom > textBottom) textBottom = rect.bottom;
       }
@@ -214,20 +284,48 @@ function lineBoxOf(marker: Element): DOMRect {
   }
   const lineHeight = Number.parseFloat(getComputedStyle(block).lineHeight);
   if (Number.isFinite(textTop) && Number.isFinite(textBottom)) {
-    const height = textBottom - textTop;
-    const pad = Number.isFinite(lineHeight) && lineHeight > height ? (lineHeight - height) / 2 : 0;
-    return new DOMRect(markerRect.left, textTop - pad, markerRect.width, height + pad * 2);
+    const [top, bottom] = expandToLineHeight(textTop, textBottom, lineHeight);
+    return makeRect(markerRect.left, top, markerRect.width, bottom - top);
   }
   if (Number.isFinite(lineHeight) && lineHeight > 0) {
-    return new DOMRect(markerRect.left, baseline - lineHeight * 0.75, markerRect.width, lineHeight);
+    return makeRect(
+      markerRect.left,
+      markerRect.top - lineHeight * 0.75,
+      markerRect.width,
+      lineHeight,
+    );
   }
   return markerRect;
 }
 
-/** Anchors a hidden Citation's card to the line box it sits on rather than its 0×1 marker (#4302). */
-export function lineBoxAnchor(marker: Element): VirtualElement {
+/**
+ * Anchors a Citation card to the full vertical span of its underlined words (every wrapped line)
+ * plus the Citation's own line and visible chip, centered horizontally on the marker (#4309).
+ */
+export function citedRangeAnchor(
+  marker: Element,
+  wordRects: () => readonly Rect[] | null,
+): VirtualElement {
   return {
     contextElement: marker,
-    getBoundingClientRect: () => lineBoxOf(marker),
+    getBoundingClientRect() {
+      const markerRect = marker.getBoundingClientRect();
+      const block = marker.closest("p, h1, h2, h3, h4, h5, h6, td, th, li, blockquote");
+      const lineHeight = block ? Number.parseFloat(getComputedStyle(block).lineHeight) : Number.NaN;
+      const line = lineBoxOf(marker);
+      let top = line.top;
+      let bottom = line.bottom;
+      if (markerRect.height > 1 && markerRect.width > 0) {
+        top = Math.min(top, markerRect.top);
+        bottom = Math.max(bottom, markerRect.bottom);
+      }
+      for (const rect of wordRects() ?? []) {
+        if (rect.right - rect.left <= 0 || rect.bottom - rect.top <= 0) continue;
+        const [expandedTop, expandedBottom] = expandToLineHeight(rect.top, rect.bottom, lineHeight);
+        top = Math.min(top, expandedTop);
+        bottom = Math.max(bottom, expandedBottom);
+      }
+      return makeRect(markerRect.left, top, markerRect.width, Math.max(0, bottom - top));
+    },
   };
 }

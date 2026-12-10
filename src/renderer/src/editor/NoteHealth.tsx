@@ -40,6 +40,7 @@ import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
+import { goneCitationPositions, onCitationLooksChange } from "./citationLooks";
 import { coverageOf, keptSpans, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
 import { ROW_WORDS, RowMark } from "./HealthCardBody";
 import { type CheckRow, checkRows, type NoteHealth as Health, noteHealth } from "./healthCounts";
@@ -125,12 +126,15 @@ export function useHealth(
     const count = () => {
       timer = undefined;
       if (editor.isDestroyed) return;
+      const goneCitations = goneCitationPositions(editor.view);
       setDrawn({
         through: seen.current,
         health: noteHealth(editor.state.doc, {
           claims: shownClaims(editor.state),
-          citationCheck: (attributes: CitationAttributes) =>
-            citationState(attributes, documents, kept).check,
+          citationCheck: (attributes: CitationAttributes, pos?: number) =>
+            pos !== undefined && goneCitations.has(pos)
+              ? "not-found"
+              : citationState(attributes, documents, kept).check,
           skipped,
           unexamined,
           unchecked,
@@ -167,10 +171,12 @@ export function useHealth(
     count();
     editor.on("transaction", onTransaction);
     doc.on("afterTransaction", onAfterTransaction);
+    const stopLooks = onCitationLooksChange(editor.view, later);
     return () => {
       clearTimeout(timer);
       editor.off("transaction", onTransaction);
       doc.off("afterTransaction", onAfterTransaction);
+      stopLooks();
     };
   }, [
     editor,

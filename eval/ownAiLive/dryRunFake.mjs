@@ -379,6 +379,122 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
   emitReply(`Checked ${totalMarked} sentence(s).`);
 }
 
+async function handleUpdateCitationPrompt(session, sessionId, promptText, mindId, emitReply) {
+  const zh = /我笔记里这句话引用的文档已更新。/.test(promptText);
+  const docMatch = promptText.match(/new version of [“"]([^”"]+)[”"]|新版《([^》]+)》/);
+  const docName = (docMatch?.[1] ?? docMatch?.[2] ?? "").trim();
+  const quoteMatch = promptText.match(
+    /(?:The new version says:|新版本写的是：)\s*[“"]([^”"]+)[”"]/,
+  );
+  const newQuote = quoteMatch?.[1]?.trim() ?? null;
+  const afterPrompt = promptText.split(
+    /The Document cited by this sentence in my note changed\.[^\n]*\n+|我笔记里这句话引用的文档已更新。[^\n]*\n+/,
+  )[1];
+  const firstBlock = (afterPrompt ?? "").split(/\n\n/)[0]?.trim() ?? "";
+  const oldSentence = firstBlock.replace(/^[“"]|[”"]$/g, "").trim();
+
+  const read = await session.mcp.callTool("read_mind", { mindId, named: true });
+  const markdown = String(read?.markdown ?? "");
+  const stripCites = (s) =>
+    s
+      .replace(/\[(?:cite|kept|note|figure):[^\]]*\]/g, "")
+      .replace(/\[:[^\]]+\]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const norm = (s) => stripCites(s).replace(/\s+([.,;!?。！？，；])/g, "$1");
+  const wantedNorm = norm(oldSentence);
+
+  let matchedPara = null;
+  let matchedBody = "";
+  for (const line of markdown.split("\n")) {
+    const m = line.match(/^(¶\d+)\s+(.*)$/);
+    if (!m) continue;
+    const bodyNorm = norm(m[2]);
+    if (
+      wantedNorm &&
+      (bodyNorm.includes(wantedNorm) ||
+        (wantedNorm.length >= 16 && bodyNorm.includes(wantedNorm.slice(0, 24))))
+    ) {
+      matchedPara = m[1];
+      matchedBody = m[2];
+      break;
+    }
+  }
+  if (!matchedPara) {
+    sendUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "Could not locate sentence to update." },
+    });
+    return;
+  }
+
+  let handle = "";
+  if (newQuote) {
+    const found = await session.mcp.callTool("search", { query: newQuote, cited: true });
+    const handles = extractHandles(found?.passages ?? []);
+    handle = findHandle(handles, newQuote);
+  }
+  const dryModeFile = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
+  let dryMode = "";
+  if (dryModeFile) {
+    try {
+      dryMode = readFileSync(dryModeFile, "utf8").trim();
+    } catch {
+      dryMode = "";
+    }
+  }
+  const citeSeq = "(?:\\s*(?:\\[(?:cite|kept|note|figure):[^\\]]*\\]|\\[:[^\\]]+\\]))*";
+  const oldEndMatch = oldSentence.match(/([.!?。！？])$/);
+  const sentencePattern = oldEndMatch
+    ? `${oldSentence.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}${oldEndMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`
+    : `${oldSentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${citeSeq}`;
+  const sentenceWithCites = new RegExp(sentencePattern);
+  let updatedBody;
+  if (dryMode === "recite-only") {
+    const recited = handle
+      ? oldSentence.endsWith(".")
+        ? `${oldSentence.slice(0, -1)}${handle}.`
+        : `${oldSentence}${handle}`
+      : oldSentence;
+    updatedBody = sentenceWithCites.test(matchedBody)
+      ? matchedBody.replace(sentenceWithCites, () => recited)
+      : recited;
+  } else {
+    let replacementText = newQuote
+      ? newQuote
+      : zh
+        ? `新版《${docName || "文档"}》已不再包含该条款。`
+        : `The new version of ${docName || "the document"} no longer includes this clause.`;
+    if (oldSentence.endsWith(".") && !/[.!?。！？]$/.test(replacementText)) {
+      replacementText += ".";
+    }
+    const replacement = handle
+      ? replacementText.endsWith(".")
+        ? `${replacementText.slice(0, -1)}${handle}.`
+        : `${replacementText}${handle}`
+      : replacementText;
+    updatedBody = sentenceWithCites.test(matchedBody)
+      ? matchedBody.replace(sentenceWithCites, () => replacement)
+      : replacement;
+    if (dryMode === "neighbor-rewrite") {
+      updatedBody = updatedBody.includes("England and Wales")
+        ? updatedBody.replace("England and Wales", "Scotland")
+        : `Altered neighbour. ${updatedBody}`;
+    }
+  }
+
+  try {
+    await session.mcp.callTool("propose_changes", {
+      mindId,
+      version: read.version,
+      changes: [{ paragraph: matchedPara, text: updatedBody }],
+    });
+    emitReply(zh ? "已更新这句话。" : "Updated the sentence.");
+  } catch (err) {
+    emitReply(String(err instanceof Error ? err.message : err));
+  }
+}
+
 async function handleRecordedMeetingPrompt(session, mindId, promptText, emitReply) {
   const docMatch = promptText.match(/documentId:\s*([A-Za-z0-9-]+)/);
   const documentId = docMatch?.[1] ?? "";
@@ -545,6 +661,18 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
     } catch {
       // Fall through to standard Note handling.
     }
+  }
+  const mindMatchEarly = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
+  const earlyMindId = mindMatchEarly?.[1] ?? session.lastMindId ?? "";
+  if (earlyMindId) session.lastMindId = earlyMindId;
+  if (
+    earlyMindId &&
+    /The Document cited by this sentence in my note changed\.|我笔记里这句话引用的文档已更新。/.test(
+      promptText,
+    )
+  ) {
+    await handleUpdateCitationPrompt(session, sessionId, promptText, earlyMindId, emitReply);
+    return;
   }
   const zh = isChinese(promptText);
   const shape = detectShape(promptText);
