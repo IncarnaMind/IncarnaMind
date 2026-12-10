@@ -709,7 +709,40 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
     });
     expect(allToolsCheck).toEqual({ kind: "failed", reason: "unsupported" });
 
-    const checkRun = await runner.run({
+    // Default VERIFIED_ACP_CHECK_CLIENTS is empty: background Check fails closed as unsupported.
+    const unverifiedCheckRun = await runner.run({
+      client: "goose",
+      server: FAKE_SERVER,
+      tools: ["check_mind_yourself", "report_check"],
+      instructions: "Check.",
+      prompt: "Check this note",
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(unverifiedCheckRun).toEqual({ kind: "failed", reason: "unsupported" });
+
+    // When goose is explicitly verified, background Check runs with check tools; tools: "all" still fails closed.
+    const verifiedRunner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: null,
+      gooseCommand: bin,
+      conversations,
+      acpScratchRoot: dir,
+      verifiedAcpCheckClients: ["goose"],
+    });
+    expect(
+      await verifiedRunner.run({
+        client: "goose",
+        server: FAKE_SERVER,
+        tools: "all",
+        instructions: "",
+        prompt: "Check this note",
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
+    const checkRun = await verifiedRunner.run({
       client: "goose",
       server: FAKE_SERVER,
       tools: ["check_mind_yourself", "report_check"],
