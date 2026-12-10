@@ -14,6 +14,7 @@ import {
   PICTURE_NODE,
 } from "../src/core/api";
 import {
+  acceptPlainTextKeys,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -188,6 +189,7 @@ for (const { language, heading, problemPattern } of [
       await dismissChatSetup(window);
       await setLanguage(window, language);
       await assertNoBuiltInChatModel(window);
+      await acceptPlainTextKeys(window);
       const bridge = await coreOf(window);
       const templateId = await bridge.evaluate(async (core, section) => {
         const created = await core.createSkill({
@@ -256,6 +258,7 @@ for (const { language, heading, problemPattern } of [
       await dismissChatSetup(window);
       await setLanguage(window, language);
       await assertNoBuiltInChatModel(window);
+      await acceptPlainTextKeys(window);
       const bridge = await coreOf(window);
       const { templateId, launch } = await bridge.evaluate(
         async (core, { section, allId }) => {

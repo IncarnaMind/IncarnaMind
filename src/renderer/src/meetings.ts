@@ -15,7 +15,6 @@ import { useRequests } from "./requests";
 import { useAppStore } from "./store";
 import { placeOf } from "./taggingStop";
 import { useUndo } from "./undo";
-import { retryMeetingNotes } from "./writeMeetingNotes";
 
 type AppState = ReturnType<typeof useAppStore.getState>;
 
@@ -359,7 +358,10 @@ export const useMeetings = create<MeetingsState>()((set, get, store) => {
     retryTranscript: (meetingId) => attempt(meetingId, () => core.retryTranscript(meetingId)),
     stopNotes: (meetingId) => attempt(meetingId, () => core.stopMeetingNotes(meetingId)),
     fillNotes: (meetingId) =>
-      attempt(meetingId, () => retryMeetingNotes(meetingId, () => get().meetings, store.subscribe)),
+      attempt(meetingId, async () => {
+        const { retryMeetingNotes } = await import("./writeMeetingNotes");
+        await retryMeetingNotes(meetingId, () => get().meetings, store.subscribe);
+      }),
     // An editor showing the Note holds a fill it took in as its own step: Undo is that step's.
     undoFill: (meetingId, editor) =>
       attempt(meetingId, async () => {
