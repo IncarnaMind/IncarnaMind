@@ -2,8 +2,14 @@ export const messages = {
   "agents.ask.action": "Ask {agent}",
   "agents.ask.continue": "Continue in the open chat",
   "agents.ask.continueCopied": "Copied. Open {agent} and paste it into the chat you were in.",
+  "agents.ask.continueCopiedDefaultTemplate":
+    "Copied. Open {agent} and paste it into the chat you were in. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.continued": "Copied, and {agent} is in front: paste it into the chat you were in.",
+  "agents.ask.continuedDefaultTemplate":
+    "Copied, and {agent} is in front: paste it into the chat you were in. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.copied": "Copied. Paste it into {agent}.",
+  "agents.ask.copiedDefaultTemplate":
+    "Copied. Paste it into {agent}. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.deckEdit.currentText": "Current text: {text}",
   "agents.ask.deckEdit.deck": "Deck: {name} (documentId: {id})",
   "agents.ask.deckEdit.request": "Request: {instruction}",
@@ -73,6 +79,8 @@ export const messages = {
   "agents.ask.more": "More ways to ask",
   "agents.ask.noteCommand": "Ask your AI about this note",
   "agents.ask.opened": "Opened {agent} with your request typed. Send it there.",
+  "agents.ask.openedDefaultTemplate":
+    "Opened {agent} with your request typed. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.organize.folder":
     "Only organize Documents directly in Folder {folder}. Suggest moves only into these subfolders: {folders}, or into a new one by name, which is made inside it. Otherwise leave the Document in place.",
   "agents.ask.organize.loose":

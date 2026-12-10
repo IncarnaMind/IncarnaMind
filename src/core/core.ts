@@ -8610,12 +8610,19 @@ export function createCore(adapters: CoreAdapters): Core {
         throw error;
       }
     },
-    async meetingWriteup(meetingId, mindId) {
+    async meetingWriteup(meetingId, mindId, explicitTemplateId) {
       const meeting = meetings.get(meetingId);
-      const skillId = meeting.writeupTemplateId;
+      const skillId =
+        explicitTemplateId !== undefined ? explicitTemplateId : (meeting.writeupTemplateId ?? null);
       if (meeting.mindId !== mindId || !skillId) return null;
       const template = await meetingWriteupTemplate(skillId);
-      if (!template || meetings.get(meetingId).writeupTemplateId !== skillId) return null;
+      if (!template) return { fallback: true };
+      if (
+        explicitTemplateId === undefined &&
+        meetings.get(meetingId).writeupTemplateId !== skillId
+      ) {
+        return null;
+      }
       const language = settings.get().language;
       const english = writeupPlan(template, "en");
       const chinese = writeupPlan(template, "zh-CN");
@@ -8624,16 +8631,18 @@ export function createCore(adapters: CoreAdapters): Core {
           ? english.sections
           : { en: english.sections, "zh-CN": chinese.sections },
       );
-      return translate(language, "agents.ask.meeting.template", {
-        outline,
-        fill: translate(
-          language,
-          template.fillUncovered
-            ? "agents.ask.meeting.template.uncovered"
-            : "agents.ask.meeting.template.onlyNotes",
-        ),
-        guidance: JSON.stringify(template.steps),
-      });
+      return {
+        text: translate(language, "agents.ask.meeting.template", {
+          outline,
+          fill: translate(
+            language,
+            template.fillUncovered
+              ? "agents.ask.meeting.template.uncovered"
+              : "agents.ask.meeting.template.onlyNotes",
+          ),
+          guidance: JSON.stringify(template.steps),
+        }),
+      };
     },
     askable: (mindId, documentId) => agents.askable(mindId, documentId),
     reads: (pairingId, ids, mindId) => agents.reads(pairingId, ids, mindId),

@@ -10,7 +10,7 @@ import { core, files } from "./core";
 import { errorMessage } from "./errors";
 import { translateNow } from "./i18n";
 import { currentMindIdOf, currentTabOf } from "./layoutSlice";
-import { fillHeldInEditor, letGoOfUndoneFill, undoFillInEditor } from "./meetingFillSteps";
+import { fillHeldInEditor, undoFillInEditor } from "./meetingFillSteps";
 import { useRequests } from "./requests";
 import { useAppStore } from "./store";
 import { placeOf } from "./taggingStop";
@@ -118,7 +118,7 @@ interface MeetingsState {
 }
 
 /** Meetings (#135), as the core lists them, and what the UI does with them. */
-export const useMeetings = create<MeetingsState>()((set, get) => {
+export const useMeetings = create<MeetingsState>()((set, get, store) => {
   type Failures = Readonly<Record<string, string>>;
   /** Runs one action on a Meeting, keeping its failure, until the next try, where `read` finds it. */
   const keeping =
@@ -359,12 +359,8 @@ export const useMeetings = create<MeetingsState>()((set, get) => {
     stopNotes: (meetingId) => attempt(meetingId, () => core.stopMeetingNotes(meetingId)),
     fillNotes: (meetingId) =>
       attempt(meetingId, async () => {
-        // At once, before the core says it fills: ⇧⌘Z can't put the old fill back beside the new.
-        // The core fills anew only after an Undo it knows of, which a failed follow left it without.
-        if (letGoOfUndoneFill(meetingId)) {
-          await core.followMeetingFillUndo({ meetingId, undone: true });
-        }
-        await core.fillMeetingNotes(meetingId);
+        const { retryMeetingNotes } = await import("./writeMeetingNotes");
+        await retryMeetingNotes(meetingId, () => get().meetings, store.subscribe);
       }),
     // An editor showing the Note holds a fill it took in as its own step: Undo is that step's.
     undoFill: (meetingId, editor) =>
