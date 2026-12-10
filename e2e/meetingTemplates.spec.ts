@@ -128,9 +128,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect.poll(selected).toBe(ids[0]);
         await shot(window, `meeting-template-saved-${language}`);
 
-        await editor.locator(":scope > p[data-id], :scope > ul").last().click();
+        await editor.locator(":scope > p[data-id]", { hasText: words.ownLine }).click();
         await window.keyboard.press("End");
-        await window.keyboard.press("Enter");
         await window.keyboard.press("Enter");
         await window.keyboard.type("/fixture-second");
         const option = window.getByTestId("slash-item-meeting-template-fixture-second");
