@@ -33,16 +33,28 @@ export async function installOwnAiDriverShim(binDir: string): Promise<string> {
   return shim;
 }
 
-/** Installs the scripted ACP v1 stand-in as the User's own Antigravity (`agy acp`). */
-export async function installAcpDryRunShim(binDir: string): Promise<string> {
+/**
+ * Installs the scripted ACP v1 stand-in as the User's own Antigravity (`agy acp`), with `env` set
+ * in the shim itself: the app hands the program an environment of its own.
+ */
+export async function installAcpDryRunShim(
+  binDir: string,
+  env: Record<string, string> = {},
+): Promise<string> {
+  const entries = Object.entries(env);
   if (process.platform === "win32") {
     const shim = join(binDir, "antigravity.cmd");
-    await writeFile(shim, `@echo off\r\n"${process.execPath}" "${DRY_RUN_ACP_PATH}" %*\r\n`);
+    const set = entries.map(([name, value]) => `set "${name}=${value}"\r\n`).join("");
+    await writeFile(shim, `@echo off\r\n${set}"${process.execPath}" "${DRY_RUN_ACP_PATH}" %*\r\n`);
     return shim;
   }
   const shim = join(binDir, "antigravity");
   const sq = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-  await writeFile(shim, `#!/bin/sh\nexec ${sq(process.execPath)} ${sq(DRY_RUN_ACP_PATH)} "$@"\n`);
+  const set = entries.map(([name, value]) => `export ${name}=${sq(value)}\n`).join("");
+  await writeFile(
+    shim,
+    `#!/bin/sh\n${set}exec ${sq(process.execPath)} ${sq(DRY_RUN_ACP_PATH)} "$@"\n`,
+  );
   await chmod(shim, 0o755);
   return shim;
 }

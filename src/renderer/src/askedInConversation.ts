@@ -21,6 +21,12 @@ export const inConversationOf = (
   ...(started.queued && { queued: true as const }),
 });
 
+/** Whether `told` is the run a press just started on `pairing`, already heard from its event. */
+export const toldOfRun = (
+  told: { background?: boolean; state: string; agent: { id: string } } | undefined,
+  pairing: { id: string },
+): boolean => told?.background === true && told.state === "working" && told.agent.id === pairing.id;
+
 /** At a failed end: whether the conversation it was asked in is on screen, saying why already. */
 export const toldThereOf = ({ conversationId }: AskedInConversation): AskedInConversation =>
   conversationId !== undefined && conversationOnScreen(conversationId) ? { toldThere: true } : {};

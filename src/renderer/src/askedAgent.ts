@@ -368,6 +368,9 @@ export function heardOwnAiStart(targetId: string, started: OwnAiCheckStart): boo
   if (started.kind === "link") return false;
   if (started.kind === "stopped") return true;
   listen();
+  const told = useAgentAsked.getState().byKey[keyOf({ kind: "check", mindId: targetId })];
+  // Told first by every window's event, which says where it asked and whether it waits (#4343).
+  if (started.kind === "started" && inConversation.toldOfRun(told, started.pairing)) return true;
   const asked: AgentAsked = {
     agent: started.pairing,
     for: { kind: "check", mindId: targetId },
