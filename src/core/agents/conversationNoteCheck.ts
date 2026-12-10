@@ -42,6 +42,8 @@ interface Asked {
   conversationId: string;
   turnId: string;
   at: string;
+  /** Its request waits behind another of the conversation's, which still runs. */
+  queued: boolean;
 }
 
 const problemOf = (problem: NoteTurnProblem | null | undefined): OwnAiCheckProblem =>
@@ -57,6 +59,14 @@ const lostRight = (problem: NoteTurnProblem | null | undefined) =>
 export function createConversationNoteChecks(options: ConversationNoteChecksOptions) {
   const running = new Map<string, Asked>();
   const starting = new Map<string, Promise<OwnAiCheckStart | null>>();
+
+  const toldOf = (mindId: string, asked: Asked): OwnAiCheckStarted => ({
+    mindId,
+    pairing: asked.pairing,
+    at: asked.at,
+    conversationId: asked.conversationId,
+    ...(asked.queued && { queued: true as const }),
+  });
 
   const startedOf = (asked: Asked): OwnAiCheckStart => ({
     kind: "started",
@@ -76,7 +86,13 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
       options.ended({ mindId, pairingId: asked.pairing.id, outcome, problem });
     };
     const heard = (event: NoteTurnEvent) => {
-      if (event.turnId !== asked.turnId || event.state === "working") return;
+      if (event.turnId !== asked.turnId) return;
+      if (event.state === "working") {
+        if (!asked.queued) return;
+        asked.queued = false;
+        options.started(toldOf(mindId, asked));
+        return;
+      }
       if (event.state === "landed") end("landed", null);
       else if (event.state === "stopped" || lostRight(event.problem)) end("stopped", null);
       else end("failed", problemOf(event.problem));
@@ -126,14 +142,16 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     }
     if (start.kind === "busy")
       return { kind: "problem", pairing: start.pairing, problem: "failed" };
+    const now = options.turnNow(start.conversationId);
     const asked: Asked = {
       pairing: start.pairing,
       conversationId: start.conversationId,
       turnId: start.turnId,
       at: options.now(),
+      queued: now !== null && now.turnId !== start.turnId && now.state === "working",
     };
     running.set(mindId, asked);
-    options.started({ mindId, pairing: asked.pairing, at: asked.at });
+    options.started(toldOf(mindId, asked));
     follow(mindId, asked, early);
     return startedOf(asked);
   }
@@ -162,11 +180,7 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
       }
     },
     running(): OwnAiCheckStarted[] {
-      return [...running].map(([mindId, asked]) => ({
-        mindId,
-        pairing: asked.pairing,
-        at: asked.at,
-      }));
+      return [...running].map(([mindId, asked]) => toldOf(mindId, asked));
     },
   };
 }

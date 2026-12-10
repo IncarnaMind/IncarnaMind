@@ -13744,6 +13744,10 @@ export interface OwnAiCheckStarted {
   mindId: string;
   pairing: AgentPairing;
   at: string;
+  /** The Note's conversation the Check asked in, on a program with no background Check (#4343). */
+  conversationId?: string;
+  /** Its request waits behind one running in that conversation; it is told again once it starts. */
+  queued?: true;
 }
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */

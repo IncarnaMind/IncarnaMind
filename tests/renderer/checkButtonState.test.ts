@@ -462,8 +462,8 @@ for (const language of ["en", "zh-CN"] as const) {
       });
     });
 
-    // protects=#4343: a file's Check on a program that checks only in a Note's conversation says so in one line, naming the programs that check files (installed ones, or any to install), and leads to Settings rather than a button that fails; fails_when=the line names no program, joins them wrongly, or the card offers Check again
-    test("a file's Check where only a conversation checks names the programs that can", () => {
+    // protects=#4343: a file's Check on a program that checks only in a Note's conversation says so in one line and leads to Settings: when a program that checks files is on this computer it says to choose it there, and only when none is does it say to install one; fails_when=the line tells the User to install a program they already have, names no program, or the card offers Check again
+    test("a file's Check where only a conversation checks says to choose an installed program, or install one", () => {
       const line = (can: string[], installed: boolean) =>
         fileCheckProblem(
           { kind: "not-asked", reason: "conversation-only", agent: "Antigravity", can, installed },
@@ -472,13 +472,13 @@ for (const language of ["en", "zh-CN"] as const) {
         );
       const expected = {
         en: [
-          "Antigravity can’t check files. Claude Code and Codex can.",
-          "Antigravity can’t check files. Claude Code can.",
+          "Antigravity can’t check files. Choose Claude Code or Codex in Settings › AI to check them.",
+          "Antigravity can’t check files. Choose Claude Code in Settings › AI to check them.",
           "Antigravity can’t check files. Install Claude Code, Codex, OpenCode, or Qwen Code to check them.",
         ],
         "zh-CN": [
-          "Antigravity 无法核对文件。Claude Code 和 Codex 可以。",
-          "Antigravity 无法核对文件。Claude Code 可以。",
+          "Antigravity 无法核对文件。在“设置 › AI”中选择 Claude Code 或 Codex 即可核对。",
+          "Antigravity 无法核对文件。在“设置 › AI”中选择 Claude Code 即可核对。",
           "Antigravity 无法核对文件。安装 Claude Code、Codex、OpenCode 或 Qwen Code 后即可核对。",
         ],
       }[language];

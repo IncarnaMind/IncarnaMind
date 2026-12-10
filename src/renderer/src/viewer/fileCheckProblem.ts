@@ -51,11 +51,7 @@ export function fileCheckProblem(
         case "no-documents":
           return { words: t("verify.noDocuments.all"), next: "again" };
         case "conversation-only": {
-          const names = listOf(
-            outcome.can,
-            language,
-            outcome.installed ? "conjunction" : "disjunction",
-          );
+          const names = listOf(outcome.can, language, "disjunction");
           const key = outcome.installed
             ? "checks.file.conversationOnly"
             : "checks.file.conversationOnly.none";

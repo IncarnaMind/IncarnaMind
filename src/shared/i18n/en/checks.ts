@@ -19,7 +19,8 @@ export const messages = {
   "checks.file.beyondReach":
     "This file is in a Folder your AI can’t read. Check its Folders in Settings.",
   "checks.file.busy": "This file is being checked already.",
-  "checks.file.conversationOnly": "{agent} can’t check files. {names} can.",
+  "checks.file.conversationOnly":
+    "{agent} can’t check files. Choose {names} in Settings › AI to check them.",
   "checks.file.conversationOnly.none": "{agent} can’t check files. Install {names} to check them.",
   "checks.file.exportWord": "Export to Word with comments",
   "checks.file.more": "More options",

@@ -14,6 +14,7 @@ import {
 import { flushSync } from "react-dom";
 import type * as Y from "yjs";
 import { useAskedAgent } from "../askedAgent";
+import { askedRunOf, checkCardOpensItself } from "../askedInConversation";
 import { useNoModel } from "../askYourAi";
 import { useCheckDecision } from "../checkDecision";
 import { dismissCheckProblem, setCheckCardOpen, useChecks } from "../checks";
@@ -170,7 +171,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const progress = run
     ? { words: run.words, done: run.done, total: run.total, short: run.short }
     : backgroundRun && asked
-      ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
+      ? askedRunOf(asked, asked.words, t)
       : null;
   const wholeCheck = wholeCheckStands(checkedAll, health);
   const waitingChanges = useEditorState({
@@ -265,7 +266,11 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       mindId={mindId}
       view={view}
       counted={counted}
-      ask={waiting}
+      ask={checkCardOpensItself({
+        asking: askingMind || askingContradictions,
+        problem,
+        failed: askedFailed ? asked.asked : null,
+      })}
       // A problem lands in a card that opened with less, as a Check pressed with it open leaves
       // one: the card takes its height again then, so the line is not left below its fold (#3533).
       holdKey={problem ? "problem" : shownAsked ? "asked" : "plain"}

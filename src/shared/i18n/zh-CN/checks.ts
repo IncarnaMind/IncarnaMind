@@ -20,7 +20,7 @@ export const messages = {
   "checks.everyResult.show.command": "显示全部核对结果",
   "checks.file.beyondReach": "这个文件所在的文件夹你的 AI 无法读取。请在设置中查看它的文件夹。",
   "checks.file.busy": "这个文件已经在核对中。",
-  "checks.file.conversationOnly": "{agent}无法核对文件。{names}可以。",
+  "checks.file.conversationOnly": "{agent}无法核对文件。在“设置 › AI”中选择{names}即可核对。",
   "checks.file.conversationOnly.none": "{agent}无法核对文件。安装{names}后即可核对。",
   "checks.file.exportWord": "导出为带批注的 Word",
   "checks.file.more": "更多选项",
