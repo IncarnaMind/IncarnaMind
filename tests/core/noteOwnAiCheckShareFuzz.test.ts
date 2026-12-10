@@ -130,8 +130,8 @@ async function setupFuzz(
   await core.assignDocumentGroup(doc.id, group.id);
   await core.setAgentsEnabled(true);
   const antigravity = await core.connectAgent({
-    name: "antigravity",
-    client: "antigravity",
+    name: "custom-acp",
+    client: "custom-acp",
     folderIds: [group.id],
     propose: true,
   });
