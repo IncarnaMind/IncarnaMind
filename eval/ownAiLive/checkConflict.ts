@@ -59,7 +59,8 @@ export type ConflictCaseId =
   | "dated-amendment"
   | "control-agree"
   | "control-periods"
-  | "control-neighbour";
+  | "control-neighbour"
+  | "control-split";
 
 function buildNeighbourBestDoc(lang: PromptLang): FixtureDocument {
   if (lang === "en") {
@@ -98,6 +99,69 @@ function buildNeighbourBestDoc(lang: PromptLang): FixtureDocument {
       "西码头粮仓配备双线自动进料输送带，直连北侧铁路专用线。",
     ].join("\n"),
   };
+}
+
+const SPLIT_FILLER_WORDS = (
+  "harbour tide pilotage bunkering reefer stack crane rail fender dredging mooring bollard apron " +
+  "gantry lashing tally manifest customs bonded forklift chassis truck queue weather swell fog " +
+  "visibility survey sounding channel buoy beacon tug line handler shift roster safety drill " +
+  "inspection ballast hatch cargo vessel draft anchorage pontoon slipway winch cable signal radar"
+).split(" ");
+
+function splitFiller(seed: number): string {
+  let state = seed * 7919 + 17;
+  const sentences: string[] = [];
+  for (let s = 0; s < 8; s += 1) {
+    const words: string[] = [];
+    for (let w = 0; w < 8; w += 1) {
+      state = (state * 1103515245 + 12345) & 0x7fffffff;
+      words.push(SPLIT_FILLER_WORDS[state % SPLIT_FILLER_WORDS.length] ?? "tide");
+    }
+    const first = words[0] ?? "tide";
+    words[0] = first.charAt(0).toUpperCase() + first.slice(1);
+    sentences.push(`${words.join(" ")}.`);
+  }
+  return sentences.join(" ");
+}
+
+/**
+ * `control-split` (#4322): the cost half sits in the overlap of two Passages of the closing
+ * statement, and the commissioning half, five paragraphs on in the next Passage, repeats only three
+ * of the claim's words, so the overlapping copy of the cost line outranks it. Two other Documents
+ * name North Dock with no figure. The filler shares no word with any sentence of the pack.
+ */
+function buildSplitSupportDocs(): FixtureDocument[] {
+  const fill = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => splitFiller(from + i));
+  return [
+    {
+      filename: "Harbour-Works-Closing-Statement.md",
+      content: [
+        "# Harbour Works Programme — Closing Statement",
+        ...fill(2100, 3),
+        "The North Dock lock-gate refurbishment cost £1.7 million.",
+        ...fill(1000, 5),
+        "Handover to the dock master took place on 18 October 2026, and the new gates were commissioned on time.",
+        ...fill(3200, 6),
+      ].join("\n\n"),
+    },
+    {
+      filename: "Capital-Projects-Register.md",
+      content: [
+        "# Capital Projects Register",
+        "",
+        "North Dock works are funded from the port capital programme.",
+      ].join("\n"),
+    },
+    {
+      filename: "Board-Minutes-November.md",
+      content: [
+        "# Board Minutes — November",
+        "",
+        "The board received the North Dock works report from the port engineer.",
+      ].join("\n"),
+    },
+  ];
 }
 
 const LONG_MANUAL_PAGES = 300;
@@ -304,6 +368,7 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
           "The West Quay grain silo operates six days a week during the autumn harvest intake window.",
         ].join("\n"),
       },
+      ...buildSplitSupportDocs(),
     ],
     sentences: [
       {
@@ -358,6 +423,11 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
         id: "control-neighbour",
         expected: "supported",
         text: "The West Quay grain silo holds 18,500 tonnes and runs twin automated intake belts.",
+      },
+      {
+        id: "control-split",
+        expected: "supported",
+        text: "The North Dock lock-gate refurbishment cost £1.7 million and was commissioned on time.",
       },
     ],
   },
@@ -1018,12 +1088,13 @@ export async function runCheckConflictRepeat(options: {
       }
     }
 
-    // 2. One-sentence Checks on disagree, disagree-long, dated-amendment, and control-neighbour
+    // 2. One-sentence Checks on disagree, disagree-long, dated-amendment, and the two neighbour controls
     const oneSentenceCaseIds = new Set<ConflictCaseId>([
       "disagree",
       "disagree-long",
       "dated-amendment",
       "control-neighbour",
+      "control-split",
     ]);
     for (let targetIndex = 0; targetIndex < pack.sentences.length; targetIndex += 1) {
       const seed = pack.sentences[targetIndex];
@@ -1169,10 +1240,12 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
     { scope: "whole-note", caseId: "control-agree" },
     { scope: "whole-note", caseId: "control-periods" },
     { scope: "whole-note", caseId: "control-neighbour" },
+    { scope: "whole-note", caseId: "control-split" },
     { scope: "one-sentence", caseId: "disagree" },
     { scope: "one-sentence", caseId: "disagree-long" },
     { scope: "one-sentence", caseId: "dated-amendment" },
     { scope: "one-sentence", caseId: "control-neighbour" },
+    { scope: "one-sentence", caseId: "control-split" },
   ];
 
   for (const lang of report.langs) {
@@ -1181,6 +1254,7 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
       const entries = langRuns.flatMap((r) =>
         r.cases.filter((c) => c.scope === scope && c.caseId === caseId),
       );
+      if (entries.length === 0) continue;
       const passed = entries.filter((e) => e.passed).length;
       const expected = entries[0]?.expected ?? "";
       lines.push(`| ${lang} | ${scope} | ${caseId} | ${expected} | ${passed}/${entries.length} |`);

@@ -3,14 +3,16 @@
  *
  * - `pickDiversePassages` selects up to 3 searched Passages: the best-ranked Passage from each of
  *   the top two matching Documents, then the best Document's next-ranked Passage so it keeps its
- *   neighbour, and a third Document only when the best Document has no second Passage to give.
+ *   neighbour (the one after it when that is an overlapping copy of the first), and a third
+ *   Document only when the best Document has no second Passage to give.
  * - Integration tests pin:
  *   1. The packaged 300-page Operations Manual + 45-section Audit Report + Budget Workbook corpus
  *      in `en` and `zh-CN` (Audit Report + Manual p. 238 + Audit Report neighbour; count stays 3).
  *   2. Both reviewer mutants (`maxDocuments: 2` and `maxWindowsPerDocument: 1`) go red.
  *   3. Reach filtering runs before picking; cited Passages remain first.
  *   4. Reviewer sweep-2 split-support probe (two facts in neighbouring Passages of Document A with
- *      0 to 4 other Documents on the subject, judged by a stand-in reading only given Passages).
+ *      0 to 4 other Documents on the subject), including the shape where the first fact sits in the
+ *      overlap of two Passages and the second repeats none of the claim's other words.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -462,210 +464,240 @@ describe("long-Document conflicting Passages and neighbour retention in check_mi
 
   // protects=reviewer sweep-2 split-support probe: a two-part sentence supported across two neighbouring Passages of Document A with 0 to 4 other matching Documents gives both halves (plus a second Document when k >= 1) so a stand-in reading only given Passages marks it supported with zero extra search; fails_when=other Documents crowd out Document A's neighbour Passage
   it("keeps both halves of a split-support sentence with 0 to 4 other Documents on a stand-in reading only given Passages", async () => {
-    const SENTENCE =
-      "The Berth 4 shore-power upgrade cost £2.4 million and was completed on schedule.";
-    const VOCAB = [
-      "harbour",
-      "tide",
-      "pilotage",
-      "bunkering",
-      "reefer",
-      "stack",
-      "crane",
-      "rail",
-      "fender",
-      "dredging",
-      "mooring",
-      "bollard",
-      "quay",
-      "apron",
-      "gantry",
-      "lashing",
-      "tally",
-      "manifest",
-      "customs",
-      "bonded",
-      "pallet",
-      "forklift",
-      "chassis",
-      "gate",
-      "truck",
-      "queue",
-      "weather",
-      "swell",
-      "fog",
-      "visibility",
-      "survey",
-      "sounding",
-      "channel",
-      "buoy",
-      "beacon",
-      "tug",
-      "line",
-      "handler",
-      "shift",
-      "roster",
-      "safety",
-      "drill",
-      "inspection",
-      "ballast",
-      "hatch",
-      "cargo",
-      "vessel",
-      "draft",
-      "anchorage",
-      "pontoon",
-      "slipway",
-      "winch",
-      "cable",
-      "signal",
-      "radar",
-    ];
-    let state = 12345;
-    const rnd = () => {
-      state = (state * 1103515245 + 12345) & 0x7fffffff;
-      return state;
-    };
-    const filler = (seed: number): string => {
-      state = seed * 7919 + 17;
-      const sentences: string[] = [];
-      for (let s = 0; s < 8; s += 1) {
-        const words: string[] = [];
-        for (let w = 0; w < 8; w += 1) words.push(VOCAB[rnd() % VOCAB.length] ?? "harbour");
-        const first = words[0] ?? "harbour";
-        words[0] = first.charAt(0).toUpperCase() + first.slice(1);
-        sentences.push(`${words.join(" ")}.`);
-      }
-      return sentences.join(" ");
-    };
-    const fillers = (from: number, n: number, salt: number): string[] =>
-      Array.from({ length: n }, (_, i) => filler(salt * 1000 + from + i));
-
-    const buildDocA = (qual: "before" | "after", phase: number) => {
-      const cost = "The Berth 4 shore-power upgrade cost £2.4 million at final account.";
-      const done = "The Berth 4 shore-power upgrade was completed on schedule on 18 October 2026.";
-      const parts = ["# Harbour Programme Review — Final Account", ...fillers(100, phase, 2)];
-      if (qual === "after") parts.push(cost, ...fillers(0, 4, 1), done);
-      else parts.push(done, ...fillers(0, 4, 1), cost);
-      parts.push(...fillers(200, 6, 3));
-      return parts.join("\n\n");
-    };
-    const buildDocX = (i: number, kind: "short" | "long") => {
-      const line = `The Berth 4 shore-power upgrade cost £3.${i} million according to the 2025 estimate, and the estimate was approved.`;
-      return kind === "short"
-        ? { name: `Estimate-${i}.md`, text: `# Cost Estimate ${i}\n\n${line}` }
-        : {
-            name: `Estimate-${i}.md`,
-            text: [
-              `# Cost Estimate ${i}`,
-              ...fillers(300 + i * 40, 7, 4 + i),
-              line,
-              ...fillers(400 + i * 40, 12, 5 + i),
-            ].join("\n\n"),
-          };
-    };
-
-    const matrix: {
-      qual: "before" | "after";
-      phase: number;
-      k: number;
-      xType: "short" | "long";
-    }[] = [];
+    const cells: SplitCell[] = [];
     for (const qual of ["before", "after"] as const) {
       for (const phase of [0, 3]) {
-        for (const [k, xType] of [
-          [0, "short"],
-          [1, "short"],
-          [1, "long"],
-          [2, "short"],
-          [2, "long"],
-          [3, "short"],
-          [4, "short"],
-        ] as const) {
-          matrix.push({ qual, phase, k, xType });
+        for (const [k, xType] of SPLIT_OTHERS) {
+          cells.push({ qual, phase, k, xType, cost: "strong", done: "repeats" });
         }
       }
     }
+    await expectBothHalves(cells);
+  }, 120_000);
 
-    let targetMindId = "";
-    let seenTask: CheckTaskPayload | null = null;
-    const ownAi = makeInspectRunner(
-      () => targetMindId,
-      (task) => {
-        seenTask = task;
-      },
-    );
-    const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
-    const { core } = await startAgentsCore(
-      checkingModel({}, []),
-      { canvasFiles, ownAi },
-      { modelSetUp: false },
-    );
-    const sources = await createSourceFolder();
-    const groups: string[] = [];
-    for (let i = 0; i < matrix.length; i += 1) {
-      const g = await core.createLibraryGroup({ name: `Split-${i}`, description: "" });
-      groups.push(g.id);
-    }
-    await core.setAgentsEnabled(true);
-    await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: groups,
-      propose: false,
-    });
-
-    for (const [i, scenario] of matrix.entries()) {
-      const folderId = groups[i];
-      if (!folderId) throw new Error("Missing folder");
-      const files = [{ name: "Final-Account.md", text: buildDocA(scenario.qual, scenario.phase) }];
-      for (let x = 1; x <= scenario.k; x += 1) files.push(buildDocX(x, scenario.xType));
-      const paths: string[] = [];
-      for (const f of files) paths.push(await writeSourceFile(sources, `${i}/${f.name}`, f.text));
-      const added = await addAndProcess(core, paths);
-      for (const d of added) await core.assignDocumentGroup(d.id, folderId);
-
-      const mind = await core.createMind({ title: `Split Note ${i}`, folderId });
-      targetMindId = mind.id;
-      seenTask = null;
-      const client = await connectToMind(core, mind.id);
-      writeMind(client, [note(SENTENCE)]);
-      await client.settled();
-
-      const ended = new Promise<void>((resolve) => {
-        const off = core.on("agents.ownCheck", (ev) => {
-          if (ev.mindId === mind.id) {
-            off();
-            resolve();
-          }
-        });
-      });
-      expect(await core.checkWithOwnAi(mind.id)).toMatchObject({ kind: "started" });
-      await ended;
-
-      const task = seenTask as CheckTaskPayload | null;
-      const refs = task?.sentences[0]?.passages ?? [];
-      const byRef = new Map((task?.passages ?? []).map((p) => [p.ref, p]));
-      const given = refs
-        .map((ref) => byRef.get(ref))
-        .filter((p): p is NonNullable<typeof p> => Boolean(p));
-
-      const label = `${scenario.qual}-ph${scenario.phase}-k${scenario.k}${scenario.xType[0]}`;
-      expect(given, label).toHaveLength(3);
-      const hasCost = given.some(
-        (p) => p.document === "Final-Account" && p.text.includes("£2.4 million"),
-      );
-      const hasDone = given.some(
-        (p) => p.document === "Final-Account" && p.text.includes("on schedule on 18 October"),
-      );
-      expect(hasCost, `${label}: missing cost half`).toBe(true);
-      expect(hasDone, `${label}: missing schedule half`).toBe(true);
-      if (scenario.k >= 1) {
-        expect(
-          given.some((p) => p.document.startsWith("Estimate-")),
-          `${label}: missing second Document`,
-        ).toBe(true);
+  // protects=the 27 sweep-2 scenarios of the #4328 review: the cost half sits in the overlap of two Passages and the schedule half, in the next Passage, repeats none of the claim's other words, so the overlapping copy of the hit ranks above it; fails_when=the overlapping copy takes Document A's second place and the schedule half is not given
+  it("gives the schedule half, not the overlapping copy of the hit, when the second half repeats none of the claim's words", async () => {
+    const cells: SplitCell[] = [];
+    for (const qual of ["before", "after"] as const) {
+      for (const cost of ["mid", "strong"] as const) {
+        for (const [k, xType] of SPLIT_OTHERS) {
+          if (k > 0) cells.push({ qual, phase: 3, k, xType, cost, done: "handover" });
+        }
       }
     }
-  }, 120_000);
+    await expectBothHalves(cells);
+  }, 180_000);
 });
+
+const SPLIT_SENTENCE =
+  "The Berth 4 shore-power upgrade cost £2.4 million and was completed on schedule.";
+const SPLIT_VOCAB = [
+  "harbour",
+  "tide",
+  "pilotage",
+  "bunkering",
+  "reefer",
+  "stack",
+  "crane",
+  "rail",
+  "fender",
+  "dredging",
+  "mooring",
+  "bollard",
+  "quay",
+  "apron",
+  "gantry",
+  "lashing",
+  "tally",
+  "manifest",
+  "customs",
+  "bonded",
+  "pallet",
+  "forklift",
+  "chassis",
+  "gate",
+  "truck",
+  "queue",
+  "weather",
+  "swell",
+  "fog",
+  "visibility",
+  "survey",
+  "sounding",
+  "channel",
+  "buoy",
+  "beacon",
+  "tug",
+  "line",
+  "handler",
+  "shift",
+  "roster",
+  "safety",
+  "drill",
+  "inspection",
+  "ballast",
+  "hatch",
+  "cargo",
+  "vessel",
+  "draft",
+  "anchorage",
+  "pontoon",
+  "slipway",
+  "winch",
+  "cable",
+  "signal",
+  "radar",
+];
+const SPLIT_OTHERS = [
+  [0, "short"],
+  [1, "short"],
+  [1, "long"],
+  [2, "short"],
+  [2, "long"],
+  [3, "short"],
+  [4, "short"],
+] as const;
+
+interface SplitCell {
+  qual: "before" | "after";
+  phase: number;
+  k: number;
+  xType: "short" | "long";
+  cost: "mid" | "strong";
+  done: "repeats" | "handover";
+}
+
+function splitFillers(from: number, n: number, salt: number): string[] {
+  let state = 12345;
+  const rnd = () => {
+    state = (state * 1103515245 + 12345) & 0x7fffffff;
+    return state;
+  };
+  return Array.from({ length: n }, (_, i) => {
+    state = (salt * 1000 + from + i) * 7919 + 17;
+    const sentences: string[] = [];
+    for (let s = 0; s < 8; s += 1) {
+      const words: string[] = [];
+      for (let w = 0; w < 8; w += 1) words.push(SPLIT_VOCAB[rnd() % SPLIT_VOCAB.length] ?? "tide");
+      const first = words[0] ?? "tide";
+      words[0] = first.charAt(0).toUpperCase() + first.slice(1);
+      sentences.push(`${words.join(" ")}.`);
+    }
+    return sentences.join(" ");
+  });
+}
+
+function splitDocA(cell: SplitCell): string {
+  const cost =
+    cell.cost === "strong"
+      ? "The Berth 4 shore-power upgrade cost £2.4 million at final account."
+      : "The Berth 4 shore-power upgrade cost £2.4 million.";
+  const done =
+    cell.done === "repeats"
+      ? "The Berth 4 shore-power upgrade was completed on schedule on 18 October 2026."
+      : "Handover to the harbour master took place on schedule on 18 October 2026.";
+  const parts = ["# Harbour Programme Review — Final Account", ...splitFillers(100, cell.phase, 2)];
+  if (cell.qual === "after") parts.push(cost, ...splitFillers(0, 4, 1), done);
+  else parts.push(done, ...splitFillers(0, 4, 1), cost);
+  parts.push(...splitFillers(200, 6, 3));
+  return parts.join("\n\n");
+}
+
+function splitDocX(i: number, kind: "short" | "long"): { name: string; text: string } {
+  const line = `The Berth 4 shore-power upgrade cost £3.${i} million according to the 2025 estimate, and the estimate was approved.`;
+  return kind === "short"
+    ? { name: `Estimate-${i}.md`, text: `# Cost Estimate ${i}\n\n${line}` }
+    : {
+        name: `Estimate-${i}.md`,
+        text: [
+          `# Cost Estimate ${i}`,
+          ...splitFillers(300 + i * 40, 7, 4 + i),
+          line,
+          ...splitFillers(400 + i * 40, 12, 5 + i),
+        ].join("\n\n"),
+      };
+}
+
+/** Checks `SPLIT_SENTENCE` in a Folder per cell and asserts both of Document A's halves are given. */
+async function expectBothHalves(cells: readonly SplitCell[]): Promise<void> {
+  let targetMindId = "";
+  let seenTask: CheckTaskPayload | null = null;
+  const ownAi = makeInspectRunner(
+    () => targetMindId,
+    (task) => {
+      seenTask = task;
+    },
+  );
+  const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+  const { core } = await startAgentsCore(
+    checkingModel({}, []),
+    { canvasFiles, ownAi },
+    { modelSetUp: false },
+  );
+  const sources = await createSourceFolder();
+  const groups: string[] = [];
+  for (let i = 0; i < cells.length; i += 1) {
+    const g = await core.createLibraryGroup({ name: `Split-${i}`, description: "" });
+    groups.push(g.id);
+  }
+  await core.setAgentsEnabled(true);
+  await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: groups,
+    propose: false,
+  });
+
+  for (const [i, cell] of cells.entries()) {
+    const folderId = groups[i];
+    if (!folderId) throw new Error("Missing folder");
+    const files = [{ name: "Final-Account.md", text: splitDocA(cell) }];
+    for (let x = 1; x <= cell.k; x += 1) files.push(splitDocX(x, cell.xType));
+    const paths: string[] = [];
+    for (const f of files) paths.push(await writeSourceFile(sources, `${i}/${f.name}`, f.text));
+    const added = await addAndProcess(core, paths);
+    for (const d of added) await core.assignDocumentGroup(d.id, folderId);
+
+    const mind = await core.createMind({ title: `Split Note ${i}`, folderId });
+    targetMindId = mind.id;
+    seenTask = null;
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note(SPLIT_SENTENCE)]);
+    await client.settled();
+
+    const ended = new Promise<void>((resolve) => {
+      const off = core.on("agents.ownCheck", (ev) => {
+        if (ev.mindId === mind.id) {
+          off();
+          resolve();
+        }
+      });
+    });
+    expect(await core.checkWithOwnAi(mind.id)).toMatchObject({ kind: "started" });
+    await ended;
+
+    const task = seenTask as CheckTaskPayload | null;
+    const refs = task?.sentences[0]?.passages ?? [];
+    const byRef = new Map((task?.passages ?? []).map((p) => [p.ref, p]));
+    const given = refs
+      .map((ref) => byRef.get(ref))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+    const label = `${cell.qual}-ph${cell.phase}-${cell.cost}-${cell.done}-k${cell.k}${cell.xType[0]}`;
+    expect(given, label).toHaveLength(3);
+    const hasCost = given.some(
+      (p) => p.document === "Final-Account" && p.text.includes("£2.4 million"),
+    );
+    const hasDone = given.some(
+      (p) => p.document === "Final-Account" && p.text.includes("on schedule on 18 October"),
+    );
+    expect(hasCost, `${label}: missing cost half`).toBe(true);
+    expect(hasDone, `${label}: missing schedule half`).toBe(true);
+    if (cell.k >= 1) {
+      expect(
+        given.some((p) => p.document.startsWith("Estimate-")),
+        `${label}: missing second Document`,
+      ).toBe(true);
+    }
+  }
+}

@@ -6347,9 +6347,9 @@ export function createAgentAccess(
     );
     return task.sentences.map((sentence, at) => {
       const terms = keywordTerms(searchTextForSentence(sentence, frameById));
-      const searched = selectSearchedCheckPassages(found[at], inScope).map((passage) =>
-        asResult(pairing, passage, terms, true),
-      );
+      const searched = selectSearchedCheckPassages(found[at], inScope, terms, (passage) =>
+        excerptWindow(passage.text, bestSentence(passage.text, terms)),
+      ).map((passage) => asResult(pairing, passage, terms, true));
       const entry = ofCitations[at];
       return {
         sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),

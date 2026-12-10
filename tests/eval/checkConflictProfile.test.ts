@@ -71,7 +71,7 @@ async function runProfile(
 }
 
 describe("eval:live:profile --shapes check-conflict (#4299)", () => {
-  // protects=check-conflict passes offline for Claude Code across en and zh-CN for whole-Note and one-sentence Checks on disagree, dated-amendment, control-agree, and control-periods; fails_when=any case fails or is omitted
+  // protects=check-conflict passes offline for Claude Code across en and zh-CN for whole-Note and one-sentence Checks on every case, and the stand-in, reading only the Passages it is given, needs no search for the two neighbour controls (control-split: the second half in the Passage after an overlapping copy of the hit); fails_when=any case fails or is omitted, or the given Passages lack a half of a neighbour control
   it("passes all cases in en and zh-CN for claude-code against the stand-in", async () => {
     const { ok, report, markdown } = await runProfile([
       "--program",
@@ -86,6 +86,7 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
     expect(report.runs).toHaveLength(2);
     for (const run of report.runs) {
       expect(run.errors, `${run.lang} errors`).toEqual([]);
+      const split = run.lang === "en";
       expect(run.cases.map((c) => `${c.scope}:${c.caseId}`)).toEqual([
         "whole-note:disagree",
         "whole-note:disagree-long",
@@ -93,20 +94,22 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
         "whole-note:control-agree",
         "whole-note:control-periods",
         "whole-note:control-neighbour",
+        ...(split ? ["whole-note:control-split"] : []),
         "one-sentence:disagree",
         "one-sentence:disagree-long",
         "one-sentence:dated-amendment",
         "one-sentence:control-neighbour",
+        ...(split ? ["one-sentence:control-split"] : []),
       ]);
       for (const c of run.cases) {
         expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
       }
-      const oneNeighbour = run.cases.find(
-        (c) => c.scope === "one-sentence" && c.caseId === "control-neighbour",
-      );
-      expect(oneNeighbour?.state).toBe("supported");
-      expect(oneNeighbour?.searchCalls).toBe(0);
-      expect(oneNeighbour?.readPassagesCalls).toBe(0);
+      for (const caseId of split ? ["control-neighbour", "control-split"] : ["control-neighbour"]) {
+        const one = run.cases.find((c) => c.scope === "one-sentence" && c.caseId === caseId);
+        expect(one?.state, caseId).toBe("supported");
+        expect(one?.searchCalls, caseId).toBe(0);
+        expect(one?.readPassagesCalls, caseId).toBe(0);
+      }
       expect(run.wholeNoteSearchCalls).toBe(0);
       expect(run.wholeNoteReadPassagesCalls).toBe(0);
       for (const caseId of ["disagree", "disagree-long"] as const) {
