@@ -22,6 +22,7 @@ import {
   sameCardLockList,
   sameIdSet,
 } from "./changeCardTargets";
+import { pendingDomSelection } from "./heldSelection";
 import {
   type PendingProposal,
   pendingAtSelection,
@@ -248,6 +249,10 @@ export const ChangeCardMarks = Extension.create({
 
 function dispatchMarkMeta(editor: Editor, meta: CardMarksMeta): void {
   if (editor.isDestroyed) return;
+  const pendingSel = pendingDomSelection(editor);
+  if (pendingSel) {
+    editor.view.dispatch(editor.state.tr.setSelection(pendingSel).setMeta("addToHistory", false));
+  }
   editor.view.dispatch(editor.state.tr.setMeta(changeCardMarksKey, meta));
 }
 

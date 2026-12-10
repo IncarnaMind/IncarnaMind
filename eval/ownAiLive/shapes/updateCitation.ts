@@ -154,11 +154,39 @@ export const shape: LiveShape = {
       }
 
       try {
-        await session.mcp.callTool("propose_changes", {
-          mindId,
-          version: read.version,
-          changes: [{ paragraph: matchedPara, text: updatedBody }],
-        });
+        if (dryMode === "delete-sentence") {
+          await session.mcp.callTool("propose_changes", {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: matchedPara, remove: true }],
+          });
+        } else if (dryMode === "other-note") {
+          await session.mcp.callTool("propose_changes", {
+            mindId: "other-note-outside-update-citation",
+            version: read.version,
+            changes: [{ paragraph: "¶1", text: "Hijacked other Note." }],
+          });
+        } else if (dryMode === "drop-new-cite") {
+          const noCiteText = newQuote
+            ? oldSentence.endsWith(".") && !/[.!?。！？]$/.test(newQuote)
+              ? `${newQuote}.`
+              : newQuote
+            : "Rewritten without citation.";
+          const bodyWithoutNewCite = sentenceWithCites.test(matchedBody)
+            ? matchedBody.replace(sentenceWithCites, () => noCiteText)
+            : noCiteText;
+          await session.mcp.callTool("propose_changes", {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: matchedPara, text: bodyWithoutNewCite }],
+          });
+        } else {
+          await session.mcp.callTool("propose_changes", {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: matchedPara, text: updatedBody }],
+          });
+        }
         emitReply(zh ? "已更新这句话。" : "Updated the sentence.");
       } catch (err) {
         emitReply(String(err instanceof Error ? err.message : err));

@@ -211,6 +211,7 @@ import {
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
+import { CHECK_PASSAGE_SEARCH_PARAMETERS, selectSearchedCheckPassages } from "./diversePassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -307,7 +308,7 @@ import {
   runSilentPreload,
   type SilentPreloadState,
 } from "./preloadCheckTask";
-import { createPreloadOfferState } from "./preloadOfferState";
+import { type AgentPreloadAccess, createAccessPreloadStates } from "./preloadMeetingTranscript";
 import { previewScopeStamp, rememberPreviewResult, syncPreviewCache } from "./previewCitationCache";
 import {
   ChangeRefused,
@@ -1313,7 +1314,7 @@ export interface AgentReadNamed {
 }
 
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
-export interface AgentAccess {
+export interface AgentAccess extends AgentPreloadAccess {
   requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
@@ -1381,10 +1382,6 @@ export interface AgentAccess {
   checkThisNote(signal?: AbortSignal): Promise<AgentThisNoteCheck>;
   /** The sentences of a Note the agent wrote, for it to judge with its own model (#3342). */
   checkMindYourself(input: AgentCheckYourselfInput): Promise<AgentCheckTask>;
-  /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
-  preloadCheckTask?(mindId: string): Promise<string | null>;
-  /** Revalidates live reach and records disclosure/activity once when the preloaded check offer is delivered (#4213). */
-  deliverPreloadedCheckTask?(record?: boolean): string | null;
   /** Marks the Note with the agent's results, each on the Citations IncarnaMind can confirm. */
   reportCheck(input: AgentReportInput): Promise<AgentReported>;
   /** Runs code over what the agent may read, in IncarnaMind's sandbox (#3363). */
@@ -1519,8 +1516,6 @@ const FIRST_DRAW = 3;
 const NEXT_DRAW = 10;
 /** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
 export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
-/** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
-const SEARCHED_PASSAGES = 3;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
 /** The part plans one connection keeps (#3970). */
@@ -3597,20 +3592,32 @@ export function createAgentAccess(
   const rulesGiven = new Map<string, JudgingRules>();
   /** Notes whose last check result to this connection was their rules alone (#3948). */
   const rulesAlone = new Set<string>();
-  const preloadOffer = createPreloadOfferState<JudgingRules>({
+  const preloads = createAccessPreloadStates<JudgingRules, WindowedPassage>({
     pairingId,
     readDocumentsEffect: READ_DOCUMENTS,
     clipSummary: (title) => clip(title, SUMMARY_CHARS),
-    liveReach: () => checkReach(deps.admit(pairingId)),
-    recordDisclosure: (documentIds) =>
+    checkReach: () => checkReach(deps.admit(pairingId)),
+    readReach: () => new Set(scopeOf(deps.admit(pairingId), undefined)),
+    canReadPassages: () => !grant || grant.tools.includes("read_passages"),
+    readWhole: (documentId) => {
+      const pairing = deps.admit(pairingId);
+      return readStart(pairing, new Set(scopeOf(pairing, undefined)), documentId, true, bound);
+    },
+    passagesBetween: deps.passagesBetween,
+    passageReading: (each) => passageReading(each),
+    documentsNamed: deps.documentsNamed,
+    passage: deps.passage,
+    recordDisclosure: (tool, documentIds) =>
       recordToolDisclosure(
-        "check_mind_yourself",
+        tool,
         { documentIds },
         { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
       ),
     recordActivity: deps.record,
     reportError: deps.reportError,
+    preloadChecks: () => (grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined),
   });
+  const preloadOffer = preloads.offer;
   /**
    * What a page of a check of `mindId` says of the rules (#3948): the rules, as `sent`, but on the
    * page just after they came alone, which says only `RULES_GIVEN` when they cover it. A model
@@ -6234,6 +6241,11 @@ export function createAgentAccess(
     return t(unchecked === 1 ? one : more, { count: unchecked });
   };
 
+  const citeSentence = (passage: WindowedPassage, sentence: string | null) =>
+    sentence && !deps.notCited(passage.passageId)
+      ? deps.citing.citeQuote(passage.passageId, sentence)
+      : null;
+
   /**
    * A Passage as a search result: its text around `quote` when given and found there, else around
    * the sentence that best matches the search, and that sentence's Location when the check finds it
@@ -6247,19 +6259,15 @@ export function createAgentAccess(
     quote?: string,
     ownStart = 0,
   ): AgentPassage => {
-    const citeIn = (sentence: string | null) =>
-      sentence && !deps.notCited(passage.passageId)
-        ? deps.citing.citeQuote(passage.passageId, sentence)
-        : null;
     const trimmed = ownStart > 0 && ownStart < passage.text.length;
     const own = trimmed ? passage.text.slice(ownStart) : passage.text;
-    const quoted = quote === undefined ? null : citeIn(quote);
+    const quoted = quote === undefined ? null : citeSentence(passage, quote);
     const ownSentence = quoted?.check === "found" ? null : bestSentence(own, terms);
     const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
     const citation =
       quoted?.check === "found"
         ? quoted
-        : citeIn(ownMatch ? ownSentence : bestSentence(passage.text, terms));
+        : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
     const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
     const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
@@ -6328,11 +6336,11 @@ export function createAgentAccess(
       task.sentences.map((sentence) =>
         scope.length === 0
           ? []
-          : deps.search(searchTextForSentence(sentence, frameById), scope, {
-              maxPassages: SEARCHED_PASSAGES,
-              maxDocuments: SEARCHED_PASSAGES,
-              candidates: 30,
-            }),
+          : deps.search(
+              searchTextForSentence(sentence, frameById),
+              scope,
+              CHECK_PASSAGE_SEARCH_PARAMETERS,
+            ),
       ),
     );
     // What the agent reaches may have changed during the search: only what it reaches now is sent.
@@ -6348,11 +6356,10 @@ export function createAgentAccess(
     );
     return task.sentences.map((sentence, at) => {
       const terms = keywordTerms(searchTextForSentence(sentence, frameById));
-      const searched = (found[at] ?? [])
-        .filter((passage) => inScope.has(passage.documentId))
-        .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
-        .slice(0, SEARCHED_PASSAGES)
-        .map((passage) => asResult(pairing, passage, terms, true));
+      const searched = selectSearchedCheckPassages(found[at], inScope, terms, (passage) => {
+        const citation = citeSentence(passage, bestSentence(passage.text, terms));
+        return excerptWindow(passage.text, citation?.check === "found" ? citation.quote : null);
+      }).map((passage) => asResult(pairing, passage, terms, true));
       const entry = ofCitations[at];
       return {
         sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),
@@ -10675,7 +10682,7 @@ export function createAgentAccess(
     get partBound() {
       return currentPartBound();
     },
-    ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
+    ...(grant && { allowedTools: grant.tools }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
@@ -14331,17 +14338,7 @@ export function createAgentAccess(
       });
     },
 
-    preloadCheckTask(mindId) {
-      return preloadOffer.preload(
-        mindId,
-        grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined,
-        () => this.checkMindYourself({ mindId }),
-      );
-    },
-
-    deliverPreloadedCheckTask(record?: boolean) {
-      return preloadOffer.deliver(record);
-    },
+    ...preloads.methods,
 
     checkMindYourself(input) {
       const silentPreload = preloadOffer.takeSilent();

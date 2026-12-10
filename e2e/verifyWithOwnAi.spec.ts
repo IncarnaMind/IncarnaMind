@@ -108,14 +108,6 @@ async function addReport(window: Page, groupId: string | null): Promise<string> 
 
 const fileCheck = (window: Page) => window.getByTestId("file-check").getByTestId("note-check");
 
-/** The file's card, opened from its button when it isn't open. */
-async function fileCard(window: Page) {
-  const card = window.getByTestId("file-check-card");
-  if (!(await card.isVisible())) await pointAndClick(window, fileCheck(window));
-  await expect(card).toBeVisible();
-  return card;
-}
-
 // protects=#3956: with no model set up and the User's own AI connected, a file's Check never says checking or asking needs the User's AI, before its check, after it is stopped or fails, once its marks land, or after a restart; fails_when=the card shows "Asking needs your AI · Connect your AI" or any line to connect an AI while Claude Code is connected
 test("a file checked by the User's own AI with no model: the card never asks to connect an AI, before, during, after, or after a restart", async () => {
   test.setTimeout(180_000);
@@ -147,10 +139,11 @@ test("a file checked by the User's own AI with no model: the card never asks to 
     await expect(button).toHaveAttribute("data-state", "check");
     await noConnectLine(window);
 
-    // Failed: the card says why, with Check again, and no line to connect an AI.
+    // Failed: the card opens by itself and says why, with Check again, and no line to connect an AI.
     await nextRun("signed-out");
     await pointAndClick(window, button);
-    const failed = await fileCard(window);
+    const failed = window.getByTestId("file-check-card");
+    await expect(failed).toBeVisible({ timeout: 15_000 });
     await expect(failed).toContainText("Claude Code isn’t signed in on this computer.");
     await noConnectLine(window);
 

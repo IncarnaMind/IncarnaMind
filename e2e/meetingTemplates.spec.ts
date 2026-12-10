@@ -1,11 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import { createElement } from "../src/core/answers/blocks";
-import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, PICTURE_NODE } from "../src/core/api";
 import {
+  type AgentLaunch,
+  ALL_SHARED_ID,
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  PICTURE_NODE,
+} from "../src/core/api";
+import {
+  acceptPlainTextKeys,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -20,6 +29,7 @@ import {
   setLanguage,
   setWindowSize,
   stopMeeting,
+  transcriptSaved,
 } from "./app";
 import {
   assertNoBuiltInChatModel,
@@ -42,6 +52,19 @@ const COPY = {
     width: 900,
   },
 } as const;
+
+/**
+ * The lines the stopped meeting's saved Transcript holds, each of which the stand-in cites once.
+ * How many depends on how long the meeting recorded: a line a side for each two seconds of sound.
+ */
+async function linesHeard(window: Page): Promise<number> {
+  await transcriptSaved(window);
+  const lines = await (await coreOf(window)).evaluate(
+    async (core) => (await core.listMeetings())[0]?.transcript?.lines ?? 0,
+  );
+  expect(lines).toBeGreaterThanOrEqual(2);
+  return lines;
+}
 
 async function shot(window: Page, name: string): Promise<void> {
   const directory = process.env.INCARNAMIND_SCREENSHOTS;
@@ -114,14 +137,14 @@ for (const language of ["en", "zh-CN"] as const) {
         await pointAndClick(window, writeNotes);
         await expect(editor.locator("h2")).toHaveText([words.first], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
-        await expect(editor.getByTestId("citation")).toHaveCount(4);
-        await expect(editor.locator("li")).toHaveCount(4);
+        const heard = await linesHeard(window);
+        await expect(editor.getByTestId("citation")).toHaveCount(heard);
+        await expect(editor.locator("li")).toHaveCount(heard);
         await expect.poll(selected).toBe(ids[0]);
         await shot(window, `meeting-template-saved-${language}`);
 
-        await editor.locator(":scope > p[data-id], :scope > ul").last().click();
+        await editor.locator(":scope > p[data-id]", { hasText: words.ownLine }).click();
         await window.keyboard.press("End");
-        await window.keyboard.press("Enter");
         await window.keyboard.press("Enter");
         await window.keyboard.type("/fixture-second");
         const option = window.getByTestId("slash-item-meeting-template-fixture-second");
@@ -129,8 +152,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await option.click();
         await expect(editor.locator("h2")).toHaveText([words.second], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
-        await expect(editor.getByTestId("citation")).toHaveCount(4);
-        await expect(editor.locator("li")).toHaveCount(4);
+        await expect(editor.getByTestId("citation")).toHaveCount(heard);
+        await expect(editor.locator("li")).toHaveCount(heard);
         await expect.poll(selected).toBe(ids[1]);
         await editor.focus();
         await window.keyboard.press("ControlOrMeta+z");
@@ -166,48 +189,168 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("choosing a Meeting template with no AI connected shows a plain problem line and clears it after connecting AI and pressing Try again", async () => {
-  const dir = await createDataFolder();
-  const binDir = await createDataFolder();
-  const shim = await installOwnAiDriverShim(binDir);
-  const { app, window } = await launchApp(dir, { ownAi: shim });
-  try {
-    await setWindowSize(app, window, 1280, 850);
-    await dismissChatSetup(window);
-    await assertNoBuiltInChatModel(window);
-    const bridge = await coreOf(window);
-    await bridge.evaluate(async (core) => {
-      const created = await core.createSkill({
-        name: "fixture-plain",
-        description: "A fixture Meeting template.",
-        steps: "## Sections\n\n- Key outcomes",
-        meetingTemplate: true,
-      });
-      if (!created.ok) throw new Error("Couldn't create fixture-plain template.");
-    });
-    await recordMeeting(window);
-    await firstTranscriptLine(window);
-    await stopMeeting(window);
-    const sheet = await openMeetingSheet(window);
-    await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
-    await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-plain"));
-    await expect(sheet).toBeHidden();
-    await expect(window.getByTestId("meeting-template-problem")).toBeVisible({ timeout: 15_000 });
-    await expect(window.getByTestId("meeting-template-problem")).toContainText(/connect your AI/i);
+for (const { language, heading, problemPattern } of [
+  { language: "en" as const, heading: "Key outcomes", problemPattern: /connect your AI/i },
+  { language: "zh-CN" as const, heading: "关键结论", problemPattern: /连接你的 AI/ },
+]) {
+  test(`picking a template with no AI connected keeps the choice, clears the problem line on connect, and uses the template on Try again (${language})`, async () => {
+    const dir = await createDataFolder();
+    const binDir = await createDataFolder();
+    const shim = await installOwnAiDriverShim(binDir);
+    const { app, window } = await launchApp(dir, { ownAi: shim });
+    try {
+      await setWindowSize(app, window, 1280, 850);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
+      await acceptPlainTextKeys(window);
+      const bridge = await coreOf(window);
+      const templateId = await bridge.evaluate(async (core, section) => {
+        const created = await core.createSkill({
+          name: "fixture-plain",
+          description: "A fixture Meeting template.",
+          steps: `## Sections\n\n- ${section}`,
+          meetingTemplate: true,
+        });
+        if (!created.ok) throw new Error("Couldn't create fixture-plain template.");
+        return created.skill.id;
+      }, heading);
+      await recordMeeting(window);
+      await firstTranscriptLine(window);
+      await stopMeeting(window);
+      const sheet = await openMeetingSheet(window);
+      await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+      await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-plain"));
+      await expect(sheet).toBeHidden();
+      await expect(window.getByTestId("meeting-template-problem")).toBeVisible({ timeout: 15_000 });
+      await expect(window.getByTestId("meeting-template-problem")).toContainText(problemPattern);
+      // Choice must be kept on the meeting rather than silently dropped.
+      expect(
+        await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+      ).toBe(templateId);
 
-    // Connecting the User's own AI and pressing Try again must clear the stale problem line (#4270).
-    await connectOwnAiStandIn(window);
-    const tryAgain = window.getByTestId("meeting-fill-again");
-    await expect(tryAgain).toBeVisible({ timeout: 15_000 });
-    await pointAndClick(window, tryAgain);
-    await expect(window.getByTestId("meeting-write-notes")).toBeVisible({ timeout: 15_000 });
-    await expect(window.getByTestId("meeting-template-problem")).toHaveCount(0);
-  } finally {
-    await app.close();
-    await removeDataFolder(dir);
-    await removeDataFolder(binDir);
-  }
-});
+      // Connecting the User's own AI must clear the stale problem line immediately, BEFORE pressing Try again (#4319).
+      await connectOwnAiStandIn(window);
+      await expect(window.getByTestId("meeting-template-problem")).toHaveCount(0, {
+        timeout: 15_000,
+      });
+
+      // Pressing Try again writes the notes using the chosen template (not the default template).
+      const tryAgain = window.getByTestId("meeting-fill-again");
+      await expect(tryAgain).toBeVisible({ timeout: 15_000 });
+      await pointAndClick(window, tryAgain);
+      const editor = window.getByTestId("mind-editor");
+      await expect(editor.locator("h2")).toHaveText([heading], { timeout: 30_000 });
+      await expect(editor.getByTestId("citation")).toHaveCount(await linesHeard(window));
+      await expect
+        .poll(() =>
+          bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+        )
+        .toBe(templateId);
+    } finally {
+      await app.close();
+      await removeDataFolder(dir);
+      await removeDataFolder(binDir);
+    }
+  });
+
+  test(`link-only AI carries the chosen template into the handed-over request and tells the User when a template falls back to the default shape (${language})`, async () => {
+    const dir = await createDataFolder();
+    const { app, window } = await launchApp(dir);
+    const requestRead = async (launch: AgentLaunch): Promise<string> => {
+      const agent = new Client({ name: "test-agent", version: "1.0.0" });
+      await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+      try {
+        const read = await agent.callTool({ name: "read_request", arguments: {} });
+        return (read.structuredContent as { request?: string } | undefined)?.request ?? "";
+      } finally {
+        await agent.close();
+      }
+    };
+    try {
+      await setWindowSize(app, window, 1280, 850);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
+      await acceptPlainTextKeys(window);
+      const bridge = await coreOf(window);
+      const { templateId, launch } = await bridge.evaluate(
+        async (core, { section, allId }) => {
+          await core.setAgentsEnabled(true);
+          const { launch } = await core.connectAgent({
+            name: "Desktop AI",
+            client: "other",
+            folderIds: [allId],
+            propose: true,
+          });
+          const created = await core.createSkill({
+            name: "fixture-link",
+            description: "Template for link-only AI.",
+            steps: `## Sections\n\n- ${section}`,
+            meetingTemplate: true,
+          });
+          if (!created.ok) throw new Error("Couldn't create fixture-link template.");
+          return { templateId: created.skill.id, launch };
+        },
+        { section: heading, allId: ALL_SHARED_ID },
+      );
+
+      await recordMeeting(window);
+      await firstTranscriptLine(window);
+      await stopMeeting(window);
+
+      // 1. Choosing fixture-link through the Transcript sheet carries the template into read_request.
+      const sheet = await openMeetingSheet(window);
+      await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+      await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-link"));
+      await expect(sheet).toBeHidden();
+      await expect(window.getByTestId("copied-line")).toContainText(
+        language === "en"
+          ? /Copied\. Paste it into Desktop AI\./
+          : /已复制，粘贴到\s*Desktop AI\s*中即可。/,
+        { timeout: 15_000 },
+      );
+      const handedRequest = await requestRead(launch);
+      expect(handedRequest).toContain(
+        language === "en" ? "The User chose a meeting template." : "用户选择了会议模板。",
+      );
+      expect(handedRequest).toContain(heading);
+
+      // 2. If the chosen template is disabled before Write notes runs, the UI says in one line that notes will use the default shape.
+      await recordMeeting(window);
+      const liveSheet = await openMeetingSheet(window);
+      await pointAndClick(window, liveSheet.getByTestId("meeting-sheet-more"));
+      await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-link"));
+      await pointAndClick(window, liveSheet.getByTestId("meeting-sheet-hide"));
+      await expect(liveSheet).toBeHidden();
+      await firstTranscriptLine(window);
+      await stopMeeting(window);
+      await bridge.evaluate(
+        async (core, { id }) => {
+          await core.setSkillEnabled(id, false);
+        },
+        { id: templateId },
+      );
+      const writeNotes = window.getByTestId("meeting-write-notes");
+      await expect(writeNotes).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(window, writeNotes);
+      await expect(window.getByTestId("copied-line")).toContainText(
+        language === "en"
+          ? /The chosen template couldn’t be used, so the notes will use the default shape\./
+          : /无法使用所选模板，笔记将按默认格式整理。/,
+        { timeout: 15_000 },
+      );
+      const fallbackRequest = await requestRead(launch);
+      expect(fallbackRequest).not.toContain(
+        language === "en" ? "The User chose a meeting template." : "用户选择了会议模板。",
+      );
+      expect(fallbackRequest).not.toContain(heading);
+    } finally {
+      await app.close();
+      await removeDataFolder(dir);
+    }
+  });
+}
 
 const PNG_1X1 =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII=";
@@ -401,7 +544,8 @@ test("first Write notes and all three refill ways keep User table, picture, code
     // 1. First Write notes over existing User blocks: stand-in first tries removing picture + code block, guard refuses with its line, retry lands.
     await pointAndClick(window, window.getByTestId("meeting-write-notes"));
     await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 30_000 });
-    await assertAllFiveKept(4);
+    const heard = await linesHeard(window);
+    await assertAllFiveKept(heard);
     const afterFirstRefusals = await readRefusals();
     expect(afterFirstRefusals.length).toBeGreaterThanOrEqual(1);
     expect(afterFirstRefusals.at(-1)).toMatch(
@@ -416,12 +560,13 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await window.keyboard.press("Enter");
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
-    // 2. Sheet menu refill keeps all 5 User blocks AND the User's Document chip inside the AI bullet.
+    // 2. Sheet menu refill keeps all 5 User blocks AND the User's Document chip inside the AI bullet,
+    // so that bullet's Citation stays beside the new one per line.
     const sheet = await openMeetingSheet(window);
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
     await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-first"));
     await expect(editor.locator("h2")).toHaveText(["Customer priorities"], { timeout: 30_000 });
-    await assertAllFiveKept(5);
+    await assertAllFiveKept(heard + 1);
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     // 3. Slash menu refill.
@@ -432,7 +577,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await window.keyboard.type("/fixture-second");
     await pointAndClick(window, window.getByTestId("slash-item-meeting-template-fixture-second"));
     await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
-    await assertAllFiveKept(5);
+    await assertAllFiveKept(heard + 1);
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     // 4. Fill in again (heading is already "Open commitments", so wait for its refusal+retry to land).
@@ -441,7 +586,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await pointAndClick(window, window.getByTestId("meeting-writeup-again"));
     await expect.poll(async () => (await readRefusals()).length, { timeout: 30_000 }).toBe(4);
     await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
-    await assertAllFiveKept(5);
+    await assertAllFiveKept(heard + 1);
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     const allRefusals = await readRefusals();

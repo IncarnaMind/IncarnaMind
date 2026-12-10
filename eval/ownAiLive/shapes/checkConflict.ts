@@ -34,6 +34,7 @@ export const shape: LiveShape = {
           host,
           programId: ctx.programId,
           sealedCheck: Boolean(ctx.spec.sealedCheck),
+          dryRun: ctx.dryRun,
           docsDir: ctx.docsDir,
           runDataDir,
           wireOut: ctx.wireOut,

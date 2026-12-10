@@ -167,6 +167,9 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       expect(run.citationCount).toBeGreaterThan(0);
       expect(run.proposalCount).toBe(1);
       expect(run.promptSent).toBeTruthy();
+      expect(run.promptSent).toContain("<preloaded-transcript-data>");
+      expect(run.promptSent).toContain("without calling read_passages first");
+      expect(run.promptSent).not.toContain("small enough to read whole for any request");
       expect(run.profile, `${run.id} profile`).toBeDefined();
       const profile = run.profile;
       if (profile) {
@@ -175,6 +178,16 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         expect(profile.accountedPct, `${run.id} accountedPct`).toBeLessThanOrEqual(101);
         expect(profile.totals.writes, `${run.id} writes`).toBeGreaterThanOrEqual(1);
         expect(profile.totals.modelTurns, `${run.id} modelTurns`).toBeGreaterThanOrEqual(1);
+        expect(
+          profile.stretches.some((s) => s.label.includes("read_passages")),
+          `${run.id} should not call read_passages when Transcript is preloaded`,
+        ).toBe(false);
+        const isEmptyNoteCase =
+          run.id === "no-template" || run.id === "team-sync" || run.id === "custom-template";
+        expect(profile.totals.tools, `${run.id} non-write tool count`).toBe(
+          isEmptyNoteCase ? 0 : 1,
+        );
+        expect(profile.totals.writes, `${run.id} writes`).toBe(1);
         expect(profile.stretches.some((s) => s.kind === "write")).toBe(true);
         expect(profile.resultOnScreenMs, `${run.id} resultOnScreenMs`).not.toBeNull();
       }

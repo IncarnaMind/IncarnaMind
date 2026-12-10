@@ -137,11 +137,16 @@ import {
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
-import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
+import {
+  attachDeliveredMeetingTranscript,
+  type ConversationPreloadHooks,
+  prepareMeetingTranscriptForTurn,
+} from "./preloadMeetingTranscript";
 import {
   createRunReadTracker,
   type EarlierReadingState,
@@ -273,7 +278,7 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
   return false;
 };
 
-interface ConversationTurnGrant {
+interface ConversationTurnGrant extends Partial<ConversationPreloadHooks> {
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
   onToolsUnavailable?(listener: () => void): () => void;
   discoverOnlyUnlisted?(): boolean;
@@ -282,8 +287,6 @@ interface ConversationTurnGrant {
   programVersion?(): string | null;
   setModel?(model: string | null): void;
   setPartDelivery?(verified: boolean): void;
-  prepareCheckTask?(): Promise<string | null>;
-  deliverPreloadedCheckTask?(record?: boolean): string | null;
   end(): Promise<void>;
 }
 
@@ -305,6 +308,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   isHostedTakenBack?(pairing: AgentPairing): boolean;
   /** Whether a pairing exists only from the Settings › AI tick (no external link setup). */
   isTickedOnly?(pairing: AgentPairing): boolean;
+  /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
+  everInstalled?: Set<OwnAiClient>;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -816,7 +821,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   /** Programs that were warmed at least once in this session, even if removed before the next ask. */
   const everWarm = new Set<OwnAiClient>();
   /** Programs seen installed in this session (e.g. when a Note opened), so removal reports missing. */
-  const everInstalled = new Set<OwnAiClient>();
+  const everInstalled = options.everInstalled ?? new Set<OwnAiClient>();
   const modelsChecked = new Set<OwnAiClient>();
   // The model each conversation's last run named: the User's own setting may name another than the
   // list's first, which is the agent's general default.
@@ -2544,15 +2549,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.lifetime.removeEventListener("abort", abortPrewarm);
       }
     };
-    const missingPreflight = (): NoteRequestStart => {
-      const hadQueued = failPreflight("missing");
+    const problemPreflight = (
+      problem: NoteTurnProblem,
+      versions?: { found: string; lowest: string },
+    ): NoteRequestStart => {
+      const hadQueued = failPreflight(problem, versions);
       return {
         kind: "problem",
         pairing,
-        problem: "missing",
+        problem,
         conversationId: conversation.id,
         turnId,
         ...(hadQueued && { hadQueued: true }),
+        ...(versions && { versions }),
       };
     };
     const wasPreviouslyKnown = () =>
@@ -2563,17 +2572,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     try {
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!preflightReady.has(client)) {
-        if (
-          verifiedInstalled === false ||
-          (verifiedInstalled === null && !(await runner.installed(client)))
-        ) {
-          if (stopped.signal.aborted) return stopPreflight();
-          if (wasPreviouslyKnown()) return missingPreflight();
+        const installed =
+          verifiedInstalled !== null ? verifiedInstalled : await runner.installed(client);
+        if (stopped.signal.aborted) return stopPreflight();
+        const installDecision = decideOwnAiPreflight({
+          installed,
+          wasPreviouslyKnown: wasPreviouslyKnown(),
+          mode: "ask",
+        });
+        if (installDecision.kind === "problem") {
+          return problemPreflight(installDecision.problem, installDecision.versions);
+        }
+        if (installDecision.kind === "link") {
           failPreflight(null);
           return { kind: "link" };
         }
         everInstalled.add(client);
-        if (stopped.signal.aborted) return stopPreflight();
         explicitModel = resolveExplicitModel(client, model);
         if (!(await options.consented(pairing))) {
           if (stopped.signal.aborted) return stopPreflight();
@@ -2596,7 +2610,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             const stillInstalled = await runner.installed(client);
             dropClientState(client, { replaced: stillInstalled });
             if (stopped.signal.aborted) return stopPreflight();
-            if (!stillInstalled) return missingPreflight();
+            const installDecision = decideOwnAiPreflight({
+              installed: stillInstalled,
+              wasPreviouslyKnown: true,
+              mode: "ask",
+            });
+            if (installDecision.kind === "problem") {
+              return problemPreflight(installDecision.problem, installDecision.versions);
+            }
             explicitModel = resolveExplicitModel(client, model);
             if (!(await options.consented(pairing))) {
               if (stopped.signal.aborted) return stopPreflight();
@@ -2635,54 +2656,26 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         await ensureSocket();
         if (stopped.signal.aborted) return stopPreflight();
       }
-      if (status.kind === "missing") {
-        if (wasPreviouslyKnown()) return missingPreflight();
-        failPreflight(null);
-        return { kind: "link" };
+      const stillInstalled = status.kind === "missing" ? await runner.installed(client) : true;
+      if (stopped.signal.aborted) return stopPreflight();
+      const statusDecision = decideOwnAiPreflight({
+        installed: true,
+        stillInstalled,
+        wasPreviouslyKnown: wasPreviouslyKnown(),
+        status,
+        mode: "ask",
+      });
+      if (statusDecision.kind === "problem") {
+        return problemPreflight(statusDecision.problem, statusDecision.versions);
       }
       if (
+        statusDecision.kind === "link" ||
         options.lifetime.aborted ||
-        status.kind === "unsupported" ||
         !reachable ||
         options.heldBack(pairing, mindId)
       ) {
         failPreflight(null);
         return { kind: "link" };
-      }
-      if (status.kind === "signed-out" || status.kind === "restricted-mode") {
-        const hadQueued = failPreflight(status.kind);
-        return {
-          kind: "problem",
-          pairing,
-          problem: status.kind,
-          conversationId: conversation.id,
-          turnId,
-          ...(hadQueued && { hadQueued: true }),
-        };
-      }
-      if (status.kind === "unknown") {
-        const hadQueued = failPreflight("no-answer");
-        return {
-          kind: "problem",
-          pairing,
-          problem: "no-answer",
-          conversationId: conversation.id,
-          turnId,
-          ...(hadQueued && { hadQueued: true }),
-        };
-      }
-      if (status.kind === "too-old") {
-        const versions = { found: status.found, lowest: status.lowest };
-        const hadQueued = failPreflight("too-old", versions);
-        return {
-          kind: "problem",
-          pairing,
-          problem: "too-old",
-          conversationId: conversation.id,
-          turnId,
-          ...(hadQueued && { hadQueued: true }),
-          versions,
-        };
       }
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       if (stopped.signal.aborted) return stopPreflight();
@@ -4800,15 +4793,25 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
+    const isMeetingNotes = noteAskPurpose.isMeetingNotesPurpose(turn.purpose);
     let preloadedCheckTask: string | undefined;
     let checkPreloadAttempted = false;
+    let preloadedMeetingTranscript: string | undefined;
+    let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     const promptForTurn = (resume: boolean, recordDelivery = false) => {
       const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
       turn.request = wordsNow;
-      const meeting = withMeetingTemplate(
-        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) ?? null,
+      const live = withMeetingTemplate(
+        options.liveMeeting?.(mindId, isMeetingNotes) ?? null,
         resolvedMeetingTemplate,
+      );
+      const meeting = attachDeliveredMeetingTranscript(
+        live,
+        preloadedMeetingTranscript,
+        grant.deliverPreloadedMeetingTranscript,
+        recordDelivery,
+        current ?? latest,
       );
       const ok = !resume && !fallbackPartBound.has(conversation.id);
       const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
@@ -4825,8 +4828,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         s.folderParts,
         options.noteEmpty?.(mindId) ?? false,
         sealedCheck,
-        preloadedCheckTask &&
-          (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
+        preloadedCheckTask
+          ? grant.deliverPreloadedCheckTask
+            ? (grant.deliverPreloadedCheckTask(recordDelivery) ?? undefined)
+            : preloadedCheckTask
+          : undefined,
         s.searchScope,
       );
     };
@@ -4834,12 +4840,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (signal.aborted) {
         return { kind: "failed" as const, reason: "other" as const };
       }
-      if (
-        resolvedMeetingTemplate === undefined &&
-        noteAskPurpose.isMeetingNotesPurpose(turn.purpose)
-      ) {
+      if (resolvedMeetingTemplate === undefined && isMeetingNotes) {
         resolvedMeetingTemplate =
           (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
+        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+      }
+      if (!transcriptPreloadAttempted) {
+        transcriptPreloadAttempted = true;
+        preloadedMeetingTranscript = await prepareMeetingTranscriptForTurn(
+          turn,
+          isMeetingNotes,
+          () => options.liveMeeting?.(mindId, true) ?? null,
+          grant.prepareMeetingTranscript,
+        );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
       if (
@@ -4879,7 +4892,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               instructions: instructionsOf(options.language?.() ?? null),
               prompt: promptForTurn(resume, false),
               buildPrompt: () => promptForTurn(resume, false),
-              ...((turn.fix !== undefined || preloadedCheckTask !== undefined) && {
+              ...((turn.fix !== undefined ||
+                preloadedCheckTask !== undefined ||
+                preloadedMeetingTranscript !== undefined) && {
                 deliverPrompt: () => promptForTurn(resume, true),
               }),
               onProgramVersion: (reported) =>
@@ -5573,20 +5588,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * Removes a request of the conversation that was never sent, or a message held for it, which
      * then is never sent, as a deletion to sync (#3765).
      */
-    discard(conversationId: string, turnId: string): void {
+    discard(conversationId: string, turnId: string): boolean {
       const wasHeld = (held.get(conversationId) ?? []).some((each) => each.turnId === turnId);
       const at = options.now();
+      let discarded: { id: string } | undefined;
       try {
-        db.run(
-          `UPDATE own_ai_turns
-           SET request = '', selection = '', reply = '', reply_citations = '[]',
-               check_doc = NULL, problem_detail = NULL, result_meta = NULL,
-               mind_title = '', steps = '[]', worked_ms = NULL,
-               reading = NULL, read_versions = '[]', compacted = 0,
-               deleted_at = ?, updated_at = ?
-           WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL`,
+        discarded = db.all<{ id: string }>(
+          `UPDATE own_ai_turns SET request = '', selection = '', reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
           [at, at, turnId, conversationId, wasHeld ? "waiting" : "unsent"],
-        );
+        )[0];
       } catch (error) {
         options.log.warn("agents.ownAiConversation.notDiscarded", {
           turnId,
@@ -5594,8 +5604,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         });
         throw new TranslatableError({ key: "error.noteAsk.notDiscarded" });
       }
+      if (!discarded) return false;
       options.changed?.(conversationId);
-      if (!wasHeld) return;
+      if (!wasHeld) return true;
       if (unhold(conversationId, turnId)) {
         askers.delete(turnId);
         windowless.delete(turnId);
@@ -5603,6 +5614,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
+      return true;
     },
 
     /**

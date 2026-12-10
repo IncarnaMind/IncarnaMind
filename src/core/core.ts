@@ -84,7 +84,7 @@ import { readVerification, verificationOf, writeVerification } from "../shared/v
 import { wordFileOf } from "../shared/wordFiles";
 import { wordFontsOf, wordLookOf } from "../shared/wordLook";
 import { logActivity, silentLogger } from "./activityLog";
-import type { CoreAdapters } from "./adapters";
+import type { CoreAdapters, OwnAiClient } from "./adapters";
 import { createAgentFiles, type StoredHandedFile } from "./agentFiles";
 import { checkNoteOfVersion } from "./agentFiles/earlierCheckNotes";
 import { createHandOver, type HandedMarks, handedCopyAt } from "./agentFiles/handOver";
@@ -117,6 +117,7 @@ import {
   eachOwnAiReplyCitation,
   type OwnAiConversations,
 } from "./agents/ownAiConversations";
+import { probeOwnAiRunsHere } from "./agents/ownAiPreflight";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { isEmptyNoteForFirstWrite } from "./agents/proposals";
@@ -8200,6 +8201,9 @@ export function createCore(adapters: CoreAdapters): Core {
     }
   };
   const noteCheckShares = createNoteCheckShares();
+  const everInstalledOwnAi = new Set<OwnAiClient>();
+  const isTickedOnlyOwnAi = (pairing: AgentPairing) =>
+    agents.settings().tickedOnly?.includes(pairing.id) === true;
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
@@ -8236,6 +8240,8 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
     onPreflightInvalidated: (client) => ownAiConversations.invalidatePreflight(client),
+    isTickedOnly: isTickedOnlyOwnAi,
+    everInstalled: everInstalledOwnAi,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
@@ -8363,7 +8369,8 @@ export function createCore(adapters: CoreAdapters): Core {
     isHostedEnabled: (pairing) =>
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
     isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
-    isTickedOnly: (pairing) => agents.settings().tickedOnly?.includes(pairing.id) === true,
+    isTickedOnly: isTickedOnlyOwnAi,
+    everInstalled: everInstalledOwnAi,
     conversationGrant: agents.conversationGrant,
     conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
@@ -8604,12 +8611,19 @@ export function createCore(adapters: CoreAdapters): Core {
         throw error;
       }
     },
-    async meetingWriteup(meetingId, mindId) {
+    async meetingWriteup(meetingId, mindId, explicitTemplateId) {
       const meeting = meetings.get(meetingId);
-      const skillId = meeting.writeupTemplateId;
+      const skillId =
+        explicitTemplateId !== undefined ? explicitTemplateId : (meeting.writeupTemplateId ?? null);
       if (meeting.mindId !== mindId || !skillId) return null;
       const template = await meetingWriteupTemplate(skillId);
-      if (!template || meetings.get(meetingId).writeupTemplateId !== skillId) return null;
+      if (!template) return { fallback: true };
+      if (
+        explicitTemplateId === undefined &&
+        meetings.get(meetingId).writeupTemplateId !== skillId
+      ) {
+        return null;
+      }
       const language = settings.get().language;
       const english = writeupPlan(template, "en");
       const chinese = writeupPlan(template, "zh-CN");
@@ -8618,16 +8632,18 @@ export function createCore(adapters: CoreAdapters): Core {
           ? english.sections
           : { en: english.sections, "zh-CN": chinese.sections },
       );
-      return translate(language, "agents.ask.meeting.template", {
-        outline,
-        fill: translate(
-          language,
-          template.fillUncovered
-            ? "agents.ask.meeting.template.uncovered"
-            : "agents.ask.meeting.template.onlyNotes",
-        ),
-        guidance: JSON.stringify(template.steps),
-      });
+      return {
+        text: translate(language, "agents.ask.meeting.template", {
+          outline,
+          fill: translate(
+            language,
+            template.fillUncovered
+              ? "agents.ask.meeting.template.uncovered"
+              : "agents.ask.meeting.template.onlyNotes",
+          ),
+          guidance: JSON.stringify(template.steps),
+        }),
+      };
     },
     askable: (mindId, documentId) => agents.askable(mindId, documentId),
     reads: (pairingId, ids, mindId) => agents.reads(pairingId, ids, mindId),
@@ -11241,7 +11257,7 @@ export function createCore(adapters: CoreAdapters): Core {
     discardInNote: async (conversationId, turnId) => {
       if (typeof conversationId !== "string" || typeof turnId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.discard(conversationId, turnId);
+      return ownAiConversations.discard(conversationId, turnId);
     },
     restoreDiscardedInNote: async (conversationId, turnId, request) => {
       if (
@@ -11357,14 +11373,8 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       await ownAiConversations.chooseMode(mindId, conversationId, mode);
     },
-    ownAiRunsHere: async () => {
-      const runner = adapters.ownAi;
-      if (!runner) return [];
-      const here = await Promise.all(
-        NOTE_CONVERSATION_CLIENTS.map((client) => runner.installed(client)),
-      );
-      return NOTE_CONVERSATION_CLIENTS.filter((_, at) => here[at]);
-    },
+    ownAiRunsHere: () =>
+      probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),
     frontAgent: (pairingId) => agentAsk.front(pairingId),
     ...versions.deckApi,
     writingDecks: () =>

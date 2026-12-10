@@ -12,6 +12,7 @@
  * - Sealed background Checks are not offered on Antigravity 1.5.20 (`agy acp` exposes no built-in
  *   Tool allowlist flag); the Check button in a Note asks in the conversation instead.
  */
+import { realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import type { OwnAiEnd, OwnAiFailure } from "../core/adapters";
 import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
@@ -86,7 +87,12 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
   prepareRun: prepareAntigravityRun,
 };
 
+/** Canonicalizes Antigravity's conversation folder so symlinked paths don't register two workspace roots (#4253). */
+export const canonicalAntigravityCwd = (cwd: string): Promise<string> =>
+  cwd === "" ? Promise.resolve(cwd) : realpath(cwd).catch(() => cwd);
+
 /** Runs a Note conversation turn on the User's own Antigravity CLI over ACP v1. */
-export function runAntigravityConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
-  return runAcpConversation(ANTIGRAVITY_ACP_PROGRAM, run);
+export async function runAntigravityConversation(run: AcpConversationRun): Promise<OwnAiEnd> {
+  const cwd = await canonicalAntigravityCwd(run.cwd);
+  return runAcpConversation(ANTIGRAVITY_ACP_PROGRAM, cwd === run.cwd ? run : { ...run, cwd });
 }

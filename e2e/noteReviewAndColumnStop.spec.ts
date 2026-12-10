@@ -19,6 +19,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  frontMind,
   launchApp,
   pointAndClick,
   removeDataFolder,
@@ -1528,9 +1529,34 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     await pointAndClick(window, window.getByTestId("note-column-close"));
     await expect(column).toHaveCount(0);
 
-    // In Note Alpha's foot (with convD selected), Stop stops ONLY Note Alpha's run (convA); convD keeps running!
+    // In Note Alpha's folded foot (with convA running in Note Alpha and convD selected in Note Beta):
+    // Stop and the chip beside it belong to Note Alpha; Note Beta's run is named apart with its own
+    // way to open Note Beta, in EN and ZH (#4260).
     await expect(askBox).toBeVisible();
-    await expect(askBox.getByTestId("note-ask-working-note")).toContainText("Note Beta");
+    await expect(window.getByTestId("conversation-menu")).toBeHidden();
+    for (const lang of ["en", "zh-CN"] as const) {
+      await setLanguage(window, lang);
+      await expect(askBox.getByTestId("note-ask-working-note")).toHaveCount(0);
+      await expect(askBox.getByTestId("note-ask-note-chip")).toContainText("Note Alpha");
+      await expect(askBox.getByTestId("note-ask-stop")).toBeVisible();
+      const apart = askBox.getByTestId("note-ask-other-note-running");
+      await expect(apart).toBeVisible();
+      await expect(apart).toContainText("Note Beta");
+      await expect(apart.getByTestId("note-ask-other-note-running-open")).toHaveText(
+        lang === "en" ? "Open “Note Beta”" : "打开“Note Beta”",
+      );
+      if (process.env.INCARNAMIND_4260_SHOT_DIR) {
+        await window.screenshot({
+          path: join(process.env.INCARNAMIND_4260_SHOT_DIR, `after-folded-foot-${lang}.png`),
+        });
+      }
+    }
+    await setLanguage(window, "en");
+    // Pressing Note Beta's own open control switches to Note Beta.
+    await pointAndClick(window, askBox.getByTestId("note-ask-other-note-running-open"));
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteB, { timeout: 15_000 });
+    await openFromAllByKey(window, `mind:${noteA}`);
+    await expect(askBox.getByTestId("note-ask-note-chip")).toContainText("Note Alpha");
     await expect(askBox.getByTestId("note-ask-stop")).toBeVisible();
     await pointAndClick(window, askBox.getByTestId("note-ask-stop"));
 
@@ -1538,6 +1564,7 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     // Now Note Alpha has no running turn -> Note Alpha's foot shows NO Stop button even though convD runs.
     await expect(askBox.getByTestId("note-ask-stop")).toHaveCount(0);
     await expect(askBox.getByTestId("note-ask-send")).toBeVisible();
+    await expect(askBox.getByTestId("note-ask-other-note-running")).toHaveCount(0);
 
     // Re-open the column (still showing convD in Note Beta while Note Alpha is in front) and press Escape
     // inside the column composer: Escape stops the shown conversation (convD), never mind-a (#4243 B4).
@@ -1548,6 +1575,138 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     await pointAndClick(window, colInput);
     await window.keyboard.press("Escape");
     await expect.poll(runningIds, { timeout: 20_000 }).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("selecting across restored changes right as Undo returns them keeps all three highlighted (#4263)", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  try {
+    await setLanguage(window, "en");
+    const editor = window.getByTestId("mind-editor");
+
+    for (const mode of ["narrow", "wide"] as const) {
+      await setWindowSize(app, window, mode === "narrow" ? 1100 : 1440, 860);
+      await seedNoteWithFourChanges(window, `Undo race ${mode}`);
+      if (mode === "wide") {
+        if ((await window.getByTestId("change-cards-layer").count()) === 0) {
+          await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        }
+        await expect(window.getByTestId("change-cards-layer")).toBeVisible();
+      } else if ((await window.getByTestId("change-cards-layer").count()) > 0) {
+        await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
+      }
+
+      await selectBetweenRuns(
+        window,
+        { para: 1, text: "Revised first", at: 8 },
+        { para: 3, text: "Revised third", at: 7 },
+      );
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([1, 2, 3]);
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator('[data-proposal-id="p1"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p4"]')).not.toHaveCount(0);
+
+      // Select across p1..p3 synchronously as soon as Undo restores them into the DOM, before
+      // selectionchange or React's stepper effects run: reproduces CI run 48471005316.
+      await window.evaluate(() => {
+        const w = window as unknown as { __undoRaceSelected?: boolean };
+        w.__undoRaceSelected = false;
+        const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+        const observer = new MutationObserver(() => {
+          if (!ed.querySelector('[data-proposal-id="p1"]')) return;
+          if (!ed.querySelector('[data-proposal-id="p3"]')) return;
+          observer.disconnect();
+          const ps = ed.querySelectorAll(":scope > p");
+          const findNode = (para: number, text: string): Node | null => {
+            const walker = document.createTreeWalker(ps[para] as HTMLElement, NodeFilter.SHOW_TEXT);
+            let node: Node | null = walker.nextNode();
+            while (node) {
+              if (node.textContent?.includes(text)) return node;
+              node = walker.nextNode();
+            }
+            return null;
+          };
+          const startNode = findNode(1, "Revised first");
+          const endNode = findNode(3, "Revised third");
+          if (!startNode || !endNode) return;
+          const range = document.createRange();
+          range.setStart(startNode, 8);
+          range.setEnd(endNode, 7);
+          const sel = document.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          w.__undoRaceSelected = true;
+        });
+        observer.observe(ed, { childList: true, subtree: true });
+      });
+
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect
+        .poll(() =>
+          window.evaluate(
+            () => (window as unknown as { __undoRaceSelected?: boolean }).__undoRaceSelected,
+          ),
+        )
+        .toBe(true);
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([1, 2, 3]);
+      const collapsed = await window.evaluate(() => document.getSelection()?.isCollapsed ?? true);
+      expect(collapsed).toBe(false);
+
+      // Reverse fault: accept p1..p3 again, then place a collapsed caret inside p3 synchronously
+      // when Undo restores p1..p3 -> caret stays in p3 (never yanked back to p1) and p3 is current.
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator('[data-proposal-id="p1"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p4"]')).not.toHaveCount(0);
+      await window.evaluate(() => {
+        const w = window as unknown as { __undoCaretPlaced?: boolean };
+        w.__undoCaretPlaced = false;
+        const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+        const observer = new MutationObserver(() => {
+          if (!ed.querySelector('[data-proposal-id="p1"]')) return;
+          if (!ed.querySelector('[data-proposal-id="p3"]')) return;
+          observer.disconnect();
+          const p3 = ed.querySelectorAll(":scope > p")[3] as HTMLElement;
+          const walker = document.createTreeWalker(p3, NodeFilter.SHOW_TEXT);
+          let node: Node | null = walker.nextNode();
+          while (node) {
+            if (node.textContent?.includes("Revised third")) break;
+            node = walker.nextNode();
+          }
+          if (!node) return;
+          const range = document.createRange();
+          range.setStart(node, 7);
+          range.collapse(true);
+          const sel = document.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          w.__undoCaretPlaced = true;
+        });
+        observer.observe(ed, { childList: true, subtree: true });
+      });
+
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect
+        .poll(() =>
+          window.evaluate(
+            () => (window as unknown as { __undoCaretPlaced?: boolean }).__undoCaretPlaced,
+          ),
+        )
+        .toBe(true);
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([3]);
+      const caretAnchor = await window.evaluate(() => ({
+        collapsed: document.getSelection()?.isCollapsed ?? false,
+        text: document.getSelection()?.anchorNode?.textContent ?? "",
+        offset: document.getSelection()?.anchorOffset ?? -1,
+      }));
+      expect(caretAnchor.collapsed).toBe(true);
+      expect(caretAnchor.text).toContain("Revised third");
+      expect(caretAnchor.offset).toBe(7);
+    }
   } finally {
     await app.close();
   }

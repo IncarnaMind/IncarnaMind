@@ -25,8 +25,10 @@ const bridge = {
     return () => undefined;
   },
   discarded: [] as [string, string][],
+  discardResult: true,
   discardInNote: async (conversationId: string, turnId: string) => {
     bridge.discarded.push([conversationId, turnId]);
+    return bridge.discardResult;
   },
   restored: [] as [string, string, string][],
   restoreResult: "restored" as RestoreDiscardedResult,
@@ -48,9 +50,14 @@ vi.stubGlobal("window", view);
 vi.stubGlobal("document", page);
 vi.stubGlobal("navigator", { userAgent: "node" });
 
-const { discardUnsentInNote, listen, selectConversation, useNoteColumns } = await import(
-  "../../src/renderer/src/ownAiInNote"
-);
+const {
+  discardInNote,
+  discardUnsentInNote,
+  listen,
+  selectConversation,
+  useNoteAsks,
+  useNoteColumns,
+} = await import("../../src/renderer/src/ownAiInNote");
 const { useUndo } = await import("../../src/renderer/src/undo");
 
 const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -61,6 +68,7 @@ const zh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tra
 beforeEach(() => {
   listen();
   bridge.discarded = [];
+  bridge.discardResult = true;
   bridge.restored = [];
   bridge.restoreResult = "restored";
   bridge.conversations = [];
@@ -148,5 +156,19 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     for (const listener of bridge.changedListeners) listener({ conversationId: "conv-1" });
     expect(useNoteColumns.getState().changed).toBe(1);
     expect(useNoteColumns.getState().turnsCache).toBeNull();
+  });
+
+  test("does not mark a turn stopped or push Undo when core.discardInNote replies false (#4292)", async () => {
+    // Even before any working event reaches the renderer, core returning false (e.g. turn already
+    // promoted to running) must prevent writing endedByTurn[turnId] = stopped or pushing Undo.
+    bridge.discardResult = false;
+    useNoteAsks.setState({ byConversation: {}, endedByTurn: {}, lastByMind: {} });
+    const ok = await discardInNote("conv-1", "turn-promoted");
+    expect(ok).toBe(false);
+    expect(useNoteAsks.getState().endedByTurn["turn-promoted"]).toBeUndefined();
+
+    await discardUnsentInNote("conv-1", { id: "turn-promoted-2", request: "Still running" });
+    expect(useNoteAsks.getState().endedByTurn["turn-promoted-2"]).toBeUndefined();
+    expect(useUndo.getState().done).toHaveLength(0);
   });
 });

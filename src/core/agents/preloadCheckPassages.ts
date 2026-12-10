@@ -31,6 +31,7 @@ export interface PreparedPreloadDelivery<R> {
   plainFallbackJson: string | null;
   plainSent: R | undefined;
   passageDocIds: readonly string[];
+  passageVersions: ReadonlyMap<string, string | undefined>;
   passageCount: number;
   delivered: boolean;
 }
@@ -237,6 +238,7 @@ export function createPreparedPreloadDelivery<R>(
   mindId: string,
   task: { title: string; passages?: readonly { documentId: string }[] },
   plainFallback: { task: object; sent: R | undefined } | null,
+  passageVersions: ReadonlyMap<string, string | undefined> = new Map(),
 ): PreparedPreloadDelivery<R> {
   return {
     mindId,
@@ -245,29 +247,39 @@ export function createPreparedPreloadDelivery<R>(
     plainFallbackJson: plainFallback ? JSON.stringify(plainFallback.task) : null,
     plainSent: plainFallback?.sent,
     passageDocIds: [...new Set((task.passages ?? []).map((each) => each.documentId))],
+    passageVersions,
     passageCount: task.passages?.length ?? 0,
     delivered: false,
   };
 }
 
 /**
- * Revalidates live Document reach right before prompt delivery and records session disclosure plus
- * activity rows once when Passage text is sent (whether or not the AI later claims the offer).
- * Falls back to the plain no-Passages offer if any offered Document left reach (#4213).
+ * Revalidates live Document reach and content versions right before prompt delivery and records
+ * session disclosure plus activity rows once when Passage text is sent (whether or not the AI
+ * later claims the offer). Falls back to the plain no-Passages offer if any offered Document left
+ * reach or changed since draw (#4213, #4253).
  */
 export function resolvePreparedPreloadDelivery<R>(
   prepared: PreparedPreloadDelivery<R>,
   liveReach: ReadonlySet<string>,
+  liveVersions: ReadonlyMap<string, string | undefined>,
   callbacks: {
     onFallback(plainSent: R | undefined): void;
     onDisclose(docIds: readonly string[], passageCount: number): void;
   },
   record = true,
-): string {
+): string | null {
   if (prepared.passageDocIds.length === 0) return prepared.taskJson;
-  if (!prepared.passageDocIds.every((id) => liveReach.has(id))) {
+  const fresh = prepared.passageDocIds.every(
+    (id) =>
+      liveReach.has(id) &&
+      prepared.passageVersions.has(id) &&
+      liveVersions.has(id) &&
+      liveVersions.get(id) === prepared.passageVersions.get(id),
+  );
+  if (!fresh) {
     if (record) callbacks.onFallback(prepared.plainSent);
-    return prepared.plainFallbackJson ?? prepared.taskJson;
+    return prepared.plainFallbackJson;
   }
   if (record && !prepared.delivered) {
     prepared.delivered = true;

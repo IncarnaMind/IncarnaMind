@@ -58,12 +58,27 @@ export const shape: LiveShape = {
       const docMatch = promptText.match(/documentId:\s*([A-Za-z0-9-]+)/);
       const documentId = docMatch?.[1] ?? "";
       const handles: DryRunExtractedHandle[] = [];
-      if (documentId) {
+      let passages: Record<string, unknown>[] | null = null;
+      const preloadedMatch = promptText.match(
+        /<preloaded-transcript-data>\n([\s\S]*?)\n<\/preloaded-transcript-data>/,
+      );
+      if (preloadedMatch?.[1]) {
+        try {
+          const parsed = JSON.parse(preloadedMatch[1]) as { passages?: unknown } | null;
+          if (parsed && Array.isArray(parsed.passages)) {
+            passages = parsed.passages as Record<string, unknown>[];
+          }
+        } catch {
+          // fall through to read_passages
+        }
+      }
+      if (!passages && documentId) {
         const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
+        passages = (read.passages as Record<string, unknown>[] | undefined) ?? [];
+      }
+      if (passages) {
         const seenQuotes = new Set<string>();
-        for (const h of helpers.extractHandles(
-          (read.passages as Record<string, unknown>[] | undefined) ?? [],
-        )) {
+        for (const h of helpers.extractHandles(passages)) {
           const key = String(h.text ?? "")
             .replace(/\s+/g, " ")
             .replace(/[.!?。！？]+$/u, "")
@@ -113,9 +128,15 @@ export const shape: LiveShape = {
           lines.push(`- ${clean} ${h.token}.`);
         }
       }
-      const readNote = await session.mcp.callTool("read_mind", { mindId, named: true });
+      const noteEmpty =
+        /^This note is empty(?: except for its title)? \(if writing into it, call propose_changes with ¶0\+ directly/m.test(
+          promptText,
+        );
+      const readNote = noteEmpty
+        ? null
+        : await session.mcp.callTool("read_mind", { mindId, named: true });
       const markdown = String(readNote?.markdown ?? "");
-      const hasExisting = /¶1\b/.test(markdown);
+      const hasExisting = !noteEmpty && /¶1\b/.test(markdown);
       const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
       const allParas: string[] = [];
       const aiParas: string[] = [];
