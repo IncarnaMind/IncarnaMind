@@ -171,6 +171,12 @@ export const messages = {
     "无法读取 rows 中的：{rows}。请按 sheets 中的行名写出数字所在的行，例如“{example}”，不要写标签；无法读取的行对每个数字都生效。",
   "agents.check.rulesAlone":
     "以上是判断这篇笔记中句子的规则；下一句太长，无法和规则一起给出。请调用 {call} 获取这一句。",
+  "agents.check.rulesOnlyTask":
+    "这次交回的结果都没有保留：task {task} 只给出了规则，没有给出句子。请带上这个 task 调用 {call} 获取句子。",
+  "agents.check.rulesPart":
+    "判断这篇笔记中句子的规则（第 {part}/{total} 部分）。请先带上这个 task 调用 {call} 获取下一部分，再开始判断。",
+  "agents.check.rulesPartLast":
+    "判断这篇笔记中句子的规则（第 {part}/{total} 部分，已给全）。请带上这个 task 调用 {call} 获取要判断的句子。",
   "agents.check.rulesRepeated": "以下规则与之前相同，在这里重复一遍，方便你对照。",
   "agents.check.sentenceHeld": "第 {n} 句：“{text}”",
   "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
