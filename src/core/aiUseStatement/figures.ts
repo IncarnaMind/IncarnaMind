@@ -144,8 +144,6 @@ export interface FigureSources {
   fragment: Y.XmlFragment;
   /** The Mind's entries in the record of AI use. */
   entries: readonly AiUseEntry[];
-  /** Own-AI conversation turns on this Mind (#4303). */
-  ownAiTurns?: readonly ownAi.OwnAiStatementTurn[];
   documents: readonly LiveDocument[];
   /** The version of the Library's own lists on this Note's side of the Folder walls (#2525). */
   libraryVersion?: string | null;
@@ -319,7 +317,6 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     }
   }
 
-  if (sources.ownAiTurns?.length) ownAi.countOwnAiTurns(sources.ownAiTurns, sources.modelName, use);
   let removed = 0;
   for (const entry of entries) {
     if (entry.kind === "assistant-change-rejected") continue;
@@ -357,6 +354,7 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     title: sources.title,
   });
   const checked: CheckedSentence[] = [];
+  const checkedForCount: ownAi.CheckedMarkForCount[] = [];
   const requests: string[] = [];
   for (const marked of checkedSentences(fragment)) {
     const { check, sentence, cited } = marked;
@@ -368,15 +366,20 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     (fromAnswer ? carried : sentences)[result === "changed" ? "needsRecheck" : result]++;
     const quoted = firstWords(comparableSentence(sentence), SENTENCE_WORDS);
     const ran = result !== "notChecked";
-    checked.push({
-      sentence: quoted.cut ? `${quoted.text}…` : quoted.text,
+    const model = ran ? sources.modelName(check.providerId, check.modelId, check.agent) : null;
+    ownAi.addCheckedSentence(
+      checked,
+      checkedForCount,
+      quoted.cut ? `${quoted.text}…` : quoted.text,
       result,
-      model: ran ? sources.modelName(check.providerId, check.modelId, check.agent) : null,
-      checkedAt: ran ? check.checkedAt : null,
-      carried: fromAnswer,
-    });
+      model,
+      ran ? check.checkedAt : null,
+      fromAnswer,
+      check.request,
+      Boolean(check.outside || check.agent),
+    );
   }
-  ownAi.countUnrecordedChecks(uses, checked, use);
+  ownAi.countUnrecordedChecks(entries, checkedForCount, use);
 
   const order = (use: Use) => USES.indexOf(use);
   return {

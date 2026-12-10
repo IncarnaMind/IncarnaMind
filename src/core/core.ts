@@ -130,7 +130,6 @@ import type { AgentReach } from "./agents/workings";
 import { createAiOutputs } from "./aiOutputs";
 import { createAiUse } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
-import { readOwnAiTurns } from "./aiUseStatement/ownAiTurns";
 import { createAnnotations } from "./annotations";
 import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
@@ -3840,7 +3839,6 @@ export function createCore(adapters: CoreAdapters): Core {
     mind: (mindId) => minds.get(mindId),
     read: (mindId, look) => content.peek(mindId, look),
     entries: (mindId) => aiUse.list(mindId),
-    ownAiTurns: (mindId) => readOwnAiTurns(db, mindId),
     providers: () => chat.list(),
     documents: () => documents.list(),
     libraryVersion: userLibraryVersion,
@@ -8371,6 +8369,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
+    recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
     isHostedEnabled: (pairing) =>

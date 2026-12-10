@@ -3,7 +3,7 @@ import type { ClaimCheckAttributes } from "../../../core/api";
 import { type ClaimCheckShown, checkedWith } from "../../../shared/claimChecks";
 import { formatDateTime } from "../../../shared/dates";
 import { andList } from "../../../shared/i18n";
-import { ownAiModelName } from "../../../shared/modelName";
+import { formatModelAtPlace, ownAiModelName } from "../../../shared/modelName";
 import { NAME_IN_LINE_COLUMNS, shortenMiddle } from "../../../shared/naming";
 import { useLanguage, useT } from "../i18n";
 import { useModelNames } from "../modelNames";
@@ -40,9 +40,9 @@ export function CheckedByLine({
   const names = by.models.map(({ modelId, providerId, agent }) => ({
     key: `${providerId}:${agent ?? ""}:${modelId ?? ""}`,
     name: agent
-      ? modelId
-        ? t("checkRecord.modelAt", { name: ownAiModelName(modelId), place: agent })
-        : agent
+      ? formatModelAtPlace(modelId ? ownAiModelName(modelId) : agent, agent, (name, place) =>
+          t("checkRecord.modelAt", { name, place }),
+        )
       : nameOf(modelId ?? "", providerId).name,
   }));
   // Each placeholder is filled by its own marker, so a language may put the time before the names.

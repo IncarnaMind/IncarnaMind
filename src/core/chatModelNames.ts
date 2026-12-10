@@ -1,5 +1,5 @@
 import { translate } from "../shared/i18n";
-import { modelName, ownAiModelName } from "../shared/modelName";
+import { formatModelAtPlace, modelName, ownAiModelName } from "../shared/modelName";
 import type { ChatProvider, ClaimCheckBasis } from "./api";
 import type { Language } from "./language";
 
@@ -101,10 +101,9 @@ export function formatScheduleModel(
   const described = describeModel(providers, model.providerId, model.modelId, model.agent);
   if (!described) return model.modelId ?? "";
   if (!model.agent) return described.name;
-  return described.place.kind === "service" && described.place.name !== described.name
-    ? translate(language, "checkRecord.modelAt", {
-        name: described.name,
-        place: described.place.name,
-      })
-    : described.name;
+  return formatModelAtPlace(
+    described.name,
+    described.place.kind === "service" ? described.place.name : null,
+    (name, place) => translate(language, "checkRecord.modelAt", { name, place }),
+  );
 }

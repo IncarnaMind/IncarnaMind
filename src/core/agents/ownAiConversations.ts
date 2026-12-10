@@ -33,6 +33,7 @@ import type {
   OwnAiStatus,
 } from "../adapters";
 import type { AiOutputs } from "../aiOutputs";
+import { recordOwnAiTurnUses } from "../aiUseStatement/ownAiTurns";
 import {
   type CheckNumbering,
   type CheckShare,
@@ -83,6 +84,7 @@ import {
   type NoteTurnProblem,
   type NoteTurnReading,
   type NoteUnseenTurn,
+  type RecordAiUseInput,
   type RestoreDiscardedResult,
   type SearchScope,
 } from "../api";
@@ -287,6 +289,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode. */
   traceAllPrograms?: boolean;
   db: Database;
+  /** Writes durable `ai_use` rows when a turn ends (#4303). */
+  recordAiUse?(inputs: RecordAiUseInput[]): void;
   /** The agents the User can ask about this Note now (or about any Note when null), newest first. */
   askable(mindId: string | null): AgentPairing[];
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
@@ -1666,10 +1670,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? options.now()
         : null;
     try {
-      const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
+      const turnModel = rest.model ?? null;
+      const outcomeKind =
+        outcome.state === "failed" ? "failed" : outcome.state === "stopped" ? "stopped" : "landed";
       finishTurn(
         turn.turnId,
-        outcome.state === "failed" ? "failed" : outcome.state === "stopped" ? "stopped" : "landed",
+        outcomeKind,
         outcome.problem,
         reply,
         storedCitations,
@@ -1682,6 +1688,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resultMeta,
         autoSeen,
         turnModel,
+      );
+      recordOwnAiTurnUses(
+        options.recordAiUse,
+        turn.mindId,
+        options.agentName(turn.pairingId),
+        turnModel,
+        outcomeKind,
+        reply,
+        rest,
+        changedCount,
+        noteChanges,
       );
       if (options.outputs) {
         options.outputs.setTurnModel(turn.turnId, turnModel);
@@ -4445,7 +4462,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           title: call.summary,
           pairingId: pairing.id,
           agent: pairing.name,
-          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          model: answeredOn ?? turn.model ?? null,
           conversationId: conversation.id,
           turnId: of.turnId,
         });
@@ -4462,7 +4479,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           title: call.handed?.title ?? call.summary,
           pairingId: pairing.id,
           agent: pairing.name,
-          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          model: answeredOn ?? turn.model ?? null,
           conversationId: conversation.id,
           turnId: of.turnId,
           savedPath: call.saved?.path ?? null,
@@ -4768,7 +4785,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       : options.conversationGrant(pairing.id, front, hears);
     activeGrant = grant;
-    grant.setModel?.(answeredOn ?? ranOn.get(conversation.id) ?? null);
+    grant.setModel?.(answeredOn ?? null);
     // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
     const onStopUnbind = () => {
       void grant.end().catch(() => undefined);

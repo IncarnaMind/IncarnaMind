@@ -2,6 +2,7 @@ import { SENTENCE_RESULT_LABELS } from "../../shared/claimChecks";
 import type { HeadVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import { formatModelAtPlace } from "../../shared/modelName";
 import type { CitationCheck, RecordCiteResult, SignOffNow } from "../api";
 import type { ModelDescription, ModelPlace } from "../chatModelNames";
 import type { Language } from "../language";
@@ -94,9 +95,12 @@ export function placeText(place: ModelPlace, t: Translator): string {
 }
 
 export const modelLabel = ({ name, place }: ModelDescription, t: Translator): string =>
-  place.kind === "service" && place.name === name
-    ? name
-    : t("checkRecord.modelAt", { name, place: placeText(place, t) });
+  formatModelAtPlace(name, placeText(place, t), (n, p) =>
+    t("checkRecord.modelAt", { name: n, place: p }),
+  );
+
+export const formatChecker = (by: { name: string; place: string | null }, t: Translator): string =>
+  formatModelAtPlace(by.name, by.place, (name, place) => t("checkRecord.modelAt", { name, place }));
 
 /** Who made a check, and where: IncarnaMind for a Citation, a model for a sentence, nothing where no check ran. */
 export function checkedBy(

@@ -91,12 +91,31 @@ export const shortModel = (id: string): string => {
   return `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 };
 
-/** Full model name for a model id reported by the User's own AI (strips context suffixes like "[1m]"). */
+/**
+ * Full model name for a model id reported by the User's own AI (#4303): strips context tags like
+ * "[1m]" and looks up the app's exact model catalog; never guesses or truncates unknown ids.
+ */
 export function ownAiModelName(modelId: string): string {
-  const base = modelId.replace(/\[[^\]]+\]$/, "").trim();
-  if (!base) return modelId.trim();
+  const trimmed = modelId.trim();
+  const base = trimmed.replace(/\[[^\]]+\]$/, "").trim();
+  if (!base) return trimmed;
   const named = modelName(base, {});
-  if (named !== base) return named;
-  const short = shortModel(base);
-  return short !== base ? `Claude ${short}` : base;
+  return named !== base ? named : trimmed;
+}
+
+/**
+ * Formats a model name with its service/program place in one place across exports and cards
+ * (#4303): collapses when place is absent or equals name ("Claude Code", never
+ * "Claude Code (Claude Code)"), and formats with language-appropriate brackets via `format`.
+ */
+export function formatModelAtPlace(
+  name: string,
+  place: string | null | undefined,
+  format: (name: string, place: string) => string,
+): string {
+  const cleanName = name.trim();
+  const cleanPlace = place?.trim() || null;
+  if (!cleanName) return cleanPlace ?? "";
+  if (!cleanPlace || cleanPlace === cleanName) return cleanName;
+  return format(cleanName, cleanPlace);
 }

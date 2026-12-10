@@ -49,7 +49,10 @@ export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAt
 
 /** Records `ai_use` rows for sentence checks landed by the User's own AI (#4303). */
 export function recordOutsideCheckUse<
-  T extends { ok: boolean; value?: { verdicts?: readonly CheckVerdictEntry[] } },
+  T extends {
+    ok: boolean;
+    value?: { request?: string; verdicts?: readonly CheckVerdictEntry[] };
+  },
 >(
   result: T,
   mindId: string,
@@ -60,6 +63,7 @@ export function recordOutsideCheckUse<
   const verdicts = result.ok && replyTurnIdOf(mindId) === null ? result.value?.verdicts : undefined;
   if (!verdicts?.length) return result;
   const modelId = reportedModel?.trim().slice(0, 200) || null;
+  const checkRequest = result.value?.request ?? null;
   const inputs: RecordAiUseInput[] = verdicts
     .filter(({ verdict }) => verdict !== "nothing_to_check")
     .map(({ verdict }) => ({
@@ -68,6 +72,7 @@ export function recordOutsideCheckUse<
       providerId: null,
       modelId,
       agent,
+      checkRequest,
       characters: 0,
       blockIds: [],
     }));

@@ -221,10 +221,14 @@ for (const { language, width, via } of CASES) {
     // The counts are the Mind's: its own-AI answer, answer added once, Document search,
     // sentence checked (all naming program + model), Citation found, and heading's section.
     const [uses, byHeading, citations] = await tablesOf(statement);
-    const modelLabel = "Claude Sonnet 5.5 (Claude Code)";
-    expect(uses).toContainEqual([text.answer, modelLabel, "1"]);
-    expect(uses).toContainEqual([text.added, modelLabel, "1"]);
-    expect(uses).toContainEqual([text.checkedUse, modelLabel, "1"]);
+    const modelLabel =
+      language === "zh-CN" ? "Claude Sonnet 5.5（Claude Code）" : "Claude Sonnet 5.5 (Claude Code)";
+    expect(uses).toEqual([
+      text.usesColumns,
+      [text.answer, modelLabel, "1"],
+      [text.added, modelLabel, "1"],
+      [text.checkedUse, modelLabel, "1"],
+    ]);
     expect(byHeading?.at(1)?.slice(0, 3)).toEqual([text.heading, "1", "0"]);
     expect(Number(byHeading?.at(1)?.[3])).toBeGreaterThan(0);
     expect(citations?.at(1)).toEqual([text.found, String(found)]);
@@ -331,12 +335,20 @@ for (const language of ["en", "zh-CN"] as const) {
       timeout: 30_000,
     });
 
+    // B1 (#4303): typing in a checked paragraph must keep `agent` on the paragraph's check marks
+    // so exporting afterwards names the program and model without raw ids or double-counting.
+    await line.click();
+    await window.keyboard.press("End");
+    await window.keyboard.type(" Extra.");
+    await expect(line).toContainText("Extra.");
+
     await runCommand(window, "palette", text, `ai-statement-checks-${language}`);
 
     const statement = editorOf(window);
     await expect(statement.getByRole("heading")).toHaveText(text.sections);
     const [uses, , listed] = await tablesOf(statement);
-    const modelLabel = "Claude Sonnet 5.5 (Claude Code)";
+    const modelLabel =
+      language === "zh-CN" ? "Claude Sonnet 5.5（Claude Code）" : "Claude Sonnet 5.5 (Claude Code)";
     expect(uses).toEqual([text.usesColumns, [text.checkedUse, modelLabel, "2"]]);
     const days = [formatDate(started, language), formatDate(new Date(), language)];
     const [head, ...rows] = listed ?? [];

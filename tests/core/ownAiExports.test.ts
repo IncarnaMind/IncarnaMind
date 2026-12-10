@@ -1,21 +1,34 @@
 /**
  * Exports on the User's own AI path (#4303): AI-use statement (answers, searches, text added,
- * pure and mixed checks), Check record (PDF and CSV), and Figure schedule (Excel), in en and zh-CN.
- * Also verifies legacy pre-#4303 records keep "Not recorded" with no backfill.
+ * accepted changes, pure and mixed checks), Check record (PDF and CSV), and Figure schedule (Excel),
+ * in en and zh-CN. Covers durable counts after delete/disconnect/revoke (B2), PDF program-name
+ * collapse without duplication (B3), check-run-id matching without hiding legacy checks or
+ * double-counting (B4), exact model naming without guessing or inheriting previous turn's model
+ * (Follow-up 1), one-request-one-row accounting (Follow-up 2), and whole-table assertions +
+ * accepted-change model path (Follow-up 3).
  */
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
-import { ALL_SHARED_ID, type ClaimCheckAttributes, type Core, DATABASE_FILE } from "../../src/core";
+import {
+  ALL_SHARED_ID,
+  type ClaimCheckAttributes,
+  type Core,
+  DATABASE_FILE,
+  type RecordAiUseInput,
+} from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import { countOwnAiTurns } from "../../src/core/aiUseStatement/ownAiTurns";
+import { replyTargetId } from "../../src/core/agents/askedChecks";
+import { ownAiTurnUses } from "../../src/core/aiUseStatement/ownAiTurns";
 import { recordOutsideCheckUse } from "../../src/core/answers/checks/outsideMark";
 import { markSentence } from "../../src/core/answers/checks/sentences";
 import { openDatabase } from "../../src/core/storage";
 import { checkedWith, inheritJudgeIdentity } from "../../src/shared/claimCheckJudges";
 import { checkWithParts } from "../../src/shared/claimParts";
 import { translate } from "../../src/shared/i18n";
+import { ownAiModelName } from "../../src/shared/modelName";
+import { aiUseOfAccepted, resolveProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -54,6 +67,15 @@ async function statementTables(core: Core, mindId: string): Promise<string[][][]
   return tables;
 }
 
+const usesHeader = (language: "en" | "zh-CN") => [
+  translate(language, "aiStatement.uses.column.use"),
+  translate(language, "aiStatement.uses.column.model"),
+  translate(language, "aiStatement.uses.column.times"),
+];
+
+const ownLabel = (language: "en" | "zh-CN", model: string, program: string) =>
+  translate(language, "checkRecord.modelAt", { name: model, place: program });
+
 function sheetInlineStrings(xlsxBytes: Buffer): string[] {
   const files = unzip(xlsxBytes);
   const xml = [files.get("xl/worksheets/sheet1.xml"), files.get("xl/sharedStrings.xml")]
@@ -63,14 +85,47 @@ function sheetInlineStrings(xlsxBytes: Buffer): string[] {
   return [...xml.matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((m) => m[1] ?? "");
 }
 
+function legacyCheckMark(
+  id: string,
+  request: string,
+  text: string,
+  overrides: Partial<ClaimCheckAttributes> = {},
+): ClaimCheckAttributes {
+  return {
+    id,
+    request,
+    action: "check-against-documents",
+    state: "supported",
+    reason: null,
+    detail: null,
+    providerId: null,
+    modelId: "Claude Code",
+    text,
+    evidence: null,
+    says: null,
+    unsupported: null,
+    calculation: null,
+    citedCaseUnchecked: false,
+    citedCaseFound: false,
+    scope: { folderId: null, widened: false },
+    versions: [],
+    excluded: [],
+    checkedAt: "2026-10-14T09:00:00.000Z",
+    outside: true,
+    ...overrides,
+  };
+}
+
 beforeAll(() => buildAgentShim(), 60_000);
 
 describe("Exports with the User's own AI (#4303)", () => {
   for (const language of ["en", "zh-CN"] as const) {
     test(`AI-use statement, Check record, and Figure schedule name the own AI program and model (${language})`, async () => {
       const exportsDir = await createTempDataFolder();
-      let mode: "ask" | "ask-haiku" | "ask-nomodel" | "check" | "check-nomodel" = "ask";
+      let mode: "ask" | "ask-haiku" | "ask-nomodel" | "ask-edit" | "check" | "check-nomodel" =
+        "ask";
       let lastPdfHtml = "";
+      let activeMindId = "";
 
       const makeRunner = (): OwnAiRunner => ({
         installed: async () => true,
@@ -79,7 +134,7 @@ describe("Exports with the User's own AI (#4303)", () => {
         status: async () => ({ kind: "ready" }),
         async run(request: RunRequest): Promise<RunEnd> {
           request.started?.();
-          if (mode === "ask" || mode === "check") {
+          if (mode === "ask" || mode === "ask-edit" || mode === "check") {
             request.progress?.({ kind: "model", model: "claude-sonnet-5-5[1m]" });
           } else if (mode === "ask-haiku") {
             request.progress?.({ kind: "model", model: "claude-haiku-5-5" });
@@ -113,10 +168,38 @@ describe("Exports with the User's own AI (#4303)", () => {
                   state: "failed",
                   action: { kind: "search", value: "failed query" },
                 });
+                request.progress?.({
+                  kind: "own",
+                  id: "ws-denied",
+                  state: "refused",
+                  action: { kind: "search", value: "denied query" },
+                });
               }
               return {
                 kind: "finished",
                 reply: "The ferry carried 212,000 passengers in 2025.",
+              };
+            }
+            if (mode === "ask-edit") {
+              const read = structured<{ version: string }>(
+                await agent.callTool({
+                  name: "read_mind",
+                  arguments: { mindId: activeMindId, named: true },
+                }),
+              );
+              structured(
+                await agent.callTool({
+                  name: "propose_changes",
+                  arguments: {
+                    mindId: activeMindId,
+                    version: read.version,
+                    changes: [{ paragraph: "¶1+", text: "Summer crossings were busiest in July." }],
+                  },
+                }),
+              );
+              return {
+                kind: "finished",
+                reply: "I added a sentence about summer crossings.",
               };
             }
             const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
@@ -192,29 +275,31 @@ describe("Exports with the User's own AI (#4303)", () => {
           name: "Claude Code",
           client: "claude-code",
           folderIds: [ALL_SHARED_ID],
+          propose: true,
         });
         core.on("consent.requested", (req) => {
           void core.respondToConsent(req.requestId, true);
         });
 
         const mind = await core.createMind({ title: "Ferry Note" });
+        activeMindId = mind.id;
         const client = await connectToMind(core, mind.id);
         writeMind(client, [note("The ferry carried 212,000 passengers in 2025.")]);
         await client.settled();
 
-        const waitTurn = () =>
-          new Promise<void>((resolve) => {
+        const waitTurn = (targetMindId: string) =>
+          new Promise<string>((resolve) => {
             const off = core.on("agents.noteTurn", (ev) => {
-              if (ev.mindId === mind.id && ev.state !== "working") {
+              if (ev.mindId === targetMindId && ev.state !== "working") {
                 off();
-                resolve();
+                resolve(ev.state);
               }
             });
           });
 
-        // Turn 1: Sonnet 5.5 + MCP search + 1 completed web search + 1 failed web search
+        // Turn 1: Sonnet 5.5 + MCP search + 1 completed web search + 1 failed + 1 denied
         mode = "ask";
-        const t1 = waitTurn();
+        const t1 = waitTurn(mind.id);
         const ask1 = await core.askInNote({
           mindId: mind.id,
           words: "How many passengers in 2025?",
@@ -222,20 +307,80 @@ describe("Exports with the User's own AI (#4303)", () => {
         });
         expect(ask1.kind).toBe("started");
         await t1;
+        const convId = ask1.kind === "started" ? ask1.conversationId : null;
 
-        // Turn 2 in the SAME conversation switches to Haiku 5.5: Turn 1's stored model must stay Sonnet!
+        // Turn 2 in the SAME conversation switches to Haiku 5.5: Turn 1's stored model must stay Sonnet.
         mode = "ask-haiku";
-        const t2 = waitTurn();
-        const ask2 = await core.askInNote({
-          mindId: mind.id,
-          words: "Summarize that.",
-          pairingId: claude.pairing.id,
-          conversationId: ask1.kind === "started" ? ask1.conversationId : null,
-        });
-        expect(ask2.kind).toBe("started");
+        const t2 = waitTurn(mind.id);
+        expect(
+          (
+            await core.askInNote({
+              mindId: mind.id,
+              words: "Summarize that.",
+              pairingId: claude.pairing.id,
+              conversationId: convId,
+            })
+          ).kind,
+        ).toBe("started");
         await t2;
 
-        // Verify SQLite own_ai_turns.model persisted independently per turn (never rewritten).
+        // Turn 3 in the SAME conversation reports NO model: must NOT inherit Haiku from Turn 2.
+        mode = "ask-nomodel";
+        const t3 = waitTurn(mind.id);
+        expect(
+          (
+            await core.askInNote({
+              mindId: mind.id,
+              words: "One more line?",
+              pairingId: claude.pairing.id,
+              conversationId: convId,
+            })
+          ).kind,
+        ).toBe("started");
+        await t3;
+
+        // Turn 4: edits THIS Note via propose_changes + writes a reply.
+        // Core auto-accepts the proposal (carrying Sonnet via grant.setModel -> outsideAgentMade
+        // -> proposalRequestOf -> aiUseOfAccepted), and records it ONCE under accepted changes
+        // (NOT again under Answers written).
+        mode = "ask-edit";
+        const t4 = waitTurn(mind.id);
+        expect(
+          (
+            await core.askInNote({
+              mindId: mind.id,
+              words: "Add a sentence about summer crossings.",
+              pairingId: claude.pairing.id,
+              conversationId: convId,
+            })
+          ).kind,
+        ).toBe("started");
+        expect(await t4).toBe("landed");
+        await client.settled();
+
+        // Accept Turn 4's waiting proposal through the shared proposal-resolution path (pins M2h, M7, M7b, M7c, M7e).
+        let acceptedInputs: RecordAiUseInput[] = [];
+        client.doc.transact(() => {
+          const accepted = resolveProposals(client.blocks, () => true, "accept");
+          expect(accepted.length).toBeGreaterThan(0);
+          acceptedInputs = aiUseOfAccepted(
+            client.doc,
+            mind.id,
+            accepted,
+            "2026-11-04T14:20:00.000Z",
+          );
+        });
+        await client.settled();
+        expect(acceptedInputs).toEqual([
+          expect.objectContaining({
+            kind: "outside-agent-change-accepted",
+            agent: "Claude Code",
+            modelId: "claude-sonnet-5-5[1m]",
+          }),
+        ]);
+        await core.recordAiUse(acceptedInputs);
+
+        // Verify SQLite own_ai_turns.model persisted independently per turn (null stays null, never inherited).
         const db = openDatabase(join(dataDir, DATABASE_FILE));
         const storedModels = db
           .all<{ model: string | null }>(
@@ -243,9 +388,14 @@ describe("Exports with the User's own AI (#4303)", () => {
           )
           .map((row) => row.model);
         db.close();
-        expect(storedModels).toEqual(["claude-sonnet-5-5[1m]", "claude-haiku-5-5"]);
+        expect(storedModels).toEqual([
+          "claude-sonnet-5-5[1m]",
+          "claude-haiku-5-5",
+          null,
+          "claude-sonnet-5-5[1m]",
+        ]);
 
-        // Row 2: Put reply in Note with agent + modelId
+        // Put reply in Note with agent + modelId
         await core.recordAiUse([
           {
             mindId: mind.id,
@@ -258,7 +408,7 @@ describe("Exports with the User's own AI (#4303)", () => {
           },
         ]);
 
-        // Row 3, 4, 5: Own-AI check with reported model
+        // Own-AI check with reported model (checks both sentences in the Note)
         mode = "check";
         const checkDone = new Promise<void>((resolve) => {
           const off = core.on("agents.ownCheck", (ev) => {
@@ -271,49 +421,30 @@ describe("Exports with the User's own AI (#4303)", () => {
         expect((await core.checkWithOwnAi(mind.id, claude.pairing.id)).kind).toBe("started");
         await checkDone;
 
-        // Check AI-use statement (Rows 1, 2, 3)
-        const [uses, , checkedRows] = await statementTables(core, mind.id);
-        const sonnetLabel = "Claude Sonnet 5.5 (Claude Code)";
-        const haikuLabel = "Claude Haiku 5.5 (Claude Code)";
-        expect(uses).toContainEqual([
-          translate(language, "aiStatement.use.answer"),
-          sonnetLabel,
-          "1",
-        ]);
-        expect(uses).toContainEqual([
-          translate(language, "aiStatement.use.answer"),
-          haikuLabel,
-          "1",
-        ]);
-        expect(uses).toContainEqual([
-          translate(language, "aiStatement.use.answer-added"),
-          sonnetLabel,
-          "1",
-        ]);
-        expect(uses).toContainEqual([
-          translate(language, "aiStatement.use.search-documents"),
-          sonnetLabel,
-          "1",
-        ]);
-        expect(uses).toContainEqual([
-          translate(language, "aiStatement.use.search-documents"),
-          haikuLabel,
-          "1",
-        ]);
-        // Only the completed web search is counted, not the failed one.
-        expect(uses).toContainEqual([
-          translate(language, "aiStatement.use.search-web"),
-          sonnetLabel,
-          "1",
-        ]);
-        expect(uses).toContainEqual([
-          translate(language, "aiStatement.use.sentence-checked"),
-          sonnetLabel,
-          "1",
-        ]);
+        const sonnetLabel = ownLabel(language, "Claude Sonnet 5.5", "Claude Code");
+        const haikuLabel = ownLabel(language, "Claude Haiku 5.5", "Claude Code");
+
+        // Whole Uses table assertion (no extra, missing, or mislabelled rows; edit turn NOT double-counted as answer).
+        const tables = await statementTables(core, mind.id);
+        const uses = tables[0];
+        const checkedRows = tables.at(-1);
+        const expectedUses = [
+          usesHeader(language),
+          [translate(language, "aiStatement.use.answer"), "Claude Code", "1"],
+          [translate(language, "aiStatement.use.answer"), haikuLabel, "1"],
+          [translate(language, "aiStatement.use.answer"), sonnetLabel, "1"],
+          [translate(language, "aiStatement.use.answer-added"), sonnetLabel, "1"],
+          [translate(language, "aiStatement.use.outside-agent-change-accepted"), sonnetLabel, "1"],
+          [translate(language, "aiStatement.use.search-documents"), "Claude Code", "1"],
+          [translate(language, "aiStatement.use.search-documents"), haikuLabel, "1"],
+          [translate(language, "aiStatement.use.search-documents"), sonnetLabel, "1"],
+          [translate(language, "aiStatement.use.search-web"), sonnetLabel, "1"],
+          [translate(language, "aiStatement.use.sentence-checked"), sonnetLabel, "2"],
+        ];
+        expect(uses).toEqual(expectedUses);
         expect(checkedRows?.[1]?.[2]).toBe(sonnetLabel);
 
-        // Row 3 mixed Note: add an older built-in sentence-checked entry; BOTH must appear in Uses!
+        // Mixed Note: add an older built-in sentence-checked entry; BOTH appear in Uses (built-in keeps half-width).
         const builtIn = await core.saveChatProvider({
           kind: "anthropic",
           apiKey: "sk-ant-test",
@@ -330,34 +461,29 @@ describe("Exports with the User's own AI (#4303)", () => {
           },
         ]);
         const [mixedUses] = await statementTables(core, mind.id);
-        expect(mixedUses).toContainEqual([
-          translate(language, "aiStatement.use.sentence-checked"),
-          "Claude Haiku 5.5 (Anthropic)",
-          "1",
-        ]);
-        expect(mixedUses).toContainEqual([
-          translate(language, "aiStatement.use.sentence-checked"),
-          sonnetLabel,
-          "1",
+        expect(mixedUses).toEqual([
+          ...expectedUses.slice(0, -1),
+          [
+            translate(language, "aiStatement.use.sentence-checked"),
+            "Claude Haiku 5.5 (Anthropic)",
+            "1",
+          ],
+          [translate(language, "aiStatement.use.sentence-checked"), sonnetLabel, "2"],
         ]);
 
-        // Row 4: Check record (PDF HTML + CSV)
+        // Check record (PDF HTML + CSV) with reported model
         const savedRecord = await core.saveCheckRecord(mind.id);
         expect(savedRecord.status).toBe("saved");
         if (savedRecord.status !== "saved") return;
         const csvPath = savedRecord.file.path.replace(/\.pdf$/i, ".csv");
         const csv = await readFile(csvPath, "utf8");
-        const expectedAt = translate(language, "checkRecord.modelAt", {
-          name: "Claude Sonnet 5.5",
-          place: "Claude Code",
-        });
-        expect(csv).toContain(expectedAt);
+        expect(csv).toContain(sonnetLabel);
         expect(csv).toContain(",Claude Sonnet 5.5,Claude Code,");
         expect(csv).not.toContain(translate(language, "checkRecord.notRecorded"));
-        expect(lastPdfHtml).toContain(expectedAt);
+        expect(lastPdfHtml).toContain(sonnetLabel);
         expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
 
-        // Row 5: Figure schedule (read + Excel)
+        // Figure schedule (read + Excel)
         const fig = await core.getFigureSchedule(mind.id);
         expect(fig.model).toEqual({
           providerId: null,
@@ -368,24 +494,17 @@ describe("Exports with the User's own AI (#4303)", () => {
         expect(savedFig.status).toBe("saved");
         if (savedFig.status !== "saved") return;
         const figStrings = sheetInlineStrings(await readFile(savedFig.file.path));
-        expect(figStrings).toContain(expectedAt);
+        expect(figStrings).toContain(sonnetLabel);
         expect(figStrings).not.toContain(translate(language, "checkRecord.notRecorded"));
 
-        // Unreported model: prints program name alone ("Claude Code"), never "Not recorded" or duplicated.
+        // Unreported model: prints program name alone ("Claude Code") in statement, CSV, PDF HTML (B3), and schedule.
         const mindNoModel = await core.createMind({ title: "No Model Note" });
         const clientNoModel = await connectToMind(core, mindNoModel.id);
         writeMind(clientNoModel, [note("The ferry carried 212,000 passengers in 2025.")]);
         await clientNoModel.settled();
 
         mode = "ask-nomodel";
-        const tNoModel = new Promise<void>((resolve) => {
-          const off = core.on("agents.noteTurn", (ev) => {
-            if (ev.mindId === mindNoModel.id && ev.state !== "working") {
-              off();
-              resolve();
-            }
-          });
-        });
+        const tNoModel = waitTurn(mindNoModel.id);
         expect(
           (
             await core.askInNote({
@@ -411,16 +530,13 @@ describe("Exports with the User's own AI (#4303)", () => {
         await checkNoModelDone;
 
         const [noModelUses] = await statementTables(core, mindNoModel.id);
-        expect(noModelUses).toContainEqual([
-          translate(language, "aiStatement.use.answer"),
-          "Claude Code",
-          "1",
+        expect(noModelUses).toEqual([
+          usesHeader(language),
+          [translate(language, "aiStatement.use.answer"), "Claude Code", "1"],
+          [translate(language, "aiStatement.use.search-documents"), "Claude Code", "1"],
+          [translate(language, "aiStatement.use.sentence-checked"), "Claude Code", "1"],
         ]);
-        expect(noModelUses).toContainEqual([
-          translate(language, "aiStatement.use.sentence-checked"),
-          "Claude Code",
-          "1",
-        ]);
+        lastPdfHtml = "";
         const savedNoModelRec = await core.saveCheckRecord(mindNoModel.id);
         expect(savedNoModelRec.status).toBe("saved");
         if (savedNoModelRec.status === "saved") {
@@ -432,14 +548,95 @@ describe("Exports with the User's own AI (#4303)", () => {
           expect(noModelCsv).not.toContain("Claude Code (Claude Code)");
           expect(noModelCsv).not.toContain("Claude Code（Claude Code）");
           expect(noModelCsv).not.toContain(translate(language, "checkRecord.notRecorded"));
+          // B3: PDF HTML prints "Claude Code" without duplicating the program name in brackets.
+          expect(lastPdfHtml).toContain("Claude Code");
+          expect(lastPdfHtml).not.toContain("Claude Code (Claude Code)");
+          expect(lastPdfHtml).not.toContain("Claude Code（Claude Code）");
+          expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
         }
         const savedNoModelFig = await core.saveFigureScheduleExport(mindNoModel.id);
         expect(savedNoModelFig.status).toBe("saved");
         if (savedNoModelFig.status === "saved") {
           const strings = sheetInlineStrings(await readFile(savedNoModelFig.file.path));
           expect(strings).toContain("Claude Code");
+          expect(strings).not.toContain("Claude Code (Claude Code)");
+          expect(strings).not.toContain("Claude Code（Claude Code）");
           expect(strings).not.toContain(translate(language, "checkRecord.notRecorded"));
         }
+
+        // B3 + M4a4/M4a5: multi-part sentence in PDF HTML checked by Codex (no model) and Claude Code (Sonnet).
+        const partsMind = await core.createMind({ title: "Multi-part Check Note" });
+        const partsClient = await connectToMind(core, partsMind.id);
+        const partSentence = "The ferry ran twice and tickets cost five dollars.";
+        writeMind(partsClient, [note(partSentence)]);
+        await partsClient.settled();
+        const partMark = checkWithParts(
+          legacyCheckMark(randomUUID(), "part-req", partSentence, {
+            modelId: null,
+            agent: "Codex",
+            state: "unsupported",
+          }),
+          [
+            {
+              span: { start: 0, end: 20 },
+              kind: "fact",
+              verdict: "supported",
+              providerId: null,
+              modelId: null,
+              agent: "Codex",
+              checkedAt: "2026-10-14T09:00:00.000Z",
+              evidence: [],
+              says: null,
+              unsupported: null,
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              versions: [],
+              excluded: [],
+              reason: null,
+              detail: null,
+            },
+            {
+              span: { start: 25, end: partSentence.length },
+              kind: "fact",
+              verdict: "unsupported",
+              providerId: null,
+              modelId: "claude-sonnet-5-5[1m]",
+              agent: "Claude Code",
+              checkedAt: "2026-10-14T09:05:00.000Z",
+              evidence: [],
+              says: null,
+              unsupported: null,
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              versions: [],
+              excluded: [],
+              reason: null,
+              detail: null,
+            },
+          ],
+        );
+        partsClient.doc.transact(() => {
+          const firstBlock = partsClient.blocks.get(0);
+          if (firstBlock && "get" in firstBlock) {
+            markSentence(
+              firstBlock as Parameters<typeof markSentence>[0],
+              0,
+              partSentence.length,
+              partMark,
+            );
+          }
+        });
+        await partsClient.settled();
+        lastPdfHtml = "";
+        const savedPartsRec = await core.saveCheckRecord(partsMind.id);
+        expect(savedPartsRec.status).toBe("saved");
+        expect(lastPdfHtml).toContain("Codex");
+        expect(lastPdfHtml).not.toContain("Codex (Codex)");
+        expect(lastPdfHtml).not.toContain("Codex（Codex）");
+        expect(lastPdfHtml).toContain(sonnetLabel);
+        expect(lastPdfHtml).not.toContain(translate(language, "checkRecord.notRecorded"));
 
         // Legacy pre-#4303 check mark (providerId: null, agent absent, modelId: "Claude Code"):
         // keeps "Not recorded" with no backfill (Ruling #2).
@@ -447,28 +644,11 @@ describe("Exports with the User's own AI (#4303)", () => {
         const legacyClient = await connectToMind(core, legacyMind.id);
         writeMind(legacyClient, [note("The ferry carried 212,000 passengers in 2025.")]);
         await legacyClient.settled();
-        const legacyMark: ClaimCheckAttributes = {
-          id: randomUUID(),
-          request: "legacy-req",
-          action: "check-against-documents",
-          state: "supported",
-          reason: null,
-          detail: null,
-          providerId: null,
-          modelId: "Claude Code",
-          text: "The ferry carried 212,000 passengers in 2025.",
-          evidence: null,
-          says: null,
-          unsupported: null,
-          calculation: null,
-          citedCaseUnchecked: false,
-          citedCaseFound: false,
-          scope: { folderId: null, widened: false },
-          versions: [],
-          excluded: [],
-          checkedAt: "2026-10-14T09:00:00.000Z",
-          outside: true,
-        };
+        const legacyMark = legacyCheckMark(
+          randomUUID(),
+          "legacy-req",
+          "The ferry carried 212,000 passengers in 2025.",
+        );
         legacyClient.doc.transact(() => {
           const firstBlock = legacyClient.blocks.get(0);
           if (firstBlock && "get" in firstBlock) {
@@ -499,33 +679,20 @@ describe("Exports with the User's own AI (#4303)", () => {
           expect(strings).toContain(translate(language, "checkRecord.notRecorded"));
         }
 
-        // After restarting the core, persisted own_ai_turns.model and steps still name the
-        // program and each turn's model in the AI-use statement and on NoteTurn.
+        // After restarting the core, persisted own_ai_turns.model and durable ai_use rows survive.
         closed = true;
         core.close();
         const reopened = startCore(dataDir, { paths: { documents: exportsDir } });
         try {
           const turnsAfter = await reopened.noteTurnsForMind(mind.id);
-          expect(turnsAfter.map((each) => each.model)).toEqual([
+          expect(turnsAfter.map((each) => each.model ?? null)).toEqual([
             "claude-sonnet-5-5[1m]",
             "claude-haiku-5-5",
+            null,
+            "claude-sonnet-5-5[1m]",
           ]);
           const [afterRestartUses] = await statementTables(reopened, mind.id);
-          expect(afterRestartUses).toContainEqual([
-            translate(language, "aiStatement.use.answer"),
-            sonnetLabel,
-            "1",
-          ]);
-          expect(afterRestartUses).toContainEqual([
-            translate(language, "aiStatement.use.answer"),
-            haikuLabel,
-            "1",
-          ]);
-          expect(afterRestartUses).toContainEqual([
-            translate(language, "aiStatement.use.search-web"),
-            sonnetLabel,
-            "1",
-          ]);
+          expect(afterRestartUses).toEqual(mixedUses);
         } finally {
           reopened.close();
         }
@@ -534,6 +701,278 @@ describe("Exports with the User's own AI (#4303)", () => {
       }
     }, 60_000);
   }
+
+  // protects=deleting a conversation, disconnecting the AI, or revoking hosted-agents consent keeps the durable own-AI reply and search counts in the AI-use statement (#4303 B2); fails_when=statement reads from own_ai_turns or forget() wipes ai_use rows
+  test("deleting the conversation, disconnecting the AI, or revoking consent keeps AI-use counts intact (B2)", async () => {
+    const makeRunner = (): OwnAiRunner => ({
+      installed: async () => true,
+      purge: async () => true,
+      choosesModes: (c) => c === "claude-code",
+      status: async () => ({ kind: "ready" }),
+      async run(request: RunRequest): Promise<RunEnd> {
+        request.started?.();
+        request.progress?.({ kind: "model", model: "claude-sonnet-5-5[1m]" });
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          await agent.callTool({ name: "search", arguments: { query: "212,000" } });
+          request.progress?.({
+            kind: "own",
+            id: "ws-1",
+            state: "done",
+            action: { kind: "search", value: "ferry 2025" },
+          });
+          return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
+        } finally {
+          await agent.close();
+        }
+      },
+    });
+
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: makeRunner() },
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      await addAndProcess(core, [
+        await writeSourceFile(
+          sources,
+          "Ferry.md",
+          "# Ferry\n\nIn 2025, the ferry carried 212,000 passengers.\n",
+        ),
+      ]);
+      await core.setAgentsEnabled(true);
+      core.on("consent.requested", (req) => {
+        void core.respondToConsent(req.requestId, true);
+      });
+
+      const runOneAsk = async (title: string) => {
+        const claude = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const mind = await core.createMind({ title });
+        const done = new Promise<void>((resolve) => {
+          const off = core.on("agents.noteTurn", (ev) => {
+            if (ev.mindId === mind.id && ev.state !== "working") {
+              off();
+              resolve();
+            }
+          });
+        });
+        const started = await core.askInNote({
+          mindId: mind.id,
+          words: "How many passengers?",
+          pairingId: claude.pairing.id,
+        });
+        expect(started.kind).toBe("started");
+        await done;
+        const [before] = await statementTables(core, mind.id);
+        expect(before).toEqual([
+          usesHeader("en"),
+          ["Answers written", "Claude Sonnet 5.5 (Claude Code)", "1"],
+          ["Searches of the author’s own Documents", "Claude Sonnet 5.5 (Claude Code)", "1"],
+          ["Web searches", "Claude Sonnet 5.5 (Claude Code)", "1"],
+        ]);
+        return {
+          mind,
+          pairing: claude.pairing,
+          conversationId: started.kind === "started" ? started.conversationId : "",
+          before,
+        };
+      };
+
+      // 1. Delete the conversation
+      const a = await runOneAsk("Delete Conv Note");
+      await core.deleteNoteConversation(a.conversationId);
+      expect((await statementTables(core, a.mind.id))[0]).toEqual(a.before);
+      await core.disconnectAgent(a.pairing.id);
+
+      // 2. Disconnect the AI
+      const b = await runOneAsk("Disconnect Note");
+      await core.disconnectAgent(b.pairing.id);
+      expect((await statementTables(core, b.mind.id))[0]).toEqual(b.before);
+
+      // 3. Take the agreement (consent) back
+      const c = await runOneAsk("Revoke Consent Note");
+      await core.revokeConsent("hosted-agents", "claude-code");
+      expect((await statementTables(core, c.mind.id))[0]).toEqual(c.before);
+    } finally {
+      core.close();
+    }
+  }, 60_000);
+
+  // protects=countUnrecordedChecks matches by checkRequest id rather than label string, so legacy own-AI checks are never hidden by a newer no-model check, altered marks never double-count, and mixed built-in + legacy own-AI checks count both (#4303 B4/M3); fails_when=matching falls back to model label string or all-or-nothing recorded check
+  test("matches checks by check_request id: keeps legacy own-AI checks alongside new checks and never double-counts (B4/M3)", async () => {
+    const core = startCore(await createTempDataFolder());
+    try {
+      // (a) 3 legacy main own-AI checks (no ai_use rows) + 1 new no-model own-AI check -> total 4
+      const mindA = await core.createMind({ title: "Legacy Plus New" });
+      const clientA = await connectToMind(core, mindA.id);
+      const sentences = ["One fact.", "Two fact.", "Three fact.", "Four fact."];
+      writeMind(
+        clientA,
+        sentences.map((s) => note(s)),
+      );
+      await clientA.settled();
+      clientA.doc.transact(() => {
+        for (const [i, text] of sentences.entries()) {
+          const el = clientA.blocks.get(i);
+          if (el && "get" in el) {
+            markSentence(
+              el as Parameters<typeof markSentence>[0],
+              0,
+              text.length,
+              legacyCheckMark(
+                `chk-${i}`,
+                i < 3 ? `legacy-${i}` : "new-req-4",
+                text,
+                i === 3 ? { modelId: null, agent: "Claude Code" } : {},
+              ),
+            );
+          }
+        }
+      });
+      await clientA.settled();
+      await core.recordAiUse([
+        {
+          mindId: mindA.id,
+          kind: "sentence-checked",
+          providerId: null,
+          modelId: null,
+          agent: "Claude Code",
+          checkRequest: "new-req-4",
+          characters: 0,
+          blockIds: [],
+        },
+      ]);
+      expect((await statementTables(core, mindA.id))[0]).toEqual([
+        usesHeader("en"),
+        ["Sentences checked against the Documents", "Claude Code", "4"],
+      ]);
+
+      // (b) Altered mark whose label differs from ai_use row, same check_request -> never double-counts!
+      const mindB = await core.createMind({ title: "No Double Count" });
+      const clientB = await connectToMind(core, mindB.id);
+      writeMind(clientB, [note("Alpha sentence."), note("Beta sentence.")]);
+      await clientB.settled();
+      clientB.doc.transact(() => {
+        for (const [i, text] of ["Alpha sentence.", "Beta sentence."].entries()) {
+          const el = clientB.blocks.get(i);
+          if (el && "get" in el) {
+            markSentence(
+              el as Parameters<typeof markSentence>[0],
+              0,
+              text.length,
+              legacyCheckMark(`mut-${i}`, "req-same", text, {
+                modelId: "claude-sonnet-5-5[1m]",
+                agent: undefined,
+              }),
+            );
+          }
+        }
+      });
+      await clientB.settled();
+      await core.recordAiUse([
+        {
+          mindId: mindB.id,
+          kind: "sentence-checked",
+          providerId: null,
+          modelId: "claude-sonnet-5-5[1m]",
+          agent: "Claude Code",
+          checkRequest: "req-same",
+          characters: 0,
+          blockIds: [],
+        },
+        {
+          mindId: mindB.id,
+          kind: "sentence-checked",
+          providerId: null,
+          modelId: "claude-sonnet-5-5[1m]",
+          agent: "Claude Code",
+          checkRequest: "req-same",
+          characters: 0,
+          blockIds: [],
+        },
+      ]);
+      expect((await statementTables(core, mindB.id))[0]).toEqual([
+        usesHeader("en"),
+        ["Sentences checked against the Documents", "Claude Sonnet 5.5 (Claude Code)", "2"],
+      ]);
+
+      // (c) Mixed Note: built-in ai_use row + legacy own-AI page mark with no ai_use row -> BOTH counted (M3)
+      const mindC = await core.createMind({ title: "Mixed Legacy" });
+      const clientC = await connectToMind(core, mindC.id);
+      writeMind(clientC, [note("Built-in sentence."), note("Own-AI sentence.")]);
+      await clientC.settled();
+      const builtIn = await core.saveChatProvider({
+        kind: "anthropic",
+        apiKey: "sk-ant-test",
+        modelId: "claude-haiku-5-5",
+      });
+      clientC.doc.transact(() => {
+        const el0 = clientC.blocks.get(0);
+        const el1 = clientC.blocks.get(1);
+        if (el0 && "get" in el0) {
+          markSentence(
+            el0 as Parameters<typeof markSentence>[0],
+            0,
+            "Built-in sentence.".length,
+            legacyCheckMark("bi-1", "bi-req", "Built-in sentence.", {
+              providerId: builtIn.id,
+              modelId: "claude-haiku-5-5",
+              outside: undefined,
+            }),
+          );
+        }
+        if (el1 && "get" in el1) {
+          markSentence(
+            el1 as Parameters<typeof markSentence>[0],
+            0,
+            "Own-AI sentence.".length,
+            legacyCheckMark("own-1", "own-legacy-req", "Own-AI sentence.", {
+              modelId: null,
+              agent: "Claude Code",
+              outside: true,
+            }),
+          );
+        }
+      });
+      await clientC.settled();
+      await core.recordAiUse([
+        {
+          mindId: mindC.id,
+          kind: "sentence-checked",
+          providerId: builtIn.id,
+          modelId: "claude-haiku-5-5",
+          characters: 0,
+          blockIds: [],
+        },
+      ]);
+      expect((await statementTables(core, mindC.id))[0]).toEqual([
+        usesHeader("en"),
+        ["Sentences checked against the Documents", "Claude Code", "1"],
+        ["Sentences checked against the Documents", "Claude Haiku 5.5 (Anthropic)", "1"],
+      ]);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=ownAiModelName uses exact catalog names and prints unlisted ids verbatim without regex guessing (#4303 Follow-up 1); fails_when=unlisted ids like claude-sonnet-4.5 or claude-opus-4-20250514 are mangled into wrong version names
+  test("ownAiModelName never guesses unknown model ids (Follow-up 1)", () => {
+    expect(ownAiModelName("claude-sonnet-5-5[1m]")).toBe("Claude Sonnet 5.5");
+    expect(ownAiModelName("claude-haiku-5-5")).toBe("Claude Haiku 5.5");
+    expect(ownAiModelName("gpt-5.4")).toBe("GPT-5.4");
+    expect(ownAiModelName("claude-sonnet-4.5")).toBe("claude-sonnet-4.5");
+    expect(ownAiModelName("claude-opus-5.5")).toBe("claude-opus-5.5");
+    expect(ownAiModelName("claude-opus-4-20250514")).toBe("claude-opus-4-20250514");
+    expect(ownAiModelName("auto")).toBe("auto");
+    expect(ownAiModelName("custom-model[1m]")).toBe("custom-model[1m]");
+  });
 
   // protects=re-checking an own-AI part with a built-in model never inherits the earlier own-AI agent; fails_when=inheritJudgeIdentity copies fallback.agent onto a built-in part
   test("built-in part re-check does not inherit an earlier own-AI agent", () => {
@@ -548,28 +987,12 @@ describe("Exports with the User's own AI (#4303)", () => {
       modelId: "claude-haiku-5-5",
     });
     expect(inheritJudgeIdentity({}, ownAiFallback)).toEqual(ownAiFallback);
-    const baseCheck: ClaimCheckAttributes = {
-      id: "chk-1",
-      request: "req-1",
-      action: "check-against-documents",
-      state: "supported",
-      reason: null,
-      detail: null,
-      providerId: null,
+    const baseCheck = legacyCheckMark("chk-1", "req-1", "The ferry ran twice.", {
       modelId: null,
       agent: "Claude Code",
-      text: "The ferry ran twice.",
-      evidence: null,
-      says: null,
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
-      scope: { folderId: null, widened: true },
-      versions: [],
-      excluded: [],
       checkedAt: "2026-04-01T10:00:00.000Z",
-    };
+      scope: { folderId: null, widened: true },
+    });
     const merged = checkWithParts(baseCheck, [
       {
         span: { start: 0, end: 10 },
@@ -613,39 +1036,87 @@ describe("Exports with the User's own AI (#4303)", () => {
     ]);
   });
 
-  // protects=completed own-AI searches on a turn that later failed are still counted, and an overlong model id is clamped rather than throwing; fails_when=a failed turn drops completed searches or recordOutsideCheckUse emits >200-char modelId
-  test("counts completed searches on a failed turn and clamps overlong reported model ids", () => {
-    const seen: Array<[string, string | null]> = [];
-    countOwnAiTurns(
-      [
-        {
-          outcome: "failed",
-          reply: "partial",
-          steps: [
-            { kind: "call", tool: "search", summary: "ferry", done: true },
-            { kind: "own", action: { kind: "search", value: "ferry" } },
-          ],
-          agent: "Claude Code",
-          model: "claude-sonnet-5-5",
-        },
-      ],
-      (_p, m, a) => `${m} (${a})`,
-      (what, model) => void seen.push([what, model]),
-    );
-    expect(seen).toEqual([
-      ["search-documents", "claude-sonnet-5-5 (Claude Code)"],
-      ["search-web", "claude-sonnet-5-5 (Claude Code)"],
+  // protects=ownAiTurnUses and recordOutsideCheckUse filter failed/stopped/empty/denied/reply/nothing_to_check cases and clamp overlong model ids (#4303 M1g/M1j/M1k/M3c/M3d/M3e); fails_when=non-run steps, edit-turn replies, reply checks, or nothing_to_check verdicts are miscounted
+  test("ownAiTurnUses and recordOutsideCheckUse handle edge cases accurately", () => {
+    // Failed turn: completed searches counted, reply not counted
+    expect(
+      ownAiTurnUses({
+        mindId: "mind-1",
+        agent: "Claude Code",
+        modelId: "claude-sonnet-5-5",
+        outcome: "failed",
+        reply: "partial",
+        changedThisNote: false,
+        steps: [
+          { kind: "call", tool: "search", summary: "ferry", done: true },
+          { kind: "call", tool: "search", summary: "stopped", done: true, stopped: true },
+          { kind: "call", tool: "search", summary: "pending", done: false },
+          { kind: "own", action: { kind: "search", value: "ferry" } },
+          { kind: "own", action: { kind: "search", value: "denied" }, by: "deny" },
+          { kind: "own", action: { kind: "search", value: "refused" }, by: "refused" },
+        ],
+      }).map((r) => [r.kind, r.modelId, r.agent]),
+    ).toEqual([
+      ["search-documents", "claude-sonnet-5-5", "Claude Code"],
+      ["search-web", "claude-sonnet-5-5", "Claude Code"],
     ]);
 
-    const recorded: Array<{ modelId?: string | null }> = [];
+    // Empty reply and changedThisNote emit no answer row
+    expect(
+      ownAiTurnUses({
+        mindId: "mind-1",
+        agent: "Claude Code",
+        modelId: "claude-sonnet-5-5",
+        outcome: "landed",
+        reply: "   ",
+        changedThisNote: false,
+        steps: [],
+      }),
+    ).toEqual([]);
+    expect(
+      ownAiTurnUses({
+        mindId: "mind-1",
+        agent: "Claude Code",
+        modelId: "claude-sonnet-5-5",
+        outcome: "landed",
+        reply: "Edited the paragraph.",
+        changedThisNote: true,
+        steps: [{ kind: "call", tool: "search", summary: "ferry", done: true }],
+      }).map((r) => r.kind),
+    ).toEqual(["search-documents"]);
+
+    // recordOutsideCheckUse: clamps modelId, maps not_checked -> sentence-asked, skips nothing_to_check & reply checks
+    const recorded: RecordAiUseInput[] = [];
     recordOutsideCheckUse(
-      { ok: true, value: { verdicts: [{ id: "chk-1", verdict: "supported" }] } },
+      {
+        ok: true,
+        value: {
+          request: "chk-req-9",
+          verdicts: [
+            { id: "c1", verdict: "supported" },
+            { id: "c2", verdict: "not_checked" },
+            { id: "c3", verdict: "nothing_to_check" },
+          ],
+        },
+      },
       "mind-1",
       "Claude Code",
       "x".repeat(250),
       (inputs) => void recorded.push(...inputs),
     );
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0]?.modelId).toHaveLength(200);
+    expect(recorded.map((r) => [r.kind, r.checkRequest, r.modelId?.length])).toEqual([
+      ["sentence-checked", "chk-req-9", 200],
+      ["sentence-asked", "chk-req-9", 200],
+    ]);
+
+    const replyRecorded: RecordAiUseInput[] = [];
+    recordOutsideCheckUse(
+      { ok: true, value: { request: "r", verdicts: [{ id: "c1", verdict: "supported" }] } },
+      replyTargetId("turn-1"),
+      "Claude Code",
+      "claude-sonnet-5-5",
+      (inputs) => void replyRecorded.push(...inputs),
+    );
+    expect(replyRecorded).toEqual([]);
   });
 });

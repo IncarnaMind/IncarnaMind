@@ -442,6 +442,8 @@ function firstCiteOf(check: ClaimCheckAttributes): EvidenceUnkeptResult["cite"] 
 
 export interface LandedCheck {
   marked: number;
+  /** The check run's request id, matching each landed mark's `request` (#4303). */
+  request?: string;
   /** Landed verdicts of this report by sentence id, for `check_run` usage counts (#4048). */
   verdicts?: CheckVerdictEntry[];
   /** Supported or contradicted on no Citation IncarnaMind could confirm: marked Not checked. */
@@ -2528,6 +2530,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             marked,
+            request,
             verdicts,
             unconfirmed,
             ...(checkAnywayRefused.length > 0 && { checkAnywayRefused }),

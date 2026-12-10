@@ -21,6 +21,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import {
+  AI_USE_COLUMNS as COLUMNS,
+  isAiUseKind as isKind,
+  isAiUseOutcome as isOutcome,
+  parseTrackedBlocks as parseBlocks,
+  parseAiUseInput as parseInput,
+  type AiUseRow as Row,
+  type TrackedBlock,
+} from "./aiUseParse";
+import {
   type AiUseCleared,
   type AiUseEntry,
   type AiUseKind,
@@ -29,43 +38,15 @@ import {
   aiUseKinds,
   BLOCK_ID_ATTRIBUTE,
 } from "./api";
-import { InvalidInputError, isRecord } from "./errors";
+import { InvalidInputError } from "./errors";
 import type { MindContent } from "./mindContent";
-import { parseIds, parseMindId } from "./minds";
+import { parseMindId } from "./minds";
 import type { Database } from "./storage";
 
 /** How long a Mind must stay unchanged before its Blocks are compared with the record. */
 const QUIET_MS = 2_000;
 /** The most entries one external `recordAiUse` call records. */
 const MAX_INPUTS = 500;
-const MAX_NAME_CHARACTERS = 200;
-
-interface TrackedBlock {
-  id: string;
-  /** Hash of the Block's text when it was inserted; null until the Block has been seen in the Mind. */
-  hash: string | null;
-}
-
-interface Row {
-  id: string;
-  mind_id: string;
-  kind: string;
-  outcome: string;
-  provider_id: string | null;
-  model_id: string | null;
-  agent: string | null;
-  characters: number;
-  blocks: string;
-  occurred_at: string;
-}
-
-const COLUMNS =
-  "id, mind_id, kind, outcome, provider_id, model_id, agent, characters, blocks, occurred_at";
-
-const isKind = (value: unknown): value is AiUseKind => aiUseKinds.some((kind) => kind === value);
-
-const isOutcome = (value: string): value is AiUseOutcome =>
-  value === "kept" || value === "edited" || value === "deleted" || value === "rejected";
 
 /** The text of a Block and what it holds, without attributes, so only the User's words and structure count. */
 function textOf(node: Y.XmlElement | Y.XmlText | Y.XmlHook): string {
@@ -99,20 +80,6 @@ function hashBlocks(blocks: Y.XmlFragment, wanted: ReadonlySet<string>): Map<str
   return found;
 }
 
-function parseBlocks(json: string): TrackedBlock[] {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((item): TrackedBlock[] =>
-      isRecord(item) && typeof item.id === "string"
-        ? [{ id: item.id, hash: typeof item.hash === "string" ? item.hash : null }]
-        : [],
-    );
-  } catch {
-    return [];
-  }
-}
-
 /**
  * What became of an insertion. A Block not seen in the Mind yet (its update is
  * still on its way) counts for nothing; of those seen, all gone is "deleted",
@@ -132,53 +99,6 @@ function outcomeOf(
     return now !== undefined && now !== block.hash;
   });
   return gone > 0 || changed ? "edited" : "kept";
-}
-
-function parseText(value: unknown, what: string): string | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string" || value.length > MAX_NAME_CHARACTERS) {
-    throw new InvalidInputError(`${what} must be text.`);
-  }
-  return value;
-}
-
-interface Parsed {
-  mindId: string;
-  kind: AiUseKind;
-  providerId: string | null;
-  modelId: string | null;
-  agent: string | null;
-  characters: number;
-  blockIds: string[];
-  occurredAt: string | null;
-}
-
-function parseInput(input: unknown): Parsed {
-  if (!isRecord(input)) throw new InvalidInputError("A record of AI use must be an object.");
-  if (!isKind(input.kind)) throw new InvalidInputError("That isn't a kind of AI use.");
-  const { characters } = input;
-  if (typeof characters !== "number" || !Number.isInteger(characters) || characters < 0) {
-    throw new InvalidInputError("characters must be a whole number, 0 or more.");
-  }
-  let occurredAt: string | null = null;
-  if (input.occurredAt !== undefined) {
-    if (typeof input.occurredAt !== "string" || Number.isNaN(Date.parse(input.occurredAt))) {
-      throw new InvalidInputError("occurredAt must be a date and time.");
-    }
-    occurredAt = new Date(input.occurredAt).toISOString();
-  }
-  return {
-    mindId: parseMindId(input.mindId),
-    kind: input.kind,
-    providerId: parseText(input.providerId, "providerId"),
-    modelId: parseText(input.modelId, "modelId"),
-    agent: parseText(input.agent, "agent"),
-    characters,
-    // A rejected proposal made no Blocks, so there is nothing to follow.
-    blockIds:
-      input.kind === "assistant-change-rejected" ? [] : parseIds(input.blockIds, "blockIds"),
-    occurredAt,
-  };
 }
 
 export interface AiUseOptions {
@@ -217,6 +137,7 @@ export function createAiUse(options: AiUseOptions) {
     providerId: row.provider_id,
     modelId: row.model_id,
     agent: row.agent,
+    ...(row.check_request !== null && { checkRequest: row.check_request }),
     characters: row.characters,
     blockIds: parseBlocks(row.blocks).map((block) => block.id),
     occurredAt: row.occurred_at,
@@ -336,9 +257,9 @@ export function createAiUse(options: AiUseOptions) {
         const occurredAt = each.occurredAt ?? at;
         db.run(
           `INSERT INTO ai_use
-             (id, mind_id, kind, outcome, provider_id, model_id, agent, characters, blocks,
-              occurred_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, mind_id, kind, outcome, provider_id, model_id, agent, check_request, characters,
+              blocks, occurred_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             id,
             each.mindId,
@@ -347,6 +268,7 @@ export function createAiUse(options: AiUseOptions) {
             each.providerId,
             each.modelId,
             each.agent,
+            each.checkRequest,
             each.characters,
             JSON.stringify(blocks),
             occurredAt,
@@ -362,6 +284,7 @@ export function createAiUse(options: AiUseOptions) {
           providerId: each.providerId,
           modelId: each.modelId,
           agent: each.agent,
+          ...(each.checkRequest !== null && { checkRequest: each.checkRequest }),
           characters: each.characters,
           blockIds: each.blockIds,
           occurredAt,

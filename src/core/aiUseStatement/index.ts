@@ -8,6 +8,7 @@
 import type * as Y from "yjs";
 import type { LiveDocument } from "../../shared/citations";
 import { translate } from "../../shared/i18n";
+import { formatModelAtPlace } from "../../shared/modelName";
 import { mindName } from "../../shared/naming";
 import type { NodeJSON } from "../answers/blocks";
 import {
@@ -21,7 +22,6 @@ import { describeModel } from "../chatModelNames";
 import type { Language } from "../language";
 import type { NewMind } from "../minds";
 import { readFigures } from "./figures";
-import type { OwnAiStatementTurn } from "./ownAiTurns";
 import { statementBlocks } from "./template";
 
 export interface AiUseStatementOptions {
@@ -31,8 +31,6 @@ export interface AiUseStatementOptions {
   read<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   /** The Mind's entries in the record of AI use, their outcomes up to date. */
   entries(mindId: string): AiUseEntry[];
-  /** Own-AI conversation turns on this Mind (#4303). */
-  ownAiTurns?(mindId: string): readonly OwnAiStatementTurn[];
   providers(): Promise<ChatProvider[]>;
   documents(): readonly LiveDocument[];
   /** The version of the Library's own lists on this Note's side of the Folder walls (#2525). */
@@ -46,18 +44,19 @@ export interface AiUseStatementOptions {
 }
 
 /** A model as the statement names it: "Claude Haiku 5.5 (Anthropic)", or without the service for one on this computer. */
-function modelNamer(providers: readonly ChatProvider[]) {
+function modelNamer(providers: readonly ChatProvider[], language: Language) {
   return (
     providerId: string | null,
     modelId: string | null,
     agent?: string | null,
   ): string | null => {
     const model = describeModel(providers, providerId, modelId, agent);
-    return (
-      model &&
-      (model.place.kind === "service" && model.place.name !== model.name
-        ? `${model.name} (${model.place.name})`
-        : model.name)
+    if (!model) return null;
+    const place = model.place.kind === "service" ? model.place.name : null;
+    return formatModelAtPlace(model.name, place, (name, service) =>
+      agent
+        ? translate(language, "checkRecord.modelAt", { name, place: service })
+        : `${name} (${service})`,
     );
   };
 }
@@ -68,14 +67,12 @@ export function createAiUseStatement(options: AiUseStatementOptions) {
     async create(mindId: unknown): Promise<Mind> {
       const source = options.mind(mindId);
       const language = options.language();
-      const modelNames = modelNamer(await options.providers());
+      const modelNames = modelNamer(await options.providers(), language);
       const entries = options.entries(source.id);
-      const ownAiTurns = options.ownAiTurns?.(source.id);
       const figures = options.read(source.id, (fragment) =>
         readFigures({
           fragment,
           entries,
-          ...(ownAiTurns && { ownAiTurns }),
           documents: options.documents(),
           ...(options.libraryVersion && { libraryVersion: options.libraryVersion(source.id) }),
           kept: options.keptCitationTexts(),

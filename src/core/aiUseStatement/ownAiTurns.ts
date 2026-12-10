@@ -1,15 +1,12 @@
-import { parseTurnSteps } from "../agents/persistedSteps";
-import type { AiUseEntry, NoteStep, NoteTurn } from "../api";
-import type { Database } from "../storage";
-import type { CheckedSentence, Use, UseCount } from "./figures";
-
-export interface OwnAiStatementTurn {
-  outcome: NoteTurn["outcome"];
-  reply: string;
-  steps: NoteStep[];
-  agent: string | null;
-  model: string | null;
-}
+import type {
+  AiUseEntry,
+  NoteStep,
+  NoteTurn,
+  NoteTurnChange,
+  NoteTurnEvent,
+  RecordAiUseInput,
+} from "../api";
+import type { CheckedSentence, Use } from "./figures";
 
 export type StatementModelName = (
   providerId: string | null,
@@ -17,66 +14,122 @@ export type StatementModelName = (
   agent?: string | null,
 ) => string | null;
 
-const OWN_NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
-
-/** Reads live own-AI conversation turns for `mindId`, keeping the program's name even if disconnected. */
-export function readOwnAiTurns(db: Database, mindId: string): OwnAiStatementTurn[] {
-  const rows = db.all<{
-    outcome: NoteTurn["outcome"];
-    reply: string;
-    steps: string;
-    model: string | null;
-    agent: string | null;
-  }>(
-    `SELECT t.outcome, t.reply, t.steps, t.model, p.name AS agent
-     FROM own_ai_turns t
-     JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
-     LEFT JOIN agent_pairings p ON p.id = c.pairing_id
-     WHERE t.mind_id = ? AND t.deleted_at IS NULL
-     ORDER BY t.created_at, t.rowid`,
-    [mindId],
-  );
-  return rows.map((row) => ({
-    outcome: row.outcome,
-    reply: row.reply,
-    steps: parseTurnSteps(row.steps),
-    agent: row.agent,
-    model: row.model,
-  }));
+export interface CheckedMarkForCount {
+  result: CheckedSentence["result"];
+  model: string | null;
+  carried: boolean;
+  request: string;
+  outside: boolean;
 }
 
-/** Counts own-AI replies, Document searches, and web searches recorded on `turns`. */
-export function countOwnAiTurns(
-  turns: readonly OwnAiStatementTurn[],
-  modelName: StatementModelName,
-  use: (what: Use, model: string | null) => void,
+/** Records one checked sentence for both the statement table and check-run-id deduplication (#4303). */
+export function addCheckedSentence(
+  checked: CheckedSentence[],
+  checkedForCount: CheckedMarkForCount[],
+  sentence: string,
+  result: CheckedSentence["result"],
+  model: string | null,
+  checkedAt: string | null,
+  carried: boolean,
+  request: string,
+  outside: boolean,
 ): void {
-  for (const turn of turns) {
-    if (turn.outcome !== "landed" && turn.outcome !== "stopped" && turn.outcome !== "failed") {
+  checked.push({ sentence, result, model, checkedAt, carried });
+  checkedForCount.push({ result, model, carried, request, outside });
+}
+
+export interface OwnAiTurnUseInput {
+  mindId: string;
+  agent: string;
+  modelId: string | null;
+  outcome: NoteTurn["outcome"];
+  reply: string;
+  steps: readonly NoteStep[];
+  changedThisNote: boolean;
+}
+
+const OWN_NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
+
+/**
+ * Durable `ai_use` rows for one finished own-AI turn (#4303): one request counts once —
+ * a turn that changed this Note counts under its accepted change, a reply-only turn counts
+ * as an answer, and completed Document or web searches count separately.
+ */
+export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
+  const { mindId, agent, outcome, reply, steps, changedThisNote } = input;
+  if (outcome !== "landed" && outcome !== "stopped" && outcome !== "failed") return [];
+  const cleanAgent = agent.trim();
+  if (!cleanAgent) return [];
+  const modelId = input.modelId?.trim().slice(0, 200) || null;
+  const rows: RecordAiUseInput[] = [];
+  const push = (kind: "answer" | "search-documents" | "search-web") => {
+    rows.push({
+      mindId,
+      kind,
+      providerId: null,
+      modelId,
+      agent: cleanAgent,
+      characters: 0,
+      blockIds: [],
+    });
+  };
+  if (
+    !changedThisNote &&
+    (outcome === "landed" || outcome === "stopped") &&
+    reply.trim().length > 0
+  ) {
+    push("answer");
+  }
+  for (const step of steps) {
+    if (step.kind === "call") {
+      if (step.tool === "search" && step.done === true && !step.stopped) {
+        push("search-documents");
+      }
       continue;
     }
-    const model = turn.agent ? modelName(null, turn.model, turn.agent) : null;
-    if ((turn.outcome === "landed" || turn.outcome === "stopped") && turn.reply.trim().length > 0) {
-      use("answer", model);
-    }
-    for (const step of turn.steps) {
-      if (step.kind === "call") {
-        if (step.tool === "search" && step.done === true && !step.stopped) {
-          use("search-documents", model);
-        }
-        continue;
-      }
-      if (
-        step.kind === "own" &&
-        step.action.kind === "search" &&
-        !step.failed &&
-        !step.stopped &&
-        !OWN_NOT_RUN.has(step.by ?? "")
-      ) {
-        use("search-web", model);
-      }
+    if (
+      step.kind === "own" &&
+      step.action.kind === "search" &&
+      !step.failed &&
+      !step.stopped &&
+      !OWN_NOT_RUN.has(step.by ?? "")
+    ) {
+      push("search-web");
     }
   }
+  return rows;
+}
+
+/** Writes durable `ai_use` rows for a finished turn from `ownAiConversations.endTurn` (#4303). */
+export function recordOwnAiTurnUses(
+  recordAiUse: ((inputs: RecordAiUseInput[]) => void) | undefined,
+  mindId: string,
+  agent: string,
+  modelId: string | null,
+  outcome: NoteTurn["outcome"],
+  reply: string,
+  rest: Partial<Omit<NoteTurnEvent, "state" | "problem">>,
+  changedCount: number,
+  noteChanges: readonly NoteTurnChange[],
+): void {
+  if (!recordAiUse) return;
+  const changedThisNote =
+    changedCount > 0 ||
+    (rest.waiting ?? []).some((each) => each.mindId === mindId) ||
+    (rest.applied ?? []).some((each) => each.mindId === mindId) ||
+    noteChanges.some(
+      (each) => each.mindId === mindId && each.changed + each.added + each.waiting > 0,
+    );
+  const rows = ownAiTurnUses({
+    mindId,
+    agent,
+    modelId,
+    outcome,
+    reply,
+    steps: rest.steps ?? [],
+    changedThisNote,
+  });
+  if (rows.length > 0) recordAiUse(rows);
 }
 
 /** Formats the model label for one `ai_use` entry, combining agent + reported model when present (#4303). */
@@ -92,18 +145,37 @@ export function aiUseEntryModel(
     : modelName(entry.providerId, null, entry.agent);
 }
 
-/** Adds check counts for any checked sentence whose model has no recorded `sentence-checked` entry yet. */
+/**
+ * Adds check counts for page marks that have no recorded `ai_use` check row (#4303).
+ * Matches own-AI marks by their check run id (`checkRequest`), never by model label string,
+ * so legacy marks without `ai_use` rows stay counted alongside newer runs and altered marks
+ * never double-count. Built-in marks follow `main`: counted only when no built-in check row exists.
+ */
 export function countUnrecordedChecks(
-  uses: readonly UseCount[],
-  checked: readonly CheckedSentence[],
+  entries: readonly AiUseEntry[],
+  checked: readonly CheckedMarkForCount[],
   use: (what: Use, model: string | null) => void,
 ): void {
-  const recorded = new Set(
-    uses.filter((each) => each.use === "sentence-checked").map((each) => each.model),
+  const recordedRequests = new Set(
+    entries
+      .filter(
+        (each) =>
+          (each.kind === "sentence-checked" || each.kind === "sentence-asked") &&
+          each.checkRequest !== null,
+      )
+      .map((each) => each.checkRequest as string),
   );
-  for (const { result, model, carried } of checked) {
-    if (result !== "notChecked" && (carried || !recorded.has(model))) {
+  const hasBuiltInRecorded = entries.some(
+    (each) => each.kind === "sentence-checked" && each.agent === null,
+  );
+  for (const { result, model, carried, request, outside } of checked) {
+    if (result === "notChecked") continue;
+    if (carried) {
       use("sentence-checked", model);
+      continue;
     }
+    if (request && recordedRequests.has(request)) continue;
+    if (!outside && hasBuiltInRecorded) continue;
+    use("sentence-checked", model);
   }
 }
