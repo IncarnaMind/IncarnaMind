@@ -225,6 +225,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
           method: msg.method,
           ...(msg.params?.cwd && { cwd: msg.params.cwd }),
           ...(msg.params?.threadId && { threadId: msg.params.threadId }),
+          ...(msg.params?.input?.[0]?.text && { text: msg.params.input[0].text }),
         });
         if (msg.method === "initialize") {
           send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
@@ -497,6 +498,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       });
       expect(turn1).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
 
+      let warmDeliverCalls = 0;
       const turn2 = await runner.run({
         client: "codex",
         server: DUMMY_SERVER,
@@ -504,11 +506,16 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         own: DUMMY_OWN,
         instructions: "Be brief.",
         prompt: "Turn 2",
+        deliverPrompt: () => {
+          warmDeliverCalls++;
+          return "Turn 2 delivered";
+        },
         conversation: { key: "codex-conv-1", sessionId: "s1", resume: true },
         leaseKey: "lease-codex",
         signal: new AbortController().signal,
       });
       expect(turn2).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
+      expect(warmDeliverCalls).toBe(1);
 
       // Note 2 reuses the SAME app-server with its own fresh thread/start and cwd.
       const note2 = await runner.run({
@@ -533,7 +540,9 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       expect(starts).toHaveLength(2);
       expect(starts[0]?.cwd).not.toBe(starts[1]?.cwd);
       expect(events.filter((e) => e.method === "thread/resume")).toHaveLength(0);
-      expect(events.filter((e) => e.method === "turn/start")).toHaveLength(3);
+      const turnStarts = events.filter((e) => e.method === "turn/start");
+      expect(turnStarts).toHaveLength(3);
+      expect((turnStarts[1] as { text?: string }).text).toBe("Turn 2 delivered");
 
       // Idle timeout reaps the shared server cleanly.
       await waitUntilDead(serverPid);
