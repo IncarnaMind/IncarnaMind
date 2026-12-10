@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CitationAttributes, RecheckResult } from "../../core/api";
 import { quoteNotAtItsPlace } from "../../shared/citations";
 import { core } from "./core";
@@ -8,18 +8,7 @@ type Rechecked =
       Partial<Pick<CitationAttributes, "location">>)
   | null;
 
-const MAX_RECHECK_CACHE = 500;
-const recheckCache = new Map<string, RecheckResult>();
 const recheckInflight = new Map<string, Promise<RecheckResult>>();
-
-function cacheRecheck(key: string, result: RecheckResult): void {
-  recheckCache.delete(key);
-  recheckCache.set(key, result);
-  if (recheckCache.size > MAX_RECHECK_CACHE) {
-    const oldest = recheckCache.keys().next().value;
-    if (oldest !== undefined) recheckCache.delete(oldest);
-  }
-}
 
 function recheckKey(
   documentId: string,
@@ -47,16 +36,11 @@ function recheckKey(
   ]);
 }
 
-/** Clears cached citation recheck results (used by tests). */
-export function resetCitationRecheckCache(): void {
-  recheckCache.clear();
-  recheckInflight.clear();
-}
-
 /**
  * The core asked again about `citation` while `asked` is set, with what it gives once it answers:
- * null until then, and "failed" when it couldn't. Settled results are cached and in-flight calls
- * deduplicated per quote/version so reopening a Note or repeating a Citation avoids redundant IPC.
+ * null until then, and "failed" when it couldn't. In-flight calls are deduplicated across
+ * simultaneous mounts, and `keepWhenUnasked` retains a settled result on the mounted Citation when
+ * its card closes without keeping a cross-unmount cache that could go stale across wall/OCR changes.
  */
 function useAsked(
   asked: boolean,
@@ -66,7 +50,7 @@ function useAsked(
   conversationId: string | null,
   lookElsewhere: boolean,
   failure: string,
-  readCachedWhenUnasked = false,
+  keepWhenUnasked = false,
 ): RecheckResult | "failed" | null {
   const documentId = citation?.documentId ?? null;
   const quote = citation?.quote ?? "";
@@ -89,25 +73,31 @@ function useAsked(
           lookElsewhere,
         )
       : null;
-  const cached =
-    key !== null && (asked || readCachedWhenUnasked) ? (recheckCache.get(key) ?? null) : null;
   const [answer, setAnswer] = useState<{
     key: string | null;
     value: RecheckResult | "failed" | null;
-  }>(() => ({ key, value: cached }));
+  }>({ key, value: null });
+  const settledRef = useRef<{ key: string; value: RecheckResult } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: checked again when the Document changes again.
   useEffect(() => {
     if (key === null) {
+      settledRef.current = null;
       setAnswer({ key: null, value: null });
       return;
     }
-    const hit = recheckCache.get(key);
-    if (hit !== undefined && (asked || readCachedWhenUnasked)) {
-      setAnswer({ key, value: hit });
-      return;
+    if (settledRef.current && settledRef.current.key !== key) {
+      settledRef.current = null;
     }
     if (!asked || documentId === null || quote === "") {
-      setAnswer({ key, value: null });
+      if (keepWhenUnasked && settledRef.current?.key === key) {
+        setAnswer({ key, value: settledRef.current.value });
+      } else {
+        setAnswer({ key, value: null });
+      }
+      return;
+    }
+    if (keepWhenUnasked && settledRef.current?.key === key) {
+      setAnswer({ key, value: settledRef.current.value });
       return;
     }
     setAnswer({ key, value: null });
@@ -126,19 +116,6 @@ function useAsked(
           location,
           ...(lookElsewhere && { lookElsewhere }),
         })
-        .then((result) => {
-          // Never cache temporary "no-text" results: a later OCR retry replaces page text without changing the file hash.
-          if (
-            !(
-              "check" in result &&
-              result.check === "cant-check" &&
-              result.checkReason === "no-text"
-            )
-          ) {
-            cacheRecheck(key, result);
-          }
-          return result;
-        })
         .finally(() => {
           recheckInflight.delete(key);
         });
@@ -146,7 +123,14 @@ function useAsked(
     }
     pending.then(
       (result) => {
-        if (current) setAnswer({ key, value: result });
+        if (!current) return;
+        if (
+          keepWhenUnasked &&
+          !("check" in result && result.check === "cant-check" && result.checkReason === "no-text")
+        ) {
+          settledRef.current = { key, value: result };
+        }
+        setAnswer({ key, value: result });
       },
       (error: unknown) => {
         console.error(failure, error);
@@ -158,7 +142,7 @@ function useAsked(
     };
   }, [
     asked,
-    readCachedWhenUnasked,
+    keepWhenUnasked,
     key,
     documentId,
     quote,
@@ -170,7 +154,6 @@ function useAsked(
     conversationId,
     location,
   ]);
-  if (cached !== null) return cached;
   return answer.key === key ? answer.value : null;
 }
 

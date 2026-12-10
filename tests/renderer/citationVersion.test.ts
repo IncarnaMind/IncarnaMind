@@ -10,9 +10,7 @@ vi.mock("../../src/renderer/src/core", () => ({
   core: { recheckCitation },
 }));
 
-const { resetCitationRecheckCache, useCitationRecheck, useQuoteLook } = await import(
-  "../../src/renderer/src/citationVersion"
-);
+const { useCitationRecheck, useQuoteLook } = await import("../../src/renderer/src/citationVersion");
 
 const cleanups: (() => void)[] = [];
 
@@ -46,7 +44,6 @@ function mount<P extends object>(Component: (props: P) => null, props: P) {
 
 beforeEach(() => {
   recheckCitation.mockReset();
-  resetCitationRecheckCache();
 });
 
 afterEach(() => {
@@ -73,46 +70,51 @@ const notAtPlace: CitationRecheck = {
   changed: null,
 };
 
-describe("citationVersion cache, deduplication, and lazy whole-version looks (#4292)", () => {
-  test("skips whole-version lookElsewhere IPC while card is closed, caches once opened, and keeps cached moved result when closed", async () => {
+describe("citationVersion deduplication and lazy whole-version looks (#4292)", () => {
+  test("skips whole-version lookElsewhere IPC while card is closed, remembers moved result once opened and closed, and resets on version change", async () => {
     const movedResult: CitationRecheck = {
       ...notAtPlace,
       elsewhere: { location: { kind: "page", from: 2, to: 2 } },
     };
     recheckCitation.mockResolvedValue(movedResult);
     let latest: RecheckResult | "failed" | null = null;
-    const Probe = ({ open }: { open: boolean }) => {
-      latest = useQuoteLook(sampleCite, notAtPlace, "mind-1", null, open);
+    const Probe = ({ open, recheck }: { open: boolean; recheck: CitationRecheck }) => {
+      latest = useQuoteLook(sampleCite, recheck, "mind-1", null, open);
       return null;
     };
 
     // Card closed on Note open -> 0 lookElsewhere IPC calls.
-    const view = mount(Probe, { open: false });
+    const view = mount(Probe, { open: false, recheck: notAtPlace });
     await act(async () => {});
     expect(recheckCitation).toHaveBeenCalledTimes(0);
     expect(latest).toBeNull();
 
     // Open card -> runs lookElsewhere once and resolves to moved.
-    view.rerender({ open: true });
+    view.rerender({ open: true, recheck: notAtPlace });
     await act(async () => {});
     expect(recheckCitation).toHaveBeenCalledTimes(1);
     expect(latest).toEqual(movedResult);
 
-    // Close card -> keeps the cached moved result synchronously with 0 new IPC calls.
-    view.rerender({ open: false });
+    // Close card -> keeps the settled moved result on the mounted Citation with 0 new IPC calls.
+    view.rerender({ open: false, recheck: notAtPlace });
     await act(async () => {});
     expect(recheckCitation).toHaveBeenCalledTimes(1);
     expect(latest).toEqual(movedResult);
 
-    // Remounting Note with card closed still reads cache synchronously -> 0 new IPC calls.
-    view.unmount();
-    latest = null;
-    mount(Probe, { open: false });
+    // Reopen card for same version -> still 0 new IPC calls.
+    view.rerender({ open: true, recheck: notAtPlace });
+    await act(async () => {});
     expect(recheckCitation).toHaveBeenCalledTimes(1);
     expect(latest).toEqual(movedResult);
+
+    // Document changes to v3 while card is closed -> clears stale v2 result without eager IPC.
+    view.rerender({ open: false, recheck: { ...notAtPlace, contentHash: "v3" } });
+    await act(async () => {});
+    expect(recheckCitation).toHaveBeenCalledTimes(1);
+    expect(latest).toBeNull();
   });
 
-  test("deduplicates concurrent recheckCitation calls and does not cache failures", async () => {
+  test("deduplicates concurrent recheckCitation calls and never retains failed or temporary no-text results", async () => {
     let resolveFirst: ((r: RecheckResult) => void) | undefined;
     recheckCitation.mockImplementationOnce(
       () =>
@@ -134,8 +136,7 @@ describe("citationVersion cache, deduplication, and lazy whole-version looks (#4
     expect(seen).toEqual([notAtPlace, notAtPlace]);
     v1.unmount();
 
-    // Failed call is NOT cached, so a subsequent mount retries.
-    resetCitationRecheckCache();
+    // Failed call is NOT retained, so a subsequent mount retries.
     recheckCitation.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce(notAtPlace);
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -157,8 +158,7 @@ describe("citationVersion cache, deduplication, and lazy whole-version looks (#4
       errSpy.mockRestore();
     }
 
-    // Temporary cant-check / no-text result is NOT cached so an OCR retry with the same hash is picked up.
-    resetCitationRecheckCache();
+    // Temporary cant-check / no-text result is NOT retained across card reopen so an OCR retry is picked up.
     const noText: RecheckResult = {
       check: "cant-check",
       checkReason: "no-text",
@@ -172,18 +172,19 @@ describe("citationVersion cache, deduplication, and lazy whole-version looks (#4
     };
     recheckCitation.mockResolvedValueOnce(noText).mockResolvedValueOnce(notAtPlace);
     let ocrResult: RecheckResult | "failed" | null = null;
-    const OcrProbe = () => {
-      ocrResult = useCitationRecheck(sampleCite, true, "v2", "mind-1", null);
+    const OcrProbe = ({ open }: { open: boolean }) => {
+      ocrResult = useQuoteLook(sampleCite, notAtPlace, "mind-1", null, open);
       return null;
     };
-    const m1 = mount(OcrProbe, {});
+    const view = mount(OcrProbe, { open: true });
     await act(async () => {});
     expect(ocrResult).toEqual(noText);
-    m1.unmount();
-    const m2 = mount(OcrProbe, {});
+    view.rerender({ open: false });
+    await act(async () => {});
+    view.rerender({ open: true });
     await act(async () => {});
     expect(ocrResult).toEqual(notAtPlace);
     expect(recheckCitation).toHaveBeenCalledTimes(5);
-    m2.unmount();
+    view.unmount();
   });
 });
