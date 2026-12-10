@@ -79,7 +79,9 @@ vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => ({ reportError, ...storeState }) },
 }));
 
-const { setPendingTemplate } = await import("../../src/renderer/src/meetingNotesAsked");
+const { pendingTemplateOf, setPendingTemplate } = await import(
+  "../../src/renderer/src/meetingNotesAsked"
+);
 const { meetingWriteNotesRequest, retryMeetingNotes, writeMeetingNotes } = await import(
   "../../src/renderer/src/writeMeetingNotes"
 );
@@ -523,5 +525,108 @@ describe("Write notes", () => {
         { pairingId: "agent-1", purpose: { kind: "meeting-notes", templateId: teamSkill.id } },
       ),
     );
+  });
+
+  // protects=concurrent Try again clicks dispatch writeMeetingNotes only once (#4319); fails_when=two rapid Try again presses start two handoffs for one template choice
+  test("retryMeetingNotes supersedes an in-flight retry when pressed twice quickly", async () => {
+    const teamSkill = {
+      id: "skill-team",
+      name: "meeting-team",
+      enabled: true,
+      meetingTemplate: true,
+    } as unknown as Skill;
+    storeState.skills = [teamSkill];
+    storeState.settings = { language: "en" };
+    setPendingTemplate(meeting.id, teamSkill.id);
+
+    let currentMeetings: Meeting[] = [
+      {
+        ...meeting,
+        kind: "meeting",
+        status: "stopped",
+        fill: { state: "off", mode: null, local: false, problem: { kind: "no-model" } },
+      } as unknown as Meeting,
+    ];
+    const listeners = new Set<() => void>();
+    const resolvers: Array<() => void> = [];
+    fillMeetingNotes.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    ask.mockImplementation(async () => {
+      told("turn-once", "landed", 1);
+      return "started";
+    });
+
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const first = retryMeetingNotes(meeting.id, () => currentMeetings, subscribe);
+    const second = retryMeetingNotes(meeting.id, () => currentMeetings, subscribe);
+
+    currentMeetings = [
+      {
+        ...meeting,
+        kind: "meeting",
+        status: "stopped",
+        fill: { state: "own-ai", agentId: "agent-1", mode: null, local: false, problem: null },
+      } as unknown as Meeting,
+    ];
+    for (const resolve of resolvers) resolve();
+    await Promise.all([first, second]);
+
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+  });
+
+  // protects=picking a newer template while a retry listener waits cancels the stale retry without overwriting or clearing the newer choice (#4319); fails_when=the older retry writes the replaced template or clears the newer pending entry
+  test("retryMeetingNotes does not write a stale template or clear a newer choice", async () => {
+    const firstSkill = {
+      id: "skill-first",
+      name: "meeting-team",
+      enabled: true,
+      meetingTemplate: true,
+    } as unknown as Skill;
+    storeState.skills = [firstSkill];
+    storeState.settings = { language: "en" };
+    setPendingTemplate(meeting.id, firstSkill.id);
+
+    let currentMeetings: Meeting[] = [
+      {
+        ...meeting,
+        kind: "meeting",
+        status: "stopped",
+        fill: { state: "off", mode: null, local: false, problem: { kind: "no-model" } },
+      } as unknown as Meeting,
+    ];
+    const listeners = new Set<() => void>();
+    fillMeetingNotes.mockResolvedValueOnce(undefined);
+
+    await retryMeetingNotes(
+      meeting.id,
+      () => currentMeetings,
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    );
+
+    // User picks a newer template before the meeting moves to own-ai.
+    setPendingTemplate(meeting.id, "skill-newer");
+
+    currentMeetings = [
+      {
+        ...meeting,
+        kind: "meeting",
+        status: "stopped",
+        fill: { state: "own-ai", agentId: "agent-1", mode: null, local: false, problem: null },
+      } as unknown as Meeting,
+    ];
+    for (const listener of [...listeners]) listener();
+
+    expect(ask).not.toHaveBeenCalled();
+    expect(pendingTemplateOf(meeting.id)).toBe("skill-newer");
   });
 });

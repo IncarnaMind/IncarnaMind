@@ -194,7 +194,13 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const hasOwnAi =
     (connectedAgents !== null && connectedAgents.length > 0) ||
     (noteAgents !== null && noteAgents.length > 0);
-  const hasModel = useAppStore((state) => state.chatReadiness?.ready === true);
+  const chatReadiness = useAppStore((state) => state.chatReadiness);
+  const hasModel = chatReadiness?.ready === true;
+  const ownAiRoutesNote =
+    hasOwnAi &&
+    chatReadiness !== null &&
+    !chatReadiness.ready &&
+    chatReadiness.reason === "no-provider";
   const localModeCleared = useAppStore(
     (state) => state.embedding !== null && state.embedding.localOnly !== true,
   );
@@ -202,7 +208,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
     templateProblem?.kind === "fill-problem" &&
     meeting.fill?.state === "off" &&
     (templateProblem.problem.kind === "no-model"
-      ? !(hasOwnAi || hasModel)
+      ? !(hasModel || ownAiRoutesNote)
       : templateProblem.problem.kind === "local-mode"
         ? !localModeCleared
         : true);

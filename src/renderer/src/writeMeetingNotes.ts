@@ -6,6 +6,7 @@ import { letGoOfUndoneFill } from "./meetingFillSteps";
 import {
   type CallStop,
   pendingTemplateOf,
+  pendingTemplateVersion,
   setPendingTemplate,
   setTemplateProblem,
   setWriting,
@@ -128,6 +129,9 @@ export async function writeMeetingNotes(
   }
 }
 
+let nextRetryToken = 0;
+const activeRetries = new Map<string, { token: number; cancel: () => void }>();
+
 /**
  * Retries filling a stopped meeting's notes and, if the User previously chose a template while no
  * AI was available, carries that choice straight into `writeMeetingNotes` once the meeting moves
@@ -138,6 +142,16 @@ export async function retryMeetingNotes(
   readMeetings: () => readonly Meeting[],
   subscribe: (listener: () => void) => () => void,
 ): Promise<void> {
+  activeRetries.get(meetingId)?.cancel();
+  const token = ++nextRetryToken;
+  const versionAtStart = pendingTemplateVersion(meetingId);
+  activeRetries.set(meetingId, { token, cancel: () => {} });
+  const isCurrent = () =>
+    activeRetries.get(meetingId)?.token === token &&
+    pendingTemplateVersion(meetingId) === versionAtStart;
+  const finish = () => {
+    if (activeRetries.get(meetingId)?.token === token) activeRetries.delete(meetingId);
+  };
   if (letGoOfUndoneFill(meetingId)) {
     await core.followMeetingFillUndo({ meetingId, undone: true });
   }
@@ -153,16 +167,28 @@ export async function retryMeetingNotes(
         ? before.writeupTemplateId
         : undefined;
   await core.fillMeetingNotes(meetingId);
-  if (pending === undefined) return;
+  if (pending === undefined || !isCurrent()) {
+    finish();
+    return;
+  }
   const tryStart = (): boolean => {
+    if (!isCurrent()) {
+      finish();
+      return true;
+    }
     const current = readMeetings().find((each) => each.id === meetingId);
-    if (current?.kind !== "meeting" || current.status !== "stopped") return true;
+    if (current?.kind !== "meeting" || current.status !== "stopped") {
+      finish();
+      return true;
+    }
     const state = current.fill?.state;
     if (state === "waiting" || state === "filling" || state === "filled") {
+      finish();
       setPendingTemplate(meetingId, undefined);
       return true;
     }
     if (state !== "own-ai") return false;
+    finish();
     setPendingTemplate(meetingId, undefined);
     const { skills, settings } = useAppStore.getState();
     const language = settings?.language ?? "en";
@@ -182,11 +208,14 @@ export async function retryMeetingNotes(
   };
   if (tryStart()) return;
   let stop: (() => void) | null = null;
-  const timeout = window.setTimeout(() => stop?.(), 10_000);
+  const cancel = () => {
+    clearTimeout(timeout);
+    stop?.();
+    finish();
+  };
+  const timeout = setTimeout(cancel, 10_000);
+  activeRetries.set(meetingId, { token, cancel });
   stop = subscribe(() => {
-    if (tryStart()) {
-      window.clearTimeout(timeout);
-      stop?.();
-    }
+    if (tryStart()) cancel();
   });
 }

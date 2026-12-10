@@ -30,7 +30,18 @@ const useWriting = create<{
   pendingTemplates: {},
 }));
 
+let nextPendingVersion = 0;
+const pendingVersions = new Map<string, number>();
+
+const bumpPendingVersion = (meetingId: string): void => {
+  pendingVersions.set(meetingId, ++nextPendingVersion);
+};
+
+export const pendingTemplateVersion = (meetingId: string): number =>
+  pendingVersions.get(meetingId) ?? 0;
+
 export function setWriting(meeting: CallStop, asked: boolean): void {
+  if (asked) bumpPendingVersion(meeting.id);
   useWriting.setState((state) => {
     const { [meeting.id]: _, ...rest } = state.asked;
     if (!asked) return { asked: rest };
@@ -45,6 +56,7 @@ export function setWriting(meeting: CallStop, asked: boolean): void {
 }
 
 export function setPendingTemplate(meetingId: string, templateId: string | null | undefined): void {
+  bumpPendingVersion(meetingId);
   useWriting.setState((state) => {
     const { [meetingId]: _, ...rest } = state.pendingTemplates;
     return {
