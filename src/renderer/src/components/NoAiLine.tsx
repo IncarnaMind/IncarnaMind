@@ -17,6 +17,7 @@ const decisionFromSettings = (agents: AgentSettings | null): NoneNoticeDecision 
       paused: agents.paused ?? null,
       tickedOnly: Array.isArray(agents.tickedOnly) ? agents.tickedOnly : [],
       consentTakenBack: Array.isArray(agents.consentTakenBack) ? agents.consentTakenBack : [],
+      listenerUnavailable: agents.listenerUnavailable === true,
     },
     {},
   );
@@ -81,11 +82,7 @@ export function NoAiLine({ testId }: { testId: string }) {
         role="status"
         testId={`${testId}-no-ai`}
         action={{
-          label: t(
-            decision.settings === "privacy"
-              ? "noteAsk.settingsPrivacy"
-              : "meetings.notesAgent.settings",
-          ),
+          label: t(decision.actionLabel),
           testId: `${testId}-settings`,
           onClick: () => openSettings(decision.settings),
         }}

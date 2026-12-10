@@ -1500,7 +1500,7 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
         },
       ],
       [
-        "4. ticked-only Claude Code unavailable",
+        "4. ticked-only Claude Code not found on this computer",
         {
           pairings: [claudeCode],
           askable: [],
@@ -1508,8 +1508,22 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
           enabled: false,
           paused: null,
           tickedOnly: [claudeCode.id],
+          listenerUnavailable: false,
         },
         allSame("paused:unavailable:noteAsk.paused.unavailable.one:Claude Code:ai"),
+      ],
+      [
+        "4b. ticked-only Claude Code installed, local listener unavailable",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          hosted: [],
+          enabled: false,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+          listenerUnavailable: true,
+        },
+        allSame("paused:unreachable:noteAsk.paused.unreachable.one:Claude Code:ai"),
       ],
       [
         "5. outside Claude, outside access switched off",
@@ -1708,7 +1722,7 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
           "privacy",
         ],
         [
-          "CLI unavailable",
+          "CLI not found on this computer",
           {
             enabled: false,
             paused: null,
@@ -1717,6 +1731,19 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
             consentTakenBack: [],
           },
           "noteAsk.paused.unavailable.one",
+          "ai",
+        ],
+        [
+          "Local listener unavailable",
+          {
+            enabled: false,
+            paused: null,
+            pairings: [claudeCode],
+            tickedOnly: [claudeCode.id],
+            consentTakenBack: [],
+            listenerUnavailable: true,
+          },
+          "noteAsk.paused.unreachable.one",
           "ai",
         ],
       ];
@@ -2138,18 +2165,38 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
     ).toBeNull();
     expect(noteScopeOutsideOf(null, claudeCode, groups, docs, assignments)).toBeNull();
 
-    // Item 7 (#4292): proposed paused wordings in en and zh-CN match Privacy's Allow action and missing-CLI guidance.
+    // Item 7 (#4292): ruled paused wordings in en and zh-CN (short statement + fixing action link).
     expect(translate("en", "noteAsk.paused.consent.one", { agent: "Claude Code" })).toBe(
-      "Claude Code is paused: allow it in Privacy to keep asking.",
+      "Claude Code is paused",
     );
+    expect(translate("en", "noteAsk.paused.consent")).toBe("Your AI is paused");
+    expect(translate("en", "noteAsk.allowInPrivacy")).toBe("Allow it in Privacy");
     expect(translate("zh-CN", "noteAsk.paused.consent.one", { agent: "Claude Code" })).toBe(
-      "Claude Code 已暂停：在隐私设置中允许后即可继续提问。",
+      "Claude Code 已暂停",
     );
+    expect(translate("zh-CN", "noteAsk.paused.consent")).toBe("你的 AI 已暂停");
+    expect(translate("zh-CN", "noteAsk.allowInPrivacy")).toBe("在“隐私”中允许");
+
     expect(translate("en", "noteAsk.paused.unavailable.one", { agent: "Claude Code" })).toBe(
-      "Claude Code isn’t installed on this computer right now. Install it, or choose another AI in Settings.",
+      "Claude Code wasn’t found on this computer",
+    );
+    expect(translate("en", "noteAsk.paused.unavailable")).toBe(
+      "Your AI wasn’t found on this computer",
     );
     expect(translate("zh-CN", "noteAsk.paused.unavailable.one", { agent: "Claude Code" })).toBe(
-      "此电脑上未找到 Claude Code。安装后即可使用，或在设置中换用其他 AI。",
+      "此电脑上未找到 Claude Code",
     );
+    expect(translate("zh-CN", "noteAsk.paused.unavailable")).toBe("此电脑上未找到你的 AI");
+
+    expect(translate("en", "noteAsk.paused.unreachable.one", { agent: "Claude Code" })).toBe(
+      "Claude Code can’t be reached right now",
+    );
+    expect(translate("en", "noteAsk.paused.unreachable")).toBe(
+      "Your AI can’t be reached right now",
+    );
+    expect(translate("zh-CN", "noteAsk.paused.unreachable.one", { agent: "Claude Code" })).toBe(
+      "暂时无法连接 Claude Code",
+    );
+    expect(translate("zh-CN", "noteAsk.paused.unreachable")).toBe("暂时无法连接你的 AI");
   });
 });

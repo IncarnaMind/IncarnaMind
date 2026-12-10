@@ -154,6 +154,7 @@ export async function showNoAskableAgentNotice(
       paused: agents?.paused ?? null,
       tickedOnly: Array.isArray(agents?.tickedOnly) ? agents.tickedOnly : [],
       consentTakenBack: Array.isArray(agents?.consentTakenBack) ? agents.consentTakenBack : [],
+      listenerUnavailable: agents?.listenerUnavailable === true,
     },
     walled ? { ...target, walled: true } : target,
   );
@@ -169,12 +170,7 @@ export async function showNoAskableAgentNotice(
     });
   } else {
     useNotices.getState().showError(new TranslatableError(decision.wording), {
-      label: (t) =>
-        t(
-          decision.settings === "privacy"
-            ? "noteAsk.settingsPrivacy"
-            : "meetings.notesAgent.settings",
-        ),
+      label: (t) => t(decision.actionLabel),
       run: () => useAppStore.getState().openSettings(decision.settings),
     });
   }

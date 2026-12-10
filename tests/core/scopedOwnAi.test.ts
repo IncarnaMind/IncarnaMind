@@ -10,7 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { promptOf } from "../../src/core/agents/noteRequestPrompt";
 import {
@@ -22,6 +22,7 @@ import {
   type SearchScope,
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
+import { decideNoneNotice } from "../../src/renderer/src/askNoneNotice";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -1354,6 +1355,101 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       expect(run.prompts[2]).not.toContain("only its Transcript is searched here");
     } finally {
       await core.close();
+    }
+  });
+
+  it("distinguishes missing program from local listener failure in getAgents and decideNoneNotice (#4292 item 7)", async () => {
+    const dataDir = await createTempDataFolder();
+    const base = await agentsAdapter(dataDir);
+    if (!base) throw new Error("No agent adapter.");
+    const installedRunner: OwnAiRunner = {
+      choosesModes: () => false,
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => false,
+      run: async () => ({ kind: "finished", reply: "Done." }),
+    };
+    const missingRunner: OwnAiRunner = {
+      choosesModes: () => false,
+      installed: async () => false,
+      status: async () => ({ kind: "missing" }),
+      purge: async () => false,
+      run: async () => ({ kind: "failed", reason: "missing" }),
+    };
+
+    // 1. Seed a connected Claude Code pairing on a healthy socket.
+    const seed = startCore(dataDir, { agents: base, ownAi: installedRunner });
+    try {
+      await seed.setOwnAiProgram("claude-code", true);
+      expect((await seed.getAgents()).listenerUnavailable).toBeUndefined();
+    } finally {
+      await seed.close();
+    }
+
+    // 2. Program not found on a healthy socket: listenerUnavailable stays absent -> "wasn't found", never "can't be reached".
+    const missingCore = startCore(dataDir, { agents: base, ownAi: missingRunner });
+    try {
+      const agents = await missingCore.getAgents();
+      expect(agents.listenerUnavailable).toBeUndefined();
+      expect(await missingCore.listNoteAgents(null)).toEqual([]);
+      const decision = decideNoneNotice(
+        {
+          pairings: agents.pairings,
+          askable: [],
+          hosted: [],
+          enabled: agents.enabled,
+          paused: agents.paused,
+          tickedOnly: agents.tickedOnly ?? [],
+          consentTakenBack: agents.consentTakenBack ?? [],
+          listenerUnavailable: agents.listenerUnavailable === true,
+        },
+        {},
+      );
+      expect(decision).toEqual({
+        kind: "paused",
+        reason: "unavailable",
+        wording: { key: "noteAsk.paused.unavailable.one", values: { agent: "Claude Code" } },
+        settings: "ai",
+        actionLabel: "meetings.notesAgent.settings",
+      });
+    } finally {
+      await missingCore.close();
+    }
+
+    // 3. Program installed, but local agent listener cannot open: listenerUnavailable is true -> "can't be reached", never "wasn't found".
+    const brokenSocket = join(dataDir, "no-such-folder", "agents.sock");
+    const brokenCore = startCore(dataDir, {
+      agents: { ...base, socketPath: brokenSocket },
+      ownAi: installedRunner,
+    });
+    try {
+      await vi.waitFor(async () => {
+        expect((await brokenCore.getAgents()).listenerUnavailable).toBe(true);
+      });
+      expect(await brokenCore.listNoteAgents(null)).toEqual([]);
+      const agents = await brokenCore.getAgents();
+      const decision = decideNoneNotice(
+        {
+          pairings: agents.pairings,
+          askable: [],
+          hosted: [],
+          enabled: agents.enabled,
+          paused: agents.paused,
+          tickedOnly: agents.tickedOnly ?? [],
+          consentTakenBack: agents.consentTakenBack ?? [],
+          listenerUnavailable: agents.listenerUnavailable === true,
+        },
+        {},
+      );
+      expect(decision).toEqual({
+        kind: "paused",
+        reason: "unreachable",
+        wording: { key: "noteAsk.paused.unreachable.one", values: { agent: "Claude Code" } },
+        settings: "ai",
+        actionLabel: "meetings.notesAgent.settings",
+      });
+    } finally {
+      await brokenCore.close();
     }
   });
 });

@@ -526,19 +526,16 @@ test("deleted scope chips, unfiled-only AI cant-read before typing, and paused N
       await bridge.setLocalOnly(false);
       await bridge.revokeConsent("hosted-agents", `agent:${id}`);
     }, seeded.claudeCodeId);
-    await expect(notePane.getByTestId("note-ask-no-ai")).toContainText(
-      "Claude Code is paused: allow it in Privacy to keep asking.",
-    );
-    await expect(notePane.getByTestId("note-ask-settings")).toHaveText("Settings › Privacy");
+    await expect(notePane.getByTestId("note-ask-no-ai")).toContainText("Claude Code is paused");
+    await expect(notePane.getByTestId("note-ask-settings")).toHaveText("Allow it in Privacy");
     await setLanguage(window, "zh-CN");
-    await expect(notePane.getByTestId("note-ask-no-ai")).toContainText(
-      "Claude Code 已暂停：在隐私设置中允许后即可继续提问。",
-    );
+    await expect(notePane.getByTestId("note-ask-no-ai")).toContainText("Claude Code 已暂停");
+    await expect(notePane.getByTestId("note-ask-settings")).toHaveText("在“隐私”中允许");
     await setLanguage(window, "en");
     await captureStill(launched.app, window, "item6-paused-consent-note", 900);
 
     // Missing program (re-allow consent, remove binary, relaunch): shows the missing-program line
-    // (never "Asking needs your AI · Connect your AI") at both Note's foot and Home's foot.
+    // (never "Asking needs your AI · Connect your AI" and never the listener-unreachable line).
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.setOwnAiProgram("claude-code", true);
@@ -556,14 +553,17 @@ test("deleted scope chips, unfiled-only AI cant-read before typing, and paused N
     const notePane2 = win2.locator('[data-testid="tab-group"][data-focused]');
     await openFromAllByKey(win2, `mind:${seeded.partialDeletedNoteId}`);
     await expect(notePane2.getByTestId("note-ask-no-ai")).toContainText(
-      "Claude Code isn’t installed on this computer right now. Install it, or choose another AI in Settings.",
+      "Claude Code wasn’t found on this computer",
     );
     await expect(notePane2.getByTestId("note-ask-no-ai")).not.toContainText("Asking needs your AI");
+    await expect(notePane2.getByTestId("note-ask-no-ai")).not.toContainText("can’t be reached");
     await expect(notePane2.getByTestId("note-ask-settings")).toHaveText("Settings › AI");
     await setLanguage(win2, "zh-CN");
     await expect(notePane2.getByTestId("note-ask-no-ai")).toContainText(
-      "此电脑上未找到 Claude Code。安装后即可使用，或在设置中换用其他 AI。",
+      "此电脑上未找到 Claude Code",
     );
+    await expect(notePane2.getByTestId("note-ask-no-ai")).not.toContainText("暂时无法连接");
+    await expect(notePane2.getByTestId("note-ask-settings")).toHaveText("设置 › AI");
     await setLanguage(win2, "en");
     await captureStill(relaunched.app, win2, "item6-paused-missing-note", 900);
   } finally {
