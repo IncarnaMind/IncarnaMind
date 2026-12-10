@@ -116,6 +116,8 @@ const {
   askFromUnseenTurn,
   askInNote,
   deleteNoteConversation,
+  discardInNote,
+  discardUnsentInNote,
   editRequest,
   firstWordsOf,
   keepInInput,
@@ -137,6 +139,8 @@ const {
   writingAsAsked,
 } = await import("../../src/renderer/src/ownAiInNote");
 const { useNotices } = await import("../../src/renderer/src/notices");
+const { useUndo } = await import("../../src/renderer/src/undo");
+const { waitForNoteTurn } = await import("../../src/renderer/src/citationUpdateState");
 const { clientId } = await import("../../src/renderer/src/clientId");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { appliedIn, pendingIn, ProposalReview, resolveInEditor } = await import(
@@ -1289,6 +1293,113 @@ describe("a change made while the request runs (#3885)", () => {
       expect(ask("c-stop-alone")).toBeUndefined();
     } finally {
       bridge.askInNote = originalAsk;
+      bridge.now = null;
+    }
+  });
+
+  // protects=interaction between #4313 (endedByTurn guard) and #4287 (discard/undo & Update the sentence) never leaves a stopped turn working or a promoted running turn hidden as ended; fails_when=discarding a just-promoted turn poisons endedByTurn or undoing a discard leaves endedByTurn set
+  test("Stop before start + Discard + Undo, Discard at promotion + Stop, and held Update discard + new request stay consistent (#4313 + #4287)", async () => {
+    const originalAsk = bridge.askInNote;
+    const originalRunning = bridge.runningTurns;
+    try {
+      // Order 1: Stop before start with one message held, then Discard, then Undo of Discard.
+      let resolveT1!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveT1 = resolve;
+        });
+      const pendingT1 = askInNote(
+        "m1",
+        { words: "First preflight", quote: "", selection: null },
+        { conversationId: null },
+      );
+      tell(event({ conversationId: "c-ord1", turnId: "t1-o1", state: "working", held: ["t2-o1"] }));
+      tell(event({ conversationId: "c-ord1", turnId: "t1-o1", state: "stopped", held: [] }));
+      resolveT1({ kind: "started", pairing: claude, conversationId: "c-ord1", turnId: "t1-o1" });
+      await pendingT1;
+      expect(ask("c-ord1")).toBeUndefined();
+      expect(useNoteAsks.getState().endedByTurn["t1-o1"]?.state).toBe("stopped");
+
+      bridge.runningTurns = [];
+      await discardUnsentInNote("c-ord1", { id: "t2-o1", request: "Held message" });
+      expect(useNoteAsks.getState().endedByTurn["t2-o1"]?.state).toBe("stopped");
+      await useUndo.getState().undo();
+      expect(useNoteAsks.getState().endedByTurn["t2-o1"]).toBeUndefined();
+      expect(useNoteAsks.getState().endedByTurn["t1-o1"]?.state).toBe("stopped");
+      expect(ask("c-ord1")).toBeUndefined();
+      // Restored t2-o1 can now run cleanly without being dropped as ended.
+      tell(event({ conversationId: "c-ord1", turnId: "t2-o1", state: "working" }));
+      expect(ask("c-ord1")?.turnId).toBe("t2-o1");
+      expect(ask("c-ord1")?.state).toBe("working");
+      tell(event({ conversationId: "c-ord1", turnId: "t2-o1", state: "landed", reply: "Ok." }));
+      expect(ask("c-ord1")?.state).toBe("landed");
+
+      // Order 2: Discard at the exact instant a held message is promoted to running in core, then Stop.
+      tell(event({ conversationId: "c-ord2", turnId: "t1-o2", state: "working", held: ["t2-o2"] }));
+      tell(event({ conversationId: "c-ord2", turnId: "t1-o2", state: "landed", reply: "First." }));
+      // Core has promoted t2-o2 to running before its working event reaches the renderer.
+      bridge.runningTurns = [
+        event({
+          conversationId: "c-ord2",
+          turnId: "t2-o2",
+          state: "working",
+          startedAt: "2026-11-22T10:00:02.000Z",
+        }),
+      ];
+      await discardInNote("c-ord2", "t2-o2");
+      expect(useNoteAsks.getState().endedByTurn["t2-o2"]).toBeUndefined();
+      expect(ask("c-ord2")?.turnId).toBe("t2-o2");
+      expect(ask("c-ord2")?.state).toBe("working");
+      // Stop then ends t2-o2 cleanly.
+      bridge.runningTurns = [];
+      tell(
+        event({
+          conversationId: "c-ord2",
+          turnId: "t2-o2",
+          state: "stopped",
+          startedAt: "2026-11-22T10:00:02.000Z",
+        }),
+      );
+      expect(ask("c-ord2")).toBeUndefined();
+      expect(useNoteAsks.getState().endedByTurn["t2-o2"]?.state).toBe("stopped");
+
+      // Order 3: Held "Update the sentence" discarded, then a new request runs and lands.
+      tell(
+        event({ conversationId: "c-ord3", turnId: "t1-o3", state: "working", held: ["t-upd-o3"] }),
+      );
+      const waitingUpdate = waitForNoteTurn(useNoteAsks, "c-ord3", "t-upd-o3", true);
+      bridge.runningTurns = [
+        event({ conversationId: "c-ord3", turnId: "t1-o3", state: "working" }),
+      ];
+      await discardInNote("c-ord3", "t-upd-o3");
+      expect(await waitingUpdate).toEqual({ state: "stopped", changed: 0 });
+      expect(ask("c-ord3")?.turnId).toBe("t1-o3");
+      expect(ask("c-ord3")?.held).toEqual([]);
+      tell(event({ conversationId: "c-ord3", turnId: "t1-o3", state: "landed", reply: "Done 1." }));
+      tell(
+        event({
+          conversationId: "c-ord3",
+          turnId: "t3-o3",
+          state: "working",
+          startedAt: "2026-11-22T10:00:03.000Z",
+        }),
+      );
+      expect(ask("c-ord3")?.turnId).toBe("t3-o3");
+      expect(ask("c-ord3")?.state).toBe("working");
+      tell(
+        event({
+          conversationId: "c-ord3",
+          turnId: "t3-o3",
+          state: "landed",
+          startedAt: "2026-11-22T10:00:03.000Z",
+          reply: "Done 3.",
+        }),
+      );
+      expect(ask("c-ord3")?.turnId).toBe("t3-o3");
+      expect(ask("c-ord3")?.state).toBe("landed");
+    } finally {
+      bridge.askInNote = originalAsk;
+      bridge.runningTurns = originalRunning;
       bridge.now = null;
     }
   });

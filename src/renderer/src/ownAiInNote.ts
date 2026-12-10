@@ -69,11 +69,13 @@ import {
 import { useNotices } from "./notices";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
 import {
+  applyDiscardedTurn,
   applyTurnChanges,
   finishTurnApplyTracking,
   isRequestAppliedEarly,
   patchDiscardedTurn,
   patchEndedTurn,
+  patchHeldTurn,
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
@@ -981,21 +983,12 @@ export async function askInNote(
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId);
     }
-    const { endedByTurn, byConversation } = useNoteAsks.getState();
-    if (!endedByTurn[start.turnId]) {
+    if (!useNoteAsks.getState().endedByTurn[start.turnId]) {
       askedHere.add(start.turnId);
       if (tabId) askedTab.set(start.turnId, tabId);
       sentHere.set(start.turnId, recordedAsked);
-      const running = byConversation[start.conversationId];
-      if (
-        running?.state === "working" &&
-        running.turnId !== start.turnId &&
-        !running.held.includes(start.turnId)
-      )
-        putConversation(start.conversationId, {
-          ...running,
-          held: [...running.held, start.turnId],
-        });
+      const patched = patchHeldTurn(useNoteAsks.getState(), start.conversationId, start.turnId);
+      if (patched) useNoteAsks.setState(patched);
     }
     if (opts.now) await sendNowInNote(start.conversationId, start.turnId);
     opts.onTurn?.({ conversationId: start.conversationId, turnId: start.turnId, status: "queued" });
@@ -1139,8 +1132,16 @@ const readAgain = () => useNoteColumns.setState((state) => ({ changed: state.cha
 export async function discardInNote(conversationId: string, turnId: string): Promise<void> {
   editingHere.delete(turnId);
   await core.discardInNote(conversationId, turnId);
-  for (const map of [writingNow, sentHere, askedTab, askedHere]) map.delete(turnId);
-  useNoteAsks.setState((state) => patchDiscardedTurn(state, conversationId, turnId));
+  await applyDiscardedTurn(
+    core,
+    conversationId,
+    turnId,
+    heard,
+    () => {
+      for (const map of [writingNow, sentHere, askedTab, askedHere]) map.delete(turnId);
+    },
+    useNoteAsks.setState,
+  );
   readAgain();
 }
 

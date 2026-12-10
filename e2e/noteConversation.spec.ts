@@ -1235,6 +1235,114 @@ test("Stop on a request that has not started never leaves it showing as working 
       .poll(() => outcomesOf(window, discardThenStopId), { timeout: 30_000 })
       .toEqual(["stopped"]);
     await assertNotWorking(0);
+
+    // 4. Order 1 (#4313 + #4287): Stop before start with a held message, then Discard + Undo of an
+    //    unsent message in the same conversation: the stopped turn stays stopped, Undo restores the
+    //    discarded message cleanly without leaving endedByTurn poisoned, and sending it lands.
+    await fromConversationMenu(window, group, "conversation-new");
+    const order1Id = await writeNote(
+      window,
+      "Stop discard undo",
+      [{ text: P1 }, { text: P2 }, { text: P3 }],
+      { folderId },
+    );
+    await open(window, order1Id);
+    await stepTo(0);
+    await nextRun("long");
+    await send("Unstarted before undo");
+    await send("Held for stop then run");
+    await expect(panel.getByTestId("note-column-held")).toBeVisible({ timeout: 10_000 });
+    await nextRun("limit-gated");
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
+    await expect(panel.getByTestId("note-column-turn").first()).toContainText("Stopped");
+    await send("Held becoming unsent");
+    await expect(panel.getByTestId("note-column-held")).toBeVisible({ timeout: 10_000 });
+    await stepTo(1);
+    await expect
+      .poll(() => outcomesOf(window, order1Id), { timeout: 30_000 })
+      .toEqual(["stopped", "failed", "unsent"]);
+    await assertNotWorking(0);
+    await pointAndClick(
+      window,
+      panel.getByTestId("note-column-not-sent").getByTestId("note-column-discard"),
+    );
+    await expect(panel.getByTestId("note-column-not-sent")).toHaveCount(0);
+    const undoLine = window.getByTestId("undo-line");
+    await expect(undoLine.getByTestId("undo-action")).toBeVisible();
+    await pointAndClick(window, undoLine.getByTestId("undo-action"));
+    await expect(panel.getByTestId("note-column-not-sent")).toBeVisible();
+    await nextRun("plan");
+    await stepTo(20);
+    await pointAndClick(
+      window,
+      panel.getByTestId("note-column-not-sent").getByTestId("note-column-send"),
+    );
+    await expect
+      .poll(() => outcomesOf(window, order1Id), { timeout: 30_000 })
+      .toEqual(["stopped", "failed", "landed"]);
+    await assertNotWorking(0);
+
+    // 5. Order 2 (#4313 + #4287): Discard fired at the exact instant a held message is promoted to
+    //    running in core, then Stop: the promoted turn must stay shown as working (never marked
+    //    ended while still running), and Stop must end it cleanly.
+    await fromConversationMenu(window, group, "conversation-new");
+    const order2Id = await writeNote(
+      window,
+      "Discard at promotion",
+      [{ text: P1 }, { text: P2 }, { text: P3 }],
+      { folderId },
+    );
+    await open(window, order2Id);
+    await stepTo(0);
+    await nextRun("long");
+    await send("First before promotion");
+    await send("Promoted at discard");
+    await expect(panel.getByTestId("note-column-held")).toBeVisible({ timeout: 10_000 });
+    const heldTurnId = await window.evaluate(async (id) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.noteTurnsForMind(id)).find((t) => t.outcome === "held")?.id ?? null;
+    }, order2Id);
+    expect(heldTurnId).not.toBeNull();
+    // Stop T1 so core promotes T2 (which starts in "long" mode and stays running at step 0).
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
+    let promotedConvId = "";
+    await expect
+      .poll(
+        async () => {
+          const found = await window.evaluate(async (tid) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.noteRunningTurns()).find((each) => each.turnId === tid)
+              ?.conversationId;
+          }, heldTurnId ?? "");
+          if (found) promotedConvId = found;
+          return Boolean(found);
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+    // Fire Discard against the now-promoted turn: must NOT hide it as ended; Stop button stays live.
+    await window.evaluate(
+      async ({ convId, turnId }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.discardInNote(convId, turnId);
+      },
+      { convId: promotedConvId, turnId: heldTurnId ?? "" },
+    );
+    await expect(group.getByTestId("note-ask-stop")).toBeVisible();
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
+    await expect
+      .poll(() => outcomesOf(window, order2Id), { timeout: 30_000 })
+      .toEqual(["stopped", "stopped"]);
+    await expect
+      .poll(() =>
+        window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return (await bridge.noteRunningTurns()).length;
+        }),
+      )
+      .toBe(0);
+    await assertNotWorking(0);
+    await assertNotWorking(1);
   } finally {
     await app.close();
   }
