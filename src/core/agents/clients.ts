@@ -44,6 +44,7 @@ import {
 } from "./clientDefinitions";
 import { SKILL_NAME } from "./skill";
 
+export { isAcpCheckClient, VERIFIED_ACP_CHECK_CLIENTS } from "./clientDefinitions";
 export {
   AGENT_CLIENT_DEFINITIONS,
   asksOutsideNote,

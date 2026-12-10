@@ -1783,6 +1783,7 @@ async function main() {
             appHome: runAppHome,
             tapCommand: tapShim,
             timeoutMs,
+            ...(spec.id === "antigravity" && { verifiedAcpCheckClients: ["antigravity"] }),
           });
       try {
         const report = await runCheckOne({
@@ -1943,6 +1944,7 @@ async function main() {
             appHome: runAppHome,
             tapCommand: tapShim,
             timeoutMs,
+            ...(spec.id === "antigravity" && { verifiedAcpCheckClients: ["antigravity"] }),
           });
       try {
         const noteRun = await runNoteRepeat({

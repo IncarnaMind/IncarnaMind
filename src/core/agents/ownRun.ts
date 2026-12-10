@@ -29,7 +29,7 @@ import {
   replyTargetId,
   type SingleSentenceCheckScope,
 } from "./askedChecks";
-import { isAcpCheckClient } from "./clientDefinitions";
+import { isAcpCheckClient, type NoteConversationClientId } from "./clientDefinitions";
 import { clientWaitsForToolsListed } from "./clients";
 import {
   monotonicProgress,
@@ -149,6 +149,8 @@ export interface OwnAiChecksOptions {
   isTickedOnly?(pairing: AgentPairing): boolean;
   /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
   everInstalled?: Set<OwnAiClient>;
+  /** Override for `VERIFIED_ACP_CHECK_CLIENTS` (#4335); defaults to `runner?.verifiedAcpCheckClients`. */
+  verifiedAcpCheckClients?: readonly NoteConversationClientId[];
   lifetime: AbortSignal;
   log: Logger;
 }
@@ -190,6 +192,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     running.get(targetId)?.observation.note.stop();
   }
 
+  const verifiedAcp = options.verifiedAcpCheckClients ?? options.runner?.verifiedAcpCheckClients;
   const pick = (
     runner: OwnAiRunner,
     target: CheckTarget,
@@ -205,6 +208,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       everInstalled,
       ...(options.isTickedOnly && { isTickedOnly: options.isTickedOnly }),
       consented: options.consented,
+      ...(verifiedAcp && { verifiedAcpCheckClients: verifiedAcp }),
     });
 
   function startTarget(
@@ -692,7 +696,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         await endGrant(runGrant);
       };
       const waitForToolsListed =
-        clientWaitsForToolsListed(client) || isAcpCheckClient(client)
+        clientWaitsForToolsListed(client) || isAcpCheckClient(client, verifiedAcp)
           ? runGrant.waitForToolsListed
           : undefined;
       void runner

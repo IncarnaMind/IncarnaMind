@@ -226,6 +226,8 @@ export interface AgentsOptions {
   writeValue(key: string, value: unknown): void;
   /** Local mode is on: every pairing is paused. */
   localOnly(): boolean;
+  /** Override for `VERIFIED_ACP_CHECK_CLIENTS` (#4335). */
+  verifiedAcpCheckClients?: readonly (typeof NOTE_CONVERSATION_CLIENTS)[number][];
   /** Whether IncarnaMind has an AI model of its own ready now; `ask` and `check_mind` can only refuse without one. */
   modelReady(): Promise<boolean>;
   /** Where the shim reaches the app (see ./socket). */
@@ -964,6 +966,8 @@ export function createAgents(options: AgentsOptions) {
   const prepareCheckFor = (access: AgentAccess, pairingId: string, mindId: string) =>
     prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log);
 
+  const toolsOf = (id: string) =>
+    conversationToolsFor(findPairing(id)?.client, options.verifiedAcpCheckClients);
   const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) =>
     createConversationLease(
       {
@@ -975,7 +979,7 @@ export function createAgents(options: AgentsOptions) {
         createAccess: (id, grant) => createAgentAccess(hostedAccessDeps, id, grant),
         resultBound: (id) => resultBoundFor(findPairing(id)?.client),
         partBound: (id) => partBoundOf(id, true),
-        tools: (id) => conversationToolsFor(findPairing(id)?.client),
+        tools: toolsOf,
         acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
       },
@@ -985,9 +989,8 @@ export function createAgents(options: AgentsOptions) {
 
   const checkGrantFor = (pairingId: string, run: Omit<CheckRun, "reportedModel">) => {
     let model: string | null = null;
-    const issued = grantFor(pairingId, { ...run, reportedModel: () => model });
     return {
-      ...issued,
+      ...grantFor(pairingId, { ...run, reportedModel: () => model }),
       setModel(reported: string | null) {
         model = reported;
       },
@@ -1830,7 +1833,7 @@ export function createAgents(options: AgentsOptions) {
       let partDelivery = false;
       const runGrant: ConversationRun = {
         kind: "conversation",
-        tools: conversationToolsFor(findPairing(pairingId)?.client),
+        tools: toolsOf(pairingId),
         programVersion: () => version,
         reportedModel: () => model,
         partDeliveryVerified: () => partDelivery,

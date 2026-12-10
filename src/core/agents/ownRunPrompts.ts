@@ -2,7 +2,11 @@ import type { OwnAiClient, OwnAiFailure, OwnAiRunner } from "../adapters";
 import type { OwnAiNarrowOutcome } from "../answers/checks/narrowCheck";
 import type { AgentPairing, OwnAiCheckEnd, OwnAiCheckStart } from "../api";
 import type { SingleSentenceCheckScope } from "./askedChecks";
-import { isAcpCheckClient } from "./clientDefinitions";
+import {
+  isAcpCheckClient,
+  type NoteConversationClientId,
+  VERIFIED_ACP_CHECK_CLIENTS,
+} from "./clientDefinitions";
 import { clientDefinition, isSealedCheckClient } from "./clients";
 import type { ProgressFloor } from "./noteCheckShares";
 import { decideOwnAiPreflight } from "./ownAiPreflight";
@@ -71,8 +75,9 @@ export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
 export const ownAiCheckClientOf = (
   pairing: AgentPairing,
   wholeNote: boolean,
+  verified: readonly NoteConversationClientId[] = VERIFIED_ACP_CHECK_CLIENTS,
 ): OwnAiClient | null =>
-  isSealedCheckClient(pairing.client) || (wholeNote && isAcpCheckClient(pairing.client))
+  isSealedCheckClient(pairing.client) || (wholeNote && isAcpCheckClient(pairing.client, verified))
     ? pairing.client
     : null;
 
@@ -84,9 +89,10 @@ export const usesBackgroundCheck = (
   client: string | null | undefined,
   toJudge: number | undefined,
   narrow?: unknown,
+  verified: readonly NoteConversationClientId[] = VERIFIED_ACP_CHECK_CLIENTS,
 ): boolean =>
   isSealedCheckClient(client) ||
-  (isAcpCheckClient(client) && !narrow && (toJudge ?? 0) > SENTENCES_A_RUN);
+  (isAcpCheckClient(client, verified) && !narrow && (toJudge ?? 0) > SENTENCES_A_RUN);
 
 export function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
   const cancel = new AbortController();
@@ -179,14 +185,28 @@ export async function pickOwnAiCheckCandidate(input: {
   everInstalled: Set<OwnAiClient>;
   isTickedOnly?: (pairing: AgentPairing) => boolean;
   consented: (pairing: AgentPairing) => Promise<boolean>;
+  verifiedAcpCheckClients?: readonly NoteConversationClientId[];
 }): Promise<{ pairing: AgentPairing; client: OwnAiClient } | OwnAiCheckStart> {
-  const { runner, target, pairingId, tried, askable, everInstalled, isTickedOnly, consented } =
-    input;
+  const {
+    runner,
+    target,
+    pairingId,
+    tried,
+    askable,
+    everInstalled,
+    isTickedOnly,
+    consented,
+    verifiedAcpCheckClients,
+  } = input;
   let rememberedMissing: AgentPairing | null = null;
   for (const pairing of askable) {
     if (pairingId !== undefined && pairing.id !== pairingId) continue;
     if (tried.has(pairing.id)) continue;
-    const client = ownAiCheckClientOf(pairing, target.kind === "note" && !target.narrow);
+    const client = ownAiCheckClientOf(
+      pairing,
+      target.kind === "note" && !target.narrow,
+      verifiedAcpCheckClients,
+    );
     if (!client) continue;
     const wasKnown = everInstalled.has(client) || isTickedOnly?.(pairing) === true;
     const installed = await runner.installed(client);

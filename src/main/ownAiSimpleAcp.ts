@@ -3,6 +3,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { OwnAiClient, OwnAiRunner } from "../core/adapters";
+import { isAcpCheckClient } from "../core/agents/clientDefinitions";
 import { traceError } from "../core/agents/requestTrace";
 import type { AcpConversationRun, AcpSealedCheckRun } from "./acpAdapter";
 import { OutputTooLargeError, StalledError } from "./agentCommand";
@@ -227,11 +228,14 @@ export async function executeNoteOnlyAcp(
     rememberVersion: (client: OwnAiClient, version: string) => void;
     runConversation: Parameters<typeof executeSimpleAcpOwn>[4];
     runCheck?: (run: AcpSealedCheckRun) => RunResult;
+    verifiedAcpCheckClients?: readonly OwnAiClient[];
   },
   request: RunRequest,
 ): RunResult {
   if (!request.conversation && !request.own) {
-    if (!options.runCheck) return { kind: "failed", reason: "unsupported" };
+    if (!options.runCheck || !isAcpCheckClient(options.client, options.verifiedAcpCheckClients)) {
+      return { kind: "failed", reason: "unsupported" };
+    }
     const path = await options.findPath();
     if (path === null) return { kind: "failed", reason: "missing" };
     return executeSimpleAcpCheck(runtime, options.agent, options.runCheck, request, path);

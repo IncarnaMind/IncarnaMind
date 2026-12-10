@@ -7531,8 +7531,10 @@ export function createCore(adapters: CoreAdapters): Core {
     say: (key, params) => translate(settings.get().language, key, params),
   });
   adapters.ownAi?.setCustomAcpCommand?.(readCustomAcpCommand(settings));
+  const verifiedAcp = adapters.verifiedAcpCheckClients ?? adapters.ownAi?.verifiedAcpCheckClients;
   const agents = createAgents({
     offered: adapters.agents?.offered ?? true,
+    ...(verifiedAcp && { verifiedAcpCheckClients: verifiedAcp }),
     log: adapters.log ?? silentLogger,
     db,
     now,
@@ -8206,6 +8208,7 @@ export function createCore(adapters: CoreAdapters): Core {
     agents.settings().tickedOnly?.includes(pairing.id) === true;
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
+    ...(verifiedAcp && { verifiedAcpCheckClients: verifiedAcp }),
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     checkGrant: agents.checkGrant,
@@ -8214,11 +8217,10 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    stillReading: (mindId) => checks.stillReading(mindId),
-    toJudge: (mindId) => checks.toJudgeOutside(mindId),
-    progress: (mindId, share) => checks.progressOutside(mindId, share),
-    finalizeUnkept: (mindId, share, runPrefix) =>
-      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
+    stillReading: checks.stillReading,
+    toJudge: checks.toJudgeOutside,
+    progress: checks.progressOutside,
+    finalizeUnkept: checks.finalizeUnkeptOutside,
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     started: (event) => {
@@ -8360,6 +8362,7 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
+    ...(verifiedAcp && { verifiedAcpCheckClients: verifiedAcp }),
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
@@ -8374,19 +8377,16 @@ export function createCore(adapters: CoreAdapters): Core {
     conversationGrant: agents.conversationGrant,
     conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
-    citationsOf: (pairingId, tokens, stored, mindId) =>
-      agents.citationsOf(pairingId, tokens, stored, mindId),
-    persistReplyCitations: (pairingId, reply, mindId) =>
-      agents.persistReplyCitations(pairingId, reply, mindId),
-    previewReplyCitations: (pairingId, reply, mindId, cache) =>
-      agents.previewReplyCitations(pairingId, reply, mindId, cache),
+    citationsOf: agents.citationsOf,
+    persistReplyCitations: agents.persistReplyCitations,
+    previewReplyCitations: agents.previewReplyCitations,
     stopReplyChecks: (turnIds) => {
-      for (const turnId of turnIds) ownAiChecks.stopReply(turnId);
+      for (const id of turnIds) ownAiChecks.stopReply(id);
     },
     releaseReplyRetention: (turnIds) => {
-      for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
+      for (const id of turnIds) retention.release("check-result", replyTargetId(id));
     },
-    readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
+    readNamed: agents.readNamed,
     askScope: (pairingId, mindId, explicitScope) => {
       const heldTranscripts = noteTranscripts(db);
       const otherTranscriptIds = new Set(

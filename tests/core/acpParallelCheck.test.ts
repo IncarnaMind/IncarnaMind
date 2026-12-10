@@ -2,12 +2,13 @@ import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { AgentCheckSentence } from "../../src/core/agents/access";
-import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
+import { CHECK_RUN_TOOLS, conversationToolsFor } from "../../src/core/agents/askedChecks";
 import {
   isAcpCheckClient,
   isSealedCheckClient,
   NOTE_CONVERSATION_CLIENTS,
   type NoteConversationClientId,
+  VERIFIED_ACP_CHECK_CLIENTS,
 } from "../../src/core/agents/clientDefinitions";
 import {
   ANTIGRAVITY_RESULT_BOUND,
@@ -91,11 +92,17 @@ async function setupCheckNote(
   sentenceCount: number,
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
   client: NoteConversationClientId = "antigravity",
-  options: { verbosePassages?: boolean } = {},
+  options: {
+    verbosePassages?: boolean;
+    verifiedAcpCheckClients?: readonly NoteConversationClientId[];
+  } = {},
 ) {
   const runs: RunRequest[] = [];
   let callbackError: unknown = null;
   const adapter: OwnAiRunner = {
+    ...(options.verifiedAcpCheckClients && {
+      verifiedAcpCheckClients: options.verifiedAcpCheckClients,
+    }),
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
     choosesModes: (c) => c === "claude-code" || c === "antigravity",
@@ -217,6 +224,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
         return runCheckWorker(agent, mindId, seen);
       },
       "antigravity",
+      { verifiedAcpCheckClients: ["antigravity"] },
     );
 
     const start = await core.checkItem({ item: { kind: "note", mindId } });
@@ -260,6 +268,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
         return runCheckWorker(agent, mindId, seen);
       },
       "antigravity",
+      { verifiedAcpCheckClients: ["antigravity"] },
     );
 
     const start = await core.checkItem({ item: { kind: "note", mindId } });
@@ -305,6 +314,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
         return { kind: "failed", reason: "other" };
       },
       "antigravity",
+      { verifiedAcpCheckClients: ["antigravity"] },
     );
 
     const start = await core.checkItem({ item: { kind: "note", mindId } });
@@ -327,6 +337,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
         return { kind: "finished", reply: "Short check ok." };
       },
       "antigravity",
+      { verifiedAcpCheckClients: ["antigravity"] },
     );
     await shortRun.core.askInNote({
       mindId: shortRun.mindId,
@@ -361,6 +372,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
         return runCheckWorker(agent, longRun.mindId, seen);
       },
       "antigravity",
+      { verifiedAcpCheckClients: ["antigravity"] },
     );
     await longRun.core.askInNote({
       mindId: longRun.mindId,
@@ -380,8 +392,9 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
 
   // protects=every program's sealed Check grant exposes exact CHECK_RUN_TOOLS on MCP tools/list so non-check tools like read_mind and propose_changes are never advertised (#4213); fails_when=any program's check grant omits allowedTools or advertises extra tools
   it("exposes exact CHECK_RUN_TOOLS on MCP tools/list for a check grant on every program", async () => {
-    const checkClients = NOTE_CONVERSATION_CLIENTS.filter(
-      (c) => isSealedCheckClient(c) || isAcpCheckClient(c),
+    const allNamed = NOTE_CONVERSATION_CLIENTS.filter((c) => c !== "custom-acp");
+    const checkClients = allNamed.filter(
+      (c) => isSealedCheckClient(c) || isAcpCheckClient(c, allNamed),
     );
     expect(checkClients.length).toBeGreaterThanOrEqual(8);
     const expectedTools = [...CHECK_RUN_TOOLS].sort();
@@ -396,6 +409,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
           return runCheckWorker(agent, setup.mindId, []);
         },
         client,
+        { verifiedAcpCheckClients: allNamed },
       );
       try {
         const start = await setup.core.checkItem({ item: { kind: "note", mindId: setup.mindId } });
@@ -474,7 +488,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
         return { kind: "finished", reply: "Checked." };
       },
       "antigravity",
-      { verbosePassages: true },
+      { verbosePassages: true, verifiedAcpCheckClients: ["antigravity"] },
     );
 
     try {
@@ -496,6 +510,72 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
     } finally {
       setup.mindClient.doc.destroy();
       setup.core.close();
+    }
+  }, 60_000);
+
+  // protects=unlisted ACP programs (including default VERIFIED_ACP_CHECK_CLIENTS = [], and gemini-cli/goose/kimi-code when only antigravity is verified) never get the sealed parallel Check path and stay on main's single-request conversation path (#4213, #4335); fails_when=an unlisted ACP program starts a background Check worker or receives check_this_note
+  it("never gives the sealed parallel Check path to unlisted ACP programs", async () => {
+    expect(VERIFIED_ACP_CHECK_CLIENTS).toEqual([]);
+
+    const cases: {
+      client: NoteConversationClientId;
+      verified?: readonly NoteConversationClientId[];
+    }[] = [
+      { client: "antigravity" },
+      { client: "gemini-cli", verified: ["antigravity"] },
+      { client: "goose", verified: ["antigravity"] },
+      { client: "kimi-code", verified: ["antigravity"] },
+    ];
+
+    for (const { client, verified } of cases) {
+      expect(isAcpCheckClient(client, verified), `${client} must be unlisted`).toBe(false);
+      expect(
+        conversationToolsFor(client, verified),
+        `${client} must omit check_this_note`,
+      ).not.toContain("check_this_note");
+
+      let sawPrompt = "";
+      let listedInConversation: string[] = [];
+      const setup = await setupCheckNote(
+        30,
+        async (agent, request) => {
+          sawPrompt = request.prompt;
+          listedInConversation = (await agent.listTools()).tools.map((t) => t.name);
+          return { kind: "finished", reply: "Conversation check." };
+        },
+        client,
+        verified ? { verifiedAcpCheckClients: verified } : {},
+      );
+      try {
+        // Button Check must NOT spawn a sealed background worker for an unlisted ACP program:
+        // checkWithOwnAi falls back to link and checkItem routes to main's conversation ask path.
+        expect(await setup.core.checkWithOwnAi(setup.mindId), `${client} checkWithOwnAi`).toEqual({
+          kind: "link",
+        });
+        const btn = await setup.core.checkItem({ item: { kind: "note", mindId: setup.mindId } });
+        expect(btn, `${client} checkItem`).toEqual({ kind: "ask", targetId: setup.mindId });
+        expect(setup.runs, `${client} background runs`).toHaveLength(0);
+
+        // Conversation Check over 30 sentences must stay on main's single-request conversation path.
+        await setup.core.askInNote({
+          mindId: setup.mindId,
+          pairingId: setup.pairingId,
+          words: "Check this note against the documents.",
+        });
+        await expect.poll(() => setup.turnEnds.length, { timeout: 10_000 }).toBe(1);
+        setup.throwIfCallbackFailed();
+        expect(setup.runs, `${client} conversation runs`).toHaveLength(1);
+        expect(setup.runs[0]?.conversation, `${client} must run in conversation`).toBeDefined();
+        expect(sawPrompt, `${client} must not delegate to check_this_note`).not.toContain(
+          "call check_this_note",
+        );
+        expect(listedInConversation, `${client} conversation tools`).not.toContain(
+          "check_this_note",
+        );
+      } finally {
+        setup.mindClient.doc.destroy();
+        setup.core.close();
+      }
     }
   }, 60_000);
 });
