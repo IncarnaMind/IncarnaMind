@@ -215,6 +215,25 @@ rl.on("line", async (line) => {
     send({ jsonrpc: "2.0", id: msg.id, result: {} });
     return;
   }
+  if (msg.method === "_goose/unstable/session/extensions/list") {
+    log({ event: "session/extensions/list", params: msg.params });
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        extensions: [
+          { extensionKey: "developer", extension: { type: "builtin", name: "developer" } },
+          { extensionKey: "${GOOSE_NOTE_SERVER}", extension: { type: "mcp", server: { name: "${GOOSE_NOTE_SERVER}" } } },
+        ],
+      },
+    });
+    return;
+  }
+  if (msg.method === "_goose/unstable/session/extensions/remove") {
+    log({ event: "session/extensions/remove", params: msg.params });
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    return;
+  }
   if (msg.method === "session/cancel") {
     log({ event: "session/cancel", params: msg.params });
     if (activePromptId !== null) {

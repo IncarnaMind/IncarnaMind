@@ -30,6 +30,7 @@ import {
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
 import { createAcpCheckScratch } from "./acpCheckScratch";
+import { writeAntigravityCheckHooks } from "./acpCheckSeal";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { normalizeAcpConversationMode } from "./acpPermissionMode";
 import { geminiCliMcpMetaOf } from "./acpToolNames";
@@ -144,10 +145,14 @@ async function prepareAntigravityCheck(run: AcpSealedCheckRun): Promise<AcpPrepa
     "incarnamind-antigravity-check-",
     run.scratchRoot,
   );
+  try {
+    await writeAntigravityCheckHooks(cwd, ANTIGRAVITY_NOTE_SERVER, run.tools);
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
   return {
     kind: "ready",
-    // Never pass `--dangerously-skip-permissions` to a background check worker: every non-check
-    // tool hits `session/request_permission` and is cancelled + stopped as `"isolation"`.
     args: ["acp"],
     env: {},
     cwd,
@@ -155,6 +160,7 @@ async function prepareAntigravityCheck(run: AcpSealedCheckRun): Promise<AcpPrepa
     replaceEnv: false,
     instructionsInPrompt: true,
     allowOurToolsInPermission: true,
+    desiredMode: "default",
     cleanup,
   };
 }

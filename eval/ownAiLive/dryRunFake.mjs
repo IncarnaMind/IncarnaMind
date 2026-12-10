@@ -1241,6 +1241,26 @@ async function onMessage(msg) {
       return;
     }
 
+    if (msg.method === "_goose/unstable/session/extensions/list") {
+      const state = sessions.get(msg.params?.sessionId);
+      const serverName = state?.serverName ?? "incarnamind_note";
+      sendAcp({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          extensions: [
+            { extensionKey: serverName, extension: { type: "mcp", server: { name: serverName } } },
+          ],
+        },
+      });
+      return;
+    }
+
+    if (msg.method === "_goose/unstable/session/extensions/remove") {
+      sendAcp({ jsonrpc: "2.0", id: msg.id, result: {} });
+      return;
+    }
+
     if (msg.method === "session/prompt") {
       const sessionId = msg.params?.sessionId;
       const session = sessions.get(sessionId);

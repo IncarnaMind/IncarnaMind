@@ -35,6 +35,7 @@ import {
 } from "./acpAdapter";
 import { actionOfAcpTool, directOurAcpTool, GENERAL_ACP_ASKS, questionOfAcp } from "./acpAsks";
 import { createAcpCheckScratch } from "./acpCheckScratch";
+import { writeGeminiCheckPolicy } from "./acpCheckSeal";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { geminiCliMcpMetaOf } from "./acpToolNames";
 import { object } from "./agentCommand";
@@ -187,14 +188,26 @@ async function prepareGeminiCheck(
   if (environment.GEMINI_RESTRICTED_MODE === "true") {
     return { kind: "failed", reason: "restricted-mode" };
   }
-  const { cwd, cleanup } = await createAcpCheckScratch(
+  const { cwd: scratchDir, cleanup } = await createAcpCheckScratch(
     "incarnamind-gemini-check-",
     run.scratchRoot,
   );
+  let cwd: string;
+  let policyPath: string;
+  try {
+    ({ cwd, policyPath } = await writeGeminiCheckPolicy(scratchDir, GEMINI_NOTE_SERVER));
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
   return {
     kind: "ready",
     args: [
       "--acp",
+      "--approval-mode",
+      "default",
+      "--policy",
+      policyPath,
       "--allowed-tools",
       `mcp_${GEMINI_NOTE_SERVER}_*`,
       "--allowed-mcp-server-names",

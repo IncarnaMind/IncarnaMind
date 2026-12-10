@@ -33,6 +33,7 @@ import {
   questionOfAcp,
 } from "./acpAsks";
 import { createAcpCheckScratch } from "./acpCheckScratch";
+import { stripGooseSessionExtensions } from "./acpCheckSeal";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 
@@ -196,6 +197,9 @@ async function prepareGooseCheck(run: AcpSealedCheckRun): Promise<AcpPreparedSea
     replaceEnv: false,
     instructionsInPrompt: true,
     allowOurToolsInPermission: true,
+    desiredMode: "approve",
+    sealSession: (sessionId, request) =>
+      stripGooseSessionExtensions(sessionId, GOOSE_NOTE_SERVER, request),
     cleanup,
   };
 }

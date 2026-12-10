@@ -24,6 +24,7 @@ import {
   allowCheckToolPermission,
   isCheckPassiveUpdate,
 } from "./acpCheckScratch";
+import { type AcpSealedSessionHook, sealCheckSession } from "./acpCheckSeal";
 import {
   type AcpBackgroundSupport,
   acpConfigOf,
@@ -312,6 +313,10 @@ export type AcpPreparedSealedCheck =
       allowOurToolsInPermission?: true;
       /** When set, `session/new` and every mode update must stay on this exact mode id, else fail closed as `"isolation"`. */
       expectedMode?: string;
+      /** When set, switches an active mode away from a looser preset before `session/prompt` (fails closed as `"isolation"` if refused). */
+      desiredMode?: string;
+      /** Optional post-`session/new`, pre-`session/prompt` RPC hardening hook (fails closed on error). */
+      sealSession?: AcpSealedSessionHook;
       /** When true, deletes the ephemeral check session via `session/delete` once `session/prompt` finishes. */
       deleteSessionAfterPrompt?: boolean;
       clientCapabilities?: Record<string, unknown>;
@@ -2165,9 +2170,12 @@ export async function runAcpSealedCheck(
       return undefined;
     };
 
-    const startPrompt = (openedId: string) => {
+    const startPrompt = (openedId: string, opened: Record<string, unknown>) => {
       const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
       void (async () => {
+        const seal = await sealCheckSession(prepared, openedId, opened, rpc, setupSignal);
+        if (setupSignal.aborted) return;
+        if (seal !== null) return failAsync({ kind: "failed", reason: seal });
         if (toolsReady !== null) {
           waitingForTools = true;
           const ok = await waitBounded(toolsReady, run.toolsReadyMs ?? TOOLS_READY_MS, setupSignal);
@@ -2273,7 +2281,7 @@ export async function runAcpSealedCheck(
                     return stray(`an unexpected check mode (${activeMode || "unknown"})`);
                   }
                 }
-                startPrompt(id);
+                startPrompt(id, openedResult);
                 return undefined;
               },
             );

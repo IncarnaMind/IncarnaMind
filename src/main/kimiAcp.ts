@@ -28,6 +28,7 @@ import {
   runAcpSealedCheck,
 } from "./acpAdapter";
 import { createAcpCheckScratch } from "./acpCheckScratch";
+import { writeKimiCheckLocalRules } from "./acpCheckSeal";
 import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import { KIMI_ACP_ASKS } from "./kimiAsks";
@@ -105,20 +106,22 @@ export function runKimiConversation(run: AcpConversationRun): Promise<OwnAiEnd> 
 
 async function prepareKimiCheck(run: AcpSealedCheckRun): Promise<AcpPreparedSealedCheck> {
   const { cwd, cleanup } = await createAcpCheckScratch("incarnamind-kimi-check-", run.scratchRoot);
-  const written = await writeNoteWorkspaceMcp(cwd);
-  if (!written.ok) {
+  const writtenMcp = await writeNoteWorkspaceMcp(cwd);
+  const writtenRules = writtenMcp.ok ? await writeKimiCheckLocalRules(cwd) : writtenMcp;
+  if (!writtenRules.ok) {
     await cleanup();
     return { kind: "failed", reason: "unsafe-settings" };
   }
   return {
     kind: "ready",
     args: ["acp"],
-    env: { KIMI_CODE_TRUST_WORKSPACE: "1" },
+    env: { KIMI_CODE_TRUST_WORKSPACE: "1", KIMI_DISABLE_CRON: "1" },
     cwd,
     mcpServers: [acpStdioMcpServer(KIMI_NOTE_SERVER, run.server)],
     replaceEnv: false,
     instructionsInPrompt: true,
     allowOurToolsInPermission: true,
+    desiredMode: "default",
     cleanup,
   };
 }
