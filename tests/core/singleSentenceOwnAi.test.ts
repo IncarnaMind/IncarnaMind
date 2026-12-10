@@ -1169,9 +1169,12 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
     }
   });
 
-  // protects=when a connected own AI is present but unable to run sealed checks (version check fails / missing or unsupported status), checkSentences returns own-ai-problem check-unsupported with that pairing instead of falling back to no-provider (#4278); fails_when=the call returns not-ready no-provider
-  it("returns check-unsupported with the askable pairing when the own AI binary cannot run checks (#4278)", async () => {
-    for (const status of [{ kind: "missing" }, { kind: "unsupported" }] as OwnAiStatus[]) {
+  // protects=when a connected own AI is present on disk but status fails (missing -> unreachable) or returns unsupported (check-unsupported), checkSentences returns own-ai-problem with that pairing instead of falling back to no-provider (#4278, #4260); fails_when=the call returns not-ready no-provider or reports missing
+  it("returns unreachable or check-unsupported with the askable pairing when the own AI binary cannot run checks (#4278, #4260)", async () => {
+    for (const [status, expectedProblem] of [
+      [{ kind: "missing" }, "unreachable"],
+      [{ kind: "unsupported" }, "check-unsupported"],
+    ] as const) {
       const run = makeRunner(untilStopped, status, true);
       const { core, mindId, ids, spans } = await setup({
         ownAi: run.adapter,
@@ -1188,7 +1191,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
       });
       expect(result).toMatchObject({
         kind: "own-ai-problem",
-        problem: "check-unsupported",
+        problem: expectedProblem,
         pairing: expect.objectContaining({ client: "claude-code" }),
       });
       expect(run.runs).toHaveLength(0);

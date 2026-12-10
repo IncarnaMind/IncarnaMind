@@ -14,6 +14,7 @@ const RETRIED: ReadonlySet<NoteTurnProblem> = new Set<NoteTurnProblem>([
   "no-reply",
   "background-stopped",
   "tools-unavailable",
+  "unreachable",
   "folder",
   "unmoved",
   "app-closed",

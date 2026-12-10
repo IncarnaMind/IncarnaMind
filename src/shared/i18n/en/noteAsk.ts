@@ -225,6 +225,7 @@ export const messages = {
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was sent.",
   "noteAsk.problem.unmoved":
     "This conversation’s files are still in the data folder and couldn’t be moved, so nothing was sent.",
+  "noteAsk.problem.unreachable": "{agent} can’t be reached right now.",
   "noteAsk.problem.unreadable": "{agent} stopped before it finished.",
   "noteAsk.problem.unsafe-settings":
     "{agent} didn’t start: the conversation’s settings file is a link or couldn’t be replaced safely.",

@@ -40,6 +40,7 @@ function toCheckProblem(problem: NoteTurnProblem | null | undefined): OwnAiCheck
     case "isolation":
     case "too-old":
     case "missing":
+    case "unreachable":
       return problem;
     default:
       return "failed";
