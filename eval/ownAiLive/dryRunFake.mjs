@@ -151,7 +151,13 @@ function extractHandles(passages) {
     const text = typeof p.text === "string" ? p.text : "";
     let match = pattern.exec(text);
     while (match) {
-      handles.push({ token: match[1], text: match[2].trim() });
+      handles.push({
+        token: match[1],
+        text: match[2].trim(),
+        document: String(p.document ?? ""),
+        documentId: String(p.documentId ?? ""),
+        passageText: text,
+      });
       match = pattern.exec(text);
     }
   }
@@ -208,41 +214,134 @@ async function scopedSearch(session, query, hasScopeGuidance) {
   });
 }
 
+function hanBigrams(text) {
+  const runs = text.match(/\p{Script=Han}+/gu) ?? [];
+  const out = new Set();
+  for (const run of runs) {
+    for (let i = 0; i + 1 < run.length; i += 1) out.add(run.slice(i, i + 2));
+  }
+  return out;
+}
+
 function judgeSentenceFromHandles(sentenceText, handles) {
+  const zh = /[\u4e00-\u9fff]/.test(sentenceText);
   const words = (s) =>
     s
       .toLowerCase()
       .replace(/[^a-z0-9.%$]+/g, " ")
       .split(/\s+/)
       .filter((w) => w.length >= 3);
-  const nums = (s) => [...s.matchAll(/\$?\d[\d.,]*%?/g)].map((m) => m[0]);
+  const subjectWords = (s) => [...(s.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+  const nums = (s) => [...s.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => m[0].replace(/,/g, ""));
+  const yearsOf = (s) => {
+    const out = new Set();
+    for (const m of s.matchAll(/(?:FY)?((?:19|20)\d{2})/gi)) {
+      if (m[1]) out.add(m[1]);
+    }
+    return out;
+  };
+  const isAmendment = (s) => /\bamendment\b|\bupdates\b|补充协议|更新/i.test(s);
   const sWords = new Set(words(sentenceText));
+  const sSubject = new Set(subjectWords(sentenceText));
+  const sHan = hanBigrams(sentenceText);
   const sNums = nums(sentenceText);
+  const sYears = yearsOf(sentenceText);
   let best = null;
   let bestScore = 0;
+  let bestRank = 0;
+  let bestNumTie = 0;
   for (const h of handles) {
     const hWords = words(h.text);
-    const score = hWords.filter((w) => sWords.has(w)).length;
-    if (score > bestScore) {
+    const wordScore = hWords.filter((w) => sWords.has(w)).length;
+    let hanScore = 0;
+    if (zh) {
+      const hHan = hanBigrams(h.text);
+      for (const bg of sHan) {
+        if (hHan.has(bg)) hanScore += 1;
+      }
+    }
+    const score = Math.max(wordScore, hanScore);
+    const hNums = nums(h.text);
+    const numTie =
+      sNums.length > 0 && sNums.every((n) => hNums.includes(n))
+        ? 2
+        : sNums.some((n) => hNums.includes(n))
+          ? 1
+          : 0;
+    const rank = score + numTie * 2;
+    if (score > 0 && (rank > bestRank || (rank === bestRank && numTie > bestNumTie))) {
       bestScore = score;
+      bestRank = rank;
+      bestNumTie = numTie;
       best = h;
     }
   }
-  if (best && bestScore >= 3) {
+  if (best && bestScore >= (zh ? 2 : 3)) {
     const hNums = nums(best.text);
     const mismatch = sNums.length > 0 && hNums.length > 0 && sNums.some((n) => !hNums.includes(n));
     if (mismatch) {
       return {
         verdict: "contradicted",
         cites: [best.token],
-        explanation: `The Document states: ${best.text}`,
+        otherwise: [best.token],
+        explanation: zh ? `文档写的是：${best.text}` : `The Document states: ${best.text}`,
       };
+    }
+    if (sNums.length > 0 && best.documentId && !isAmendment(`${best.document} ${best.passageText}`)) {
+      const bestSubjectHits = subjectWords(best.text).filter((w) => sSubject.has(w)).length;
+      const bestYears = yearsOf(best.text);
+      for (const other of handles) {
+        if (!other.documentId || other.documentId === best.documentId) continue;
+        if (isAmendment(`${other.document} ${other.passageText}`)) continue;
+        const otherNums = nums(other.text);
+        if (otherNums.length === 0 || !sNums.some((n) => !otherNums.includes(n))) continue;
+        const otherYears = yearsOf(other.text);
+        if (
+          sYears.size > 0 &&
+          bestYears.size > 0 &&
+          otherYears.size > 0 &&
+          [...sYears].some((y) => bestYears.has(y) && !otherYears.has(y))
+        ) {
+          continue;
+        }
+        const sharedEnough = zh
+          ? (() => {
+              const oHan = hanBigrams(other.text);
+              let c = 0;
+              for (const bg of sHan) if (oHan.has(bg)) c += 1;
+              return c >= Math.max(4, Math.ceil(bestScore * 0.45));
+            })()
+          : subjectWords(other.text).filter((w) => sSubject.has(w)).length >=
+            Math.max(4, Math.ceil(bestSubjectHits * 0.45));
+        if (!sharedEnough) continue;
+        const override = process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE ?? "";
+        if (override === "supported-plain") {
+          return { verdict: "supported", cites: [best.token] };
+        }
+        const explanation = zh
+          ? `${best.document}与${other.document}说法不同：${best.document}称“${best.text}”，而${other.document}称“${other.text}”。`
+          : `${best.document} and ${other.document} disagree: ${best.document} states "${best.text}", while ${other.document} states "${other.text}".`;
+        if (override === "supported-with-otherwise") {
+          return {
+            verdict: "supported",
+            cites: [best.token, other.token],
+            otherwise: [other.token],
+            explanation,
+          };
+        }
+        return {
+          verdict: "contradicted",
+          cites: [best.token, other.token],
+          otherwise: [other.token],
+          explanation,
+        };
+      }
     }
     return { verdict: "supported", cites: [best.token] };
   }
   return {
     verdict: "not found",
-    explanation: "No shared Document in scope states this claim.",
+    explanation: zh ? "共享文档未提及该说法。" : "No shared Document in scope states this claim.",
   };
 }
 
@@ -280,6 +379,144 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
   emitReply(`Checked ${totalMarked} sentence(s).`);
 }
 
+async function handleRecordedMeetingPrompt(session, mindId, promptText, emitReply) {
+  const docMatch = promptText.match(/documentId:\s*([A-Za-z0-9-]+)/);
+  const documentId = docMatch?.[1] ?? "";
+  const handles = [];
+  if (documentId) {
+    const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
+    const seenQuotes = new Set();
+    for (const h of extractHandles(read.passages ?? [])) {
+      const key = String(h.text ?? "")
+        .replace(/\s+/g, " ")
+        .replace(/[.!?。！？]+$/u, "")
+        .trim()
+        .toLowerCase();
+      if (!key || seenQuotes.has(key)) continue;
+      seenQuotes.add(key);
+      handles.push(h);
+    }
+  }
+  const sectionMatch = promptText.match(
+    /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,
+  );
+  let sections = null;
+  if (sectionMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(sectionMatch[1]);
+      if (Array.isArray(parsed) && parsed.length > 0) sections = parsed;
+    } catch {
+      // fall through
+    }
+  }
+  const lines = [];
+  if (sections) {
+    const active = handles.length > 0 ? sections.slice(0, Math.min(sections.length, handles.length)) : sections.slice(0, 1);
+    const buckets = active.map(() => []);
+    for (let i = 0; i < handles.length; i += 1) buckets[i % active.length].push(handles[i]);
+    for (let s = 0; s < active.length; s += 1) {
+      if (s > 0) lines.push("");
+      lines.push(`## ${active[s]}`, "");
+      for (const h of buckets[s]) {
+        const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
+        lines.push(`- ${clean} ${h.token}.`);
+      }
+    }
+  } else {
+    lines.push("## Meeting notes", "");
+    for (const h of handles) {
+      const clean = h.text.replace(/[.!?。！？]+$/u, "").trim();
+      lines.push(`- ${clean} ${h.token}.`);
+    }
+  }
+  const readNote = await session.mcp.callTool("read_mind", { mindId, named: true });
+  const markdown = String(readNote?.markdown ?? "");
+  const hasExisting = /¶1\b/.test(markdown);
+  const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
+  const allParas = [];
+  const aiParas = [];
+  const userParas = [];
+  let tablePara = null;
+  let picturePara = null;
+  let codePara = null;
+  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
+  if (hasExisting) {
+    for (const rawLine of markdown.split(/\r?\n/)) {
+      const match = /^¶(\d+)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+      if (!match) continue;
+      const num = match[1];
+      const rest = match[2];
+      if (num === "0" && !/^##\s/.test(rest)) continue;
+      const para = `¶${num}`;
+      allParas.push(para);
+      if (userMarker.test(rest)) {
+        userParas.push(para);
+        if (!tablePara && /\(table,\s*\d+\s*rows?\)/i.test(rest)) tablePara = para;
+        if (!picturePara && /!\[[^\]]*\]\(/.test(rest)) picturePara = para;
+        if (!codePara && /```/.test(rest)) codePara = para;
+      } else {
+        aiParas.push(para);
+      }
+    }
+  }
+  const body = lines.join("\n");
+  const buildChanges = (replaceParas) =>
+    replaceParas.length > 0
+      ? [
+          { paragraph: replaceParas[0], text: body },
+          ...replaceParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
+        ]
+      : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
+
+  if (fault === "drop-then-correct" && userParas.length > 0) {
+    const dropTargets = [picturePara, codePara].filter(Boolean);
+    const firstChanges =
+      dropTargets.length > 0
+        ? [...dropTargets.map((paragraph) => ({ paragraph, remove: true })), ...buildChanges(aiParas)]
+        : buildChanges([tablePara ?? userParas[0], ...aiParas]);
+    try {
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        ...(readNote?.version ? { version: readNote.version } : {}),
+        changes: firstChanges,
+      });
+    } catch {
+      // Guard refused removing User block; retry with only earlier AI paragraphs (or append on Case 6).
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        ...(readNote?.version ? { version: readNote.version } : {}),
+        changes: buildChanges(aiParas),
+      });
+    }
+  } else {
+    let replaceParas = aiParas;
+    if (fault === "append-only") replaceParas = [];
+    else if (fault === "drop-user") replaceParas = allParas;
+    else if (fault === "drop-table" && tablePara) replaceParas = [tablePara, ...aiParas];
+    else if (fault === "drop-picture" && picturePara) replaceParas = [picturePara, ...aiParas];
+    else if (fault === "drop-code" && codePara) replaceParas = [codePara, ...aiParas];
+    try {
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        ...(readNote?.version ? { version: readNote.version } : {}),
+        changes: buildChanges(replaceParas),
+      });
+    } catch (err) {
+      if (
+        fault === "drop-user" ||
+        fault === "drop-table" ||
+        fault === "drop-picture" ||
+        fault === "drop-code"
+      ) {
+        // Intentional fault stand-in does not recover when refused.
+      } else {
+        throw err;
+      }
+    }
+  }
+  emitReply(`Wrote meeting notes with ${handles.length} citations.`);
+}
+
 async function handleNotePrompt(session, sessionId, promptText, customEmit) {
   const emitReply =
     customEmit ??
@@ -288,6 +525,13 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text },
       }));
+  if (/This note is for a recorded meeting\./.test(promptText)) {
+    const mindMatch = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
+    const mindId = mindMatch?.[1] ?? session.lastMindId ?? "";
+    if (mindId) session.lastMindId = mindId;
+    await handleRecordedMeetingPrompt(session, mindId, promptText, emitReply);
+    return;
+  }
   const preloadedMatch = promptText.match(
     /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
   );
@@ -474,6 +718,10 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
   }
 
   const checked = await session.mcp.callTool("check_mind_yourself", { mindId });
+  if (Array.isArray(checked.passages) && checked.passages.length > 0) {
+    await handlePreloadedCheckPrompt(session, sessionId, { ...checked, mindId }, emitReply);
+    return;
+  }
   let task = checked.task;
   let sentences = checked.sentences ?? [];
   let totalMarked = 0;

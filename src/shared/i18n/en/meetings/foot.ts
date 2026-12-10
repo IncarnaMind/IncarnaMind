@@ -18,4 +18,6 @@ export const messages = {
   "meetings.foot.tipClose": "Close",
   "meetings.foot.writeNotes": "Write notes",
   "meetings.foot.writeNotesRequest": "Write the notes from the call",
+  "meetings.foot.writeNotesRequestWithTemplate":
+    "Write the notes from the call using the “{template}” template",
 } as const satisfies Record<string, string>;

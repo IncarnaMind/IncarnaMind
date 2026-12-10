@@ -395,6 +395,38 @@ async function collectTranscriptHandles(callTool, documentId, targetCount) {
   return handles;
 }
 
+/** Extracts template section headings from an own-AI Write notes prompt, if a template was chosen (#4270). */
+function extractTemplateSections(prompt) {
+  const match = String(prompt ?? "").match(
+    /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,
+  );
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.filter((each) => typeof each === "string" && each.trim().length > 0);
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+/** Finds non-title AI-written paragraph names (`¶1`, `¶2`…) from a named `read_mind` output, skipping User-written lines. */
+function earlierAiParagraphs(markdown) {
+  const ai = [];
+  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
+  for (const rawLine of String(markdown ?? "").split(/\r?\n/)) {
+    const match = /^¶(\d+)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+    if (!match) continue;
+    const [, num, rest] = match;
+    if (num === "0" && !/^##\s/.test(rest)) continue;
+    if (userMarker.test(rest)) continue;
+    ai.push(`¶${num}`);
+  }
+  return ai;
+}
+
 function isSubstantiveQuote(quote) {
   const text = String(quote ?? "").trim();
   if (!text) return false;
@@ -442,8 +474,20 @@ export async function runMeetingFill({
   const handles = documentId
     ? await collectTranscriptHandles(callTool, documentId, Math.max(targetCitations * 2, 16))
     : [];
-  const substantive = handles.filter((h) => isSubstantiveQuote(h.quote));
-  const pool = substantive.length > 0 ? substantive : handles;
+  const seenQuotes = new Set();
+  const uniqueHandles = [];
+  for (const h of handles) {
+    const key = String(h.quote ?? "")
+      .replace(/\s+/g, " ")
+      .replace(/[.!?。！？]+$/u, "")
+      .trim()
+      .toLowerCase();
+    if (!key || seenQuotes.has(key)) continue;
+    seenQuotes.add(key);
+    uniqueHandles.push(h);
+  }
+  const substantive = uniqueHandles.filter((h) => isSubstantiveQuote(h.quote));
+  const pool = substantive.length > 0 ? substantive : uniqueHandles;
 
   const userRequest =
     prompt.match(/the User's request:\s*([^\n]*)/)?.[1] ?? prompt.trim().split("\n").at(-1) ?? "";
@@ -454,6 +498,7 @@ export async function runMeetingFill({
     /[\u4e00-\u9fff]/.test(userRequest) ||
     pool.some((h) => /[\u4e00-\u9fff]/.test(h.quote));
 
+  const templateSections = extractTemplateSections(prompt);
   const ungrounded =
     Boolean(scenario.ungrounded) || process.env.STRESS_MEETING_FILL_UNGROUNDED === "1";
 
@@ -473,6 +518,28 @@ export async function runMeetingFill({
     for (let i = 0; i < totalItems; i++) {
       const item = handles[i % handles.length];
       lines.push(`${item.quote} ${item.handle}`, "");
+    }
+  } else if (templateSections && templateSections.length > 0) {
+    const activeSections =
+      pool.length > 0
+        ? templateSections.slice(0, Math.min(templateSections.length, pool.length))
+        : templateSections.slice(0, 1);
+    if (pool.length > 0) {
+      const buckets = activeSections.map(() => []);
+      for (let i = 0; i < pool.length; i++) {
+        buckets[i % activeSections.length].push(pool[i]);
+      }
+      for (let s = 0; s < activeSections.length; s++) {
+        if (s > 0) lines.push("");
+        lines.push(`## ${activeSections[s]}`, "");
+        for (const item of buckets[s]) {
+          const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
+          lines.push(`- ${clean} ${item.handle}${zh ? "。" : "."}`);
+          totalItems += 1;
+        }
+      }
+    } else {
+      lines.push(`## ${activeSections[0]}`);
     }
   } else if (ungrounded) {
     lines.push(
@@ -507,7 +574,12 @@ export async function runMeetingFill({
     }
   } else {
     lines.push(zh ? "## 会议笔记" : "## Meeting notes", "");
-    totalItems = pool.length > 0 ? targetCitations : 0;
+    totalItems =
+      pool.length > 0
+        ? explicitTarget !== null
+          ? explicitTarget
+          : Math.min(targetCitations, pool.length)
+        : 0;
     for (let i = 0; i < totalItems; i++) {
       const item = pool[i % pool.length];
       const clean = item.quote.replace(/[.!?。！？]+$/u, "").trim();
@@ -516,15 +588,80 @@ export async function runMeetingFill({
   }
 
   const read = await callTool("read_mind", { mindId, named: true });
-  const hasExisting = /¶1\b/.test(String(read?.markdown ?? ""));
+  const markdown = String(read?.markdown ?? "");
+  const hasExisting = /¶1\b/.test(markdown);
+  const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
+  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
+  const allParas = [];
+  const userParas = [];
+  let tablePara = null;
+  let picturePara = null;
+  let codePara = null;
+  if (hasExisting) {
+    for (const rawLine of markdown.split(/\r?\n/)) {
+      const match = /^¶([1-9]\d*)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
+      if (!match) continue;
+      const para = `¶${match[1]}`;
+      const rest = match[2];
+      allParas.push(para);
+      if (userMarker.test(rest)) {
+        userParas.push(para);
+        if (!tablePara && /\(table,\s*\d+\s*rows?\)/i.test(rest)) tablePara = para;
+        if (!picturePara && /!\[[^\]]*\]\(/.test(rest)) picturePara = para;
+        if (!codePara && /```/.test(rest)) codePara = para;
+      }
+    }
+  }
+  const aiParas = hasExisting ? earlierAiParagraphs(markdown) : [];
   const body = lines.join("\n");
-  await streamAndPropose({
-    mindId,
-    ...(read?.version ? { version: read.version } : {}),
-    changes: [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }],
-    chunkSize: 450,
-    sleepMs: 2,
-  });
+  const buildChanges = (replaceParas) =>
+    replaceParas.length > 0
+      ? [
+          { paragraph: replaceParas[0], text: body },
+          ...replaceParas.slice(1).map((paragraph) => ({ paragraph, remove: true })),
+        ]
+      : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
+
+  if (fault === "drop-then-correct" && userParas.length > 0) {
+    const dropTargets = [picturePara, codePara].filter(Boolean);
+    const firstChanges =
+      dropTargets.length > 0
+        ? [
+            ...dropTargets.map((paragraph) => ({ paragraph, remove: true })),
+            ...buildChanges(aiParas),
+          ]
+        : buildChanges([tablePara ?? userParas[0], ...aiParas]);
+    const firstTry = await streamAndPropose({
+      mindId,
+      ...(read?.version ? { version: read.version } : {}),
+      changes: firstChanges,
+      chunkSize: 450,
+      sleepMs: 2,
+    });
+    if (!firstTry) {
+      await streamAndPropose({
+        mindId,
+        ...(read?.version ? { version: read.version } : {}),
+        changes: buildChanges(aiParas),
+        chunkSize: 450,
+        sleepMs: 2,
+      });
+    }
+  } else {
+    let replaceParas = aiParas;
+    if (fault === "append-only") replaceParas = [];
+    else if (fault === "drop-user") replaceParas = allParas;
+    else if (fault === "drop-table" && tablePara) replaceParas = [tablePara, ...aiParas];
+    else if (fault === "drop-picture" && picturePara) replaceParas = [picturePara, ...aiParas];
+    else if (fault === "drop-code" && codePara) replaceParas = [codePara, ...aiParas];
+    await streamAndPropose({
+      mindId,
+      ...(read?.version ? { version: read.version } : {}),
+      changes: buildChanges(replaceParas),
+      chunkSize: 450,
+      sleepMs: 2,
+    });
+  }
 
   finish(
     zh

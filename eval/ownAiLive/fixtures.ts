@@ -254,7 +254,14 @@ export const SCOPED_OUTSIDE_DOCUMENTS: readonly FixtureDocument[] = [
 ];
 
 export type PromptLang = "en" | "zh";
-export type PromptShape = "question" | "summary" | "check" | "check-one" | "scoped";
+export type PromptShape =
+  | "question"
+  | "summary"
+  | "check"
+  | "check-one"
+  | "check-conflict"
+  | "scoped"
+  | "meeting-templates";
 
 /** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
 export const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {
