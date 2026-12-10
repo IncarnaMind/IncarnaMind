@@ -1104,6 +1104,8 @@ test("Stop on a request that has not started never leaves it showing as working 
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
     const folderId = await connected(window);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
