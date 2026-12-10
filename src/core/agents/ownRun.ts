@@ -66,6 +66,13 @@ const MOST_RUNS = 4;
 /** How long a Note's check may take, all its runs together: as long as the User is told one may. */
 const CHECK_MS = 15 * 60_000;
 
+interface CheckRunGrant {
+  launch: AgentLaunch;
+  waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+  setModel?(model: string | null): void;
+  end(): Promise<void>;
+}
+
 export interface OwnAiChecksOptions {
   runner: OwnAiRunner | undefined;
   requestTraces?: RequestTraceStore;
@@ -84,11 +91,7 @@ export interface OwnAiChecksOptions {
     onShareTask?: (task: string) => void,
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
-  ): {
-    launch: AgentLaunch;
-    waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
-    end(): Promise<void>;
-  };
+  ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
   replyCheckGrant?(
@@ -101,11 +104,7 @@ export interface OwnAiChecksOptions {
     runPrefix?: string,
     stoppedFor?: CheckRun["stoppedFor"],
     requestTrace?: CheckRun["requestTrace"],
-  ): {
-    launch: AgentLaunch;
-    waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
-    end(): Promise<void>;
-  };
+  ): CheckRunGrant;
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -725,6 +724,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           instructions: wholeNote && share ? WHOLE_NOTE_INSTRUCTIONS : SINGLE_RUN_INSTRUCTIONS,
           prompt,
           signal: runSignal,
+          progress(step) {
+            if (step.kind === "model") runGrant.setModel?.(step.model);
+          },
           started() {
             if (!first) return;
             begun = true;

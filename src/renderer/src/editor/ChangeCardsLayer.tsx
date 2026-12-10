@@ -17,6 +17,7 @@ import { AppliedChangeCardView } from "./AppliedChangeCardView";
 import { appliedLineIn } from "./appliedEditLine";
 import { ChangeCardView } from "./ChangeCardView";
 import {
+  groupChangeCardsIn,
   selectedCardIdsIn,
   setSelectedCardIds,
   shortcutTargetIdsIn,
@@ -25,7 +26,6 @@ import {
 import {
   type ChangeCardGroup,
   changeCardMeta,
-  groupChangeCards,
   type OccupiedBand,
   shouldShowNarrowApplied,
   stackMarginCards,
@@ -95,7 +95,7 @@ export function ChangeCardsLayer({
     editor,
     selector: ({ editor: current }) => {
       const all = pendingIn(current.state);
-      const cards = groupChangeCards(current.state.doc, all);
+      const cards = groupChangeCardsIn(current.state, all);
       const shown = shownProposal(current.state);
       const atSel = pendingAtSelection(current.state);
       const selectedIds = selectedCardIdsIn(current.state);

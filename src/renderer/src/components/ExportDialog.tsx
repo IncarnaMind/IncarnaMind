@@ -621,7 +621,7 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
           </p>
         )}
 
-        {hasQuestionsOption(format) && (
+        {hasQuestionsOption(format) && (counts?.questions ?? 0) > 0 && (
           <div>
             <div className={rowClass}>
               <label htmlFor={questionsId} className="text-ui text-ink">

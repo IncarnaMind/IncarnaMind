@@ -47,6 +47,16 @@ export function liveDocumentsWithTags(db: Database, tagIds: readonly string[]): 
     .map((row) => row.document_id);
 }
 
+/** Whether `mindId` has a live meeting Transcript, queried on demand for one Note (#4292). */
+export function noteHasTranscript(db: Database, mindId: string): boolean {
+  return (
+    db.get<{ ok: number }>(
+      "SELECT 1 AS ok FROM documents WHERE meeting_mind_id = ? AND deleted_at IS NULL LIMIT 1",
+      [mindId],
+    ) !== undefined
+  );
+}
+
 /** Resolves a Note's default search Documents: its chosen Search scope plus its own meeting Transcript (#4275). */
 export function noteDefaultSearchDocuments(
   db: Database,
