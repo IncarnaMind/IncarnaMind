@@ -40,6 +40,7 @@ import {
   resolveSteppedCard,
 } from "./changeStepper";
 import { undoStackOf } from "./editorUndo";
+import { hasNonEmptyEditorSelection } from "./heldSelection";
 
 export { focusProposal };
 
@@ -492,7 +493,7 @@ function WaitingChangesFootBar({
   const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
   const narrow = !beside;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     prevSelectedId.current = state.activeId;
     prevCards.current = state.cards.map((card) => ({ id: card.id, ids: card.ids }));
     for (const card of state.cards) {
@@ -501,7 +502,7 @@ function WaitingChangesFootBar({
     undoPopped.current = false;
     clearResolvedAdvanceTarget(editor);
     if (resolvedCurrentId !== steppedId) setSteppedId(resolvedCurrentId);
-    if (restoredCard && !editor.isDestroyed) {
+    if (restoredCard && !editor.isDestroyed && !hasNonEmptyEditorSelection(editor)) {
       clearHovered(editor);
       focusProposal(editor, restoredCard);
       setShortcutTargetIds(editor, restoredCard.ids);
@@ -509,7 +510,7 @@ function WaitingChangesFootBar({
     }
   }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
   const steppedIdsKey = visible ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
     return () => setSteppedCardIds(editor, []);
   }, [editor, steppedIdsKey]);

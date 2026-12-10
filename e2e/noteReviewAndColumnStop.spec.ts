@@ -1552,3 +1552,85 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     await app.close();
   }
 });
+
+test("selecting across restored changes right as Undo returns them keeps all three highlighted (#4263)", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  try {
+    await setLanguage(window, "en");
+    const editor = window.getByTestId("mind-editor");
+
+    for (const mode of ["narrow", "wide"] as const) {
+      await setWindowSize(app, window, mode === "narrow" ? 1100 : 1440, 860);
+      await seedNoteWithFourChanges(window, `Undo race ${mode}`);
+      if (mode === "wide") {
+        if ((await window.getByTestId("change-cards-layer").count()) === 0) {
+          await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        }
+        await expect(window.getByTestId("change-cards-layer")).toBeVisible();
+      } else if ((await window.getByTestId("change-cards-layer").count()) > 0) {
+        await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
+      }
+
+      await selectBetweenRuns(
+        window,
+        { para: 1, text: "Revised first", at: 8 },
+        { para: 3, text: "Revised third", at: 7 },
+      );
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([1, 2, 3]);
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator('[data-proposal-id="p1"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p4"]')).not.toHaveCount(0);
+
+      // Select across p1..p3 synchronously as soon as Undo restores them into the DOM, before
+      // selectionchange or React's stepper effects run: reproduces CI run 48471005316.
+      await window.evaluate(() => {
+        const w = window as unknown as { __undoRaceSelected?: boolean };
+        w.__undoRaceSelected = false;
+        const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+        const observer = new MutationObserver(() => {
+          if (!ed.querySelector('[data-proposal-id="p1"]')) return;
+          if (!ed.querySelector('[data-proposal-id="p3"]')) return;
+          observer.disconnect();
+          const ps = ed.querySelectorAll(":scope > p");
+          const findNode = (para: number, text: string): Node | null => {
+            const walker = document.createTreeWalker(ps[para] as HTMLElement, NodeFilter.SHOW_TEXT);
+            let node: Node | null = walker.nextNode();
+            while (node) {
+              if (node.textContent?.includes(text)) return node;
+              node = walker.nextNode();
+            }
+            return null;
+          };
+          const startNode = findNode(1, "Revised first");
+          const endNode = findNode(3, "Revised third");
+          if (!startNode || !endNode) return;
+          const range = document.createRange();
+          range.setStart(startNode, 8);
+          range.setEnd(endNode, 7);
+          const sel = document.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          w.__undoRaceSelected = true;
+        });
+        observer.observe(ed, { childList: true, subtree: true });
+      });
+
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect
+        .poll(() =>
+          window.evaluate(
+            () => (window as unknown as { __undoRaceSelected?: boolean }).__undoRaceSelected,
+          ),
+        )
+        .toBe(true);
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([1, 2, 3]);
+      const collapsed = await window.evaluate(() => document.getSelection()?.isCollapsed ?? true);
+      expect(collapsed).toBe(false);
+    }
+  } finally {
+    await app.close();
+  }
+});
