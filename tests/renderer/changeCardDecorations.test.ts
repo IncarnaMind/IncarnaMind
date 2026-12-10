@@ -296,4 +296,36 @@ describe("ChangeCardMarks with Yjs updates", () => {
     expect(shortcutProposalIdsIn(editor.state)).toEqual(["c"]);
     expect(currentTexts()).toEqual(["!"]);
   });
+
+  // protects=selecting from inside change A to inside change C draws every change Accept/Reject will resolve as `.proposal-current`, whole, in both wide and narrow stepped states (#4263); fails_when=only the first change or the stepped card is highlighted while shortcuts target all touched changes
+  test("a selection across several changes highlights every change the shortcut will resolve, whole (#4263)", () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+    const deleteMark = editor.schema.marks.proposalDelete;
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!deleteMark || !insertMark) throw new Error("proposal marks missing");
+
+    const tr = editor.state.tr
+      .insert(1, editor.schema.text("oldA", [deleteMark.create({ id: "a", request: "req-a" })]))
+      .insert(5, editor.schema.text("newA", [insertMark.create({ id: "a", request: "req-a" })]))
+      .insertText(" mid ")
+      .insert(14, editor.schema.text("BBB", [insertMark.create({ id: "b", request: "req-b" })]))
+      .insertText(" end ")
+      .insert(22, editor.schema.text("oldC", [deleteMark.create({ id: "c", request: "req-c" })]))
+      .insert(26, editor.schema.text("newC", [insertMark.create({ id: "c", request: "req-c" })]));
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 6, 28)));
+
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+
+    // Wide (no steppedIds): selection from inside newA to inside newC highlights A, B, and C whole.
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a", "b", "c"]);
+    expect(currentTexts()).toEqual(["oldA", "newA", "BBB", "oldC", "newC"]);
+
+    // Narrow (steppedIds pinned to a single card): range selection still highlights all touched changes whole.
+    setSteppedCardIds(editor, ["a"]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["a", "b", "c"]);
+    expect(currentTexts()).toEqual(["oldA", "newA", "BBB", "oldC", "newC"]);
+  });
 });
