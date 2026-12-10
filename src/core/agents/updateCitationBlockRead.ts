@@ -54,6 +54,31 @@ export function stripBracketJoiners(text: string, inTable = false): string {
     .join("\n");
 }
 
+/** Normalizes target fragments with the full line's pipe context so a pipe in `after` covers `[` in `before`/`sentence` (#4292). */
+export function normalizeTargetFragments(
+  target: { before: string; sentence: string; after: string },
+  inTable: boolean,
+): { before: string; sentence: string; after: string } {
+  const beforeNl = target.before.lastIndexOf("\n");
+  const beforeTail = beforeNl === -1 ? target.before : target.before.slice(beforeNl + 1);
+  const afterNl = target.after.indexOf("\n");
+  const afterHead = afterNl === -1 ? target.after : target.after.slice(0, afterNl);
+  const lineHasPipe = inTable || HAS_PIPE.test(`${beforeTail}${target.sentence}${afterHead}`);
+  return {
+    before:
+      beforeNl === -1
+        ? stripBracketJoiners(target.before, lineHasPipe)
+        : stripBracketJoiners(target.before.slice(0, beforeNl + 1), inTable) +
+          stripBracketJoiners(beforeTail, lineHasPipe),
+    sentence: stripBracketJoiners(target.sentence, lineHasPipe),
+    after:
+      afterNl === -1
+        ? stripBracketJoiners(target.after, lineHasPipe)
+        : stripBracketJoiners(afterHead, lineHasPipe) +
+          stripBracketJoiners(target.after.slice(afterNl), inTable),
+  };
+}
+
 function stringAttr(element: Y.XmlElement, key: string): string | null {
   const value: unknown = element.getAttribute(key);
   return typeof value === "string" && value !== "" ? value : null;

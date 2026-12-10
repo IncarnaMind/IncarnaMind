@@ -11,9 +11,9 @@ import {
   findBlockById,
   hasOtherRequestProposal,
   type InlineRef,
+  normalizeTargetFragments,
   normalizeWords,
   readBlock,
-  stripBracketJoiners,
 } from "./updateCitationBlockRead";
 
 const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
@@ -59,8 +59,11 @@ function resolveCurrentAffixes(
   guard: UpdateCitationTarget,
   inTable: boolean,
 ): { before: string; after: string } | null {
-  const expectedBefore = stripBracketJoiners(guard.before, inTable);
-  const expectedAfter = stripBracketJoiners(guard.after, inTable);
+  const {
+    before: expectedBefore,
+    sentence: expectedSentence,
+    after: expectedAfter,
+  } = normalizeTargetFragments(guard, inTable);
   if (
     !guard.beforeClipped &&
     !guard.afterClipped &&
@@ -68,34 +71,40 @@ function resolveCurrentAffixes(
   ) {
     return { before: expectedBefore, after: expectedAfter };
   }
-  const expectedSentence = stripBracketJoiners(guard.sentence, inTable);
   if (expectedSentence === "") return null;
-  const candidates: number[] = [];
+  const allMatches: number[] = [];
+  const anchored: number[] = [];
   let from = 0;
   while (from <= beforeState.prose.length - expectedSentence.length) {
     const idx = beforeState.prose.indexOf(expectedSentence, from);
     if (idx === -1) break;
+    allMatches.push(idx);
     const beforeOk =
       !guard.beforeClipped || beforeState.prose.slice(0, idx).endsWith(expectedBefore);
     const afterOk =
       !guard.afterClipped ||
       beforeState.prose.slice(idx + expectedSentence.length).startsWith(expectedAfter);
-    if (beforeOk && afterOk) candidates.push(idx);
+    if (beforeOk && afterOk) anchored.push(idx);
     from = idx + 1;
   }
   // Always validate that the matched sentence still carries the original target Citation
   // (even when only one text match remains, so deleting the cited copy can't redirect to another).
-  const matched = candidates.filter((idx) => {
-    const leading = idx === 0 || beforeState.prose[idx - 1] === "\n";
-    const end = idx + expectedSentence.length;
-    return beforeState.citations.some(
-      (cite) =>
-        citationBelongsToSpan(cite, idx, end, leading) &&
-        (guard.citationId
-          ? cite.id === guard.citationId
-          : cite.documentId === guard.documentId && cite.contentHash !== guard.newContentHash),
-    );
-  });
+  const byIdentity = (list: readonly number[]) =>
+    list.filter((idx) => {
+      const leading = idx === 0 || beforeState.prose[idx - 1] === "\n";
+      const end = idx + expectedSentence.length;
+      return beforeState.citations.some(
+        (cite) =>
+          citationBelongsToSpan(cite, idx, end, leading) &&
+          (guard.citationId
+            ? cite.id === guard.citationId
+            : cite.documentId === guard.documentId && cite.contentHash !== guard.newContentHash),
+      );
+    });
+  let matched = byIdentity(anchored);
+  if (matched.length === 0 && (guard.beforeClipped || guard.afterClipped) && guard.citationId) {
+    matched = byIdentity(allMatches);
+  }
   if (matched.length !== 1) return null;
   const idx = matched[0];
   if (idx === undefined) return null;

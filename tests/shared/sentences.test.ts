@@ -172,6 +172,23 @@ describe("The sentences of a paragraph", () => {
     expect(sentences("The Dept. Head approved the fee.")).toEqual([
       "The Dept. Head approved the fee.",
     ]);
+    // Ordinary sentence-final words ("art.") still split while numbered references ("Art. 5") join.
+    expect(sentences("She makes art. Notice is sixty days.")).toEqual([
+      "She makes art.",
+      "Notice is sixty days.",
+    ]);
+    expect(sentences("See Art. 5 for notice periods.")).toEqual(["See Art. 5 for notice periods."]);
+    // Initialism join stays on the same hard-break line and never backtracks on repeated uppercase words.
+    expect(sentences("We operate in the U.S.\nTreasury officials responded.")).toEqual([
+      "We operate in the U.S.",
+      "Treasury officials responded.",
+    ]);
+    const started = performance.now();
+    expect(sentences(`We operate in the U.S. Local ${"NOTICE ".repeat(15)}expired.`)).toEqual([
+      "We operate in the U.S.",
+      `Local ${"NOTICE ".repeat(15)}expired.`,
+    ]);
+    expect(performance.now() - started).toBeLessThan(100);
   });
 
   test("a quotation never closed in a Chinese line ends at the line break (#3009)", () => {

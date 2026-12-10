@@ -1840,6 +1840,70 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       );
       expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
+    // If the User edits the sentence right before the cited sentence in a >20,000-char Block while
+    // Update is pending, citationId still recovers the full current prefix and lands an honest rewrite.
+    {
+      const editedLongPrefix = `${"Alpha sentence stays intact. ".repeat(800)}Edited before anchor. `;
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-long" },
+          content: [
+            { type: "text", text: `${editedLongPrefix}Notice period is sixty days` },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: `.${longSuffix}` },
+          ],
+        },
+      ]);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: `${editedLongPrefix}Notice period is forty-five days[cite:v2tok].${longSuffix}`,
+          },
+        ],
+        clippedTarget,
+      );
+      expect(res.ok).toBe(true);
+    }
+    // Full-line pipe context: a pipe in `after` normalizes `[\u2060` in `before` and `sentence`.
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-pipe-ctx" },
+          content: [
+            { type: "text", text: "Note [\u2060word] stays. Notice [\u2060sixty] days" },
+            citeNode("c-pipe", "docA", V1, "Notice sixty days."),
+            { type: "text", text: ". Ref A | B." },
+          ],
+        },
+      ]);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Note [word] stays. Notice [forty-five] days[cite:v2tok]. Ref A | B.",
+          },
+        ],
+        {
+          blockId: "p-pipe-ctx",
+          before: "Note [\u2060word] stays. ",
+          sentence: "Notice [\u2060sixty] days.",
+          after: " Ref A | B.",
+          documentId: "docA",
+          newContentHash: V2,
+          citationId: "c-pipe",
+        },
+      );
+      expect(res.ok).toBe(true);
+    }
 
     // A 25,000-char sentence itself passes parseNoteRequestPurpose and clips cleanly in the prompt.
     const giantSentence = `${"Word ".repeat(5_000)}end.`;
