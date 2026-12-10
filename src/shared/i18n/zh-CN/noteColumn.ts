@@ -151,6 +151,7 @@ export const messages = {
   "noteColumn.writeProblem.formula": "AI 把引用放进了公式。可以让 AI 把引用移到公式旁边。",
   "noteColumn.writeProblem.invalid":
     "AI 发来的修改无法写入笔记。可以告诉 AI 具体要改哪段文字、怎么改。",
+  "noteColumn.writeProblem.keep-yours": "这次重写试图删掉你添加的内容，已拦截以保留你的内容。",
   "noteColumn.writeProblem.markup": "AI 把工具指令写进了草稿。可以让 AI 只发送要写进笔记的内容。",
   "noteColumn.writeProblem.paragraph":
     "AI 没能确定要修改的段落。选中文字，或告诉 AI 把新内容加在哪里。",

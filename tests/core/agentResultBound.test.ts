@@ -13,6 +13,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
+import { rulesText } from "../../src/core/agents/ownCheck";
 import {
   CODEX_MIN_EXEC_OUTPUT_TOKENS,
   CODEX_STARTED_PART_BOUND,
@@ -3119,12 +3120,13 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedCheck.more).toContain("title");
     expect(boundedCheck.more).toContain("Shortened");
 
-    // Cutting `sheets` or `how` on check_mind_yourself keeps existing `more` and names the cut fields.
+    // Cutting `sheets` on check_mind_yourself keeps existing `more`, names the cut field, and leaves
+    // the rules whole.
     const checkWithSheets = {
       mindId: "22222222-2222-2222-2222-222222222222",
       title: "Workbook",
       task: "task-2",
-      how: monster,
+      how: "Judge each sentence by its Passages.",
       sentences: [{ n: 1, text: "Revenue was 10." }],
       sheets: [monster],
       left: 5,
@@ -3133,9 +3135,9 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const boundedCheckSheets = ensureResultFits(checkWithSheets);
     expect(resultFits(boundedCheckSheets)).toBe(true);
     expect(boundedCheckSheets.left).toBe(5);
+    expect(boundedCheckSheets.how).toBe(checkWithSheets.how);
     expect(boundedCheckSheets.more).toContain("5 more sentences remain.");
     expect(boundedCheckSheets.more).toContain("Shortened");
-    expect(boundedCheckSheets.more).toContain("how");
     expect(boundedCheckSheets.more).toContain("sheets");
 
     // On report_check with a shared draw (numeric `left`, `sentences`, AND `next`), cut notice goes into `next`, never `more`.
@@ -3780,13 +3782,53 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
 
   // protects=ensureResultFits honors bound even when protected fields alone overflow build(0, 0), preserving write identity/status; fails_when=fallback returns an oversized object or drops committed-write status
   // protects=a check or report result carrying workbook sheets is cut into its `more` or `next`, never its numeric `left`, and keeps `sheetsNext` even as a bare acknowledgement (#3974); fails_when=the cut notice lands in `left` as text, failing the Tool's output schema, or `sheetsNext` is dropped
+  // protects=ensureResultFits never shortens a check's rules: it trims every other field around them, and when they can't fit whole it throws, which the call logs, rather than send part of them (#4339); fails_when=how is clipped to fit, beside long fields or alone
+  it("never shortens a check's rules: trims all else, and throws rather than send part of them (#4339)", () => {
+    const bound = resultBoundFor("antigravity");
+    const rules = "Judge each sentence by its Passages and say which one it rests on.\n".repeat(80);
+    const beside = ensureResultFits(
+      {
+        mindId: "22222222-2222-2222-2222-222222222222",
+        title: "T".repeat(9_000),
+        task: "task-r",
+        how: rules,
+        sentences: [{ n: 1, text: "Revenue was 10. ".repeat(400) }],
+      },
+      bound,
+    );
+    expect(resultFits(beside, bound)).toBe(true);
+    expect(beside.how).toBe(rules);
+    expect(beside.title.length).toBeLessThan(9_000);
+
+    const whole = rulesText({
+      given: false,
+      folderId: "f",
+      framed: false,
+      sheets: false,
+      notRead: false,
+      rows: false,
+    });
+    expect(resultFits({ how: whole }, bound)).toBe(false);
+    expect(() =>
+      ensureResultFits(
+        {
+          mindId: "22222222-2222-2222-2222-222222222222",
+          task: "task-w",
+          how: whole,
+          sentences: [1, 2, 3, 4, 5].map((n) => ({ n, text: `Sentence ${n}.` })),
+        },
+        bound,
+      ),
+    ).toThrow("doesn't fit its bound of 10000 bytes whole");
+  });
+
   it("keeps sheetsNext and puts the cut notice in more or next when a check result with sheets is cut (#3974)", () => {
     const monster = "表".repeat(15_000);
     const direct = {
       mindId: "22222222-2222-2222-2222-222222222222",
       title: "Workbook",
       task: "task-d",
-      how: monster,
+      how: "Judge each sentence by its Passages.",
       sentences: [{ n: 1, text: "Revenue was 10." }],
       sheets: [monster],
       sheetsNext: 7,
@@ -3817,9 +3859,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedReport.next).toContain("Shortened");
 
     const tight = { tokens: 60, bytes: 240 };
+    const { how: _how, ...withoutRules } = direct;
     const acked = ensureResultFits(
       {
-        ...direct,
+        ...withoutRules,
         extra: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, "v".repeat(20)])),
       },
       tight,

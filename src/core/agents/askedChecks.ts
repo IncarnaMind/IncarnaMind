@@ -274,6 +274,8 @@ export interface CallHears {
   meetingWrite?(info: {
     addedBlockIds: readonly string[];
     rewrittenBefore?: Readonly<Record<string, string>>;
+    request?: string;
+    applied?: boolean;
   }): void;
   /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
   coverageStatus?(): { read: number; total: number } | null;

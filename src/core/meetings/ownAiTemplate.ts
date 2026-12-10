@@ -95,6 +95,7 @@ export function recordOwnAiTemplateTurn(
   },
 ): { fill: StoredMeetingFill; templateId?: string | null } | null {
   if (turn.changedCount <= 0 && turn.waitingCount <= 0) return null;
+  const { addedIds, requests } = turn;
   const base: StoredMeetingFill = stored ?? {
     state: "own-ai",
     mode: null,
@@ -102,7 +103,12 @@ export function recordOwnAiTemplateTurn(
     problem: null,
     blocks: [],
   };
-  const existing = (base.ownAiTemplates ?? []).filter((each) => each.turnId !== turn.turnId);
+  const entries = base.ownAiTemplates ?? [];
+  // A change Accepted while its turn still ran moved the control already: the turn's template
+  // replaced the one from before it, not the one it set itself.
+  const same = entries.find((each) => each.turnId === turn.turnId);
+  const previousTemplateId = same ? same.previousTemplateId : currentTemplateId;
+  const existing = entries.filter((each) => each.turnId !== turn.turnId);
   // Drop only the redo tail after the latest active entry (keeping earlier superseded entries).
   let activeHistory = existing;
   if (turn.changedCount > 0) {
@@ -117,18 +123,16 @@ export function recordOwnAiTemplateTurn(
     activeHistory = existing.slice(0, lastActive + 1);
   }
   const rewritten =
-    turn.addedIds.length === 0 &&
-    turn.rewrittenBefore &&
-    Object.keys(turn.rewrittenBefore).length > 0
+    addedIds.length === 0 && turn.rewrittenBefore && Object.keys(turn.rewrittenBefore).length > 0
       ? { ...turn.rewrittenBefore }
       : undefined;
   const draft: OwnAiTemplateEntry = {
     turnId: turn.turnId,
-    previousTemplateId: currentTemplateId,
+    previousTemplateId,
     templateId: turn.templateId,
-    addedIds: [...new Set(turn.addedIds)],
+    addedIds: [...new Set(addedIds)],
     ...(rewritten && { rewrittenBefore: rewritten }),
-    requests: [...new Set(turn.requests)],
+    requests: [...new Set(requests)],
     state: "pending-apply",
   };
   const acceptedNow = isEntryAcceptedInBlocks(draft, blocks);
@@ -159,11 +163,11 @@ export function syncOwnAiTemplateWithBlocks(
   for (const entry of entries) {
     const accepted = isEntryAcceptedInBlocks(entry, blocks);
     if (entry.state === "held") {
-      if (accepted) {
+      if (hasPendingRequests(entry, blocks)) {
+        next.push(entry);
+      } else if (accepted) {
         next.push({ ...entry, state: "applied" });
         dirty = true;
-      } else if (hasPendingRequests(entry, blocks)) {
-        next.push(entry);
       } else {
         // Discarded without ever applying: drop silently.
         dirty = true;

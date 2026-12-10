@@ -398,7 +398,11 @@ export function createAgentServer(
     }
     if (!resultFits(result, largest)) {
       oversized(name, resultSize(result, largest));
-      result = ensureResultFits(result, largest);
+      try {
+        result = ensureResultFits(result, largest);
+      } catch (error) {
+        return refused(error);
+      }
     }
     return ok(result);
   };
