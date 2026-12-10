@@ -1,5 +1,6 @@
 import { clockTime } from "../../shared/clock";
 import { LANGUAGE_NAMES } from "../language";
+import { ownAiWriteupInstructions, type WriteupPlan } from "../meetings/writeupTemplates";
 import type { AgentNoteFolderParts } from "./access";
 import { ONE_READ_TOKENS } from "./readParts";
 
@@ -44,6 +45,8 @@ export interface OwnAiLiveMeeting {
   stopped?: boolean;
   /** `"memo"` for a Voice memo; omitted or `"meeting"` for a Meeting. */
   kind?: "meeting" | "memo";
+  /** Optional Meeting template plan when writing notes with a template (#4270). */
+  template?: WriteupPlan | null;
   /**
    * The speech being transcribed now, as the window shows it, oldest first: in no Passage yet, so
    * it can be read but not cited. `startMs` is its time in the meeting; `speaker` as a line's
@@ -51,6 +54,12 @@ export interface OwnAiLiveMeeting {
    */
   unconfirmed: readonly { startMs: number; text: string; speaker: string | null }[];
 }
+
+export const withMeetingTemplate = (
+  meeting: OwnAiLiveMeeting | null,
+  template: WriteupPlan | null | undefined,
+): OwnAiLiveMeeting | null =>
+  meeting?.stopped && meeting.kind !== "memo" && template ? { ...meeting, template } : meeting;
 
 /**
  * What a request from a meeting's Note tells the agent of it (#3762, #3156): while it records, its
@@ -78,6 +87,8 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
       "When writing notes from the Transcript: “Me” is the User, “Them” is the other side, and numbered speakers (Speaker 2, 发言人 2) are unnamed — never invent a name, currency or unit not spoken.",
       "State only what the Transcript says: keep offers, suggestions, plans, wishes and conditions (“can do”, “will”, “would like”, “if …”) as such instead of writing them as settled decisions or completed facts, and never add “no deadline” or “unanswered” unless a line says so.",
       "Cite every sentence and bullet with the [:…] sentence handles from read_passages (cited: true) (or existing [cite:…] tokens) for every transcript line it draws on: every figure, date, owner, speaker, condition and agreement the sentence states must appear in its cited lines together. For a decision or agreement, cite both what was agreed and, when on another line, the line that agrees to it — never a bare agreement alone. In a summary or overview sentence, name only topics and outcomes shown in its cited lines.",
+      "If the Note already has content, call read_mind (named: true) first. Keep every block, heading, and line marked as the User's intact (you may add supported details under them); replace any earlier AI-written meeting notes with the newly organized notes in one propose_changes call so one Undo restores the earlier notes.",
+      ...(meeting.template ? ownAiWriteupInstructions(meeting.template) : []),
     ];
   }
   const transcript =
@@ -210,6 +221,30 @@ const preloadedHasPassages = (raw: string): boolean => {
   }
 };
 
+/** The Note's chosen Search scope, as `promptOf` tells the AI where to look first (#4275). */
+export interface AgentNoteSearchScope {
+  folders: readonly { id: string; name: string }[];
+  documents: readonly { id: string; name: string }[];
+  tags?: readonly { id: string; name: string }[];
+  folderParts?: AgentNoteFolderParts | null;
+}
+
+function scopeLines(scope: AgentNoteSearchScope | null): string[] {
+  if (scope === null) return [];
+  const items = [
+    ...scope.folders.map((each) => `Folder “${each.name}” (folderId: ${each.id})`),
+    ...(scope.tags ?? []).map((each) => `Tag “${each.name}”`),
+    ...scope.documents.map((each) => `“${each.name}” (documentId: ${each.id})`),
+  ];
+  if (items.length === 0) return [];
+  const docsOnly =
+    scope.folders.length === 0 && (scope.tags?.length ?? 0) === 0 && scope.documents.length > 0;
+  const line = docsOnly
+    ? `This note's Search scope is narrowed to: ${items.join("; ")}. Look there first (read them directly with read_passages, documentIds and cited: true, no list_minds first) and answer from those Documents unless the User asks to look elsewhere.`
+    : `This note's Search scope is narrowed to: ${items.join("; ")}. Look there first and answer from that scope unless the User asks to look elsewhere.`;
+  return [line, ...folderLines(scope.folderParts ?? null)];
+}
+
 export function promptOf(
   title: string,
   mindId: string,
@@ -223,6 +258,7 @@ export function promptOf(
   empty = false,
   wholeNoteCheck = true,
   preloadedCheckTask?: string,
+  scope: AgentNoteSearchScope | null = null,
 ): string {
   const where =
     title === ""
@@ -258,7 +294,7 @@ export function promptOf(
           ]
         : []),
     ...meetingLines(meeting),
-    ...folderLines(folder),
+    ...(scope ? scopeLines(scope) : folderLines(folder)),
     ...(english
       ? [
           "For a local Note edit, reuse the latest version and the outline and paragraph names you already have. If you need the text, use read_mind with named: true and bound both ends of the affected range with ¶ names or exact, unique Markdown headings. Send only the requested changes with their Citations. Append directly with ¶end+ and the latest version.",

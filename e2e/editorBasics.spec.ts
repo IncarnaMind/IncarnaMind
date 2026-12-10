@@ -1,13 +1,12 @@
-import { realpath, writeFile } from "node:fs/promises";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
-import { documentInAll, openAll, openFirstNote } from "./all";
+import { openFirstNote } from "./all";
 import {
   addDocuments,
   afterEditorFocus,
-  assistantAnswers,
   clickEndOf,
   createDataFolder,
   dismissChatSetup,
@@ -17,15 +16,13 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
   slideSelect,
-  splitFromTabMenu,
   urlsOpened,
-  useLocalChatModel,
   wordsBox,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * The editor's basics (#115): lists, a checklist, a quote and a divider from
@@ -34,16 +31,19 @@ import {
  * save screenshots.
  */
 let dataDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(scenarioDir);
 });
 
 /** Opens a new Mind with the cursor on its first line, in a window of a fixed size. */
 async function startMind(language: "en" | "zh-CN" = "en", width = 1280) {
-  const running = await launchApp(dataDir, { assistantPanel: true });
+  const running = await launchApp(dataDir);
   const { app, window } = running;
   await dismissChatSetup(window);
   await setLanguage(window, language);
@@ -62,9 +62,10 @@ const BLOCKS = [
 ] as const;
 
 test("checklist boxes keep their text, state and localized empty name when the language changes", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 900, 560);
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
@@ -535,21 +536,44 @@ test("find in the Mind: a count, next and previous by keyboard and mouse, Chines
 });
 
 test("find in the Mind works while an Answer streams into the assistant, and counts the text written meanwhile", async () => {
-  const running = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  await writeFile(
+    join(scenarioDir, "scenario.json"),
+    JSON.stringify({
+      mode: "plain-reply",
+      key: "find",
+      gated: true,
+      streamText: "Tides rise and fall as the Moon pulls on the sea.",
+      reply: "Tides rise and fall as the Moon pulls on the sea.",
+    }),
+  );
+  const running = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   const { window } = running;
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(running.app, window, 1280, 700);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await pointAndClick(window, editor);
   await window.keyboard.type("Tides follow the Moon, and tides are strongest at new moon.");
-  await window.keyboard.press("ControlOrMeta+J");
-  await window.keyboard.type("What are tides?");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).first();
-  await expect(answer).toHaveAttribute("data-status", "streaming");
+  const ask = window.getByTestId("note-ask-input");
+  await ask.fill("What are tides?");
+  await ask.press("Enter");
+  const stop = window.getByTestId("note-ask-stop");
+  await expect(stop).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(async () => {
+      try {
+        return (await readFile(join(scenarioDir, "stage.find"), "utf8")).trim();
+      } catch {
+        return "";
+      }
+    })
+    .toBe("streaming");
 
+  await pointAndClick(window, editor);
   await window.keyboard.press("ControlOrMeta+F");
   await window.keyboard.type("tides");
   const count = window.getByTestId("find-count");
@@ -563,13 +587,15 @@ test("find in the Mind works while an Answer streams into the assistant, and cou
   await window.keyboard.press("ControlOrMeta+F");
   await window.keyboard.type("tides");
   await expect(count).toHaveText("1 of 3");
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
+  await writeFile(join(scenarioDir, "step.find"), "1");
+  await expect(stop).toBeHidden({ timeout: 30_000 });
   // The Answer finishing changes nothing in the Mind, and the current match stays.
   await expect(count).toHaveText("1 of 3");
   await window.keyboard.press("Enter");
   await expect(count).toHaveText("2 of 3");
   await window.keyboard.press("Escape");
   await expect(window.getByTestId("find-bar")).toHaveCount(0);
+  await running.app.close();
 });
 
 test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or keyboard, survives a restart, and shows when its Document is deleted', async () => {
@@ -577,7 +603,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
   try {
     await writeFile(join(sources, "Tides.txt"), "Spring tides happen at new moon.");
     await writeFile(join(sources, "Moons.txt"), "The Moon orbits the Earth.");
-    const first = await launchApp(dataDir, { assistantPanel: true });
+    const first = await launchApp(dataDir);
     const { app, window } = first;
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 700);
@@ -644,7 +670,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
 
     // After a restart the chips are there, and still open.
     await first.app.close();
-    const second = await launchApp(dataDir, { assistantPanel: true });
+    const second = await launchApp(dataDir);
     await openFirstNote(second.window);
     const reopened = second.window.getByTestId("mind-editor").getByTestId("document-chip");
     await expect(reopened).toHaveText(["Tides", "Moons"]);
@@ -662,52 +688,7 @@ test('"@" in a Note puts in a Document chip that opens the viewer, by mouse or k
     const missing = second.window.getByTestId("mind-editor").getByTestId("document-chip").nth(1);
     await expect(missing).toHaveAttribute("data-missing", "true");
     await expect(missing).toHaveText("Moons");
-  } finally {
-    await removeDataFolder(sources);
-  }
-});
-
-test("a Document dragged from All onto the composer beside it joins the Question's scope, once", async () => {
-  const sources = await realpath(await createDataFolder());
-  try {
-    await writeFile(join(sources, "Tides.txt"), "Spring tides happen at new moon.");
-    await writeFile(join(sources, "Moons.txt"), "The Moon orbits the Earth.");
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-    await dismissChatSetup(window);
-    // With no model and no AI there is no composer to drop on (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await setWindowSize(app, window, 1280, 760);
-    await addDocuments(window, [join(sources, "Tides.txt"), join(sources, "Moons.txt")]);
-    await newMind(window);
-    // All beside the Note, as a split puts it: the Note on the left, All on the right.
-    await splitFromTabMenu(window);
-    await openAll(window);
-    const composer = window.getByTestId("composer").filter({ visible: true });
-    const chips = composer.getByTestId("scope-chip");
-    const before = await chips.count();
-    const row = documentInAll(window, "Tides").getByTestId("all-open");
-    const drag = async (lights: boolean) => {
-      const from = await row.boundingBox();
-      const to = await composer.boundingBox();
-      if (!from || !to) throw new Error("Not laid out.");
-      await window.mouse.move(from.x + 20, from.y + from.height / 2, { steps: 6 });
-      await window.mouse.down();
-      // A few pixels first, so the browser starts the drag, then across to the composer.
-      await window.mouse.move(from.x + 30, from.y + from.height / 2 + 6, { steps: 3 });
-      await window.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 20 });
-      await window.mouse.move(to.x + to.width / 2 + 4, to.y + to.height / 2 + 2, { steps: 3 });
-      // The composer shows it takes it while the Document is over it, and never when it would add nothing.
-      if (lights) await expect(composer).toHaveAttribute("data-dropping", "true");
-      else await expect(composer).not.toHaveAttribute("data-dropping", "true");
-      await window.mouse.up();
-      await expect(composer).not.toHaveAttribute("data-dropping", "true");
-    };
-    await drag(true);
-    await expect(chips).toHaveCount(before + 1);
-    await expect(chips.filter({ hasText: "Tides" })).toHaveCount(1);
-    // The same Document again: already in the scope, so the composer doesn't light, and nothing is added.
-    await drag(false);
-    await expect(chips).toHaveCount(before + 1);
+    await second.app.close();
   } finally {
     await removeDataFolder(sources);
   }

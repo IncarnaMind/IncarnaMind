@@ -346,6 +346,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   turns = 0;
   if (modeFile !== "") {
     appendFileSync(`${modeFile}.requests`, "request\n");
+    appendFileSync(
+      `${modeFile}.prompts`,
+      `${JSON.stringify(String(message.message?.content ?? ""))}\n`,
+    );
     if (own) appendFileSync(`${modeFile}.modes`, `turn ${permission}\n`);
   }
   for (let next = message; next; next = pending.shift()) {
@@ -1197,6 +1201,21 @@ async function run(message) {
         result: chinese
           ? "已完整核对全部六份港口文件，各项发船延误与泊位数据一致。"
           : "All six harbour filings confirm the ferry delay and berth figures consistently.",
+      });
+      return;
+    }
+    if (mode === "search-default") {
+      const res = await agent.callTool({ name: "search", arguments: { query: "beacon" } });
+      const passages = res?.structuredContent?.passages ?? [];
+      const docs = [
+        ...new Set(passages.map((p) => String(p.document ?? p.documentName ?? ""))),
+      ].filter(Boolean);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: `SEARCH_DEFAULT_DOCS: ${docs.join(", ") || "none"}`,
       });
       return;
     }

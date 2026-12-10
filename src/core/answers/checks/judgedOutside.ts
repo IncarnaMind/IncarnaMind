@@ -9,8 +9,6 @@ import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
 import { restsOn } from "../../../shared/claimChecks";
-import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
-import { emptyFigureFinding } from "../../../shared/figureChecks";
 import {
   GRANT_LIBRARY_FACTS,
   isLibraryCitation,
@@ -68,7 +66,6 @@ import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { explanationLanguage } from "./explanations";
 import {
-  type FigureOccurrence,
   inValueCell,
   type SentenceContext,
   type SentenceFrame,
@@ -85,6 +82,12 @@ import {
   type SingleSentenceCheckScope,
   updateOutsideMindCheck,
 } from "./narrowCheck";
+import {
+  confirmOutsideVerdict,
+  otherwiseQuotesOf,
+  reportedResult,
+  workedResult,
+} from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import {
   claimTextOf,
@@ -529,7 +532,9 @@ export function readsWithin(
   scope: EvidenceScope,
   reach: ReadonlySet<string>,
   searched: Searched,
+  chosen = false,
 ): string[] | null {
+  if (chosen && scope.documentIds?.some((id) => !reach.has(id))) return null;
   const read = [...searched(scope.documentIds)];
   return read.every((id) => reach.has(id)) ? read : null;
 }
@@ -1319,14 +1324,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     allDocuments = false,
   ) => {
     const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
-    if (empty?.unsearchable === "reading")
-      return { ok: false as const, reason: "reading" as const };
-    if (empty) return { ok: false as const, reason: "no-documents" as const };
-    // A scope the User chose is the User's to check: an agent would learn from it what it may not read.
-    const read = check.marked.chosen ? null : readsWithin(check.scope, reach, options.searched);
-    if (!allDocuments && check.marked.widened && read === null)
-      return { ok: false as const, reason: "no-documents" as const };
-    if (read === null) return { ok: false as const, reason: "beyond-reach" as const };
+    if (empty?.unsearchable === "reading") return { ok: false, reason: "reading" } as const;
+    if (empty) return { ok: false, reason: "no-documents" } as const;
+    // A chosen scope is checkable by the agent when every Document it names is within `reach` (#4275).
+    const read = readsWithin(check.scope, reach, options.searched, Boolean(check.marked.chosen));
+    const reason: NotJudgedReason =
+      !allDocuments && check.marked.widened ? "no-documents" : "beyond-reach";
+    if (read === null) return { ok: false as const, reason };
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),
       folderId,
@@ -2198,10 +2202,28 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               scope.documentIds.has(citation.documentId) ||
               (citesItself.has(citation.documentId) && options.citedOutside(citation.documentId)),
           );
+          const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
+            item,
+            each.otherwise,
+            evidence,
+          );
           const values = sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
           const result = worked
-            ? workedResult(item, worked, evidence, sentence.said.length, values, libraryVersions)
-            : reportedResult(item, evidence, sentence.said.length, values, libraryVersions);
+            ? workedResult(
+                confirmedItem,
+                worked,
+                evidence,
+                sentence.said.length,
+                values,
+                libraryVersions,
+              )
+            : reportedResult(
+                confirmedItem,
+                evidence,
+                sentence.said.length,
+                values,
+                libraryVersions,
+              );
           const workbookItem =
             sentence.inWorkbookCell && handoutEval
               ? handoutEval.items.get(
@@ -2255,19 +2277,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 }
               : { framing: framing(sentence.element) },
           };
-          const givenChangeVal = changeOf(item, result, sentence.text, values !== null);
+          const givenChangeVal = changeOf(confirmedItem, result, sentence.text, values !== null);
           const change =
             givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
-          const otherwise =
-            result.verdict === "not-checked"
-              ? []
-              : [
-                  ...new Set(
-                    (each.otherwise ?? [])
-                      .filter((citation) => evidence.includes(citation))
-                      .map((citation) => boundedQuote(citation.quote)),
-                  ),
-                ];
+          const otherwise = otherwiseQuotesOf(result, confirmedOtherwise);
           const fullMark: ClaimCheckAttributes = {
             ...options.withResult(mark, result, at, blocks, mindId, sentence.said),
             ...(change && { change }),
@@ -2816,184 +2829,5 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       unrepairedByRun.delete(runKey);
       unkeptByRun.delete(runKey);
     },
-  };
-}
-
-/**
- * The result of a verdict that names a calculation or a run, shown as the check's own worked-out
- * marks are: Supported or Contradicted on what it read, with its line of working; Not checked
- * where it gave no result. Any other verdict doesn't rest on it, and keeps it only as its working.
- */
-function workedResult(
-  judged: JudgedSentence,
-  worked: Worked,
-  cited: readonly Citation[],
-  length: number,
-  values: readonly FigureOccurrence[] | null,
-  libraryVersions: readonly CheckedVersion[],
-): ClaimCheckResult {
-  const { verdict } = judged;
-  if (verdict !== "supported" && verdict !== "contradicted") {
-    const result = resultOf(judged, cited, libraryVersions);
-    return onChartValues(
-      worked.ok && result.verdict !== "not-checked"
-        ? {
-            ...result,
-            versions: [...result.versions, ...worked.backing.versions],
-            ...(worked.backing.working && { working: worked.backing.working }),
-          }
-        : result,
-      values,
-    );
-  }
-  const unchecked = (
-    reason: ClaimCheckFailure,
-    detail: string | null,
-    versions: readonly CheckedVersion[] = [],
-  ): ClaimCheckResult => ({
-    verdict: "not-checked",
-    reason,
-    detail,
-    versions: [...versions],
-    excluded: [],
-  });
-  if (!worked.ok) return unchecked(worked.reason, worked.detail, worked.versions);
-  const { evidence, working, workedOut, versions } = worked.backing;
-  const [first, ...more] = evidence;
-  if (!first) return unchecked("no-evidence", null);
-  const result: ClaimCheckResult = {
-    verdict,
-    evidence: first,
-    says: judged.explanation,
-    unsupported: null,
-    calculation: null,
-    ...(working && { working }),
-    workedOut,
-    citedCaseUnchecked: false,
-    citedCaseFound: false,
-    versions: [...versions],
-    excluded: [],
-  };
-  // Each input of a calculation is shown on its card, as the check's own quotes are.
-  return more.length === 0
-    ? onChartValues(result, values)
-    : resultFromParts([
-        partWithResult(
-          { kind: "fact", span: { start: 0, end: length } },
-          onChartValues(result, values),
-          more,
-        ),
-      ]);
-}
-
-/**
- * The result a sentence's mark holds: the agent's verdict, on every Citation it gave that
- * IncarnaMind found. The agent names no one of them as the deciding one, so a verdict on several
- * keeps them all on the sentence's one part, in the order given, and its card shows each (#3587).
- * So does an overstated, partly supported or not found one on a single quote, which a card showed
- * no quote for: what decides those is the agent's explanation, not a quote stating the sentence.
- */
-function reportedResult(
-  judged: JudgedSentence,
-  evidence: readonly Citation[],
-  length: number,
-  values: readonly FigureOccurrence[] | null,
-  libraryVersions: readonly CheckedVersion[],
-): ClaimCheckResult {
-  const result = onChartValues(resultOf(judged, evidence, libraryVersions), values);
-  if (result.verdict === "not-checked" || evidence.length === 0) return result;
-  const ownView = judged.verdict === "own-view";
-  if (evidence.length === 1 && (result.verdict !== "unsupported" || ownView)) return result;
-  // An own view keeps its first quote apart, as its card reads one (#3322).
-  const listed = ownView ? evidence.slice(1) : evidence;
-  return resultFromParts([
-    {
-      ...partWithResult({ kind: "fact", span: { start: 0, end: length } }, result, listed),
-      restsOnEveryQuote: true,
-    },
-  ]);
-}
-
-/**
- * A chart's verdict on each of its values; any other sentence's as it is. Put on the values before
- * a result is made a part, which keeps them: a part made first has none, and a chart's mark read
- * from it counted its values as not checked (#3587).
- */
-const onChartValues = (
-  result: ClaimCheckResult,
-  values: readonly FigureOccurrence[] | null,
-): ClaimCheckResult => (values === null ? result : onEachValue(result, values));
-
-/**
- * A chart's result as the Note's own Check marks a chart, on each of its values, which is how the
- * Note shows one checked (#3465): the agent's verdict on the chart is its verdict on each value.
- */
-function onEachValue(
-  result: ClaimCheckResult,
-  values: readonly FigureOccurrence[],
-): ClaimCheckResult {
-  if (result.verdict === "not-checked" || values.length === 0) return result;
-  const { figures: _figures, remainder: _remainder, currencyClause: _clause, ...judgment } = result;
-  return {
-    ...result,
-    figures: values.map((value) => ({ ...emptyFigureFinding(value), result: judgment })),
-    remainder: null,
-  };
-}
-
-function resultOf(
-  { verdict, explanation, evidenceProblem }: JudgedSentence,
-  evidence: readonly Citation[],
-  libraryVersions: readonly CheckedVersion[],
-): ClaimCheckResult {
-  const [quoted] = evidence;
-  const read = {
-    versions: evidence.map(({ documentId, contentHash }) => ({ documentId, contentHash })),
-    excluded: [],
-  };
-  if (verdict === "library-unsettled") {
-    const versions = [
-      ...new Map(
-        [...read.versions, ...libraryVersions].map((version) => [version.documentId, version]),
-      ).values(),
-    ];
-    return {
-      verdict: "not-checked",
-      reason: "library-unsettled",
-      detail: null,
-      versions,
-      excluded: [],
-    };
-  }
-  const judgment = {
-    calculation: null,
-    citedCaseUnchecked: false,
-    citedCaseFound: false,
-    ...read,
-  };
-  if (verdict === "supported" || verdict === "contradicted") {
-    // The one thing IncarnaMind confirms: the verdict's quote is in its Document.
-    if (!quoted) {
-      return {
-        verdict: "not-checked",
-        reason: evidenceProblem === "no-cite" ? "no-quote" : "no-evidence",
-        detail: null,
-        ...read,
-      };
-    }
-    return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
-  }
-  return {
-    verdict: "unsupported",
-    evidence: null,
-    says: null,
-    unsupported: {
-      word: verdict === "nothing-to-check" ? "not-found" : verdict,
-      reason: explanation,
-      covered: null,
-      uncovered: null,
-      ...(quoted && { found: true as const, quoted }),
-    },
-    ...judgment,
   };
 }

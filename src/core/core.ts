@@ -49,7 +49,7 @@ import {
   setCitationStyle,
 } from "../shared/mindCitationStyle";
 import { mindModelOf, sameModel, setMindModel } from "../shared/mindModel";
-import { mindScopeIn, mindScopeOf } from "../shared/mindScope";
+import { mindScopeIn, mindScopeOf, setMindScope } from "../shared/mindScope";
 import { fingerprintOfBlocks } from "../shared/mindState";
 import {
   DEFAULT_MIND_STYLE,
@@ -105,15 +105,17 @@ import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/cl
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
+import { noteDefaultSearchDocuments } from "./agents/noteScopeReach";
+import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
   addOwnAiReplyCitedUnits,
   addOwnAiReplyCitedVersions,
   createOwnAiConversations,
   eachOwnAiReplyCitation,
   type OwnAiConversations,
-  type OwnAiLiveMeeting,
 } from "./agents/ownAiConversations";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
@@ -134,6 +136,7 @@ import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
 import { dispatchNarrowOwnAiCheck } from "./answers/checks/checkAnywayPolicy";
 import { createCheckItems } from "./answers/checks/checkItems";
+import { isChosenScopeWithinReach } from "./answers/checks/chosenScopeReach";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
 import {
   checkedVersionOf,
@@ -1122,6 +1125,7 @@ export function createCore(adapters: CoreAdapters): Core {
     noteTitle: (mindId) => mindName(minds.get(mindId)),
     canvas: (canvasId) => canvases.get(canvasId),
   });
+  let syncMeetingTemplate: ((mindId: string) => void) | undefined;
   const content = createMindContent(
     db,
     now,
@@ -1134,6 +1138,7 @@ export function createCore(adapters: CoreAdapters): Core {
       comparisons.mindChanged(mindId);
       checks.mindChanged(mindId);
       noteConversations.changed(mindId);
+      syncMeetingTemplate?.(mindId);
       const renamed = minds.setAutoTitle(mindId, content.peek(mindId, firstLineOf));
       if (renamed) {
         const mind = minds.get(mindId);
@@ -3344,7 +3349,11 @@ export function createCore(adapters: CoreAdapters): Core {
    */
   const makeMind = (
     input: NewMind,
-    { headed = false, model = null }: { headed?: boolean; model?: ChatModelChoice | null } = {},
+    {
+      headed = false,
+      model = null,
+      scope = null,
+    }: { headed?: boolean; model?: ChatModelChoice | null; scope?: SearchScope | null } = {},
   ): Mind => {
     if (input.folderId !== null) library.folder(input.folderId);
     const mind = minds.create(input);
@@ -3369,14 +3378,16 @@ export function createCore(adapters: CoreAdapters): Core {
     if (style !== null) {
       content.editSettings(mind.id, (mindSettings) => setCitationStyle(mindSettings, style));
     }
-    // A Note the assistant makes from a conversation goes on with its model (#2836).
-    if (
+    const keepModel =
       model !== null &&
       chat.exists(model.providerId) &&
-      !sameModel(model, settings.get().user.chatModel)
-    ) {
+      !sameModel(model, settings.get().user.chatModel);
+    const keepScope = scope !== null && hasSearchScope(scope);
+    if (keepModel || keepScope) {
       content.editSettings(mind.id, (mindSettings) => {
-        if (mindSettings.doc) setMindModel(mindSettings.doc, model);
+        if (!mindSettings.doc) return;
+        if (keepModel) setMindModel(mindSettings.doc, model);
+        if (keepScope) setMindScope(mindSettings.doc, scope);
       });
     }
     startInWritingStyle(mind.id);
@@ -6610,14 +6621,19 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     return cues;
   }
-  async function meetingWriteupTemplate(skillId: string) {
-    const skill = skills
-      .list()
-      .find((each) => each.id === skillId && each.meetingTemplate && each.enabled);
-    if (!skill) return null;
-    const { steps } = await skills.draftOf(skill.id);
-    return { steps, fillUncovered: skill.meetingFillUncovered !== false };
-  }
+  const meetingNotesContext = createMeetingNotesContext({
+    listMeetings: () => meetings.list(),
+    isLive: (meeting) => isLive(meeting),
+    documentName: (documentId) => {
+      const [transcript] = documents.getMany([documentId]);
+      return transcript ? displayName(transcript) : null;
+    },
+    listSkills: () => skills.list(),
+    skillDraft: (skillId) => skills.draftOf(skillId),
+    passagesOf: (documentId) => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
+    language: () => settings.get().language,
+  });
+  const meetingWriteupTemplate = meetingNotesContext.writeupTemplate;
   /** See `OwnAiConversations.runsOn`; set once the Notes' conversations are. */
   let ownAiRunsOn = async (_mindId: string): Promise<AgentPairing | null> => null;
   // After Stop, the notes filled in from the Transcript (#142), on the Answers route.
@@ -6771,6 +6787,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   transcriptSaved = (meetingId) => meetingFill.transcriptSaved(meetingId);
   transcriptWritten = (meetingId) => meetingFill.transcriptWritten(meetingId);
+  syncMeetingTemplate = (mindId) => meetingFill.syncOwnAiTemplate(mindId);
   meetingFill.resume();
   for (const meetingId of writtenAtStart.splice(0)) meetingFill.transcriptWritten(meetingId);
   /**
@@ -6953,28 +6970,6 @@ export function createCore(adapters: CoreAdapters): Core {
       behind: isBehind(now),
       screen,
       unconfirmed: now.transcript?.partials ?? [],
-    };
-  };
-  /** A Note's meeting, while recording/paused or (for Write notes) once stopped with a Transcript. */
-  const liveMeetingOf = (mindId: string, includeStopped = false): OwnAiLiveMeeting | null => {
-    const meeting = meetings
-      .list()
-      .find(
-        (each) =>
-          each.mindId === mindId &&
-          ((includeStopped && each.status === "stopped") ||
-            (each.kind === "meeting" && isLive(each))),
-      );
-    if (!meeting) return null;
-    const documentId = meeting.transcript?.documentId ?? null;
-    if (meeting.status === "stopped" && !documentId) return null;
-    const [transcript] = documentId ? documents.getMany([documentId]) : [];
-    return {
-      transcript: transcript ? displayName(transcript) : null,
-      ...(documentId && { documentId }),
-      ...(meeting.status === "stopped" && { stopped: true }),
-      ...(meeting.kind === "memo" && { kind: "memo" as const }),
-      unconfirmed: meeting.status === "stopped" ? [] : (meeting.transcript?.partials ?? []),
     };
   };
 
@@ -7694,6 +7689,15 @@ export function createCore(adapters: CoreAdapters): Core {
       ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       ...(adapters.agents?.beforeCall && { beforeCall: adapters.agents.beforeCall }),
       mindMarkdown: agentMarkdown,
+      noteSearchScope: (mindId) =>
+        noteDefaultSearchDocuments(
+          db,
+          mindId,
+          content.readSettings(mindId, mindScopeIn),
+          resolveScope,
+        ),
+      chosenScopeWithin: (mindId, chosen, reach) =>
+        isChosenScopeWithinReach(chosen, resolveScope(chosen, mindId), reach),
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
         answers.answerOutside(question, documentIds, signal),
@@ -8413,7 +8417,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const mind = minds.list().find((each) => each.id === mindId);
       if (mind && mind.folderId !== null) {
         const inFolder = excludeOtherTranscripts(
-          agents.folderDocuments(pairingId, [mind.folderId], mindId),
+          agents.folderDocuments(pairingId, [mind.folderId], mindId, { hosted: true }),
         );
         if (inFolder.length > 0) return { documentIds: inFolder, explicit: false };
       }
@@ -8424,38 +8428,17 @@ export function createCore(adapters: CoreAdapters): Core {
     folderDocumentIds: (pairingId, mindId, folderIds) => {
       const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
       return agents
-        .folderDocuments(pairingId, folderIds, mindId)
+        .folderDocuments(pairingId, folderIds, mindId, { hosted: true })
         .filter((id) => !transcriptIds.has(id));
     },
-    liveDocuments: (pairingId, mindId, documentIds) => {
-      const readable = new Map<string, { id: string; name: string; contentHash: string }>();
-      const unreadable = new Map<
-        string,
-        { documentId: string; name: string; reason: "processing" | "failed" | "no-text" }
-      >();
-      if (documentIds.length === 0) return { readable, unreadable };
-      const reachable = agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
-      if (reachable.length === 0) return { readable, unreadable };
-      for (const doc of documents.getMany(reachable)) {
-        const isReadable =
-          doc.fileStatus !== "missing" &&
-          (doc.status === "ready" ||
-            doc.status === "embedding" ||
-            doc.status === "waiting-for-model");
-        if (isReadable) {
-          readable.set(doc.id, { id: doc.id, name: doc.name, contentHash: doc.contentHash });
-        } else {
-          const reason =
-            doc.status === "no-text"
-              ? "no-text"
-              : doc.status === "queued" || doc.status === "extracting"
-                ? "processing"
-                : "failed";
-          unreadable.set(doc.id, { documentId: doc.id, name: doc.name, reason });
-        }
-      }
-      return { readable, unreadable };
-    },
+    ...createNoteScopeCallbacks({
+      db,
+      readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      agents,
+      library,
+      tags: () => tags.list(),
+      documents: (ids) => documents.getMany(ids),
+    }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
     draftTarget: (pairingId, mindId, front, version) =>
@@ -8487,7 +8470,8 @@ export function createCore(adapters: CoreAdapters): Core {
         ? (client as AgentClientId)
         : null;
     },
-    liveMeeting: liveMeetingOf,
+    liveMeeting: meetingNotesContext.liveMeeting,
+    meetingTemplate: meetingNotesContext.meetingTemplate,
     language: () => LANGUAGE_NAMES[settings.get().language],
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,
@@ -8501,6 +8485,7 @@ export function createCore(adapters: CoreAdapters): Core {
     usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
+    onMeetingNotesTurnEnd: (info) => meetingFill.recordOwnAiTurn(info),
     outputs: withNoteCheckpoints(aiOutputs, versions.saveAiCheckpoint),
     noteSnapshot: (mindId) => {
       try {
@@ -8809,6 +8794,7 @@ export function createCore(adapters: CoreAdapters): Core {
       makeMind(parseCreateMindInput(input), {
         headed: isRecord(input) && input.headed === true,
         model: isRecord(input) ? parseMindModel(input.model) : null,
+        scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
       }),
     duplicateMind: async (mindId) => {
       const source = minds.get(mindId);

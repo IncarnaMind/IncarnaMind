@@ -19,6 +19,7 @@ import {
   removeDataFolder,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A click in the page's empty space under the Mind's last Block puts the cursor at the end of
@@ -88,7 +89,8 @@ async function clickBelowNote(
 
 for (const view of VIEWS) {
   test(`in ${view.name}, a click under the last Block puts the cursor at the end of the Mind: in the last paragraph, or on a new one under an Answer, which Undo takes back`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
     await setWindowSize(app, window, view.width, 660);
     await mindWrittenBefore(window, "Tides", [
@@ -159,7 +161,8 @@ for (const view of VIEWS) {
 }
 
 test("a click under a table, inside the editor's own space, puts the cursor on a new paragraph under it, and Undo takes the paragraph away", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 660);
   await newMind(window);
@@ -200,7 +203,8 @@ test("a click under a table, inside the editor's own space, puts the cursor on a
 });
 
 test("in an empty Mind a click under its line puts the cursor on it, and Chinese typed there lands in the note, not the title", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1100, 660);
   await newMind(window);

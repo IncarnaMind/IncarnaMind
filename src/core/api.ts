@@ -1,5 +1,6 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
+import type { AgentSettings } from "./agents/agentSettingsTypes";
 import type { NoteConversationClientId } from "./agents/clientDefinitions";
 import type {
   CustomAcpInvalidReason,
@@ -42,6 +43,7 @@ import type {
 import type { DecisionHost } from "./providers/catalog/decisions";
 import type { VersionsApi, VersionTarget } from "./versions/types";
 
+export type { AgentSettings } from "./agents/agentSettingsTypes";
 export type * from "./agents/noteAskOptions";
 export type * from "./versions/types";
 
@@ -225,6 +227,8 @@ export interface CreateMindInput {
    * it is the Answers default or its provider isn't saved.
    */
   model?: ChatModelChoice | null;
+  /** The Search scope the Note starts with, stored in its Yjs settings (`setMindScope`, #4275). */
+  scope?: SearchScope | null;
 }
 
 /**
@@ -13313,59 +13317,6 @@ export interface AgentPairing {
   createdAt: string;
 }
 
-export interface AgentSettings {
-  /**
-   * Connecting agents is on. Off by default; Settings and first run turn it on as the User connects
-   * an agent (`agentConnector`); off, nothing listens.
-   */
-  enabled: boolean;
-  /**
-   * "local-mode": Local mode pauses every pairing, because an agent sends what
-   * it reads to an AI model IncarnaMind can't see. Null when nothing pauses them.
-   */
-  paused: "local-mode" | null;
-  pairings: AgentPairing[];
-  /** The pairings whose agent has IncarnaMind's current Skill installed. */
-  skills: string[];
-  /**
-   * The pairings whose agent reads a Skill IncarnaMind wrote and the User changed, after the
-   * Skill's text changed: it was left as it is, and `replaceAgentSkill` replaces it (#3430).
-   */
-  skillsOutOfDate: string[];
-  /**
-   * The pairings whose agent installs an install file IncarnaMind made, hasn't been used and isn't
-   * connected now: the file waits for it, and `openAgentInstallAgain` makes it and opens it once
-   * more. After a restart, one whose agent connected but was never used is among them until its
-   * agent connects again (#3523).
-   */
-  awaitingInstall: string[];
-  /**
-   * The pairings whose agent last connected with a legacy v1 shim instead of the mutual HMAC
-   * handshake (ADR-0036, #2049): still accepted so existing installs aren't cut off, with a line
-   * asking the User to reinstall or reconnect. Cleared once that pairing connects with v2.
-   */
-  shimsOutOfDate: string[];
-  /**
-   * Command-line AI programs currently ticked on for Note conversations and background runs
-   * (live pairing with "hosted-agents" consent).
-   */
-  hostedEnabled?: AgentClientId[];
-  /**
-   * Command-line AI programs with a legacy check-only consent (switch stays Off until Note use is
-   * explicitly allowed).
-   */
-  checksOnly?: AgentClientId[];
-  /**
-   * Pairings created only by ticking a found program in Settings › AI, with no external settings
-   * file or Skill written yet.
-   */
-  tickedOnly?: string[];
-  /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
-  disconnectedNames?: Record<string, string>;
-  /** Saved command for "Another program…" (custom ACP v1 CLI) on this device (#4049). */
-  customAcpCommand?: string | null;
-}
-
 /** What Disconnect left behind (#3430). */
 export interface AgentDisconnected {
   /**
@@ -13954,7 +13905,16 @@ export type NoteTurnProblem =
   /** What it read was more than its model holds at once (#3970). */
   | "too-long"
   /** The program is no longer installed on this computer. */
-  | "missing";
+  | "missing"
+  /** IncarnaMind closed while this request was still running (#4270). */
+  | "app-closed";
+
+/** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
+export interface NoteScopeOutside {
+  target: "folder" | "document" | "documents";
+  /** True when the unreached part is behind a work wall while the AI was given All. */
+  walled?: true;
+}
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
@@ -13970,6 +13930,8 @@ export type NoteRequestStart =
       turnId: string;
       /** Model override the core chose for this request, or null when running on the program's default. */
       model?: string | null;
+      /** Present when the Note's chosen Search scope is wholly or partly outside `pairing`'s reach. */
+      scopeOutside?: NoteScopeOutside;
     }
   | {
       kind: "sent";
@@ -13978,6 +13940,8 @@ export type NoteRequestStart =
       turnId: string;
       /** Model override the core chose for this queued request, or null when running on default. */
       model?: string | null;
+      /** Present when the Note's chosen Search scope is wholly or partly outside `pairing`'s reach. */
+      scopeOutside?: NoteScopeOutside;
     }
   /** A request about words selected, while one of the conversation's runs: it is not sent (#3765). */
   | { kind: "busy"; pairing: AgentPairing }

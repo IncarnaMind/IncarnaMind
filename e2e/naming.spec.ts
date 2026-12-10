@@ -1,13 +1,11 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { allItem, openAll } from "./all";
 import {
-  addToNote,
-  askInAssistant,
-  coreOf,
   createDataFolder,
   dismissChatSetup,
   enterContent,
-  exportFromMenu,
   frontMindName,
   launchApp,
   nameMind,
@@ -15,29 +13,31 @@ import {
   openPageMenu,
   pointAndClick,
   removeDataFolder,
-  setLanguage,
   setWindowSize,
-  useLocalChatModel,
-  useOutputLocation,
 } from "./app";
-
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+} from "./ownAiStandIn";
 
 let dataDir: string;
-let saved: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
-  saved = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
-  await removeDataFolder(saved);
+  await removeDataFolder(scenarioDir);
 });
 
 test("a Mind's page has no title field: its first line names it, live, until a name is typed in Rename, and clearing that name goes back to the first line", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
 
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-new-mind").click();
@@ -79,7 +79,7 @@ test("a Mind's page has no title field: its first line names it, live, until a n
 });
 
 test("a long first line is cut at a word, and a Chinese one at a character", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1280, 660);
   await dismissChatSetup(window);
 
@@ -99,114 +99,35 @@ test("a long first line is cut at a word, and a Chinese one at a character", asy
   await window.keyboard.type("夜间降温".repeat(20));
   await expect(row).toContainText("夜间降温".repeat(15));
   await expect(row).not.toContainText("夜间降温".repeat(16));
+  await app.close();
 });
 
-const FROM_QUESTION = [
-  {
-    language: "en",
-    width: 1440,
-    question:
-      "How many days of paid holiday does a full-time employee get in a year, and how much notice after probation?",
-    name: "This is a scripted Answer to: How many days of paid holiday",
-  },
-  {
-    language: "en",
-    width: 1100,
-    question:
-      "How many days of paid holiday does a full-time employee get in a year, and how much notice after probation?",
-    name: "This is a scripted Answer to: How many days of paid holiday",
-  },
-  {
-    language: "zh-CN",
-    width: 1440,
-    question:
-      "员工每年享有多少天带薪年假，试用期结束后需要提前多久通知公司解除劳动合同，以及需要支付哪些补偿，还有哪些情形下公司可以不提前通知直接解除合同？",
-    name: "This is a scripted Answer to: 员工每年享有多少天带薪年假",
-  },
-  {
-    language: "zh-CN",
-    width: 1100,
-    question:
-      "员工每年享有多少天带薪年假，试用期结束后需要提前多久通知公司解除劳动合同，以及需要支付哪些补偿，还有哪些情形下公司可以不提前通知直接解除合同？",
-    name: "This is a scripted Answer to: 员工每年享有多少天带薪年假",
-  },
-] as const;
-
-for (const { language, width, question, name } of FROM_QUESTION) {
-  test(`Add to note into an empty Mind names it by the Note's first line, never the Question; the tab shows it on one line with the whole name in its tooltip, and the exported file takes the Note's name (${language}, ${width}px)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
-    await useOutputLocation(window, saved);
-    await setLanguage(window, language);
-    await setWindowSize(app, window, width, 700);
-    await newMind(window);
-    const tabName = frontMindName(window);
-    await expect(tabName).toHaveText(language === "en" ? "Untitled" : "未命名");
-
-    const answer = await askInAssistant(window, question);
-    await addToNote(window, answer);
-    const editor = window.getByTestId("mind-editor");
-    const answerText = (await editor.locator(":scope > p").first().innerText()).trim();
-    expect(answerText).not.toBe("");
-
-    // The Mind's name is the first line of what went in, cut cleanly, not the Question (#1174), and not typed.
-    // The line cuts it in the middle, its tooltip has the whole name.
-    const added = answer.getByTestId("answer-added");
-    const status = added.locator('[role="status"]');
-    const characters = [...name];
-    await expect(added).toContainText(characters.slice(0, 4).join(""));
-    await expect(added).toContainText(characters.slice(-4).join(""));
-    await expect(added).not.toContainText(name);
-    await expect(status).toHaveAttribute("title", new RegExp(escaped(name)));
-    // However long the name, the line keeps its words and its Undo on one row.
-    const [words, undo] = await Promise.all([
-      status.boundingBox(),
-      added.getByTestId("answer-added-undo").boundingBox(),
-    ]);
-    expect(Math.abs((undo?.y ?? 0) - (words?.y ?? 100))).toBeLessThan(8);
-    // Not typed: Rename's field would be empty.
-    const typed = await (await coreOf(window)).evaluate(
-      async (core) => (await core.listMinds())[0]?.title,
-    );
-    expect(typed).toBe("");
-
-    // The tab shows the name on one line, and the whole name in its tooltip.
-    await expect(tabName).toHaveText(name);
-    await expect(window.locator('[data-testid="mind-tab"][aria-selected="true"]')).toHaveAttribute(
-      "title",
-      name,
-    );
-    const oneLine = await tabName.evaluate((element) => {
-      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
-      return element.getBoundingClientRect().height <= lineHeight * 1.5;
-    });
-    expect(oneLine).toBe(true);
-
-    // The file takes the Note's own name, as its tab shows it, with a file name's characters only (#2418).
-    await exportFromMenu(window);
-    const done = window.getByTestId("export-result").getByTestId("export-done");
-    await expect(done).toContainText(".docx", { timeout: 30_000 });
-    // A file name can't hold ":", so it goes with the space the name already has.
-    expect(await done.getAttribute("title")).toContain(`${name.replaceAll(": ", " ")}.docx`);
-    await app.close();
-  });
-}
-
 test("a name the User typed is never replaced when an Answer is added to the Mind", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  await writeFile(
+    join(scenarioDir, "scenario.json"),
+    JSON.stringify({
+      mode: "cite-script",
+      target: "note",
+      entries: [{ text: "Full-time employees get 20 days of paid holiday." }],
+    }),
+  );
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await setWindowSize(app, window, 1280, 700);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   await nameMind(window, "My own title");
 
-  const answer = await askInAssistant(window, "How many days of paid holiday?");
-  await addToNote(window, answer);
+  await askNoteOwnAi(window, "How many days of paid holiday?");
+  await expect(window.getByTestId("mind-editor")).toContainText("20 days of paid holiday");
 
   await expect(frontMindName(window)).toHaveText("My own title");
   await openAll(window);
   await expect(allItem(window, "My own title")).toBeVisible();
   await expect(allItem(window, "How many days", false)).toHaveCount(0);
+  await expect(allItem(window, "Full-time employees", false)).toHaveCount(0);
   await app.close();
 });

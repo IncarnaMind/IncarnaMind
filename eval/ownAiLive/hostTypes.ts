@@ -16,6 +16,9 @@ import type {
   OwnAiCheckEnd,
   PassageSearchResult,
   SearchPassagesOptions,
+  SearchScope,
+  Skill,
+  SkillSaveResult,
 } from "../../src/core/api";
 
 export type LiveConversationMode = "asks" | "acts";
@@ -63,7 +66,7 @@ export interface LiveCoreHost {
   setCustomAcpCommand(command: string): Promise<void>;
   listNoteAgents(mindId: string): Promise<AgentPairing[]>;
   noteModels(mindId: string, conversationId?: string | null): Promise<NoteModels>;
-  createMind(title: string, folderId: string): Promise<string>;
+  createMind(title: string, folderId: string | null, scope?: SearchScope | null): Promise<string>;
   chooseNoteMode(
     mindId: string,
     conversationId: string | null,
@@ -81,5 +84,18 @@ export interface LiveCoreHost {
   checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
   cancelCheck(requestId: string): Promise<void>;
   onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;
+  listSkills?(): Promise<Skill[]>;
+  createSkill?(input: {
+    name: string;
+    description: string;
+    steps: string;
+    meetingTemplate?: boolean;
+  }): Promise<SkillSaveResult>;
+  seedStoppedMeeting?(input: {
+    folderId: string;
+    lines: readonly string[];
+    theirLines?: readonly string[];
+  }): Promise<{ meetingId: string; mindId: string; transcriptDocumentId: string }>;
+  setMeetingWriteupTemplate?(meetingId: string, templateId: string | null): Promise<unknown>;
   close(): Promise<void>;
 }

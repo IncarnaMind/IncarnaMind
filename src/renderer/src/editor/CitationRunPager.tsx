@@ -25,7 +25,7 @@ export function focusRunStep(inCard: Element | null, run: CitationRun | null): b
 export function CitationRunPager({ run }: { run: CitationRun }) {
   const t = useT();
   return (
-    <div data-testid="citation-run" className="citation-run flex items-center justify-end">
+    <div data-testid="citation-run" className="citation-run-pager">
       <button
         type="button"
         data-testid="citation-run-previous"
@@ -39,7 +39,7 @@ export function CitationRunPager({ run }: { run: CitationRun }) {
       </button>
       <span
         data-testid="citation-run-count"
-        className="px-1.5 text-small tabular-nums text-ink-secondary select-none"
+        className="whitespace-nowrap px-1.5 text-small tabular-nums text-ink-secondary select-none"
       >
         {t("citation.run.count", { at: run.at, total: run.total })}
       </span>

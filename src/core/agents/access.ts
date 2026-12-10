@@ -81,6 +81,13 @@ import { shownSpeaker } from "../../shared/speakers";
 import { setTextOrigin } from "../../shared/textOrigins";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../adapters";
 import type { OutsideAnswer } from "../answers";
+import {
+  type ChosenScopeCovered,
+  countNoteCheckRows,
+  isMarkScopeBeyondReach,
+  summarizeCheckEnd,
+  toldCheckRow,
+} from "../answers/checks/chosenScopeReach";
 import type {
   ChangeNotKept,
   CheckDraw,
@@ -132,6 +139,7 @@ import {
   type NoteCitation,
   type NoteReadBatch,
   type RecordAiUseInput,
+  type SearchScope,
 } from "../api";
 import type { CheckRecord } from "../checkRecord";
 import type { CitedPlace } from "../citedPages";
@@ -213,6 +221,7 @@ import {
   sentenceRefTag,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import * as meetingGuard from "./meetingNotesGuard";
 import {
   type ChangeEnd,
   changeEndOf,
@@ -230,6 +239,7 @@ import {
   versionFromOtherAgent,
   versionFromOtherNote,
 } from "./namedNotePlaces";
+import { defaultNoteSearchScope, summarizeFolderParts } from "./noteSearchScope";
 import {
   InvalidNoteWrite,
   invalidNoteWrite,
@@ -1312,6 +1322,7 @@ export interface AgentAccess {
    * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
    */
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
+  folderParts(folderId: string): AgentNoteFolderParts | null;
   /**
    * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
    * returns null when the pairing cannot write to `mindId`.
@@ -1853,6 +1864,10 @@ export interface AgentAccessDeps {
   beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   /** A Mind as Markdown, each Citation's footnote as `footnote` words it (see ../exports). */
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
+  /** Live Document ids of a Note's chosen Search scope, or null when unscoped: `search` default only (#4275). */
+  noteSearchScope?(mindId: string): readonly string[] | null;
+  /** Whether every Document named by a check mark's chosen Search scope lies within `reach` (#4275). */
+  chosenScopeWithin?(mindId: string, chosen: SearchScope, reach: ReadonlySet<string>): boolean;
   /** A new, empty Mind in a Folder, or in none; with no `title`, its text names it. */
   createMind(title: string, folderId: string | null): Mind;
   /** How many Notes the pairing wrote since `since` (ISO 8601, UTC). */
@@ -2190,14 +2205,6 @@ const joinLeft = (...parts: (string | undefined)[]): string | undefined => {
 };
 
 type AgentCheckRecord = Awaited<ReturnType<AgentAccessDeps["checkRecord"]>>;
-
-/** A mark the User's wider or whole-Library check left says what Documents beyond the agent's Folders hold. */
-const beyondReach = (item: AgentCheckRecord["sentences"][number]) =>
-  item.scope.widened || item.scope.chosen != null || item.userLibrary === true;
-
-/** Told as not checked, whatever the wider check found: what a Document it can't read holds stays there. */
-const toldRow = (item: AgentCheckRecord["sentences"][number]): CheckRow | null =>
-  beyondReach(item) ? "toCheck" : item.row;
 
 /** A Citation the AI has something to do about: not found, unknown, unchecked, changed, or not attached. */
 const needsLook = (citation: AgentCheckedCitation) =>
@@ -3958,6 +3965,12 @@ export function createAgentAccess(
       folderIds.includes(NOT_IN_A_FOLDER_ID),
     );
   };
+
+  const grantMindId = grant?.kind === "conversation" ? grant.front.mindId : null;
+  const defaultSearchScope = (p: AdmittedPairing, f: unknown) =>
+    defaultNoteSearchScope(grantMindId, f, deps.noteSearchScope, () => scopeOf(p, undefined));
+  const searchScopeOf = (p: AdmittedPairing, f: unknown) =>
+    defaultSearchScope(p, f) ?? scopeOf(p, f);
 
   /**
    * The pairing as it is admitted now, once a call has waited: what the User grants may have
@@ -5866,14 +5879,14 @@ export function createAgentAccess(
       resumed;
     let activePairing = pairing;
     let reachAtStart = deps.reachVersion?.();
-    let documentIds = scopeOf(activePairing, input.folderIds);
+    let documentIds = searchScopeOf(activePairing, input.folderIds);
     let scannedDirty = false;
     const refresh = deps.refreshLiveTranscripts(documentIds);
     if (refresh) {
       const refreshedChanged = await refresh;
       activePairing = deps.admit(pairingId);
       reachAtStart = deps.reachVersion?.();
-      const current = new Set(scopeOf(activePairing, input.folderIds));
+      const current = new Set(searchScopeOf(activePairing, input.folderIds));
       documentIds = documentIds.filter((id) => current.has(id));
       const changedLive = Array.isArray(refreshedChanged)
         ? refreshedChanged
@@ -5960,7 +5973,9 @@ export function createAgentAccess(
       versionNow === reachAtStart &&
       granted.folderIds.length === activePairing.folderIds.length &&
       granted.folderIds.every((id, index) => id === activePairing.folderIds[index]);
-    const reachNow = new Set(reachUnchanged ? documentIds : scopeOf(granted, input.folderIds));
+    const reachNow = new Set(
+      reachUnchanged ? documentIds : searchScopeOf(granted, input.folderIds),
+    );
     const orderedNow = ordered.filter((doc) => reachNow.has(doc.id));
     const readNow = readIds.filter((id) => reachNow.has(id));
     const read = readNow.length;
@@ -9504,10 +9519,7 @@ export function createAgentAccess(
     mindId?: string,
     rev?: Parameters<typeof revise.withReviseTarget>[1],
   ): NamedOptions =>
-    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, {
-      wrote: t("agents.mind.usersWrote"),
-      changed: t("agents.mind.usersChanged"),
-    });
+    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, t, deps.noteTranscripts());
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
@@ -10129,41 +10141,23 @@ export function createAgentAccess(
       libVersion = nowLib;
       record = await deps.checkRecord(mindId, inScope, libVersion);
     }
-    return { record, granted, inScope, libVersion };
+    const chosenCovered: ChosenScopeCovered = (chosen) =>
+      deps.chosenScopeWithin?.(mindId, chosen, inScope) ?? false;
+    return { record, granted, inScope, libVersion, chosenCovered };
   };
 
-  /** The counts and the sentences that need a look, for the reply to the User when a check ends. */
-  const checkEnd = (record: AgentCheckRecord): CheckEnd => {
-    const look = record.sentences.flatMap((item, at) =>
-      toldRow(item) === "look"
-        ? [
-            {
-              n: at + 1,
-              words: firstWords(item.text),
-              result: item.verdictWord ?? CLAIM_RESULTS[item.result],
-            },
-          ]
-        : [],
+  const checkEnd = (record: AgentCheckRecord, chosenCovered?: ChosenScopeCovered): CheckEnd =>
+    summarizeCheckEnd(
+      record.sentences,
+      record.notChecked,
+      chosenCovered,
+      firstWords,
+      (result) => CLAIM_RESULTS[result],
+      LOOK_LISTED,
     );
-    return {
-      counts: countedNote(record),
-      toLook: look.slice(0, LOOK_LISTED),
-      ...(look.length > LOOK_LISTED && { toLookMore: look.length - LOOK_LISTED }),
-    };
-  };
 
-  /** How many of a Note's sentences its page counts in each result, as this agent may be told. */
-  const countedNote = (record: AgentCheckRecord): AgentCheckCounts => {
-    const counted = (row: CheckRow) =>
-      record.sentences.filter((item) => toldRow(item) === row).length;
-    return {
-      supported: counted("supported"),
-      needLook: counted("look"),
-      notChecked: counted("toCheck") + counted("cantCheck") + (record.notChecked ?? 0),
-      canBeCited: counted("notYetCited"),
-      ownViews: counted("ownViews"),
-    };
-  };
+  const countedNote = (record: AgentCheckRecord, chosenCovered?: ChosenScopeCovered) =>
+    countNoteCheckRows(record.sentences, record.notChecked, chosenCovered);
 
   /**
    * The results a Note holds, as its page counts them, and what a Document says of each sentence
@@ -10172,7 +10166,7 @@ export function createAgentAccess(
   const checkedNote = async (
     mindId: string,
   ): Promise<{ note: AgentCheckedNote; listed: number; read: string[]; readsUnknown: boolean }> => {
-    const { record, granted, inScope, libVersion } = await reachedRecord(mindId);
+    const { record, granted, inScope, libVersion, chosenCovered } = await reachedRecord(mindId);
     const liveDocs = deps.liveDocuments();
     const read = new Set<string>();
     let readsUnknown = false;
@@ -10182,14 +10176,14 @@ export function createAgentAccess(
     };
     const listed = CLAIM_GROUPS.flatMap(([rows, group]) =>
       record.sentences
-        .filter((item) => rows.some((row) => row === toldRow(item)))
+        .filter((item) => rows.some((row) => row === toldCheckRow(item, chosenCovered)))
         .map((item) => ({ ...item, group })),
     );
     const claims = listed.slice(0, MAX_CHECKED_CLAIMS).map((item): AgentCheckedClaim => {
       const unsaid = { says: null, document: null, location: null, quote: null, cite: null };
       const sentence = clip(item.text, READY_QUOTE_CHARS);
       const { group } = item;
-      if (beyondReach(item)) {
+      if (isMarkScopeBeyondReach(item.scope, item.userLibrary === true, chosenCovered)) {
         return {
           sentence,
           group,
@@ -10333,7 +10327,7 @@ export function createAgentAccess(
       };
     });
     return {
-      note: { models: record.models, ...countedNote(record), claims },
+      note: { models: record.models, ...countedNote(record, chosenCovered), claims },
       listed: listed.length,
       read: [...read],
       readsUnknown,
@@ -10738,7 +10732,9 @@ export function createAgentAccess(
         );
         const declared: RunCallDeclaredScope | undefined =
           declaredFolders.length > 0 ? { folderIds: [...new Set(declaredFolders)] } : undefined;
+        const noteDefault = defaultSearchScope(activePairing, input?.folderIds);
         let allOpenCount =
+          noteDefault === null &&
           sharesAll(activePairing) &&
           (input?.folderIds === undefined || input.folderIds.length === 0) &&
           deps.allOpenDocumentCount
@@ -10746,13 +10742,13 @@ export function createAgentAccess(
             : null;
         let documentIds: string[] = [];
         if (allOpenCount === null) {
-          documentIds = scopeOf(activePairing, input?.folderIds);
+          documentIds = noteDefault ?? scopeOf(activePairing, input?.folderIds);
           const refresh = deps.refreshLiveTranscripts(documentIds);
           if (refresh) {
             await refresh;
             activePairing = deps.admit(pairingId);
             reachAtStart = deps.reachVersion?.();
-            const current = new Set(scopeOf(activePairing, input?.folderIds));
+            const current = new Set(searchScopeOf(activePairing, input?.folderIds));
             documentIds = documentIds.filter((id) => current.has(id));
           }
         }
@@ -10800,7 +10796,7 @@ export function createAgentAccess(
           () => {
             if (reachStillUnchanged()) return documentIds;
             allOpenCount = null;
-            const nextIds = scopeOf(granted, input?.folderIds);
+            const nextIds = searchScopeOf(granted, input?.folderIds);
             reach = new Set(nextIds);
             return documentIds.length > 0 ? documentIds.filter((id) => reach?.has(id)) : nextIds;
           },
@@ -11417,43 +11413,31 @@ export function createAgentAccess(
       return resolveReplyCitations(reply, false, cache, (tokens) => this.citationsNow(tokens));
     },
 
-    noteFolderParts(mindId) {
+    folderParts(folderId) {
       const pairing = deps.reachOf(pairingId);
-      const mind = deps.minds().find((each) => each.id === mindId);
-      if (!mind) return null;
-      const folderId = mind.folderId ?? NOT_IN_A_FOLDER_ID;
       if (!reachedFolders(deps, pairing).has(folderId)) return null;
-      const documentIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
-      if (documentIds.length === 0) return null;
-      const unread = unreadOf(documentIds);
-      const line = unreadLine(unread, documentIds.length);
-      const unreadIds = new Set(unread.map((each) => each.id));
-      const readIds = documentIds.filter((id) => !unreadIds.has(id));
-      const name =
-        folderId === NOT_IN_A_FOLDER_ID
-          ? ""
-          : clipLabel(deps.folders().find((each) => each.id === folderId)?.name ?? "");
-      const said = {
+      const docIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
+      if (docIds.length === 0) return null;
+      const unread = unreadOf(docIds);
+      const line = unreadLine(unread, docIds.length);
+      const raw =
+        folderId === NOT_IN_A_FOLDER_ID ? "" : deps.folders().find((f) => f.id === folderId)?.name;
+      const asked = { asked: { folderId }, cited: true, listed: false } as const;
+      const count = (ids: string[]) => partsOf(pairing, ids, line, asked, MAX_LISTED_PART_CHARS);
+      return summarizeFolderParts(
         folderId,
-        name,
-        documents: documentIds.length,
-        ...(line !== null && { unread: line, unreadDocumentIds: unread.map((each) => each.id) }),
-      };
-      if (readIds.length === 0) return said;
-      // Counted as list_minds counts a Folder, for `cited`: what the request names, a part serves.
-      const counted = partsOf(
-        pairing,
-        readIds,
+        clipLabel(raw ?? ""),
+        docIds,
+        unread,
         line,
-        { asked: { folderId }, cited: true, listed: false },
-        MAX_LISTED_PART_CHARS,
+        count,
+        handOver,
       );
-      if (counted.plan === null) return { ...said, tooMuch: true };
-      const { plan, tokens } = counted;
-      if (plan.plan.length === 0) return said;
-      if (plan.plan.length === 1) return { ...said, whole: { parts: 1, tokens } };
-      handOver(plan);
-      return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
+    },
+
+    noteFolderParts(mindId) {
+      const mind = deps.minds().find((each) => each.id === mindId);
+      return mind ? this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID) : null;
     },
 
     draftTarget(mindId, front, version) {
@@ -13544,9 +13528,17 @@ export function createAgentAccess(
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
+          const rewrittenBefore = meetingGuard.prepareMeetingWrite(
+            madeFor?.meetingNotes,
+            blocks,
+            note,
+            placed,
+            t,
+          );
           return {
             note,
             placed,
+            rewrittenBefore,
             read,
             prevKnown,
             prevMovedFrom,
@@ -13608,6 +13600,7 @@ export function createAgentAccess(
           const {
             note,
             placed,
+            rewrittenBefore,
             read,
             prevKnown,
             prevMovedFrom,
@@ -13724,29 +13717,11 @@ export function createAgentAccess(
           }));
           const left = leftAs(blocks);
           const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
-          const firstRemovedAt = placed.reduce(
-            (earliest, change) =>
-              change.kind === "remove" ? Math.min(earliest, change.at) : earliest,
-            Number.POSITIVE_INFINITY,
+          const removalNeighbors = revise.removalNeighborsOf(
+            placed,
+            note.paragraphs,
+            left.now.paragraphs,
           );
-          const survivingIds = new Set(
-            left.now.paragraphs
-              .filter((paragraph) => paragraph.yours !== "removed" && !paragraph.gone)
-              .map((paragraph) => paragraph.blockId),
-          );
-          const removalNeighbors: string[] = [];
-          if (Number.isFinite(firstRemovedAt)) {
-            const afterRemoval = note.paragraphs
-              .slice(firstRemovedAt + 1)
-              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
-            const beforeRemoval = note.paragraphs
-              .slice(0, firstRemovedAt)
-              .reverse()
-              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
-            if (afterRemoval) removalNeighbors.push(afterRemoval);
-            if (beforeRemoval && beforeRemoval !== afterRemoval)
-              removalNeighbors.push(beforeRemoval);
-          }
           return {
             ...proposed,
             kinds,
@@ -13762,6 +13737,7 @@ export function createAgentAccess(
             removalNeighbors,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
+            ...(rewrittenBefore && { rewrittenBefore }),
             rewrittenIds: new Set(
               placed.flatMap((change) =>
                 change.kind === "rewrite" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
@@ -13909,6 +13885,12 @@ export function createAgentAccess(
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
+        meetingGuard.reportMeetingWrite(
+          madeFor?.meetingNotes,
+          hears,
+          written,
+          writtenInfo.blockIds,
+        );
         const blockIds = [
           ...new Set([
             ...(written.summary?.firstBlockId ? [written.summary.firstBlockId] : []),
@@ -14313,9 +14295,9 @@ export function createAgentAccess(
             })
           : t("agents.check.stopped.user");
         if (settled.kind === "problem") return done({ status: "failed", message });
-        const { record } = await reachedRecord(mind.id);
+        const { record, chosenCovered } = await reachedRecord(mind.id);
         notStopped(hears);
-        const { counts, ...results } = checkEnd(record);
+        const { counts, ...results } = checkEnd(record, chosenCovered);
         const { canBeCited, supported, ...otherCounts } = counts;
         const end = { ...results, counts: { ...otherCounts, supported: supported + canBeCited } };
         if (settled.end.outcome === "landed") return done({ status: "checked", ...end });
@@ -15787,11 +15769,11 @@ export function createAgentAccess(
           // The AI tells the User the check's results, and its own count of what it reported has
           // been wrong: it is given the page's. A check run answers no one, and a report on a Note
           // with nothing left was given the page's counts by check_mind_yourself already.
-          const record =
+          const reached =
             checkEnds && task !== NOTHING_LEFT_TASK && grant?.kind !== "check"
-              ? (await reachedRecord(mind.id)).record
+              ? await reachedRecord(mind.id)
               : undefined;
-          const end = record && checkEnd(record);
+          const end = reached && checkEnd(reached.record, reached.chosenCovered);
           // A model that lost its context told the User its earlier pages' results were in doubt, from
           // the last result alone, which its reply is written after (#3948).
           const pagesGiven = share
@@ -15800,7 +15782,15 @@ export function createAgentAccess(
           const standsLine = pagesGiven > 1 ? [t("agents.check.countedStands")] : [];
           // What the User checked against Documents this AI can't read counts as not checked here,
           // though their page shows its result (#3465): the line says so, so no count is contradicted.
-          const unseen = record ? record.sentences.filter(beyondReach).length : 0;
+          const unseen = reached
+            ? reached.record.sentences.filter((item) =>
+                isMarkScopeBeyondReach(
+                  item.scope,
+                  item.userLibrary === true,
+                  reached.chosenCovered,
+                ),
+              ).length
+            : 0;
           const countedLine =
             unseen === 0
               ? t("agents.check.counted")

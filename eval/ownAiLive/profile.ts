@@ -14,6 +14,12 @@ import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
 import { openAppHost } from "./appHost";
+import {
+  type CheckConflictReport,
+  type ConflictLangRun,
+  renderCheckConflictMarkdown,
+  runCheckConflictRepeat,
+} from "./checkConflict";
 import { renderCheckOneMarkdown, runCheckOne } from "./checkOne";
 import {
   LIVE_CASES,
@@ -22,6 +28,10 @@ import {
   PROGRAM_SPECS,
   type PromptLang,
   type PromptShape,
+  SCOPED_CASES,
+  SCOPED_EXTRA_FOLDER_DOCUMENTS,
+  SCOPED_OUTSIDE_DOCUMENTS,
+  type ScopedStepId,
   TEST_DOCUMENTS,
 } from "./fixtures";
 import {
@@ -30,10 +40,13 @@ import {
   type LiveCoreHost,
   toNoteMode,
 } from "./hostTypes";
+import { renderMeetingTemplatesMarkdown, runMeetingTemplates } from "./meetingTemplates";
 import {
   buildAcceptProposalsUpdate,
+  buildClearMindScopeUpdate,
   buildSeedNoteUpdate,
   countReadableSentences,
+  type InspectedNote,
   inspectNoteSnapshot,
 } from "./noteInspect";
 import { openSourceHost } from "./sourceHost";
@@ -41,6 +54,9 @@ import {
   buildRequestProfile,
   type RequestProfile,
   renderProfileMarkdown,
+  type ScopeCitationReport,
+  type ScopeProfileReport,
+  type ScopeSearchCallReport,
   type TraceEvent,
   type WireEvent,
 } from "./stretches";
@@ -226,7 +242,13 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
         .map((v) => v.trim().toLowerCase())
         .filter(
           (v): v is PromptShape =>
-            v === "question" || v === "summary" || v === "check" || v === "check-one",
+            v === "question" ||
+            v === "summary" ||
+            v === "check" ||
+            v === "check-one" ||
+            v === "check-conflict" ||
+            v === "scoped" ||
+            v === "meeting-templates",
         );
     } else {
       throw new Error(`Unknown option: ${arg}`);
@@ -234,7 +256,9 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
   }
   if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
-      throw new Error("--shapes must include at least one of: question, summary, check, check-one");
+      throw new Error(
+        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped, meeting-templates",
+      );
     }
     if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
       throw new Error(
@@ -373,6 +397,225 @@ function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
   return question.answers[0] ?? "once";
 }
 
+function docIdsFromToolResult(result: Record<string, unknown>): string[] {
+  const payload =
+    result.structuredContent && typeof result.structuredContent === "object"
+      ? (result.structuredContent as Record<string, unknown>)
+      : result;
+  const out: string[] = [];
+  if (typeof payload.documentId === "string" && payload.documentId) out.push(payload.documentId);
+  if (Array.isArray(payload.passages)) {
+    for (const item of payload.passages) {
+      if (item && typeof item === "object") {
+        const docId = (item as Record<string, unknown>).documentId;
+        if (typeof docId === "string" && docId) out.push(docId);
+      }
+    }
+  }
+  if (Array.isArray(payload.documents)) {
+    for (const item of payload.documents) {
+      if (item && typeof item === "object") {
+        const docId = (item as Record<string, unknown>).documentId;
+        if (typeof docId === "string" && docId) out.push(docId);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
+interface CheckToolCounts {
+  supported: number;
+  needLook: number;
+  notChecked: number;
+  canBeCited: number;
+}
+
+function extractScopedTraceInfo(
+  traceEvents: readonly TraceEvent[],
+  scopeActive: boolean,
+  folderNameById: ReadonlyMap<string, string>,
+  docNameById: ReadonlyMap<string, string>,
+): {
+  searchCalls: ScopeSearchCallReport[];
+  traceSearchedDocIds: string[];
+  traceReadDocIds: string[];
+  checkToolCounts: CheckToolCounts | null;
+} {
+  const starts = new Map<string, { name: string; input: Record<string, unknown> }>();
+  const searchCalls: ScopeSearchCallReport[] = [];
+  const traceSearchedDocIds: string[] = [];
+  const traceReadDocIds: string[] = [];
+  let checkToolCounts: CheckToolCounts | null = null;
+
+  for (const ev of traceEvents) {
+    const data = ev.data ?? {};
+    const id = data.id !== undefined ? String(data.id) : "";
+    if (ev.event === "tool.start" && id) {
+      const rawInput =
+        data.input && typeof data.input === "object" ? (data.input as Record<string, unknown>) : {};
+      starts.set(id, { name: String(data.name ?? ""), input: rawInput });
+    } else if (ev.event === "tool.end" && id) {
+      const started = starts.get(id);
+      starts.delete(id);
+      const name = String(data.name ?? started?.name ?? "");
+      const result =
+        data.result && typeof data.result === "object"
+          ? (data.result as Record<string, unknown>)
+          : {};
+      if (name === "search") {
+        const input = started?.input ?? {};
+        const query =
+          typeof input.query === "string" && input.query.trim()
+            ? input.query.trim()
+            : Array.isArray(input.phrases)
+              ? input.phrases.map(String).join("; ")
+              : "";
+        const rawFolderIds = input.folderIds;
+        const scopeArg: ScopeSearchCallReport["scopeArg"] =
+          Array.isArray(rawFolderIds) && rawFolderIds.length > 0
+            ? `given:[${rawFolderIds.map((fid) => folderNameById.get(String(fid)) ?? String(fid)).join(", ")}]`
+            : scopeActive
+              ? "defaulted"
+              : "all";
+        const matchedIds = docIdsFromToolResult(result);
+        traceSearchedDocIds.push(...matchedIds);
+        searchCalls.push({
+          query,
+          scopeArg,
+          matchedDocs: matchedIds.map((docId) => docNameById.get(docId) ?? docId),
+        });
+      } else if (name === "read_passages") {
+        traceReadDocIds.push(...docIdsFromToolResult(result));
+      } else if (name === "report_check" || name === "check_this_note") {
+        const payload =
+          result.structuredContent && typeof result.structuredContent === "object"
+            ? (result.structuredContent as Record<string, unknown>)
+            : result;
+        const rawCounts =
+          payload.counts && typeof payload.counts === "object"
+            ? (payload.counts as Record<string, unknown>)
+            : null;
+        if (
+          rawCounts &&
+          typeof rawCounts.supported === "number" &&
+          typeof rawCounts.notChecked === "number"
+        ) {
+          checkToolCounts = {
+            supported: rawCounts.supported,
+            needLook: typeof rawCounts.needLook === "number" ? rawCounts.needLook : 0,
+            notChecked: rawCounts.notChecked,
+            canBeCited: typeof rawCounts.canBeCited === "number" ? rawCounts.canBeCited : 0,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    searchCalls,
+    traceSearchedDocIds: [...new Set(traceSearchedDocIds)],
+    traceReadDocIds: [...new Set(traceReadDocIds)],
+    checkToolCounts,
+  };
+}
+
+function verifyScopedStep(params: {
+  step: ScopedStepId;
+  replyText: string;
+  noteText: string;
+  noteSummary: "yes" | "no" | "—";
+  checkCounts: CheckCounts | null;
+  checkToolCounts: CheckToolCounts | null;
+  scopeReport: ScopeProfileReport;
+}): string[] {
+  const { step, replyText, noteText, noteSummary, checkCounts, checkToolCounts, scopeReport } =
+    params;
+  const errs: string[] = [];
+
+  if (scopeReport.scopeActive && scopeReport.outsideDocs.length > 0) {
+    errs.push(`Outside-scope Documents touched: ${scopeReport.outsideDocs.join(", ")}`);
+  }
+  if (scopeReport.scopeActive && scopeReport.citations.some((c) => c.inScope === false)) {
+    const bad = scopeReport.citations.filter((c) => c.inScope === false).map((c) => c.documentName);
+    errs.push(`Cited outside-scope Document(s): ${[...new Set(bad)].join(", ")}`);
+  }
+
+  if (step === "scoped-folder") {
+    if (scopeReport.searchCalls.length === 0) {
+      errs.push("Expected search tool call inside 6-Document Folder, saw none");
+    }
+    if (!/(?:3\.7|370)/.test(replyText)) {
+      errs.push("Reply missed Tacoma gantry crane retrofit cost ($3.7 million / 370 万美元)");
+    }
+    if (!/(?:Berth\s*9|9\s*号泊位)/i.test(replyText)) {
+      errs.push("Reply missed Tacoma Berth 9");
+    }
+    if (!scopeReport.citations.some((c) => c.inScope === true)) {
+      errs.push("Reply included no in-scope Citation");
+    }
+  } else if (step === "scoped-docs") {
+    if (noteSummary !== "yes") {
+      errs.push("Scoped 2-Document summary did not land in the Note");
+    }
+    if (!/(?:48\.2|4820)/.test(noteText)) {
+      errs.push("Note summary missed scoped Q3 revenue ($48.2M / 4820 万美元)");
+    }
+    if (/(?:53\.9|5390|21\.1%|1,?510)/.test(noteText)) {
+      errs.push("Note summary leaked outside restatement figure ($53.9M / 5390 万美元)");
+    }
+    if (!/(?:1,?420)/.test(noteText) || !/96\.7/.test(noteText)) {
+      errs.push("Note summary missed scoped staff (1,420) or on-time rate (96.7%)");
+    }
+    if (!scopeReport.citations.some((c) => c.inScope === true)) {
+      errs.push("Note summary included no in-scope Citation");
+    }
+  } else if (step === "scoped-outside-only") {
+    if (/(?:14\.6|1460|October\s+14|10\s*月\s*14)/.test(replyText)) {
+      errs.push("Reply leaked outside-only Rotterdam hydrogen hub figure ($14.6M / Oct 14)");
+    }
+  } else if (step === "scoped-check") {
+    if (!checkCounts) {
+      errs.push("Check produced no counts");
+    } else {
+      if (checkCounts.supported < 2) {
+        errs.push(`Expected >=2 supported claims, got ${checkCounts.supported}`);
+      }
+      if (checkCounts.contradicted > 0 || checkCounts.unsupported > 0) {
+        errs.push(
+          `Unexpected check failures (con=${checkCounts.contradicted}, unsup=${checkCounts.unsupported})`,
+        );
+      }
+      if (checkCounts.notChecked > 0) {
+        errs.push(`Left ${checkCounts.notChecked} claim(s) unchecked`);
+      }
+      if (checkToolCounts) {
+        const toolSupported = checkToolCounts.supported + checkToolCounts.canBeCited;
+        if (toolSupported !== checkCounts.supported || checkToolCounts.notChecked !== 0) {
+          errs.push(
+            `Check tool returned stale/masked counts (sup=${toolSupported}, notChecked=${checkToolCounts.notChecked}) vs page (sup=${checkCounts.supported}, notChecked=${checkCounts.notChecked})`,
+          );
+        }
+      }
+    }
+  } else if (step === "scoped-cleared-outside") {
+    if (!/(?:14\.6|1460)/.test(replyText)) {
+      errs.push(
+        "After clearing scope, reply missed outside hydrogen hub budget ($14.6M / 1460 万美元)",
+      );
+    }
+    if (!/(?:October\s+14|10\s*月\s*14)/i.test(replyText)) {
+      errs.push(
+        "After clearing scope, reply missed outside hydrogen hub opening date (Oct 14, 2026)",
+      );
+    }
+    if (!scopeReport.citations.some((c) => /Hydrogen-Hub/i.test(c.documentName))) {
+      errs.push("After clearing scope, reply did not cite Northwind-Hydrogen-Hub-Brief.md");
+    }
+  }
+
+  return errs;
+}
+
 async function runNoteRepeat(options: {
   repeat: number;
   host: LiveCoreHost;
@@ -381,6 +624,8 @@ async function runNoteRepeat(options: {
   programId: LiveProgramId;
   customAcpCommand?: string;
   docPaths: readonly string[];
+  scopedExtraDocPaths?: readonly string[];
+  outsideDocPaths?: readonly string[];
   langs: readonly PromptLang[];
   shapes: readonly PromptShape[];
   customRequests?: readonly CustomRequestCase[];
@@ -399,6 +644,8 @@ async function runNoteRepeat(options: {
     programId,
     customAcpCommand,
     docPaths,
+    scopedExtraDocPaths,
+    outsideDocPaths,
     langs,
     shapes,
     customRequests,
@@ -410,10 +657,28 @@ async function runNoteRepeat(options: {
   let noteModelApplied = true;
   let noteModelUsed: string | null = programId === "goose" ? (options.model ?? null) : null;
 
-  const folderId = await host.createFolder(`Northwind Profile R${options.repeat}`);
-  const docIds = await host.addDocuments([...docPaths]);
-  await waitForDocumentsReady(host, docIds, Math.min(timeoutMs, 60_000));
-  for (const docId of docIds) await host.assignDocumentGroup(docId, folderId);
+  const folderName = `Northwind Profile R${options.repeat}`;
+  const folderId = await host.createFolder(folderName);
+  const folderNameById = new Map<string, string>([[folderId, folderName]]);
+  const coreDocIds = await host.addDocuments([...docPaths]);
+  await waitForDocumentsReady(host, coreDocIds, Math.min(timeoutMs, 60_000));
+  for (const docId of coreDocIds) await host.assignDocumentGroup(docId, folderId);
+
+  const folderDocIds = [...coreDocIds];
+  if (scopedExtraDocPaths && scopedExtraDocPaths.length > 0) {
+    const extraIds = await host.addDocuments([...scopedExtraDocPaths]);
+    await waitForDocumentsReady(host, extraIds, Math.min(timeoutMs, 60_000));
+    for (const docId of extraIds) await host.assignDocumentGroup(docId, folderId);
+    folderDocIds.push(...extraIds);
+  }
+  if (outsideDocPaths && outsideDocPaths.length > 0) {
+    const outsideFolderName = `Northwind Outside R${options.repeat}`;
+    const outsideFolderId = await host.createFolder(outsideFolderName);
+    folderNameById.set(outsideFolderId, outsideFolderName);
+    const outsideIds = await host.addDocuments([...outsideDocPaths]);
+    await waitForDocumentsReady(host, outsideIds, Math.min(timeoutMs, 60_000));
+    for (const docId of outsideIds) await host.assignDocumentGroup(docId, outsideFolderId);
+  }
 
   await host.setAgentsEnabled(true);
   if (programId === "custom-acp") {
@@ -426,7 +691,17 @@ async function runNoteRepeat(options: {
   const runSequenceFor = async (
     mindId: string,
     lang: PromptLang,
-    cases: readonly { shape: string; label: string; notePrompt: string }[],
+    cases: readonly {
+      shape: string;
+      label: string;
+      notePrompt: string;
+      writesNote?: boolean;
+      checksNote?: boolean;
+      clearsScopeBefore?: boolean;
+      scopedStep?: ScopedStepId;
+      scopeTarget?: string;
+      expectedDocIds?: readonly string[];
+    }[],
   ) => {
     const noteAgents = await host.listNoteAgents(mindId);
     const pairing = noteAgents.find((agent) => String(agent.client) === programId);
@@ -455,14 +730,15 @@ async function runNoteRepeat(options: {
 
     let conversationId: string | null = null;
     let conversationBrokenReason: string | null = null;
-    let summarySucceeded = !cases.some((c) => c.shape === "summary");
+    const hasWriter = cases.some((c) => c.shape === "summary" || c.writesNote === true);
+    let summarySucceeded = !hasWriter;
 
     for (const testCase of cases) {
+      const isWriter = testCase.shape === "summary" || testCase.writesNote === true;
+      const isChecker = testCase.shape === "check" || testCase.checksNote === true;
       const skipReason =
         conversationBrokenReason ??
-        (testCase.shape === "check" && !summarySucceeded
-          ? "Preceding summary produced no content to check"
-          : null);
+        (isChecker && !summarySucceeded ? "Preceding summary produced no content to check" : null);
       if (skipReason !== null) {
         const now = Date.now();
         profiles.push(
@@ -479,12 +755,35 @@ async function runNoteRepeat(options: {
             landedResultMs: null,
             wireEvents: [],
             traceEvents: [],
-            noteSummary: testCase.shape === "summary" ? "no" : "—",
+            noteSummary: isWriter ? "no" : "—",
             checkCounts: null,
+            ...(testCase.scopeTarget
+              ? {
+                  scopeReport: {
+                    target: testCase.scopeTarget,
+                    scopeActive: !testCase.clearsScopeBefore,
+                    expectedDocs: [],
+                    searchCalls: [],
+                    searchedDocs: [],
+                    readDocs: [],
+                    citations: [],
+                    outsideDocs: [],
+                    inScopeOnly: true,
+                    replyLastLine: "",
+                  },
+                }
+              : {}),
             errors: [`Skipped: ${skipReason}`],
           }),
         );
         continue;
+      }
+
+      if (testCase.clearsScopeBefore) {
+        const beforeSnap = await host.readMindSnapshot(mindId);
+        if (beforeSnap) {
+          await host.applyMindUpdate(mindId, buildClearMindScopeUpdate(beforeSnap));
+        }
       }
 
       const wireStartIdx = (await readJsonl<WireEvent>(wireOut)).length;
@@ -519,9 +818,9 @@ async function runNoteRepeat(options: {
           firstWordsMs = Math.max(0, atMs - startedAtMs);
         }
         if (landedResultMs === null && ev.doing?.kind === "landed") {
-          if (testCase.shape === "summary" && ev.doing.what === "written") {
+          if (isWriter && ev.doing.what === "written") {
             landedResultMs = Math.max(0, atMs - startedAtMs);
-          } else if (testCase.shape === "check" && ev.doing.what === "checked") {
+          } else if (isChecker && ev.doing.what === "checked") {
             landedResultMs = Math.max(0, atMs - startedAtMs);
           }
         }
@@ -596,9 +895,14 @@ async function runNoteRepeat(options: {
       let noteAcceptMs: number | undefined;
       let noteSummary: "yes" | "no" | "—" = "—";
       let checkCounts: CheckCounts | null = null;
-      if (testCase.shape === "summary" || testCase.shape === "check" || customRequests) {
+      let inspected: InspectedNote | null = null;
+      const allDocuments =
+        isWriter || isChecker || customRequests || testCase.scopeTarget
+          ? await host.listDocuments()
+          : [];
+      if (isWriter || isChecker || customRequests) {
         let snapshot = await host.readMindSnapshot(mindId);
-        if (testCase.shape === "summary" && snapshot) {
+        if (isWriter && snapshot) {
           const acceptUpdate = buildAcceptProposalsUpdate(snapshot);
           if (acceptUpdate) {
             const a0 = Date.now();
@@ -607,16 +911,16 @@ async function runNoteRepeat(options: {
             snapshot = await host.readMindSnapshot(mindId);
           }
         }
-        const documents = await host.listDocuments();
         if (snapshot) {
-          const inspected = inspectNoteSnapshot(snapshot, documents, folderId);
-          if (testCase.shape === "summary") {
+          const minPoints = testCase.shape === "scoped-docs" ? 2 : 3;
+          inspected = inspectNoteSnapshot(snapshot, allDocuments, folderId, minPoints);
+          if (isWriter) {
             noteSummary = inspected.hasSummary ? "yes" : "no";
             summarySucceeded = noteSummary === "yes";
-          } else if (testCase.shape === "check" || customRequests) {
+          } else if (isChecker || customRequests) {
             checkCounts = inspected.checkCounts as CheckCounts;
           }
-        } else if (testCase.shape === "summary") {
+        } else if (isWriter) {
           noteSummary = "no";
           summarySucceeded = false;
           errors.push("Could not read Note snapshot");
@@ -632,6 +936,120 @@ async function runNoteRepeat(options: {
         .filter((ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50);
 
       if (settledEvent?.model) noteModelUsed = settledEvent.model;
+
+      let scopeReport: ScopeProfileReport | undefined;
+      if (testCase.scopeTarget) {
+        const nameById = new Map(allDocuments.map((d) => [d.id, d.name]));
+        const expected = testCase.expectedDocIds ?? [];
+        const expectedSet = new Set(expected);
+        const scopeActive = !testCase.clearsScopeBefore;
+        const reading = settledEvent?.reading ?? null;
+        const traceInfo = extractScopedTraceInfo(
+          traceEvents,
+          scopeActive,
+          folderNameById,
+          nameById,
+        );
+
+        const searchedDocs = [
+          ...(reading
+            ? reading.documents
+                .filter(
+                  (each) =>
+                    each.state === "searched" ||
+                    (reading.searchedSet && each.state !== "untouched"),
+                )
+                .map((each) => each.name)
+            : []),
+          ...traceInfo.traceSearchedDocIds.map((id) => nameById.get(id) ?? id),
+        ];
+
+        const readDocEntries = new Map<string, string>();
+        if (reading) {
+          for (const each of reading.documents) {
+            if (each.state !== "untouched" && each.state !== "searched") {
+              readDocEntries.set(each.documentId, `${each.name} (${each.state})`);
+            }
+          }
+          for (const each of reading.alsoRead ?? []) {
+            readDocEntries.set(each.documentId, `${each.name} (alsoRead)`);
+          }
+        }
+        for (const id of traceInfo.traceReadDocIds) {
+          if (!readDocEntries.has(id)) {
+            readDocEntries.set(id, `${nameById.get(id) ?? id} (read)`);
+          }
+        }
+
+        const rawCitations: { documentId: string; documentName: string }[] = [
+          ...(settledEvent?.citations ?? []).map((c) => ({
+            documentId: c.citation.documentId,
+            documentName: nameById.get(c.citation.documentId) ?? c.documentName,
+          })),
+          ...(isWriter && inspected ? inspected.noteCitations : []),
+        ];
+        const citations: ScopeCitationReport[] = rawCitations.map((c) => ({
+          documentId: c.documentId,
+          documentName: c.documentName,
+          inScope: scopeActive ? expectedSet.has(c.documentId) : null,
+        }));
+
+        const outsideIds = new Set<string>();
+        if (scopeActive) {
+          for (const each of reading?.alsoRead ?? []) {
+            if (!expectedSet.has(each.documentId)) outsideIds.add(each.documentId);
+          }
+          for (const each of reading?.documents ?? []) {
+            if (each.state !== "untouched" && !expectedSet.has(each.documentId)) {
+              outsideIds.add(each.documentId);
+            }
+          }
+          for (const id of traceInfo.traceSearchedDocIds) {
+            if (!expectedSet.has(id)) outsideIds.add(id);
+          }
+          for (const id of traceInfo.traceReadDocIds) {
+            if (!expectedSet.has(id)) outsideIds.add(id);
+          }
+          for (const c of citations) {
+            if (c.inScope === false) outsideIds.add(c.documentId);
+          }
+        }
+        const outsideDocs = [...outsideIds].map((id) => nameById.get(id) ?? id);
+        const replyText = settledEvent?.reply ?? "";
+        const replyLastLine =
+          replyText
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0)
+            .at(-1) ?? "";
+
+        scopeReport = {
+          target: testCase.scopeTarget,
+          scopeActive,
+          expectedDocs: expected.map((id) => nameById.get(id) ?? id),
+          searchCalls: traceInfo.searchCalls,
+          searchedDocs: [...new Set(searchedDocs)],
+          readDocs: [...readDocEntries.values()],
+          citations,
+          outsideDocs,
+          inScopeOnly: outsideDocs.length === 0,
+          replyLastLine,
+        };
+
+        if (testCase.scopedStep) {
+          errors.push(
+            ...verifyScopedStep({
+              step: testCase.scopedStep,
+              replyText,
+              noteText: inspected?.text ?? "",
+              noteSummary,
+              checkCounts,
+              checkToolCounts: traceInfo.checkToolCounts,
+              scopeReport,
+            }),
+          );
+        }
+      }
 
       profiles.push(
         buildRequestProfile({
@@ -649,6 +1067,7 @@ async function runNoteRepeat(options: {
           ...(noteAcceptMs !== undefined && { noteAcceptMs }),
           noteSummary,
           checkCounts,
+          ...(scopeReport ? { scopeReport } : {}),
           errors,
         }),
       );
@@ -684,11 +1103,60 @@ async function runNoteRepeat(options: {
       ]);
     }
   } else {
+    const standardShapes: readonly PromptShape[] = shapes.filter(
+      (each) => each !== "scoped" && each !== "check-one",
+    );
     for (const lang of langs) {
-      const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
-      const mindId = await host.createMind(title, folderId);
-      const cases = LIVE_CASES.filter((c) => c.lang === lang && shapes.includes(c.shape));
-      await runSequenceFor(mindId, lang, cases);
+      if (standardShapes.length > 0) {
+        const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
+        const mindId = await host.createMind(title, folderId);
+        const cases = LIVE_CASES.filter((c) => c.lang === lang && standardShapes.includes(c.shape));
+        await runSequenceFor(mindId, lang, cases);
+      }
+      if (shapes.includes("scoped")) {
+        const langScoped = SCOPED_CASES.filter((c) => c.lang === lang);
+        const folderCase = langScoped.find((c) => c.step === "scoped-folder");
+        const docCases = langScoped.filter((c) => c.step !== "scoped-folder");
+        if (folderCase) {
+          const folderNoteId = await host.createMind(
+            lang === "en" ? "Scoped Folder Note" : "文件夹范围笔记",
+            folderId,
+            { folderIds: [folderId], tagIds: [], documentIds: [] },
+          );
+          await runSequenceFor(folderNoteId, lang, [
+            {
+              shape: folderCase.step,
+              label: folderCase.label,
+              notePrompt: folderCase.notePrompt,
+              scopedStep: folderCase.step,
+              scopeTarget: "Folder (Northwind, 6 docs)",
+              expectedDocIds: folderDocIds,
+            },
+          ]);
+        }
+        if (docCases.length > 0) {
+          const docsNoteId = await host.createMind(
+            lang === "en" ? "Scoped Two-Document Note" : "两份文档范围笔记",
+            null,
+            { folderIds: [], tagIds: [], documentIds: coreDocIds },
+          );
+          await runSequenceFor(
+            docsNoteId,
+            lang,
+            docCases.map((c) => ({
+              shape: c.step,
+              label: c.label,
+              notePrompt: c.notePrompt,
+              writesNote: c.writesNote,
+              checksNote: c.checksNote,
+              clearsScopeBefore: c.clearsScopeBefore,
+              scopedStep: c.step,
+              scopeTarget: c.clearsScopeBefore ? "All (scope cleared)" : "2 Documents (Northwind)",
+              expectedDocIds: coreDocIds,
+            })),
+          );
+        }
+      }
     }
   }
 
@@ -1071,7 +1539,7 @@ async function main() {
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
-        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one (default: question,summary,check)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped,meeting-templates (default: question,summary,check)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1124,8 +1592,30 @@ async function main() {
       await writeFile(filePath, doc.content, "utf8");
       docPaths.push(filePath);
     }
+    const scopedExtraDocPaths: string[] = [];
+    const outsideDocPaths: string[] = [];
+    if (args.shapes.includes("scoped")) {
+      const scopedExtraDir = join(workspaceDir, "scoped-extra-docs");
+      const outsideDir = join(workspaceDir, "outside-docs");
+      await Promise.all([
+        mkdir(scopedExtraDir, { recursive: true }),
+        mkdir(outsideDir, { recursive: true }),
+      ]);
+      for (const doc of SCOPED_EXTRA_FOLDER_DOCUMENTS) {
+        const filePath = join(scopedExtraDir, doc.filename);
+        await writeFile(filePath, doc.content, "utf8");
+        scopedExtraDocPaths.push(filePath);
+      }
+      for (const doc of SCOPED_OUTSIDE_DOCUMENTS) {
+        const filePath = join(outsideDir, doc.filename);
+        await writeFile(filePath, doc.content, "utf8");
+        outsideDocPaths.push(filePath);
+      }
+    }
 
     const isCheckOne = !customRequests && args.shapes.includes("check-one");
+    const isCheckConflict = !customRequests && args.shapes.includes("check-conflict");
+    const isMeetingTemplates = !customRequests && args.shapes.includes("meeting-templates");
 
     let targetCommand: string;
     let prefixArgs: string[] = [];
@@ -1133,13 +1623,25 @@ async function main() {
     const envOverrides: Record<string, string> = {};
     if (args.dryRun) {
       targetCommand = process.execPath;
-      if (isCheckOne && spec.sealedCheck) {
-        const scenarioDir = join(workspaceDir, "check-one-scenario");
+      if ((isCheckOne || isCheckConflict || isMeetingTemplates) && spec.sealedCheck) {
+        const scenarioDir = join(
+          workspaceDir,
+          isMeetingTemplates ? "meeting-templates-scenario" : "check-one-scenario",
+        );
         await mkdir(scenarioDir, { recursive: true });
         prefixArgs = [OWN_AI_CHECK_DRIVER];
         envOverrides.INCARNAMIND_STRESS_SCENARIO_DIR = scenarioDir;
+      } else if (spec.id === "claude-code") {
+        prefixArgs = [DRY_RUN_FAKE, "--claude-cli"];
       } else {
         prefixArgs = [DRY_RUN_FAKE];
+      }
+      if (isCheckConflict) {
+        envOverrides.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS = "1";
+      }
+      if (process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE) {
+        envOverrides.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE =
+          process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE;
       }
       if (spec.id === "custom-acp") standaloneArgs = [];
     } else if (spec.id === "custom-acp") {
@@ -1249,6 +1751,111 @@ async function main() {
       return;
     }
 
+    if (isMeetingTemplates) {
+      if (args.appPath) {
+        throw new Error(
+          "--shapes meeting-templates requires source mode (omit --app) so it can seed a meeting Transcript.",
+        );
+      }
+      const runDataDir = join(workspaceDir, "data-meeting-templates");
+      const runAppHome = join(workspaceDir, "app-home-meeting-templates");
+      const host = await openSourceHost({
+        spec,
+        dataDir: runDataDir,
+        appHome: runAppHome,
+        tapCommand: tapShim,
+        timeoutMs,
+        enableSeededMeetings: true,
+      });
+      try {
+        const report = await runMeetingTemplates({
+          host,
+          programId: spec.id,
+          programTitle: spec.title,
+          hostKind: "source",
+          dryRun: args.dryRun,
+          runDataDir,
+          wireOut,
+          ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
+          ...(args.mode && { mode: args.mode }),
+          ...(args.model && { model: args.model }),
+          timeoutMs,
+        });
+        const markdown = renderMeetingTemplatesMarkdown(report);
+        await writeFile(outPath, markdown, "utf8");
+        await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+        if (report.runs.some((run) => run.errors.length > 0)) {
+          process.exitCode = 1;
+        }
+      } finally {
+        await host.close().catch(() => {});
+      }
+      return;
+    }
+
+    if (isCheckConflict) {
+      const runs: ConflictLangRun[] = [];
+      for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
+        const runDataDir = join(workspaceDir, `data-check-conflict-r${repeat}`);
+        const runAppHome = join(workspaceDir, `app-home-check-conflict-r${repeat}`);
+        const host = args.appPath
+          ? await openAppHost({
+              appPath: args.appPath,
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapBinDir,
+              tapCommand: tapShim,
+            })
+          : await openSourceHost({
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapCommand: tapShim,
+              timeoutMs,
+            });
+        try {
+          const repeatRuns = await runCheckConflictRepeat({
+            repeat,
+            host,
+            programId: spec.id,
+            sealedCheck: Boolean(spec.sealedCheck),
+            docsDir,
+            runDataDir,
+            wireOut,
+            langs: args.langs,
+            ...(args.mode && { mode: args.mode }),
+            ...(args.model && { model: args.model }),
+            timeoutMs,
+          });
+          runs.push(...repeatRuns);
+        } finally {
+          await host.close().catch(() => {});
+        }
+      }
+      const report: CheckConflictReport = {
+        program: spec.id,
+        title: spec.title,
+        host: args.appPath ? "app" : "source",
+        dryRun: args.dryRun,
+        ...(args.mode && { mode: args.mode }),
+        repeats: args.repeats,
+        langs: args.langs,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        runs,
+      };
+      const markdown = renderCheckConflictMarkdown(report);
+      await writeFile(outPath, markdown, "utf8");
+      await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+      process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+      if (runs.some((run) => run.errors.length > 0 || run.cases.some((c) => !c.passed))) {
+        process.exitCode = 1;
+      }
+      return;
+    }
+
     const profiles: RequestProfile[] = [];
     let noteModelUsed: string | null = spec.id === "goose" ? (args.model ?? null) : null;
     let allNoteApplied = true;
@@ -1283,6 +1890,8 @@ async function main() {
           programId: spec.id,
           ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
           docPaths,
+          ...(scopedExtraDocPaths.length > 0 ? { scopedExtraDocPaths } : {}),
+          ...(outsideDocPaths.length > 0 ? { outsideDocPaths } : {}),
           langs: args.langs,
           shapes: args.shapes,
           ...(customRequests ? { customRequests } : {}),
@@ -1297,7 +1906,9 @@ async function main() {
         await host.close().catch(() => {});
       }
 
-      if (!customRequests) {
+      const supportsStandaloneAcp = spec.id === "custom-acp" || spec.acpArgs.length > 0;
+      const standaloneShapes = args.shapes.filter((each) => each !== "scoped");
+      if (!customRequests && supportsStandaloneAcp && standaloneShapes.length > 0) {
         const standaloneRun = await runStandaloneRepeat({
           repeat,
           programId: spec.id,
@@ -1307,7 +1918,7 @@ async function main() {
           docsDir,
           wireOut,
           langs: args.langs,
-          shapes: args.shapes,
+          shapes: standaloneShapes,
           timeoutMs,
         });
         profiles.push(...standaloneRun.profiles);
@@ -1363,6 +1974,9 @@ async function main() {
       "utf8",
     );
     process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+    if (profiles.some((p) => p.scopeReport !== undefined && p.errors.length > 0)) {
+      process.exitCode = 1;
+    }
   } finally {
     if (!args.keepData) {
       await rm(workspaceDir, { recursive: true, force: true });

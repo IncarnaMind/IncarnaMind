@@ -1,0 +1,271 @@
+import { useState } from "react";
+import type * as Y from "yjs";
+import type { DocumentKind, SearchScope } from "../../../core/api";
+import { setMindScope } from "../../../shared/mindScope";
+import { chosenScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../../../shared/searchScope";
+import { folderWallOf } from "../folders";
+import { useLanguage, useT } from "../i18n";
+import { useMindScope } from "../keptScope";
+import { useAppStore } from "../store";
+import { DocumentLineIcon, FolderLineIcon, RemoveIcon, TagLineIcon } from "./icons";
+
+const MAX_VISIBLE_CHIPS = 3;
+
+interface ScopeChipItem {
+  kind: ScopeKind;
+  id: string;
+  name: string;
+  deleted: boolean;
+  documentKind?: DocumentKind;
+  walled: boolean;
+  title: string;
+}
+
+function removeFromScope(scope: SearchScope, kind: ScopeKind, id: string): SearchScope | null {
+  const next: SearchScope = {
+    folderIds: kind === "folder" ? scope.folderIds.filter((each) => each !== id) : scope.folderIds,
+    tagIds: kind === "tag" ? scope.tagIds.filter((each) => each !== id) : scope.tagIds,
+    documentIds:
+      kind === "document" ? scope.documentIds.filter((each) => each !== id) : scope.documentIds,
+  };
+  return hasSearchScope(next) ? next : null;
+}
+
+function useResolvedScopeItems(
+  scope: SearchScope,
+  walledFolderId: string | null = null,
+): ScopeChipItem[] {
+  const t = useT();
+  const groups = useAppStore((state) => state.library?.groups);
+  const tags = useAppStore((state) => state.tags);
+  const documents = useAppStore((state) => state.documents);
+
+  const items: ScopeChipItem[] = [];
+  for (const id of scope.folderIds) {
+    const folder = groups?.find((each) => each.id === id);
+    const deleted = !folder;
+    const name = folder?.name ?? t("scope.chip.deleted.folder");
+    const walled = walledFolderId !== null && id === walledFolderId;
+    items.push({
+      kind: "folder",
+      id,
+      name,
+      deleted,
+      walled,
+      title: deleted
+        ? t("scope.chip.deleted")
+        : walled
+          ? t("scope.chip.wall", { name })
+          : t("scope.chip.folder", { name }),
+    });
+  }
+  for (const id of scope.tagIds) {
+    const tag = tags?.find((each) => each.id === id);
+    const deleted = !tag;
+    const name = tag?.name ?? t("scope.chip.deleted.tag");
+    items.push({
+      kind: "tag",
+      id,
+      name,
+      deleted,
+      walled: false,
+      title: deleted ? t("scope.chip.deleted") : t("scope.chip.tag", { name }),
+    });
+  }
+  for (const id of scope.documentIds) {
+    const document = documents.find((each) => each.id === id);
+    const deleted = !document;
+    const name = document?.name ?? t("scope.chip.deleted.document");
+    items.push({
+      kind: "document",
+      id,
+      name,
+      deleted,
+      documentKind: document?.kind ?? "text",
+      walled: false,
+      title: deleted ? t("scope.chip.deleted") : t("scope.chip.document", { name }),
+    });
+  }
+  return items;
+}
+
+function ScopeIcon({ item }: { item: Pick<ScopeChipItem, "kind" | "documentKind"> }) {
+  if (item.kind === "folder") {
+    return <FolderLineIcon className="note-ask-chip-icon" aria-hidden="true" />;
+  }
+  if (item.kind === "tag") {
+    return <TagLineIcon className="note-ask-chip-icon" aria-hidden="true" />;
+  }
+  return (
+    <DocumentLineIcon
+      kind={item.documentKind ?? "text"}
+      className="note-ask-chip-icon"
+      aria-hidden="true"
+    />
+  );
+}
+
+/**
+ * Individual removable scope chips for Home's ask box (#4275): up to three chips plus a "+N more"
+ * pill, kept on one line whenever they fit and wrapping at narrow widths.
+ */
+export function AskScopeChips({
+  scope,
+  onChange,
+  testIdPrefix,
+  walledFolderId = null,
+}: {
+  scope: SearchScope;
+  onChange(next: SearchScope | null): void;
+  testIdPrefix: "home-ask-scope" | "note-ask-scope";
+  walledFolderId?: string | null;
+}) {
+  const t = useT();
+  const language = useLanguage();
+  const [expanded, setExpanded] = useState(false);
+  const items = useResolvedScopeItems(scope, walledFolderId);
+
+  if (items.length === 0) return null;
+  const hiddenCount = Math.max(0, items.length - MAX_VISIBLE_CHIPS);
+  const showingAll = expanded || hiddenCount === 0;
+  const visible = showingAll ? items : items.slice(0, MAX_VISIBLE_CHIPS);
+  const sep = language === "zh-CN" ? "、" : ", ";
+  const hiddenNames = items
+    .slice(MAX_VISIBLE_CHIPS)
+    .map((each) => each.name)
+    .join(sep);
+
+  return (
+    <div
+      className="ask-scope-chips"
+      data-testid={`${testIdPrefix}-chips`}
+      data-many={items.length > 2 ? "" : undefined}
+    >
+      {visible.map((item) => (
+        <span
+          key={`${item.kind}:${item.id}`}
+          data-testid={`${testIdPrefix}-chip`}
+          data-scope-kind={item.kind}
+          data-scope-id={item.id}
+          data-walled={item.walled ? "" : undefined}
+          title={item.title}
+          className={`note-ask-input-quote ask-scope-chip ${item.deleted ? "ask-scope-chip--deleted" : ""}`}
+        >
+          <ScopeIcon item={item} />
+          <span className="truncate">{item.name}</span>
+          {!item.walled && (
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-remove`}
+              aria-label={t("scope.chip.remove", { name: item.name })}
+              title={t("scope.chip.remove", { name: item.name })}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onChange(removeFromScope(scope, item.kind, item.id))}
+              className="scope-chip-remove"
+            >
+              <RemoveIcon />
+            </button>
+          )}
+        </span>
+      ))}
+      {hiddenCount > 0 && !expanded && (
+        <button
+          type="button"
+          data-testid={`${testIdPrefix}-more`}
+          aria-label={t("scope.chip.moreLabel", { count: hiddenCount })}
+          title={hiddenNames}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setExpanded(true)}
+          className="note-ask-input-quote ask-scope-more"
+        >
+          {t("scope.chip.more", { count: hiddenCount })}
+        </button>
+      )}
+      {hiddenCount > 0 && expanded && (
+        <button
+          type="button"
+          data-testid={`${testIdPrefix}-fewer`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setExpanded(false)}
+          className="note-ask-input-quote ask-scope-more"
+        >
+          {t("scope.chip.fewer")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Compact single-chip summary for a Note's foot (#4275), sitting on the same bottom row as the
+ * Note's own chip: one Folder or Document shows its name; several Documents show "N Documents"
+ * (with every name in its tooltip). Its × clears the Note's Search scope.
+ */
+export function NoteScopeChip({
+  scope,
+  onClear,
+  walledFolderId = null,
+}: {
+  scope: SearchScope;
+  onClear(): void;
+  walledFolderId?: string | null;
+}) {
+  const t = useT();
+  const language = useLanguage();
+  const items = useResolvedScopeItems(scope, walledFolderId);
+  const first = items[0];
+  if (!first) return null;
+
+  const only = items.length === 1;
+  const allDocuments = items.every((each) => each.kind === "document");
+  const sep = language === "zh-CN" ? "、" : ", ";
+  const label = only
+    ? first.name
+    : allDocuments
+      ? t("scope.chip.count.documents", { count: items.length })
+      : t("scope.chip.count.items", { count: items.length });
+  const tooltip = only ? first.title : items.map((each) => each.name).join(sep);
+  const walled = only && first.walled;
+  const removeLabel = only ? t("scope.chip.remove", { name: first.name }) : t("scope.chip.clear");
+
+  return (
+    <span
+      data-testid="note-ask-scope-chip"
+      data-scope-kind={only ? first.kind : allDocuments ? "documents" : "mixed"}
+      data-scope-count={items.length}
+      data-walled={walled ? "" : undefined}
+      title={tooltip}
+      className={`note-ask-input-quote note-ask-scope-chip ${only && first.deleted ? "ask-scope-chip--deleted" : ""}`}
+    >
+      <ScopeIcon
+        item={allDocuments ? { kind: "document", documentKind: first.documentKind } : first}
+      />
+      <span className="truncate">{label}</span>
+      {!walled && (
+        <button
+          type="button"
+          data-testid="note-ask-scope-remove"
+          aria-label={removeLabel}
+          title={removeLabel}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onClear}
+          className="scope-chip-remove"
+        >
+          <RemoveIcon />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** Reads a Note's Search scope and wall state for the Note's foot chip (#4275). */
+export function useNoteScopeControl(doc: Y.Doc | undefined, folderId: string | null | undefined) {
+  const groups = useAppStore((state) => state.library?.groups);
+  const scope = useMindScope(doc);
+  const walledFolderId = folderId && groups ? folderWallOf(groups, folderId) : null;
+  const onScopeChange = doc
+    ? (next: SearchScope | null) =>
+        setMindScope(doc, chosenScope(next ?? NO_SCOPE, folderId ?? null))
+    : undefined;
+  return { scope, onScopeChange, walledFolderId };
+}
