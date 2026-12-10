@@ -5,9 +5,6 @@ import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
@@ -19,17 +16,22 @@ import {
   newMind,
   noteCheck,
   openDocumentAt,
-  placeAssistant,
   pointAndClick,
   pointAt,
   removeDataFolder,
   renameInTab,
-  saveProvider,
   setLanguage,
   setSidebarShown,
   setWindowSize,
   slideSelect,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * The undo line with the sidebar out of sight (#1776): a User working with the
@@ -150,9 +152,10 @@ const viewOf = async (window: Page) => {
 for (const language of ["en", "zh-CN"] as const) {
   test(`${language}: with the sidebar hidden, Undo is a pill at the window's bottom left at 1,600 and 900 px, and takes the change back`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       const words = WORDS[language];
       const pill = window.getByTestId("undo-pill");
@@ -268,11 +271,10 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(300_000);
     const sources = await createDataFolder();
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await dismissChatSetup(window);
-      // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
-      await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       const words = WORDS[language];
       await setWindowSize(app, window, 1600, 900);
@@ -342,22 +344,30 @@ for (const language of ["en", "zh-CN"] as const) {
 
           const gutter = column.x - card.x;
           const fits = gutter >= pillBox.width + 8;
-          // In the gutter, no text starts under the pill; otherwise the page ends above it.
+          const foot = window.locator(".note-ask-foot:visible").first();
+          const footTop =
+            (await foot.count()) > 0 ? (await boxOf(foot)).y : Number.POSITIVE_INFINITY;
+          // In the gutter, no text starts under the pill; otherwise the page ends above it (or at the Note's foot if higher).
           if (fits) {
             expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(column.x + 0.5);
             expect(Math.abs(scroller.height - before.height)).toBeLessThanOrEqual(1);
           } else {
-            expect(Math.abs(scroller.y + scroller.height - pillBox.y)).toBeLessThanOrEqual(1);
+            expect(scroller.y + scroller.height).toBeLessThanOrEqual(pillBox.y + 1);
+            expect(
+              Math.abs(scroller.y + scroller.height - Math.min(footTop, pillBox.y)),
+            ).toBeLessThanOrEqual(1);
             expect(Math.abs(scroller.y - before.top)).toBeLessThanOrEqual(1);
-            expect(scroller.height).toBeLessThan(before.height);
+            expect(scroller.height).toBeLessThanOrEqual(before.height);
             // Nothing moves with the shorter view: the line that was in the middle is where it was.
             expect(Math.abs((await boxOf(anchored)).y - anchoredBox.y)).toBeLessThanOrEqual(1);
           }
 
           // A press and a drag where a line under the pill would be: the caret, then a selection,
           // and the change stays. The line is the lowest one the shortened view shows, or the one at
-          // the pill's own height in the gutter.
-          const at = fits ? pillBox.y + pillBox.height / 2 : pillBox.y - 4;
+          // the pill's own height in the gutter (clamped inside the scroller above the Note's foot).
+          const at = fits
+            ? Math.min(pillBox.y + pillBox.height / 2, scroller.y + scroller.height - 6)
+            : scroller.y + scroller.height - 6;
           const line = await lineAt(window, at);
           const lineBox = await boxOf(line);
           await pressAt(window, lineBox.x + 3, at);
@@ -421,10 +431,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("with groups merged, the band follows the page the focus moves to, not the first group's", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1600, 900);
     await newMind(window);
     await nameMind(window, "Tides");
@@ -451,8 +461,13 @@ test("with groups merged, the band follows the page the focus moves to, not the 
     const pillBox = await boxOf(pill);
     const abovePill = async () => {
       const scroller = await scrollerOf(window).boundingBox();
+      const foot = window.locator(".note-ask-foot:visible").first();
+      const footTop =
+        (await foot.count()) > 0
+          ? ((await foot.boundingBox())?.y ?? Number.POSITIVE_INFINITY)
+          : Number.POSITIVE_INFINITY;
       return scroller
-        ? Math.abs(scroller.y + scroller.height - pillBox.y)
+        ? Math.abs(scroller.y + scroller.height - Math.min(footTop, pillBox.y))
         : Number.POSITIVE_INFINITY;
     };
     await expect.poll(abovePill).toBeLessThanOrEqual(1);
@@ -474,9 +489,10 @@ test("with groups merged, the band follows the page the focus moves to, not the 
 for (const language of ["en", "zh-CN"] as const) {
   test(`${language}: in three narrow groups, a long rename's pill keeps every page it reaches clear of its text`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       const words = WORDS[language];
       await setWindowSize(app, window, 1600, 900);
@@ -484,7 +500,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await nameMind(window, "Tides");
       await fillPage(window, words.page);
       await setSidebarShown(window, false);
-      await placeAssistant(window, { dock: "bottom", folded: true });
       const groups = window.getByTestId("tab-group");
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
       await expect(groups).toHaveCount(2);
@@ -596,86 +611,35 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("the pill stays clear of the assistant's composer docked on the left", async () => {
-  test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-  try {
-    await dismissChatSetup(window);
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await setWindowSize(app, window, 1600, 900);
-    await newMind(window);
-    await nameMind(window, "Tides");
-    await placeAssistant(window, { dock: "left" });
-    await setSidebarShown(window, false);
-    await renameInTab(window, "Tides on the left");
-    const pill = window.getByTestId("undo-pill");
-    await expect(pill).toBeVisible();
-    await motionSettled(window);
-    const [pillBox, composerBox] = await Promise.all([
-      boxOf(pill),
-      boxOf(window.getByTestId("assistant-composer")),
-    ]);
-    expect(overlaps(pillBox, composerBox)).toBe(false);
-    expect(pillBox.x).toBeGreaterThan(composerBox.x + composerBox.width);
-    if (SCREENSHOTS) {
-      await window.screenshot({ path: join(SCREENSHOTS, "undo-pill-en-1600-left.png") });
-    }
-  } finally {
-    await app.close();
-  }
-});
-
-test("at 900 px with the first open's Ask pill, the pill sits beside it, at the same foot", async () => {
-  test.setTimeout(180_000);
-  const sources = await createDataFolder();
-  await writeFile(join(sources, "Tides note.txt"), "Tides and the moon.\n");
-  const { app, window } = await launchApp(dataDir, {
-    examples: true,
-    fakeChat: true,
-    assistantPanel: true,
-  });
-  try {
-    await dismissChatSetup(window);
-    // The Ask pill asks IncarnaMind's own model, so it floats only where one is set up (#3791).
-    await connectLocalChatModel(window);
-    await setWindowSize(app, window, 900, 700);
-    await setSidebarShown(window, false);
-    // A Document added at the first open is a change Undo takes back.
-    await window
-      .getByTestId("add-documents-input")
-      .setInputFiles([join(sources, "Tides note.txt")]);
-    const pill = window.getByTestId("undo-pill");
-    const ask = window.getByTestId("ask-pill");
-    await expect(pill).toBeVisible();
-    await expect(ask).toBeVisible();
-    await motionSettled(window);
-    const [pillBox, askBox] = await Promise.all([boxOf(pill), boxOf(ask)]);
-    // Neither covers the other: the pill is at the foot's left end, the Ask pill in the middle.
-    expect(overlaps(pillBox, askBox)).toBe(false);
-    expect(pillBox.x + pillBox.width).toBeLessThan(askBox.x);
-    if (SCREENSHOTS) {
-      await window.screenshot({ path: join(SCREENSHOTS, "undo-pill-en-900-ask.png") });
-    }
-  } finally {
-    await app.close();
-    await removeDataFolder(sources);
-  }
-});
-
 test("the pill at 900 px stays clear of the Note's Check button", async () => {
   test.setTimeout(180_000);
   const sources = await createDataFolder();
+  const scenarioDir = await createDataFolder();
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   try {
     await dismissChatSetup(window);
-    await connectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
+    const tidesId = await documentIdOf(window, "Tides");
     await setWindowSize(app, window, 900, 700);
     await newMind(window);
     await nameMind(window, "Tides");
     // A cited claim no check has looked at puts the Check button in the Note's row, at the other end from the pill.
-    await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId: tidesId,
+          quoteMatch: "Spring tides happen at new moon and at full moon.",
+          text: "Spring tides happen at new moon and at full moon {{H}}.",
+        },
+      ],
+    });
+    await askNoteOwnAi(window, "When do spring tides happen?");
     const button = noteCheck(window);
     await expect(button).toBeVisible();
 
@@ -693,5 +657,6 @@ test("the pill at 900 px stays clear of the Note's Check button", async () => {
   } finally {
     await app.close();
     await removeDataFolder(sources);
+    await removeDataFolder(scenarioDir);
   }
 });

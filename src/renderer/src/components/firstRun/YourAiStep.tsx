@@ -1,6 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type AgentClient, type AgentPairing, ALL_SHARED_ID } from "../../../../core/api";
-import { clientInSentence } from "../../../../shared/agentNames";
 import { useAgentClients, useAgentPairingsRead } from "../../agentNote";
 import {
   cancelClaudeCodeInstall,
@@ -13,12 +12,12 @@ import {
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
-import { clientName, setupProblem } from "../agents/agentWords";
+import { setupProblem } from "../agents/agentWords";
 import { AgentSecretNotice, connectManyAgents, useSecretStorage } from "../agents/connectShared";
 import { ChevronDownLineIcon } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 import { ReadProblem } from "../ReadProblem";
-import { buttonStyle, checkBoxClass, dialogTextClass } from "../ui";
+import { buttonStyle, dialogTextClass } from "../ui";
 import { AnotherApp } from "./AnotherApp";
 import { InstallOfferRow } from "./ClaudeCodeInstallLine";
 import { SetupPanel, type StepPlace } from "./SetupPanel";
@@ -26,13 +25,15 @@ import { YourAiAfter } from "./YourAiAfter";
 import { YourAiConsent } from "./YourAiConsent";
 import { firstTicked, foundApps, notConnected, shownApps } from "./yourAiList";
 import {
-  AppMark,
   type Choice,
+  ConnectSpacer,
   type Done,
+  FoundRow,
   listClass,
   rowClass,
   StepFoot,
   useAwaitingInstall,
+  useDelayedWaiting,
 } from "./yourAiParts";
 
 type View =
@@ -91,27 +92,16 @@ export function YourAiStep({ place }: { place: StepPlace }) {
     return () => window.removeEventListener("keydown", leave);
   }, [away]);
 
-  // While the apps or the connections are read, or when the connections can't be, the User can
-  // still go back or on.
-  if (clients.state === "loading" || pairingsRead.state !== "ready") {
-    return (
-      <SetupPanel
-        place={place}
-        view="ai"
-        title={t("setupPage.ai.title")}
-        foot={<StepFoot place={place} />}
-      >
-        {pairingsRead.state === "failed" ? (
-          <ReadProblem
-            words={t("setupPage.ai.connections.failed")}
-            read={pairingsRead}
-            testId="setup-connections-problem"
-          />
-        ) : null}
-      </SetupPanel>
-    );
-  }
-  const pairings = pairingsRead.data;
+  const loading = clients.state === "loading" || pairingsRead.state === "loading";
+  const pairingsProblem =
+    pairingsRead.state === "failed" ? (
+      <ReadProblem
+        words={t("setupPage.ai.connections.failed")}
+        read={pairingsRead}
+        testId="setup-connections-problem"
+      />
+    ) : null;
+  const pairings = pairingsRead.state === "ready" ? pairingsRead.data : [];
   const all = clients.state === "ready" ? clients.data : [];
   // While its install goes on, or stopped with something left to do, Claude Code is its install
   // row, with that state's words and button, though its download already put it here.
@@ -182,6 +172,8 @@ export function YourAiStep({ place }: { place: StepPlace }) {
   return (
     <FoundList
       place={place}
+      loading={loading}
+      pairingsProblem={pairingsProblem}
       problem={
         clients.state === "failed" ? (
           <ReadProblem
@@ -213,6 +205,8 @@ export function YourAiStep({ place }: { place: StepPlace }) {
 
 function FoundList({
   place,
+  loading,
+  pairingsProblem,
   problem,
   all,
   found,
@@ -225,6 +219,8 @@ function FoundList({
   onConnected,
 }: {
   place: StepPlace;
+  loading: boolean;
+  pairingsProblem: ReactNode;
   problem: ReactNode;
   all: readonly AgentClient[];
   found: readonly AgentClient[];
@@ -239,6 +235,7 @@ function FoundList({
 }) {
   const t = useT();
   const awaiting = useAwaitingInstall();
+  const showWaiting = useDelayedWaiting(loading);
   const [ticks, setTicks] = useState<ReadonlySet<string> | null>(null);
   const [open, setOpen] = useState(false);
   // A press still connecting: its consent and its button stay as they were when it was pressed.
@@ -340,10 +337,11 @@ function FoundList({
     }
   };
 
+  const blocked = loading || pairingsProblem !== null;
   const main =
-    found.length === 0 && !anyConnected && !pressed ? undefined : pressed ||
-      chosen.length > 0 ||
-      (!anyConnected && !anyWaiting) ? (
+    blocked || (found.length === 0 && !anyConnected && !pressed) ? (
+      <ConnectSpacer />
+    ) : pressed || chosen.length > 0 || (!anyConnected && !anyWaiting) ? (
       <button
         type="button"
         data-testid="setup-connect"
@@ -369,215 +367,115 @@ function FoundList({
     <SetupPanel
       place={place}
       view="ai"
+      ready={!blocked}
       title={t("setupPage.ai.title")}
-      lead={t(found.length > 0 ? "setupPage.ai.lead.found" : "setupPage.ai.lead.none")}
+      lead={
+        blocked ? "" : t(found.length > 0 ? "setupPage.ai.lead.found" : "setupPage.ai.lead.none")
+      }
       foot={
         <StepFoot
           place={place}
-          later={!anyConnected || chosen.length > 0 || pressed !== null}
+          later={blocked || !anyConnected || chosen.length > 0 || pressed !== null}
           main={main}
         />
       }
     >
-      {problem}
-      <ul data-testid="setup-apps" aria-label={t("setupPage.ai.title")} className={listClass}>
-        {offersInstall && <InstallOfferRow onStart={onInstallStart} />}
-        {shown.map((client) => {
-          const pairing = pairingOf(client) ?? null;
-          return (
-            <FoundRow
-              key={client.id}
-              client={client}
-              pairing={pairing}
-              waiting={waitingForUser(client, pairing)}
-              ticked={ticked.has(client.id)}
-              installs={askedInstalls !== null && client.id === "claude-desktop"}
-              busy={pressed !== null}
-              onTick={(on) => toggle(client, on)}
-              onUndo={(each) => void undo(each)}
-            />
-          );
-        })}
-        {folded > 0 && (
-          <li className={rowClass}>
-            <button
-              type="button"
-              data-testid="setup-apps-more"
-              aria-expanded={false}
-              onClick={() => setOpen(true)}
-              className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-ui text-ink-secondary hover:text-ink"
+      <div className="flex min-h-[248px] flex-col gap-4">
+        {loading ? (
+          showWaiting ? (
+            <p
+              data-testid="setup-ai-loading"
+              role="status"
+              className="text-ui leading-5 text-ink-meta"
             >
-              <span
-                aria-hidden="true"
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-chip text-small leading-none text-ink-secondary"
-              >
-                +{folded}
-              </span>
-              <span className="min-w-0 flex-1">
-                {t("setupPage.ai.moreFound", { count: folded })}
-              </span>
-              <ChevronDownLineIcon aria-hidden="true" className="shrink-0" />
-            </button>
-          </li>
-        )}
-        <li className={rowClass}>
-          <button
-            type="button"
-            data-testid="setup-another-app"
-            onClick={onAnother}
-            className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-ui text-ink-secondary hover:text-ink"
-          >
-            <span
-              aria-hidden="true"
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-chip text-ui leading-none text-ink-secondary"
-            >
-              …
-            </span>
-            <span className="min-w-0 flex-1">{t("setupPage.ai.another")}</span>
-          </button>
-        </li>
-      </ul>
-      {kept && (
-        <p data-testid="setup-install-kept" role="status" className={dialogTextClass}>
-          {t("setupPage.ai.install.kept")}
-        </p>
-      )}
-      {asked.length > 0 && (
-        <YourAiConsent
-          chosen={asked}
-          installs={askedInstalls}
-          propose={propose}
-          onPropose={setPropose}
-        />
-      )}
-      <AgentSecretNotice storage={storage} onAccept={accept} />
-      {problemLine && (
-        <p data-testid="setup-connect-problem" role="alert" className={dialogTextClass}>
-          <ProblemMark />
-          {problemLine}
-        </p>
-      )}
-    </SetupPanel>
-  );
-}
-
-/**
- * One app found: its tick, or Connected with Undo once it works, or what is still left with Open
- * and Undo while it waits for the User (Install not yet clicked in its own app, #3819); with only
- * the Claude app, what Connect downloads too.
- */
-function FoundRow({
-  client,
-  pairing,
-  waiting,
-  ticked,
-  installs,
-  busy,
-  onTick,
-  onUndo,
-}: {
-  client: AgentClient;
-  pairing: AgentPairing | null;
-  waiting: boolean;
-  ticked: boolean;
-  installs: boolean;
-  /** A press is still connecting: Undo waits for it. */
-  busy: boolean;
-  onTick(on: boolean): void;
-  onUndo(pairing: AgentPairing): void;
-}) {
-  const t = useT();
-  const reportError = useAppStore((state) => state.reportError);
-  const name = clientName(client, t);
-  const agent = clientInSentence(client, t);
-  const canOpenAgain = client.setup === "bundle" || client.setup === "link";
-  const words = (
-    <>
-      <AppMark id={client.id} name={name} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-ui text-ink" title={name}>
-          {name}
-        </span>
-        {installs && !pairing && (
-          <span
-            data-testid="setup-app-installs"
-            className="text-small leading-[18px] text-ink-meta"
-          >
-            {t("setupPage.ai.alsoInstalls")}
-          </span>
-        )}
-        {pairing && waiting && (
-          <span
-            data-testid="setup-app-waiting"
-            className="text-small leading-[18px] text-ink-secondary"
-          >
-            {t(
-              canOpenAgain
-                ? "setupPage.ai.row.install"
-                : client.setup === "command"
-                  ? "setupPage.ai.row.command"
-                  : "setupPage.ai.row.settings",
-              { agent },
+              {t("setupPage.ai.loading")}
+            </p>
+          ) : null
+        ) : pairingsProblem ? (
+          pairingsProblem
+        ) : (
+          <>
+            {problem}
+            <ul data-testid="setup-apps" aria-label={t("setupPage.ai.title")} className={listClass}>
+              {offersInstall && <InstallOfferRow onStart={onInstallStart} />}
+              {shown.map((client) => {
+                const pairing = pairingOf(client) ?? null;
+                return (
+                  <FoundRow
+                    key={client.id}
+                    client={client}
+                    pairing={pairing}
+                    waiting={waitingForUser(client, pairing)}
+                    ticked={ticked.has(client.id)}
+                    installs={askedInstalls !== null && client.id === "claude-desktop"}
+                    busy={pressed !== null}
+                    onTick={(on) => toggle(client, on)}
+                    onUndo={(each) => void undo(each)}
+                  />
+                );
+              })}
+              {folded > 0 && (
+                <li className={rowClass}>
+                  <button
+                    type="button"
+                    data-testid="setup-apps-more"
+                    aria-expanded={false}
+                    onClick={() => setOpen(true)}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-ui text-ink-secondary hover:text-ink"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-chip text-small leading-none text-ink-secondary"
+                    >
+                      +{folded}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      {t("setupPage.ai.moreFound", { count: folded })}
+                    </span>
+                    <ChevronDownLineIcon aria-hidden="true" className="shrink-0" />
+                  </button>
+                </li>
+              )}
+              <li className={rowClass}>
+                <button
+                  type="button"
+                  data-testid="setup-another-app"
+                  onClick={onAnother}
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-ui text-ink-secondary hover:text-ink"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-chip text-ui leading-none text-ink-secondary"
+                  >
+                    …
+                  </span>
+                  <span className="min-w-0 flex-1">{t("setupPage.ai.another")}</span>
+                </button>
+              </li>
+            </ul>
+            {kept && (
+              <p data-testid="setup-install-kept" role="status" className={dialogTextClass}>
+                {t("setupPage.ai.install.kept")}
+              </p>
             )}
-          </span>
+            {asked.length > 0 && (
+              <YourAiConsent
+                chosen={asked}
+                installs={askedInstalls}
+                propose={propose}
+                onPropose={setPropose}
+              />
+            )}
+            <AgentSecretNotice storage={storage} onAccept={accept} />
+            {problemLine && (
+              <p data-testid="setup-connect-problem" role="alert" className={dialogTextClass}>
+                <ProblemMark />
+                {problemLine}
+              </p>
+            )}
+          </>
         )}
-      </span>
-    </>
-  );
-  return (
-    <li
-      data-testid="setup-app"
-      data-value={client.id}
-      data-connected={pairing && !waiting ? true : undefined}
-      data-waiting={pairing && waiting ? true : undefined}
-      className={rowClass}
-    >
-      {pairing ? (
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          {words}
-          {waiting ? (
-            canOpenAgain && (
-              <button
-                type="button"
-                data-testid="setup-app-open"
-                disabled={busy}
-                onClick={() => void core.openAgentInstallAgain(pairing.id).catch(reportError)}
-                className={buttonStyle("secondary", "sm")}
-              >
-                {t("setupPage.ai.row.open", { agent })}
-              </button>
-            )
-          ) : (
-            <span
-              data-testid="setup-app-connected"
-              className="shrink-0 text-ui leading-5 text-ink-meta"
-            >
-              {t("setupPage.ai.connected")}
-            </span>
-          )}
-          <button
-            type="button"
-            data-testid="setup-app-undo"
-            disabled={busy}
-            onClick={() => onUndo(pairing)}
-            className={buttonStyle("ghost", "sm")}
-          >
-            {t("agents.done.undo")}
-          </button>
-        </div>
-      ) : (
-        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-          {words}
-          <input
-            type="checkbox"
-            data-testid="setup-app-tick"
-            aria-label={name}
-            checked={ticked}
-            onChange={(event) => onTick(event.target.checked)}
-            className={`${checkBoxClass} accent-ink`}
-          />
-        </label>
-      )}
-    </li>
+      </div>
+    </SetupPanel>
   );
 }

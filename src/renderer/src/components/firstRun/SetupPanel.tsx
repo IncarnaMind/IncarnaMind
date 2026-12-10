@@ -49,6 +49,7 @@ export interface StepPlace {
 export function SetupPanel({
   place,
   view,
+  ready = true,
   title,
   lead,
   crumb,
@@ -57,6 +58,8 @@ export function SetupPanel({
 }: {
   place: StepPlace;
   view: string;
+  /** False while the view's choices are still loading, so focus lands once they arrive. */
+  ready?: boolean;
   title: string;
   lead?: string;
   crumb?: { label: string; onClick(): void };
@@ -64,6 +67,7 @@ export function SetupPanel({
   children: ReactNode;
 }) {
   const t = useT();
+  const panel = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [stuck, setStuck] = useState(false);
   // Suppresses stale :hover on a foot button that landed under a stationary pointer after stepping
@@ -89,10 +93,7 @@ export function SetupPanel({
     observer.observe(foot);
     return () => observer.disconnect();
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new step or view takes the focus once.
-  useEffect(() => {
-    setFreshStep(true);
-    setQuietFocus(!trackModality());
+  const focusFirstChoice = useCallback(() => {
     const within = body.current;
     if (!within) return;
     const chosen = within.querySelector<HTMLElement>("input:checked");
@@ -106,9 +107,23 @@ export function SetupPanel({
       ) ??
       within.querySelector<HTMLElement>("button:not([data-testid=setup-crumb])");
     first?.focus({ preventScroll: true });
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new step or view resets quiet focus once.
+  useEffect(() => {
+    setFreshStep(true);
+    setQuietFocus(!trackModality());
+    if (ready) focusFirstChoice();
   }, [view]);
+  // When a view's choices arrive after the panel mounted, focus the first choice unless the User
+  // has already moved focus into the panel or its foot (#4316).
+  useEffect(() => {
+    if (!ready) return;
+    if (panel.current?.contains(document.activeElement)) return;
+    focusFirstChoice();
+  }, [ready, focusFirstChoice]);
   return (
     <section
+      ref={panel}
       data-testid="setup-panel"
       data-step={place.steps[place.at]}
       data-quiet-focus={quietFocus || undefined}
@@ -161,7 +176,11 @@ export function SetupPanel({
           <h1 id="setup-title" className="text-heading leading-7 font-semibold text-ink">
             {title}
           </h1>
-          {lead && <p className="text-ui text-ink-secondary">{lead}</p>}
+          {lead !== undefined && (
+            <p aria-hidden={lead === "" || undefined} className="text-ui text-ink-secondary">
+              {lead || "\u00a0"}
+            </p>
+          )}
         </div>
         {children}
       </div>

@@ -3,24 +3,28 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import {
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   expectReadyDocuments,
   exportFromMenu,
   importWordFromMenu,
   interceptOpenDialog,
-  launchApp,
   motionSettled,
   openOptions,
   removeDataFolder,
   savedLine,
   savedPath,
   setLanguage,
+  useOutputLocation as setOutputLocation,
   setWindowSize,
-  useLocalChatModel,
-  useOutputLocation,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 import { pdfText } from "./pdfText";
 
 /*
@@ -64,81 +68,103 @@ test.afterEach(async () => {
   await removeDataFolder(files);
 });
 
-test("the assistant reads someone's changes as changes and cites the contract, and a PDF shows them struck and underlined with who made each, or as if accepted", async () => {
+test("the User's own AI reads someone's changes as changes and cites the contract, and a PDF shows them struck and underlined with who made each, or as if accepted", async () => {
   const path = join(files, "MSA redline.docx");
   await writeFile(path, CONTRACT);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
-  await setWindowSize(app, window, 1440, 900);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  const output = join(files, "Exports");
-  await mkdir(output);
-  await useOutputLocation(window, output);
-  await interceptOpenDialog(app, path);
-  const dialog = await importWordFromMenu(window);
-  // The original goes into the Library too (#720), so an Answer can cite the contract.
-  await expect(dialog.getByTestId("word-import-add-original")).toBeChecked();
-  await dialog.getByTestId("word-import-confirm").click();
-  await expect(dialog).toBeHidden();
-  await expect(window.getByTestId("their-changes-count")).toHaveText("2 changes from Priya Nair");
-  await expectReadyDocuments(window, 1);
+  const scenarioDir = await createDataFolder();
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    const output = join(files, "Exports");
+    await mkdir(output);
+    await setOutputLocation(window, output);
+    await interceptOpenDialog(app, path);
+    const dialog = await importWordFromMenu(window);
+    // The original goes into the Library too (#720), so a reply can cite the contract.
+    await expect(dialog.getByTestId("word-import-add-original")).toBeChecked();
+    await dialog.getByTestId("word-import-confirm").click();
+    await expect(dialog).toBeHidden();
+    await expect(window.getByTestId("their-changes-count")).toHaveText("2 changes from Priya Nair");
+    await expectReadyDocuments(window, 1);
 
-  // Asked beside the Mind, the model reads the deleted clause as Priya's deletion, and cites the contract.
-  const answer = await askInAssistant(window, "What did they change in the termination clause?");
-  await expect(answer).toContainText(
-    "[deleted by Priya Nair, 2026-10-02: 9.2 The Customer may terminate for convenience.]",
-  );
-  await expect(answer).toContainText("[inserted by Priya Nair, 2026-10-02: 90]");
-  await expect(answer.getByTestId("citation-chip").first()).toHaveAttribute(
-    "aria-label",
-    /^Citation 1: MSA redline, .*Quote found/,
-  );
+    // Asked in the Note's own-AI conversation, read_mind exposes Priya's deletion and insertion, and the reply cites the contract.
+    const docId = await documentIdOf(window, "MSA redline");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "reply",
+      entries: [
+        {
+          docId,
+          text: "{{MIND}}\n\nThe contract clause was changed {{H}}.",
+        },
+      ],
+    });
+    await askNoteOwnAi(window, "What did they change in the termination clause?", {
+      openReply: true,
+    });
+    const answer = window.getByTestId("note-column-reply").last();
+    await expect(answer).toContainText(
+      "{--9.2 The Customer may terminate for convenience.--}{>>Deleted by Priya Nair, 2 Oct 2026<<}",
+    );
+    await expect(answer).toContainText("{--30--}{++90++}{>>Replaced by Priya Nair, 2 Oct 2026<<}");
+    await expect(answer.getByTestId("citation-chip").first()).toHaveAttribute(
+      "aria-label",
+      /^Citation 1: MSA redline, .*Quote found/,
+    );
 
-  // The export sheet offers how to show them, for a PDF: with changes shown, by default.
-  await openOptions(window, "Export options");
-  const sheet = window.getByTestId("export-dialog");
-  await sheet.getByTestId("export-format").selectOption("pdf");
-  const shown = sheet.getByTestId("export-their-changes");
-  await expect(shown).toHaveValue("shown");
-  await expect(sheet).toContainText("2 changes from the Word file are still waiting.");
-  await motionSettled(window);
-  await screenshot(window, "export-their-changes");
-  await setLanguage(window, "zh-CN");
-  await expect(sheet).toContainText("Word 文件中还有 2 处修订待处理。");
-  await expect(shown.locator("option")).toHaveText(["显示修订", "按全部接受"]);
-  await motionSettled(window);
-  await screenshot(window, "export-their-changes-zh");
-  await setLanguage(window, "en");
-  await sheet.getByTestId("export-save").click();
-  await expect(sheet).toBeHidden();
+    // The export sheet offers how to show them, for a PDF: with changes shown, by default.
+    await openOptions(window, "Export options");
+    const sheet = window.getByTestId("export-dialog");
+    await sheet.getByTestId("export-format").selectOption("pdf");
+    const shown = sheet.getByTestId("export-their-changes");
+    await expect(shown).toHaveValue("shown");
+    await expect(sheet).toContainText("2 changes from the Word file are still waiting.");
+    await motionSettled(window);
+    await screenshot(window, "export-their-changes");
+    await setLanguage(window, "zh-CN");
+    await expect(sheet).toContainText("Word 文件中还有 2 处修订待处理。");
+    await expect(shown.locator("option")).toHaveText(["显示修订", "按全部接受"]);
+    await motionSettled(window);
+    await screenshot(window, "export-their-changes-zh");
+    await setLanguage(window, "en");
+    await sheet.getByTestId("export-save").click();
+    await expect(sheet).toBeHidden();
 
-  // The PDF has the deleted clause, with a note of who deleted it and when.
-  const result = window.getByTestId("export-result");
-  await exportFromMenu(window);
-  await expect(result.getByTestId("export-done")).toContainText(
-    savedLine("MSA redline.pdf", output),
-  );
-  const marked = (await pdfText(await readFile(await savedPath(window, "MSA redline.pdf")))).join(
-    "\n",
-  );
-  expect(marked).toContain("9.2 The Customer may terminate for convenience.");
-  expect(marked).toContain("Deleted by Priya Nair, 2 Oct 2026");
-  expect(marked).toContain("Replaced by Priya Nair, 2 Oct 2026");
+    // The PDF has the deleted clause, with a note of who deleted it and when.
+    const result = window.getByTestId("export-result");
+    await exportFromMenu(window);
+    await expect(result.getByTestId("export-done")).toContainText(
+      savedLine("MSA redline.pdf", output),
+    );
+    const marked = (await pdfText(await readFile(await savedPath(window, "MSA redline.pdf")))).join(
+      "\n",
+    );
+    expect(marked).toContain("9.2 The Customer may terminate for convenience.");
+    expect(marked).toContain("Deleted by Priya Nair, 2 Oct 2026");
+    expect(marked).toContain("Replaced by Priya Nair, 2 Oct 2026");
 
-  // As if accepted: the clause is gone, the notice is 90 days, and no note is left.
-  await openOptions(window, "Export options");
-  await shown.selectOption("accepted");
-  await sheet.getByTestId("export-save").click();
-  await expect(sheet).toBeHidden();
-  await exportFromMenu(window);
-  await expect(result.getByTestId("export-done")).toContainText(
-    savedLine("MSA redline 2.pdf", output),
-  );
-  const accepted = (
-    await pdfText(await readFile(await savedPath(window, "MSA redline 2.pdf")))
-  ).join("\n");
-  expect(accepted).not.toContain("9.2");
-  expect(accepted).toContain("90 days' notice.");
-  expect(accepted).not.toContain("Priya Nair");
-  await app.close();
+    // As if accepted: the clause is gone, the notice is 90 days, and no note is left.
+    await openOptions(window, "Export options");
+    await shown.selectOption("accepted");
+    await sheet.getByTestId("export-save").click();
+    await expect(sheet).toBeHidden();
+    await exportFromMenu(window);
+    await expect(result.getByTestId("export-done")).toContainText(
+      savedLine("MSA redline 2.pdf", output),
+    );
+    const accepted = (
+      await pdfText(await readFile(await savedPath(window, "MSA redline 2.pdf")))
+    ).join("\n");
+    expect(accepted).not.toContain("9.2");
+    expect(accepted).toContain("90 days' notice.");
+    expect(accepted).not.toContain("Priya Nair");
+  } finally {
+    await app.close();
+    await removeDataFolder(scenarioDir);
+  }
 });
