@@ -1,5 +1,5 @@
 import type { Effect } from "../api";
-import type { AgentCheckTask } from "./access";
+import { type AgentCheckTask, AgentRefusedError } from "./access";
 import type { ConversationHears } from "./askedChecks";
 import {
   createPreparedPreloadDelivery,
@@ -29,10 +29,23 @@ export function createPreloadOfferState<R>(deps: {
   readDocumentsEffect: Effect;
   clipSummary: (title: string) => string;
   liveReach: () => ReadonlySet<string>;
+  documentsNamed: (documentIds: readonly string[]) => { id: string; contentHash?: string }[];
+  passage: (passageId: string) => { contentHash?: string } | null;
   recordDisclosure: (docIds: readonly string[]) => void;
   recordActivity: (entry: PreloadOfferActivity) => void;
   reportError: (error: unknown) => void;
 }) {
+  const drawnVersions = (passages: readonly { passageId: string; documentId: string }[]) => {
+    const ids = [...new Set(passages.map((each) => each.documentId))];
+    const versions = new Map(deps.documentsNamed(ids).map((doc) => [doc.id, doc.contentHash]));
+    for (const each of passages) {
+      const hash = deps.passage(each.passageId)?.contentHash;
+      if (hash !== undefined) versions.set(each.documentId, hash);
+    }
+    return versions;
+  };
+  const liveVersions = (documentIds: readonly string[]) =>
+    new Map(deps.documentsNamed(documentIds).map((doc) => [doc.id, doc.contentHash]));
   let nextSilent: SilentPreloadState<AgentCheckTask> | undefined;
   let pending: PendingPreloadOffer<R> | null = null;
   let prepared: PreparedPreloadDelivery<R> | null = null;
@@ -70,7 +83,9 @@ export function createPreloadOfferState<R>(deps: {
       try {
         const task = await runCheck();
         if (!state.accepted) return null;
-        prepared = createPreparedPreloadDelivery(mindId, task, plainFallback);
+        const versions =
+          task.passages && task.passages.length > 0 ? drawnVersions(task.passages) : new Map();
+        prepared = createPreparedPreloadDelivery(mindId, task, plainFallback, versions);
         pending = state.accepted;
         return prepared.taskJson;
       } finally {
@@ -80,9 +95,21 @@ export function createPreloadOfferState<R>(deps: {
     deliver(record = true): string | null {
       if (!prepared) return null;
       const current = prepared;
+      let reach: ReadonlySet<string>;
+      let versions: ReadonlyMap<string, string | undefined>;
+      try {
+        reach = deps.liveReach();
+        versions =
+          current.passageDocIds.length > 0 ? liveVersions(current.passageDocIds) : new Map();
+      } catch (error) {
+        if (record && pending?.mindId === current.mindId) pending = null;
+        if (!(error instanceof AgentRefusedError)) deps.reportError(error);
+        return null;
+      }
       return resolvePreparedPreloadDelivery(
         current,
-        deps.liveReach(),
+        reach,
+        versions,
         {
           onFallback: (plainSent) => {
             if (pending?.mindId === current.mindId) pending = { ...pending, sent: plainSent };

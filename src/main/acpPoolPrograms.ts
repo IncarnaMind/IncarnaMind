@@ -7,7 +7,11 @@ import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch } from "../core/api";
 import type { AcpConversationRun, AcpProgram } from "./acpAdapter";
 import { normalizeAcpConversationMode } from "./acpPermissionMode";
-import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityConversation } from "./antigravityAcp";
+import {
+  ANTIGRAVITY_ACP_PROGRAM,
+  canonicalAntigravityCwd,
+  runAntigravityConversation,
+} from "./antigravityAcp";
 import { KIMI_ACP_PROGRAM } from "./kimiAcp";
 import { OPENCODE_ACP_PROGRAM } from "./opencodeAcp";
 import { QWEN_ACP_PROGRAM } from "./qwenAcp";
@@ -61,6 +65,10 @@ export const isPooledOwnAiClient = (client: OwnAiClient): client is "opencode" |
   client === "opencode" || client === "antigravity";
 
 export const agentNameOf = (client: AcpPoolClient): string => ACP_POOL_PROGRAMS[client].agent;
+
+/** Resolves Antigravity's conversation folder through symlinks so it registers one workspace root (#4253). */
+export const poolCwdOf = (client: AcpPoolClient, cwd: string): Promise<string> =>
+  client === "antigravity" ? canonicalAntigravityCwd(cwd) : Promise.resolve(cwd);
 
 /**
  * Distinguishes pooled servers whose launch flags depend on permission mode (`actsUsesLaunchFlag`),

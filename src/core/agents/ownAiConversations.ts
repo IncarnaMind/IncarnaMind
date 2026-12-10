@@ -4825,8 +4825,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         s.folderParts,
         options.noteEmpty?.(mindId) ?? false,
         sealedCheck,
-        preloadedCheckTask &&
-          (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
+        preloadedCheckTask
+          ? grant.deliverPreloadedCheckTask
+            ? (grant.deliverPreloadedCheckTask(recordDelivery) ?? undefined)
+            : preloadedCheckTask
+          : undefined,
         s.searchScope,
       );
     };

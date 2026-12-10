@@ -31,6 +31,7 @@ import {
   type AcpSharedServerPool,
   agentNameOf,
   launchModeKeyOf,
+  poolCwdOf,
   poolServerKey,
   staticSpawnSpec,
 } from "./acpPoolPrograms";
@@ -302,7 +303,7 @@ export function createAcpSharedServerPool(
             leaseKey: request.leaseKey,
             client: request.client,
             path: request.path,
-            spawnCwd: request.cwd || tmpdir(),
+            spawnCwd: (await poolCwdOf(request.client, request.cwd)) || tmpdir(),
             args,
             env,
             ...(preparedOwned !== undefined && { prepared: preparedOwned }),
@@ -390,8 +391,10 @@ export function createAcpSharedServerPool(
     async run<TRun extends AcpConversationRun>(
       client: AcpPoolClient,
       program: AcpProgram<TRun>,
-      request: TRun & { leaseKey: string; conversationKey: string },
+      rawRequest: TRun & { leaseKey: string; conversationKey: string },
     ): Promise<OwnAiEnd> {
+      const cwd = await poolCwdOf(client, rawRequest.cwd);
+      const request = cwd === rawRequest.cwd ? rawRequest : { ...rawRequest, cwd };
       const launchKey = launchModeKeyOf(client, request.modes?.start);
       const key = poolServerKey(client, request.path, request.leaseKey, launchKey);
       const registerPending = (): PendingAcpStart => {
