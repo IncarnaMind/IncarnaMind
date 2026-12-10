@@ -599,6 +599,13 @@ async function runTurn(message) {
       name: "propose_changes",
       arguments: { mindId, ...(version ? { version } : {}), changes },
     });
+    const errorText = res.isError ? String(res.content?.[0]?.text ?? "") : "";
+    if (res.isError && scenarioDir) {
+      appendFileSync(
+        join(scenarioDir, "propose-refusals.jsonl"),
+        `${JSON.stringify({ text: errorText })}\n`,
+      );
+    }
     say({
       type: "user",
       message: {
@@ -606,12 +613,13 @@ async function runTurn(message) {
           {
             type: "tool_result",
             tool_use_id: callId,
-            content: JSON.stringify(res.structuredContent ?? {}),
+            ...(res.isError ? { is_error: true } : {}),
+            content: res.isError ? errorText : JSON.stringify(res.structuredContent ?? {}),
           },
         ],
       },
     });
-    return res.structuredContent;
+    return res.isError ? null : res.structuredContent;
   };
 
   // N2: Three-point summary into empty Note (or appended when scenario.append is true)

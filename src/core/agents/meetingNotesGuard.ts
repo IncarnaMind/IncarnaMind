@@ -1,11 +1,13 @@
 import * as Y from "yjs";
 import { INLINE_CODE_MARK } from "../../shared/aiText";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { hasMarkIn } from "../../shared/markKeys";
+import { countingMarksOf, hasMarkIn } from "../../shared/markKeys";
 import { readProposalAttribute } from "../../shared/proposals";
 import {
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
+  COMMENT_MARK,
+  DOCUMENT_CHIP_NODE,
   FOOTNOTE_NODE,
   GENERATED_MARK,
   PICTURE_NODE,
@@ -28,12 +30,16 @@ const PROTECTED_WHOLE_BLOCKS: ReadonlySet<string> = new Set([
   "horizontalRule",
 ]);
 
-const USER_INLINE_NODES: ReadonlySet<string> = new Set([FOOTNOTE_NODE, "inlineMath"]);
+const USER_INLINE_NODES: ReadonlySet<string> = new Set([
+  DOCUMENT_CHIP_NODE,
+  FOOTNOTE_NODE,
+  "inlineMath",
+]);
 
 const isInsertedProposal = (element: Y.XmlElement): boolean =>
   readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert";
 
-/** Counts non-whitespace AI and User characters plus non-AI inline nodes in one text block. */
+/** Counts non-whitespace AI and User characters plus non-AI inline nodes and comment marks in one text block. */
 function tallyTextBlock(element: Y.XmlElement): {
   ai: number;
   user: number;
@@ -48,6 +54,7 @@ function tallyTextBlock(element: Y.XmlElement): {
         if (typeof run.insert !== "string") continue;
         const attrs = run.attributes ?? {};
         if (hasMarkIn(PROPOSAL_INSERT_MARK, attrs)) continue;
+        if (countingMarksOf(COMMENT_MARK, attrs).length > 0) hasUserInline = true;
         const count = run.insert.replace(/\s+/g, "").length;
         if (count === 0) continue;
         if (attrs[GENERATED_MARK] != null) ai += count;

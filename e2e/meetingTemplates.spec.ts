@@ -328,10 +328,12 @@ function buildFiveUserBlocksUpdate(baseState: Uint8Array): Uint8Array {
   }
 }
 
-test("first Write notes and all three refill ways keep User table, picture, code block, emoji, and punctuation even when the AI first tries to remove one (#4270)", async () => {
+test("first Write notes and all three refill ways keep User table, picture, code block, emoji, punctuation, and Document chip even when the AI first tries to remove picture and code block (#4270)", async () => {
   const dir = await createDataFolder();
   const binDir = await createDataFolder();
+  const scenarioDir = await createDataFolder();
   const shim = await installShimWithEnv(binDir, {
+    INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir,
     EVAL_MEETING_TEMPLATES_FAULT: "drop-then-correct",
   });
   const { app, window } = await launchApp(dir, { ownAi: shim });
@@ -374,27 +376,53 @@ test("first Write notes and all three refill ways keep User table, picture, code
       { id: mindId, bytes: [...update] },
     );
 
+    const readRefusals = async (): Promise<string[]> => {
+      try {
+        const raw = await readFile(join(scenarioDir, "propose-refusals.jsonl"), "utf8");
+        return raw
+          .split("\n")
+          .filter((line) => line.trim().length > 0)
+          .map((line) => (JSON.parse(line) as { text: string }).text);
+      } catch {
+        return [];
+      }
+    };
+
     const editor = window.getByTestId("mind-editor");
-    const assertAllFiveKept = async () => {
+    const assertAllFiveKept = async (expectedCitations: number) => {
       await expect(editor).toContainText("Rotterdam table cell");
       await expect(editor.locator('img[alt="Layout sketch"]')).toHaveCount(1);
       await expect(editor.locator("pre")).toContainText("const keepThisCode = true;");
       await expect(editor).toContainText("🚀");
       await expect(editor).toContainText("???");
-      await expect(editor.getByTestId("citation")).toHaveCount(4);
+      await expect(editor.getByTestId("citation")).toHaveCount(expectedCitations);
     };
 
-    // 1. First Write notes over existing User blocks (stand-in first tries removing table, guard refuses, retry lands).
+    // 1. First Write notes over existing User blocks: stand-in first tries removing picture + code block, guard refuses with its line, retry lands.
     await pointAndClick(window, window.getByTestId("meeting-write-notes"));
     await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 30_000 });
-    await assertAllFiveKept();
+    await assertAllFiveKept(4);
+    const afterFirstRefusals = await readRefusals();
+    expect(afterFirstRefusals.length).toBeGreaterThanOrEqual(1);
+    expect(afterFirstRefusals.at(-1)).toMatch(
+      /Nothing was written: ¶\d+, ¶\d+ are the User’s and can’t be removed or replaced when writing meeting notes\./,
+    );
 
-    // 2. Sheet menu refill.
+    // Insert a Document chip inside the first AI-written bullet via "@" so the sheet menu refill must keep it.
+    await pointAndClick(window, editor.locator("ul li p").first());
+    await window.keyboard.press("End");
+    await window.keyboard.type(" @");
+    await expect(window.getByTestId("scope-picker")).toBeVisible();
+    await window.keyboard.press("Enter");
+    await expect(editor.getByTestId("document-chip")).toHaveCount(1);
+
+    // 2. Sheet menu refill keeps all 5 User blocks AND the User's Document chip inside the AI bullet.
     const sheet = await openMeetingSheet(window);
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
     await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-first"));
     await expect(editor.locator("h2")).toHaveText(["Customer priorities"], { timeout: 30_000 });
-    await assertAllFiveKept();
+    await assertAllFiveKept(5);
+    await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     // 3. Slash menu refill.
     await editor.locator(":scope > p[data-id], :scope > ul").last().click();
@@ -404,18 +432,30 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await window.keyboard.type("/fixture-second");
     await pointAndClick(window, window.getByTestId("slash-item-meeting-template-fixture-second"));
     await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
-    await assertAllFiveKept();
+    await assertAllFiveKept(5);
+    await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
-    // 4. Fill in again.
+    // 4. Fill in again (heading is already "Open commitments", so wait for its refusal+retry to land).
     const againSheet = await openMeetingSheet(window);
     await pointAndClick(window, againSheet.getByTestId("meeting-sheet-more"));
     await pointAndClick(window, window.getByTestId("meeting-writeup-again"));
+    await expect.poll(async () => (await readRefusals()).length, { timeout: 30_000 }).toBe(4);
     await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
-    await assertAllFiveKept();
+    await assertAllFiveKept(5);
+    await expect(editor.getByTestId("document-chip")).toHaveCount(1);
+
+    const allRefusals = await readRefusals();
+    expect(allRefusals).toHaveLength(4);
+    for (const msg of allRefusals) {
+      expect(msg).toMatch(
+        /Nothing was written: ¶\d+, ¶\d+ are the User’s and can’t be removed or replaced when writing meeting notes\./,
+      );
+    }
   } finally {
     await app.close();
     await removeDataFolder(dir);
     await removeDataFolder(binDir);
+    await removeDataFolder(scenarioDir);
   }
 });
 

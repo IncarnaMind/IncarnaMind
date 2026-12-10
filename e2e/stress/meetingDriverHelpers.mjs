@@ -623,11 +623,18 @@ export async function runMeetingFill({
       : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
 
   if (fault === "drop-then-correct" && userParas.length > 0) {
-    const target = tablePara ?? picturePara ?? codePara ?? userParas[0];
+    const dropTargets = [picturePara, codePara].filter(Boolean);
+    const firstChanges =
+      dropTargets.length > 0
+        ? [
+            ...dropTargets.map((paragraph) => ({ paragraph, remove: true })),
+            ...buildChanges(aiParas),
+          ]
+        : buildChanges([tablePara ?? userParas[0], ...aiParas]);
     const firstTry = await streamAndPropose({
       mindId,
       ...(read?.version ? { version: read.version } : {}),
-      changes: buildChanges([target, ...aiParas]),
+      changes: firstChanges,
       chunkSize: 450,
       sleepMs: 2,
     });

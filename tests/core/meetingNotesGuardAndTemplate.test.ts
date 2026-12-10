@@ -16,6 +16,8 @@ import { createElement } from "../../src/core/answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
+  COMMENT_MARK,
+  DOCUMENT_CHIP_NODE,
   MIND_CONTENT_FIELD,
   type NoteTurnEvent,
   PICTURE_NODE,
@@ -25,6 +27,7 @@ import {
   recordOwnAiTemplateTurn,
   syncOwnAiTemplateWithBlocks,
 } from "../../src/core/meetings/ownAiTemplate";
+import { markKeyOf } from "../../src/shared/markKeys";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { startCore } from "../helpers/core";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
@@ -391,6 +394,202 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       await ordEnded();
       expect(ordinaryRead).not.toContain("(the User wrote this)");
       expect(ordinaryRead).toContain("🚀");
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=a Document chip or comment mark the User puts inside an AI-written bullet in a meeting Note is labelled as the User's in read_mind and refused by the meeting-notes guard so a refill keeps both (#4270); fails_when=either bullet reads as wholly AI-written and can be removed by a refill
+  test("B1b: protects a Document chip and a comment mark added by the User inside AI-written bullets", async () => {
+    let phase: "initial" | "refill" = "initial";
+    let refillRead = "";
+    const refusals: string[] = [];
+
+    const runner = ownAi(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      const readRes = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      });
+      expect(readRes.isError ?? false).toBe(false);
+      const read = readRes.structuredContent as { markdown: string; version: string };
+
+      if (phase === "initial") {
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [
+              {
+                paragraph: "¶0+",
+                text: "## Meeting notes\n\n- Chip target bullet.\n- Comment target bullet.\n- Plain AI bullet.",
+              },
+            ],
+          },
+        });
+        expect(res.isError ?? false, res.content?.[0]?.text).toBe(false);
+        return { kind: "finished", reply: "Initial notes written." } as const;
+      }
+
+      refillRead = read.markdown;
+      const lines = read.markdown.split("\n");
+      const findPara = (needle: string) =>
+        lines
+          .map((line) => /^¶(\d+)\s+(.*)$/.exec(line.trim()) ?? null)
+          .find((m) => m !== null && (m[2] ?? "").includes(needle))?.[1];
+      const chipNum = findPara("Chip target bullet.");
+      const commentNum = findPara("Comment target bullet.");
+      const plainNum = findPara("Plain AI bullet.");
+      expect(chipNum).toBeDefined();
+      expect(commentNum).toBeDefined();
+      expect(plainNum).toBeDefined();
+
+      // Removing the Document-chip bullet must be refused with the guard's line.
+      const badChip = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: [{ paragraph: `¶${chipNum}`, remove: true }],
+        },
+      });
+      expect(badChip.isError).toBe(true);
+      const chipErr = badChip.content?.[0]?.text ?? "";
+      expect(chipErr).toContain(`¶${chipNum}`);
+      expect(chipErr).toContain("can’t be removed or replaced when writing meeting notes");
+      refusals.push(chipErr);
+
+      // Removing the commented bullet must also be refused with the guard's line.
+      const badComment = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: [{ paragraph: `¶${commentNum}`, remove: true }],
+        },
+      });
+      expect(badComment.isError).toBe(true);
+      const commentErr = badComment.content?.[0]?.text ?? "";
+      expect(commentErr).toContain(`¶${commentNum}`);
+      expect(commentErr).toContain("can’t be removed or replaced when writing meeting notes");
+      refusals.push(commentErr);
+
+      // Corrected call replacing only the wholly-AI bullet lands in the same turn.
+      const good = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: [{ paragraph: `¶${plainNum}`, text: "- Refilled AI bullet." }],
+        },
+      });
+      expect(good.isError ?? false, good.content?.[0]?.text).toBe(false);
+      return { kind: "finished", reply: "Kept chip and comment bullets." } as const;
+    });
+
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["We launch Friday."],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(4500);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+
+      // 1. Write initial AI-generated meeting notes and accept them so GENERATED_MARK is committed.
+      const firstWatcher = turnsOf(started.core);
+      const s1 = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Write the notes from the call",
+        purpose: { kind: "meeting-notes", templateId: null },
+      });
+      const e1 = await firstWatcher.ended(s1.kind === "started" ? s1.turnId : undefined);
+      expect(e1.state).toBe("landed");
+      await started.core.applyAskedChanges({
+        answerId: e1.turnId,
+        mindId: started.meeting.mindId,
+        requests: e1.applied.map((a) => a.request),
+      });
+
+      // 2. User inserts a Document chip into AI bullet 1 and adds a comment mark on AI bullet 2 (zero User text).
+      const [snap] = await started.core.readMindContents([started.meeting.mindId]);
+      if (!snap) throw new Error("Expected meeting Mind snapshot.");
+      const doc = new Y.Doc();
+      let userEdit: Uint8Array;
+      try {
+        Y.applyUpdate(doc, snap.state);
+        const before = Y.encodeStateVector(doc);
+        const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+        const walkParagraphs = (parent: Y.XmlFragment | Y.XmlElement, out: Y.XmlElement[]) => {
+          for (const child of parent.toArray()) {
+            if (!(child instanceof Y.XmlElement)) continue;
+            if (child.nodeName === "paragraph") out.push(child);
+            else walkParagraphs(child, out);
+          }
+        };
+        const paras: Y.XmlElement[] = [];
+        walkParagraphs(blocks, paras);
+        const chipBullet = paras.find((p) => p.toString().includes("Chip target bullet."));
+        const commentBullet = paras.find((p) => p.toString().includes("Comment target bullet."));
+        if (!chipBullet || !commentBullet) throw new Error("Expected AI bullets in Note.");
+        doc.transact(() => {
+          chipBullet.push([
+            createElement({
+              type: DOCUMENT_CHIP_NODE,
+              attrs: { documentId: saved.documentId ?? "doc-1", name: "Launch Brief" },
+            }),
+          ]);
+          const commentText = commentBullet
+            .toArray()
+            .find((child): child is Y.XmlText => child instanceof Y.XmlText);
+          if (!commentText) throw new Error("Expected XmlText in comment bullet.");
+          commentText.format(0, commentText.length, {
+            [markKeyOf(COMMENT_MARK, "comment-user-1")]: { id: "comment-user-1" },
+          });
+        });
+        userEdit = Y.encodeStateAsUpdate(doc, before);
+      } finally {
+        doc.destroy();
+      }
+      await started.core.applyMindUpdate(started.meeting.mindId, userEdit);
+
+      // 3. Refill: both modified AI bullets are labelled "(the User changed this)", refused, and preserved.
+      phase = "refill";
+      const refillWatcher = turnsOf(started.core);
+      const s2 = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Refill the meeting notes",
+        purpose: { kind: "meeting-notes", templateId: null },
+      });
+      const e2 = await refillWatcher.ended(s2.kind === "started" ? s2.turnId : undefined);
+      expect(e2.state).toBe("landed");
+
+      expect(refillRead).toMatch(/¶\d+ \(the User changed this\) - Chip target bullet\./);
+      expect(refillRead).toMatch(/¶\d+ \(the User changed this\) - Comment target bullet\./);
+      expect(refillRead).not.toMatch(/\(the User (?:wrote|changed) this\) - Plain AI bullet\./);
+      expect(refusals).toHaveLength(2);
+
+      const [afterSnap] = await started.core.readMindContents([started.meeting.mindId]);
+      if (!afterSnap) throw new Error("Expected Mind snapshot after refill.");
+      const verifyDoc = new Y.Doc();
+      Y.applyUpdate(verifyDoc, afterSnap.state);
+      const xml = verifyDoc.getXmlFragment(MIND_CONTENT_FIELD).toString();
+      verifyDoc.destroy();
+      expect(xml).toContain("<documentchip");
+      expect(xml).toContain("Launch Brief");
+      expect(xml).toContain("comment-user-1");
+      expect(xml).toContain("Comment target bullet.");
+      expect(xml).toContain("Refilled");
     } finally {
       started.core.close();
     }

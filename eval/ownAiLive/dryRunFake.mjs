@@ -370,12 +370,16 @@ async function handleRecordedMeetingPrompt(session, mindId, promptText, emitRepl
       : [{ paragraph: hasExisting ? "¶end+" : "¶0+", text: body }];
 
   if (fault === "drop-then-correct" && userParas.length > 0) {
-    const target = tablePara ?? picturePara ?? codePara ?? userParas[0];
+    const dropTargets = [picturePara, codePara].filter(Boolean);
+    const firstChanges =
+      dropTargets.length > 0
+        ? [...dropTargets.map((paragraph) => ({ paragraph, remove: true })), ...buildChanges(aiParas)]
+        : buildChanges([tablePara ?? userParas[0], ...aiParas]);
     try {
       await session.mcp.callTool("propose_changes", {
         mindId,
         ...(readNote?.version ? { version: readNote.version } : {}),
-        changes: buildChanges([target, ...aiParas]),
+        changes: firstChanges,
       });
     } catch {
       // Guard refused removing User block; retry with only earlier AI paragraphs (or append on Case 6).
