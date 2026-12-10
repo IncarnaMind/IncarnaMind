@@ -71,6 +71,7 @@ export const messages = {
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was checked. Try again.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
+  "agents.ownCheck.problem.unreachable": "{agent} can’t be reached right now.",
   "agents.ownCheck.problem.unreadable":
     "{agent} stopped before finishing. Open the check in {agent}.",
 } as const satisfies Record<string, string>;

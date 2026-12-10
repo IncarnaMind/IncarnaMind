@@ -322,8 +322,11 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     const none = await written();
     expect(await none.core.checkWithOwnAi(none.mindId)).toEqual({ kind: "link" });
 
-    const missing = await written(runner(checks, { kind: "missing" }).adapter);
-    expect(await missing.core.checkWithOwnAi(missing.mindId)).toEqual({ kind: "link" });
+    const installedButBroken = await written(runner(checks, { kind: "missing" }).adapter);
+    expect(await installedButBroken.core.checkWithOwnAi(installedButBroken.mindId)).toMatchObject({
+      kind: "problem",
+      problem: "unreachable",
+    });
 
     const absent = runner(checks, { kind: "missing" }, false);
     const older = await written(absent.adapter);
