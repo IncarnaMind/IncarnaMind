@@ -337,7 +337,58 @@ function judgeSentenceFromHandles(sentenceText, handles) {
         };
       }
     }
-    return { verdict: "supported", cites: [best.token] };
+    const extraCites = [];
+    if (process.env.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS === "1") {
+      const allNums = new Set(handles.flatMap((h) => nums(h.text)));
+      const rawMissingNum = (sentenceText.match(/\d+(?:[.,]\d+)*/g) ?? []).find(
+        (raw) => !allNums.has(raw.replace(/,/g, "")),
+      );
+      if (rawMissingNum) {
+        return {
+          verdict: "not found",
+          explanation: zh ? "给定段落未包含全部数值。" : "Given Passages omit a stated figure.",
+          missingQuery: rawMissingNum,
+        };
+      }
+      const clauses = sentenceText
+        .split(/\s+and\s+|，并/i)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (clauses.length >= 2) {
+        for (const clause of clauses) {
+          const cWords = words(clause).filter((w) => w.length >= 4);
+          const cWordSet = new Set(cWords);
+          const cHan = zh ? hanBigrams(clause) : new Set();
+          let clauseBest = null;
+          let clauseBestScore = 0;
+          for (const h of handles) {
+            const wHits = words(h.text).filter((w) => cWordSet.has(w)).length;
+            let hHits = 0;
+            if (zh) {
+              const hHan = hanBigrams(h.text);
+              for (const bg of cHan) if (hHan.has(bg)) hHits += 1;
+            }
+            const score = zh ? hHits : wHits;
+            if (score > clauseBestScore) {
+              clauseBestScore = score;
+              clauseBest = h;
+            }
+          }
+          const needed = zh ? (cHan.size < 2 ? 0 : 2) : cWords.length < 2 ? 0 : 2;
+          if (clauseBestScore < needed) {
+            return {
+              verdict: "not found",
+              explanation: zh ? "给定段落未覆盖句子全部内容。" : "Given Passages omit part of the claim.",
+              missingQuery: clause,
+            };
+          }
+          if (clauseBest && clauseBest.token !== best.token && !extraCites.includes(clauseBest.token)) {
+            extraCites.push(clauseBest.token);
+          }
+        }
+      }
+    }
+    return { verdict: "supported", cites: [best.token, ...extraCites] };
   }
   return {
     verdict: "not found",
@@ -362,13 +413,15 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
       const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
       let judged = judgeSentenceFromHandles(s.text, handles);
       if (judged.verdict === "not found") {
+        const query = judged.missingQuery ? String(judged.missingQuery).slice(0, 80) : s.text.slice(0, 80);
         const found = await session.mcp
-          .callTool("search", { query: s.text.slice(0, 80), cited: true })
+          .callTool("search", { query, cited: true })
           .catch(() => null);
         const extra = extractHandles(found?.passages ?? []);
-        if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, extra);
+        if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, [...handles, ...extra]);
       }
-      results.push({ n: s.n, ...judged });
+      const { missingQuery: _missingQuery, ...reportJudged } = judged;
+      results.push({ n: s.n, ...reportJudged });
     }
     const reported = await session.mcp.callTool("report_check", { mindId, task, results });
     totalMarked += reported.marked ?? 0;
