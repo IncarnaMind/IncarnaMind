@@ -138,7 +138,11 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
-import { checkedUpdateCitation, type UpdateCitationGuard } from "./updateCitationGuard";
+import {
+  checkedUpdateCitation,
+  type UpdateCitationGuard,
+  type UpdateCitationRefusal,
+} from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -1556,7 +1560,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
-      | "agents.propose.updateCitationNoDelete"
+      | UpdateCitationRefusal
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
       | "agents.propose.visualKept"
@@ -2075,8 +2079,8 @@ export function proposeNamed(
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
   const outcome = change.write((copy) =>
-    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, () => {
-      throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
+    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, (reason) => {
+      throw new ChangeRefused(reason, "");
     }),
   );
   switch (outcome.kind) {

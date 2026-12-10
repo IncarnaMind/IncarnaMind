@@ -10,6 +10,10 @@ export interface UpdateCitationTarget {
   before: string;
   sentence: string;
   after: string;
+  /** True when `before` holds only the trailing context of a long Block (>20,000 chars, #4292). */
+  beforeClipped?: true;
+  /** True when `after` holds only the leading context of a long Block (>20,000 chars, #4292). */
+  afterClipped?: true;
   documentId: string;
   newContentHash: string;
   citationId?: string;
@@ -29,7 +33,7 @@ export type NoteRequestPurpose =
 
 const CONTROL = /[\p{Cc}\p{Cf}]/u;
 const MAX_TEMPLATE_ID = 200;
-const MAX_TARGET_TEXT = 20_000;
+const MAX_TARGET_TEXT = 200_000;
 
 function parseTargetId(value: unknown): string {
   if (typeof value !== "string") throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -60,11 +64,20 @@ function parseUpdateCitationTarget(value: unknown): UpdateCitationTarget | undef
     raw.citationId === undefined || raw.citationId === null
       ? undefined
       : parseTargetId(raw.citationId);
+  const parseOptionalTrue = (field: unknown): true | undefined => {
+    if (field === undefined || field === false) return undefined;
+    if (field === true) return true;
+    throw new InvalidInputError({ key: "error.agent.askRequest" });
+  };
+  const beforeClipped = parseOptionalTrue(raw.beforeClipped);
+  const afterClipped = parseOptionalTrue(raw.afterClipped);
   return {
     blockId: parseTargetId(raw.blockId),
     before: parseTargetText(raw.before, true),
     sentence: parseTargetText(raw.sentence, false),
     after: parseTargetText(raw.after, true),
+    ...(beforeClipped && { beforeClipped }),
+    ...(afterClipped && { afterClipped }),
     documentId: parseTargetId(raw.documentId),
     newContentHash: parseTargetId(raw.newContentHash),
     ...(citationId !== undefined && { citationId }),
