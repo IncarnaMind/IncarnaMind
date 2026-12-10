@@ -1,8 +1,16 @@
-import type { NoteRequestPurpose, Skill } from "../../core/api";
-import type { MessageKey } from "../../shared/i18n";
+import type { Meeting, NoteRequestPurpose, Skill } from "../../core/api";
+import { type MessageKey, translate } from "../../shared/i18n";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
-import { type CallStop, setWriting, useNotesAsked } from "./meetingNotesAsked";
+import { letGoOfUndoneFill } from "./meetingFillSteps";
+import {
+  type CallStop,
+  pendingTemplateOf,
+  setPendingTemplate,
+  setTemplateProblem,
+  setWriting,
+  useNotesAsked,
+} from "./meetingNotesAsked";
 import { checkFromAssistant } from "./mindCheck";
 import { setSelectedPairingForMind } from "./noteConversations";
 import { askInNote, turnApplied, useNoteAsks } from "./ownAiInNote";
@@ -87,16 +95,20 @@ export async function writeMeetingNotes(
       setSelectedPairingForMind(mindId, agentId);
     }
     if (went === "link") {
+      const linkAsk = {
+        kind: "meeting" as const,
+        meetingId: meeting.id,
+        ...(templateId !== undefined && { templateId }),
+      };
       if (agentId) {
         const documentId = meeting.transcript?.documentId ?? undefined;
         const allowed = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
         const chosen = allowed.find((pairing) => pairing.id === agentId);
         if (!chosen) return false;
-        byLink = await askAgent(chosen, mindId, { kind: "meeting", meetingId: meeting.id });
+        byLink = await askAgent(chosen, mindId, linkAsk);
         return byLink;
       }
-      byLink =
-        (await askFirstAgent(mindId, { kind: "meeting", meetingId: meeting.id })) === "asked";
+      byLink = (await askFirstAgent(mindId, linkAsk)) === "asked";
       return byLink;
     }
     // Held behind a reply running, it went: the conversation shows it, and it runs once that ends.
@@ -114,4 +126,67 @@ export async function writeMeetingNotes(
   } finally {
     if (!byLink) setWriting(meeting, false);
   }
+}
+
+/**
+ * Retries filling a stopped meeting's notes and, if the User previously chose a template while no
+ * AI was available, carries that choice straight into `writeMeetingNotes` once the meeting moves
+ * onto the User's own AI (#4319).
+ */
+export async function retryMeetingNotes(
+  meetingId: string,
+  readMeetings: () => readonly Meeting[],
+  subscribe: (listener: () => void) => () => void,
+): Promise<void> {
+  if (letGoOfUndoneFill(meetingId)) {
+    await core.followMeetingFillUndo({ meetingId, undone: true });
+  }
+  const before = readMeetings().find((each) => each.id === meetingId);
+  const savedPending = pendingTemplateOf(meetingId);
+  const pending =
+    savedPending !== undefined
+      ? savedPending
+      : before?.kind === "meeting" &&
+          before.status === "stopped" &&
+          before.fill?.state === "off" &&
+          before.writeupTemplateId
+        ? before.writeupTemplateId
+        : undefined;
+  await core.fillMeetingNotes(meetingId);
+  if (pending === undefined) return;
+  const tryStart = (): boolean => {
+    const current = readMeetings().find((each) => each.id === meetingId);
+    if (current?.kind !== "meeting" || current.status !== "stopped") return true;
+    const state = current.fill?.state;
+    if (state === "waiting" || state === "filling" || state === "filled") {
+      setPendingTemplate(meetingId, undefined);
+      return true;
+    }
+    if (state !== "own-ai") return false;
+    setPendingTemplate(meetingId, undefined);
+    const { skills, settings } = useAppStore.getState();
+    const language = settings?.language ?? "en";
+    const words = meetingWriteNotesRequest(
+      current,
+      skills,
+      (key, params) => translate(language, key, params),
+      pending,
+    );
+    const agentId = current.fill?.agentId ?? null;
+    void writeMeetingNotes(current, words, agentId, { templateId: pending })
+      .then((went) => {
+        if (!went && agentId) setTemplateProblem(meetingId, { kind: "agent-unavailable", agentId });
+      })
+      .catch(useAppStore.getState().reportError);
+    return true;
+  };
+  if (tryStart()) return;
+  let stop: (() => void) | null = null;
+  const timeout = window.setTimeout(() => stop?.(), 10_000);
+  stop = subscribe(() => {
+    if (tryStart()) {
+      window.clearTimeout(timeout);
+      stop?.();
+    }
+  });
 }

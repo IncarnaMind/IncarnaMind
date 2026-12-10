@@ -3,10 +3,11 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import type { Meeting } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
+import { useConnectedAgentsRead, useNoteAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { shortcutLabel } from "../../commands/keymap";
 import { useT } from "../../i18n";
 import { currentTabOf } from "../../layoutSlice";
-import { useTemplateProblem } from "../../meetingNotesAsked";
+import { setTemplateProblem, useTemplateProblem } from "../../meetingNotesAsked";
 import { isLive, isWaitingForPermission, useMeetingOf, useMeetings } from "../../meetings";
 import {
   focusTaken,
@@ -187,6 +188,29 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   // notes can't read them, the card over the control does.
   const [unsent, setUnsent] = useState(false);
   const templateProblem = useTemplateProblem(meeting.id);
+  useReadAgentsToAsk(mindId);
+  const connectedAgents = useConnectedAgentsRead(mindId);
+  const noteAgents = useNoteAgentsRead(mindId);
+  const hasOwnAi =
+    (connectedAgents !== null && connectedAgents.length > 0) ||
+    (noteAgents !== null && noteAgents.length > 0);
+  const hasModel = useAppStore((state) => state.chatReadiness?.ready === true);
+  const localModeCleared = useAppStore(
+    (state) => state.embedding !== null && state.embedding.localOnly !== true,
+  );
+  const templateFillProblemActive =
+    templateProblem?.kind === "fill-problem" &&
+    meeting.fill?.state === "off" &&
+    (templateProblem.problem.kind === "no-model"
+      ? !(hasOwnAi || hasModel)
+      : templateProblem.problem.kind === "local-mode"
+        ? !localModeCleared
+        : true);
+  useEffect(() => {
+    if (templateProblem?.kind === "fill-problem" && !templateFillProblemActive) {
+      setTemplateProblem(meeting.id, null);
+    }
+  }, [meeting.id, templateProblem, templateFillProblemActive]);
   const skills = useAppStore((state) => state.skills);
   const openAiSettings = useAppStore((state) => state.openSettings);
   const notesAgentId = meeting.fill?.agentId ?? null;
@@ -262,7 +286,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
                   />
                 </div>
               )}
-            {!live && templateProblem?.kind === "fill-problem" && meeting.fill?.state === "off" && (
+            {!live && templateFillProblemActive && templateProblem?.kind === "fill-problem" && (
               <div className="meeting-foot-card">
                 <ProblemLine
                   role="alert"

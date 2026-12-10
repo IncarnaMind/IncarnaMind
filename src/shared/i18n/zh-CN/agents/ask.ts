@@ -4,8 +4,14 @@ export const messages = {
   "agents.ask.action": "交给{agent}",
   "agents.ask.continue": "在已打开的对话中继续",
   "agents.ask.continueCopied": "已复制。请打开{agent}，粘贴到你刚才的对话里。",
+  "agents.ask.continueCopiedDefaultTemplate":
+    "已复制。请打开{agent}，粘贴到你刚才的对话里。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.continued": "已复制，并已切到{agent}：粘贴到你刚才的对话里即可。",
+  "agents.ask.continuedDefaultTemplate":
+    "已复制，并已切到{agent}：粘贴到你刚才的对话里即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.copied": "已复制，粘贴到{agent}中即可。",
+  "agents.ask.copiedDefaultTemplate":
+    "已复制，粘贴到{agent}中即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.deckEdit.currentText": "当前文字：{text}",
   "agents.ask.deckEdit.deck": "演示文稿：{name}（documentId：{id}）",
   "agents.ask.deckEdit.request": "要求：{instruction}",
@@ -62,6 +68,8 @@ export const messages = {
   "agents.ask.more": "更多提问方式",
   "agents.ask.noteCommand": "就这篇笔记问你的 AI",
   "agents.ask.opened": "已打开{agent}，请求已填好，在那里发送即可。",
+  "agents.ask.openedDefaultTemplate":
+    "已打开{agent}，请求已填好。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.organize.folder":
     "只整理直接放在文件夹 {folder} 里的文档。如果建议移动，只能移入这些子文件夹：{folders}，或按名称新建的子文件夹（会建在这个文件夹里）。没有合适的就留在原处。",
   "agents.ask.organize.loose": "只整理还没放进文件夹的文档（folderId 为 null）。",
