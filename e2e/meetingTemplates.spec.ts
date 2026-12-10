@@ -29,6 +29,7 @@ import {
   setLanguage,
   setWindowSize,
   stopMeeting,
+  transcriptSaved,
 } from "./app";
 import {
   assertNoBuiltInChatModel,
@@ -51,6 +52,19 @@ const COPY = {
     width: 900,
   },
 } as const;
+
+/**
+ * The lines the stopped meeting's saved Transcript holds, each of which the stand-in cites once.
+ * How many depends on how long the meeting recorded: a line a side for each two seconds of sound.
+ */
+async function linesHeard(window: Page): Promise<number> {
+  await transcriptSaved(window);
+  const lines = await (await coreOf(window)).evaluate(
+    async (core) => (await core.listMeetings())[0]?.transcript?.lines ?? 0,
+  );
+  expect(lines).toBeGreaterThanOrEqual(2);
+  return lines;
+}
 
 async function shot(window: Page, name: string): Promise<void> {
   const directory = process.env.INCARNAMIND_SCREENSHOTS;
@@ -123,8 +137,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await pointAndClick(window, writeNotes);
         await expect(editor.locator("h2")).toHaveText([words.first], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
-        await expect(editor.getByTestId("citation")).toHaveCount(4);
-        await expect(editor.locator("li")).toHaveCount(4);
+        const heard = await linesHeard(window);
+        await expect(editor.getByTestId("citation")).toHaveCount(heard);
+        await expect(editor.locator("li")).toHaveCount(heard);
         await expect.poll(selected).toBe(ids[0]);
         await shot(window, `meeting-template-saved-${language}`);
 
@@ -137,8 +152,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await option.click();
         await expect(editor.locator("h2")).toHaveText([words.second], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
-        await expect(editor.getByTestId("citation")).toHaveCount(4);
-        await expect(editor.locator("li")).toHaveCount(4);
+        await expect(editor.getByTestId("citation")).toHaveCount(heard);
+        await expect(editor.locator("li")).toHaveCount(heard);
         await expect.poll(selected).toBe(ids[1]);
         await editor.focus();
         await window.keyboard.press("ControlOrMeta+z");
@@ -226,7 +241,7 @@ for (const { language, heading, problemPattern } of [
       await pointAndClick(window, tryAgain);
       const editor = window.getByTestId("mind-editor");
       await expect(editor.locator("h2")).toHaveText([heading], { timeout: 30_000 });
-      await expect(editor.getByTestId("citation")).toHaveCount(4);
+      await expect(editor.getByTestId("citation")).toHaveCount(await linesHeard(window));
       await expect
         .poll(() =>
           bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
@@ -529,7 +544,8 @@ test("first Write notes and all three refill ways keep User table, picture, code
     // 1. First Write notes over existing User blocks: stand-in first tries removing picture + code block, guard refuses with its line, retry lands.
     await pointAndClick(window, window.getByTestId("meeting-write-notes"));
     await expect(editor.locator("h2")).toHaveText(["Meeting notes"], { timeout: 30_000 });
-    await assertAllFiveKept(4);
+    const heard = await linesHeard(window);
+    await assertAllFiveKept(heard);
     const afterFirstRefusals = await readRefusals();
     expect(afterFirstRefusals.length).toBeGreaterThanOrEqual(1);
     expect(afterFirstRefusals.at(-1)).toMatch(
@@ -544,12 +560,13 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await window.keyboard.press("Enter");
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
-    // 2. Sheet menu refill keeps all 5 User blocks AND the User's Document chip inside the AI bullet.
+    // 2. Sheet menu refill keeps all 5 User blocks AND the User's Document chip inside the AI bullet,
+    // so that bullet's Citation stays beside the new one per line.
     const sheet = await openMeetingSheet(window);
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
     await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-first"));
     await expect(editor.locator("h2")).toHaveText(["Customer priorities"], { timeout: 30_000 });
-    await assertAllFiveKept(5);
+    await assertAllFiveKept(heard + 1);
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     // 3. Slash menu refill.
@@ -560,7 +577,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await window.keyboard.type("/fixture-second");
     await pointAndClick(window, window.getByTestId("slash-item-meeting-template-fixture-second"));
     await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
-    await assertAllFiveKept(5);
+    await assertAllFiveKept(heard + 1);
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     // 4. Fill in again (heading is already "Open commitments", so wait for its refusal+retry to land).
@@ -569,7 +586,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await pointAndClick(window, window.getByTestId("meeting-writeup-again"));
     await expect.poll(async () => (await readRefusals()).length, { timeout: 30_000 }).toBe(4);
     await expect(editor.locator("h2")).toHaveText(["Open commitments"], { timeout: 30_000 });
-    await assertAllFiveKept(5);
+    await assertAllFiveKept(heard + 1);
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     const allRefusals = await readRefusals();

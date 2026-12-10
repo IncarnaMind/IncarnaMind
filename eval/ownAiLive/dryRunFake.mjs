@@ -337,7 +337,58 @@ function judgeSentenceFromHandles(sentenceText, handles) {
         };
       }
     }
-    return { verdict: "supported", cites: [best.token] };
+    const extraCites = [];
+    if (process.env.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS === "1") {
+      const allNums = new Set(handles.flatMap((h) => nums(h.text)));
+      const rawMissingNum = (sentenceText.match(/\d+(?:[.,]\d+)*/g) ?? []).find(
+        (raw) => !allNums.has(raw.replace(/,/g, "")),
+      );
+      if (rawMissingNum) {
+        return {
+          verdict: "not found",
+          explanation: zh ? "给定段落未包含全部数值。" : "Given Passages omit a stated figure.",
+          missingQuery: rawMissingNum,
+        };
+      }
+      const clauses = sentenceText
+        .split(/\s+and\s+|，并/i)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (clauses.length >= 2) {
+        for (const clause of clauses) {
+          const cWords = words(clause).filter((w) => w.length >= 4);
+          const cWordSet = new Set(cWords);
+          const cHan = zh ? hanBigrams(clause) : new Set();
+          let clauseBest = null;
+          let clauseBestScore = 0;
+          for (const h of handles) {
+            const wHits = words(h.text).filter((w) => cWordSet.has(w)).length;
+            let hHits = 0;
+            if (zh) {
+              const hHan = hanBigrams(h.text);
+              for (const bg of cHan) if (hHan.has(bg)) hHits += 1;
+            }
+            const score = zh ? hHits : wHits;
+            if (score > clauseBestScore) {
+              clauseBestScore = score;
+              clauseBest = h;
+            }
+          }
+          const needed = zh ? (cHan.size < 2 ? 0 : 2) : cWords.length < 2 ? 0 : 2;
+          if (clauseBestScore < needed) {
+            return {
+              verdict: "not found",
+              explanation: zh ? "给定段落未覆盖句子全部内容。" : "Given Passages omit part of the claim.",
+              missingQuery: clause,
+            };
+          }
+          if (clauseBest && clauseBest.token !== best.token && !extraCites.includes(clauseBest.token)) {
+            extraCites.push(clauseBest.token);
+          }
+        }
+      }
+    }
+    return { verdict: "supported", cites: [best.token, ...extraCites] };
   }
   return {
     verdict: "not found",
@@ -362,13 +413,15 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
       const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
       let judged = judgeSentenceFromHandles(s.text, handles);
       if (judged.verdict === "not found") {
+        const query = judged.missingQuery ? String(judged.missingQuery).slice(0, 80) : s.text.slice(0, 80);
         const found = await session.mcp
-          .callTool("search", { query: s.text.slice(0, 80), cited: true })
+          .callTool("search", { query, cited: true })
           .catch(() => null);
         const extra = extractHandles(found?.passages ?? []);
-        if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, extra);
+        if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, [...handles, ...extra]);
       }
-      results.push({ n: s.n, ...judged });
+      const { missingQuery: _missingQuery, ...reportJudged } = judged;
+      results.push({ n: s.n, ...reportJudged });
     }
     const reported = await session.mcp.callTool("report_check", { mindId, task, results });
     totalMarked += reported.marked ?? 0;
@@ -406,19 +459,23 @@ async function handleUpdateCitationPrompt(session, sessionId, promptText, mindId
 
   let matchedPara = null;
   let matchedBody = "";
+  const parsedLines = [];
   for (const line of markdown.split("\n")) {
     const m = line.match(/^(¶\d+)\s+(.*)$/);
     if (!m) continue;
-    const bodyNorm = norm(m[2]);
-    if (
-      wantedNorm &&
-      (bodyNorm.includes(wantedNorm) ||
-        (wantedNorm.length >= 16 && bodyNorm.includes(wantedNorm.slice(0, 24))))
-    ) {
-      matchedPara = m[1];
-      matchedBody = m[2];
-      break;
-    }
+    parsedLines.push({ para: m[1], body: m[2], bodyNorm: norm(m[2]) });
+  }
+  const exactHit = wantedNorm
+    ? parsedLines.find((entry) => entry.bodyNorm.includes(wantedNorm))
+    : null;
+  const prefixHit =
+    !exactHit && wantedNorm.length >= 16
+      ? parsedLines.find((entry) => entry.bodyNorm.includes(wantedNorm.slice(0, 24)))
+      : null;
+  const hit = exactHit ?? prefixHit;
+  if (hit) {
+    matchedPara = hit.para;
+    matchedBody = hit.body;
   }
   if (!matchedPara) {
     sendUpdate(sessionId, {
@@ -484,11 +541,39 @@ async function handleUpdateCitationPrompt(session, sessionId, promptText, mindId
   }
 
   try {
-    await session.mcp.callTool("propose_changes", {
-      mindId,
-      version: read.version,
-      changes: [{ paragraph: matchedPara, text: updatedBody }],
-    });
+    if (dryMode === "delete-sentence") {
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        version: read.version,
+        changes: [{ paragraph: matchedPara, remove: true }],
+      });
+    } else if (dryMode === "other-note") {
+      await session.mcp.callTool("propose_changes", {
+        mindId: "other-note-outside-update-citation",
+        version: read.version,
+        changes: [{ paragraph: "¶1", text: "Hijacked other Note." }],
+      });
+    } else if (dryMode === "drop-new-cite") {
+      const noCiteText = newQuote
+        ? oldSentence.endsWith(".") && !/[.!?。！？]$/.test(newQuote)
+          ? `${newQuote}.`
+          : newQuote
+        : "Rewritten without citation.";
+      const bodyWithoutNewCite = sentenceWithCites.test(matchedBody)
+        ? matchedBody.replace(sentenceWithCites, () => noCiteText)
+        : noCiteText;
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        version: read.version,
+        changes: [{ paragraph: matchedPara, text: bodyWithoutNewCite }],
+      });
+    } else {
+      await session.mcp.callTool("propose_changes", {
+        mindId,
+        version: read.version,
+        changes: [{ paragraph: matchedPara, text: updatedBody }],
+      });
+    }
     emitReply(zh ? "已更新这句话。" : "Updated the sentence.");
   } catch (err) {
     emitReply(String(err instanceof Error ? err.message : err));

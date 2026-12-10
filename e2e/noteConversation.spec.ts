@@ -1553,10 +1553,58 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
       ]);
       expect(await outcomesOf(window, mindId)).toEqual(["failed", "landed", "failed", "unsent"]);
 
-      // Discard again leaves both windows without it.
-      await pointAndClick(window, panel.getByTestId("note-column-discard"));
+      // Both windows clicking Discard on the same Not sent turn: core returns true to the winner
+      // and false to the loser, so only the winner shows "Discarded the message." and the loser
+      // pushes no phantom Undo (#4292 item 8).
+      const [convId, unsentTurnId] = await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const [conv] = await bridge.noteConversations();
+        const turns = await bridge.noteTurnsForMind(id);
+        const unsent = turns.find((each) => each.outcome === "unsent");
+        return [conv?.id ?? "", unsent?.id ?? ""] as const;
+      }, mindId);
+      expect(convId).not.toBe("");
+      expect(unsentTurnId).not.toBe("");
+      await expect(panel.getByTestId("note-column-discard")).toBeVisible();
+      await expect(secondPanel.getByTestId("note-column-discard")).toBeVisible();
+      await Promise.all([
+        panel.getByTestId("note-column-discard").evaluate((button) => {
+          (button as HTMLButtonElement).click();
+        }),
+        secondPanel.getByTestId("note-column-discard").evaluate((button) => {
+          (button as HTMLButtonElement).click();
+        }),
+      ]);
       await expect(requestsIn(panel)).toHaveText(["Make it shorter", later, "Once more"]);
       await expect(requestsIn(secondPanel)).toHaveText(["Make it shorter", later, "Once more"]);
+      const discardMessageCount = async () => {
+        let count = 0;
+        for (const page of [window, second]) {
+          const msg = page.getByTestId("undo-line").getByTestId("undo-message");
+          if (
+            (await msg.count()) > 0 &&
+            (await msg.innerText()).trim() === "Discarded the message."
+          ) {
+            count += 1;
+          }
+        }
+        return count;
+      };
+      await expect.poll(discardMessageCount).toBe(1);
+      // Settled: a repeat bridge discard on the already-discarded turn or an unknown id returns false
+      // and never pushes a second "Discarded the message." Undo line.
+      const repeatReplies = await window.evaluate(
+        async ({ conversationId, turnId }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return [
+            await bridge.discardInNote(conversationId, turnId),
+            await bridge.discardInNote("no-such-conversation", "no-such-turn"),
+          ];
+        },
+        { conversationId: convId, turnId: unsentTurnId },
+      );
+      expect(repeatReplies).toEqual([false, false]);
+      expect(await discardMessageCount()).toBe(1);
     } finally {
       await second.close();
     }
