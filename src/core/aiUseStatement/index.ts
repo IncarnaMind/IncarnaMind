@@ -8,6 +8,7 @@
 import type * as Y from "yjs";
 import type { LiveDocument } from "../../shared/citations";
 import { translate } from "../../shared/i18n";
+import { formatModelAtPlace } from "../../shared/modelName";
 import { mindName } from "../../shared/naming";
 import type { NodeJSON } from "../answers/blocks";
 import {
@@ -43,11 +44,19 @@ export interface AiUseStatementOptions {
 }
 
 /** A model as the statement names it: "Claude Haiku 5.5 (Anthropic)", or without the service for one on this computer. */
-function modelNamer(providers: readonly ChatProvider[]) {
-  return (providerId: string | null, modelId: string | null): string | null => {
-    const model = describeModel(providers, providerId, modelId);
-    return (
-      model && (model.place.kind === "service" ? `${model.name} (${model.place.name})` : model.name)
+function modelNamer(providers: readonly ChatProvider[], language: Language) {
+  return (
+    providerId: string | null,
+    modelId: string | null,
+    agent?: string | null,
+  ): string | null => {
+    const model = describeModel(providers, providerId, modelId, agent);
+    if (!model) return null;
+    const place = model.place.kind === "service" ? model.place.name : null;
+    return formatModelAtPlace(model.name, place, (name, service) =>
+      agent
+        ? translate(language, "checkRecord.modelAt", { name, place: service })
+        : `${name} (${service})`,
     );
   };
 }
@@ -58,7 +67,7 @@ export function createAiUseStatement(options: AiUseStatementOptions) {
     async create(mindId: unknown): Promise<Mind> {
       const source = options.mind(mindId);
       const language = options.language();
-      const modelNames = modelNamer(await options.providers());
+      const modelNames = modelNamer(await options.providers(), language);
       const entries = options.entries(source.id);
       const figures = options.read(source.id, (fragment) =>
         readFigures({

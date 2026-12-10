@@ -6,6 +6,7 @@ import {
   type CoreBridge,
   MIND_CONTENT_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
+  PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   WORD_CHANGE_ID,
@@ -18,6 +19,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  frontMind,
   launchApp,
   pointAndClick,
   removeDataFolder,
@@ -77,6 +79,8 @@ async function arriveProposal(
     noSpace?: boolean;
     /** When true, marks the proposal request as a Word tracked change (`theirs: true`). */
     wordChange?: boolean;
+    /** When true, inserts a new whole-block added paragraph at `paragraphIndex` (`PROPOSAL_ATTRIBUTE`). */
+    wholeBlockAdd?: boolean;
   },
 ): Promise<void> {
   const bytes = await window.evaluate(async (id) => {
@@ -91,31 +95,44 @@ async function arriveProposal(
 
   doc.transact(() => {
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
-    const para = blocks.get(spec.paragraphIndex);
-    if (!(para instanceof Y.XmlElement)) {
-      throw new Error(`Paragraph ${spec.paragraphIndex} not found`);
-    }
-    const textNode = para.get(0);
-    if (!(textNode instanceof Y.XmlText)) {
-      throw new Error(`Text node in paragraph ${spec.paragraphIndex} not found`);
-    }
-    const currentText = textNode.toString();
-    const ref = {
-      id: spec.proposalId,
-      request: spec.requestId,
-      ...(spec.appendOnly ? {} : { target: targetHash(currentText) }),
-    };
-    if (spec.appendOnly) {
-      textNode.insert(
-        currentText.length,
-        spec.noSpace ? spec.replacement : ` ${spec.replacement}`,
-        {
-          [PROPOSAL_INSERT_MARK]: ref,
-        },
-      );
+    if (spec.wholeBlockAdd) {
+      const added = new Y.XmlElement("paragraph");
+      added.setAttribute(PROPOSAL_ATTRIBUTE, {
+        id: spec.proposalId,
+        request: spec.requestId,
+        kind: "insert",
+      } as unknown as string);
+      const text = new Y.XmlText();
+      text.insert(0, spec.replacement);
+      added.insert(0, [text]);
+      blocks.insert(spec.paragraphIndex, [added]);
     } else {
-      textNode.format(0, currentText.length, { [PROPOSAL_DELETE_MARK]: ref });
-      textNode.insert(currentText.length, spec.replacement, { [PROPOSAL_INSERT_MARK]: ref });
+      const para = blocks.get(spec.paragraphIndex);
+      if (!(para instanceof Y.XmlElement)) {
+        throw new Error(`Paragraph ${spec.paragraphIndex} not found`);
+      }
+      const textNode = para.get(0);
+      if (!(textNode instanceof Y.XmlText)) {
+        throw new Error(`Text node in paragraph ${spec.paragraphIndex} not found`);
+      }
+      const currentText = textNode.toString();
+      const ref = {
+        id: spec.proposalId,
+        request: spec.requestId,
+        ...(spec.appendOnly ? {} : { target: targetHash(currentText) }),
+      };
+      if (spec.appendOnly) {
+        textNode.insert(
+          currentText.length,
+          spec.noSpace ? spec.replacement : ` ${spec.replacement}`,
+          {
+            [PROPOSAL_INSERT_MARK]: ref,
+          },
+        );
+      } else {
+        textNode.format(0, currentText.length, { [PROPOSAL_DELETE_MARK]: ref });
+        textNode.insert(currentText.length, spec.replacement, { [PROPOSAL_INSERT_MARK]: ref });
+      }
     }
     doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(
       spec.requestId,
@@ -1236,6 +1253,115 @@ test("multi-change selection highlights every change it resolves whole, and Prev
   }
 });
 
+test("a same-request change arriving next to the card under review stays a separate card while the reviewed card keeps its extent (#4263)", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  try {
+    await setLanguage(window, "en");
+
+    for (const mode of ["wide", "narrow"] as const) {
+      await setWindowSize(app, window, mode === "narrow" ? 1100 : 1440, 860);
+      const mindId = await writeNote(window, `Card extent ${mode}`, [
+        { text: "Start " },
+        { text: "First paragraph under review." },
+        { text: "Second adjacent paragraph." },
+      ]);
+      await openFromAllByKey(window, `mind:${mindId}`);
+      const editor = window.getByTestId("mind-editor");
+      await expect(editor.locator(":scope > p")).toHaveCount(3);
+      if (mode === "wide") {
+        if ((await window.getByTestId("change-cards-layer").count()) === 0) {
+          await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        }
+      } else if ((await window.getByTestId("change-cards-layer").count()) > 0) {
+        await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+      }
+
+      // Inline same-paragraph arrival from the SAME request while p1 is under review.
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 0,
+        proposalId: `same-a-${mode}`,
+        requestId: `req-same-inline-${mode}`,
+        replacement: "AAA",
+        appendOnly: true,
+        noSpace: true,
+      });
+      await placeCaretAtRun(window, 0, "AAA", 1);
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["AAA"]);
+      if (mode === "wide") {
+        await expect(window.getByTestId("change-card")).toHaveCount(1);
+      }
+
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 0,
+        proposalId: `same-b-${mode}`,
+        requestId: `req-same-inline-${mode}`,
+        replacement: "BBB",
+        appendOnly: true,
+        noSpace: true,
+      });
+      if (mode === "wide") {
+        await expect(window.getByTestId("change-card")).toHaveCount(2);
+      } else {
+        await expect(
+          window.getByTestId("changes-foot-bar").getByTestId("changes-foot-position"),
+        ).toHaveText("1/2");
+      }
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["AAA"]);
+
+      // Accepting resolves ONLY the reviewed card (same-a); same-b stays waiting as its own card.
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator(`[data-proposal-id="same-a-${mode}"]`)).toHaveCount(0);
+      await expect(editor.locator(`[data-proposal-id="same-b-${mode}"]`)).toHaveCount(1);
+
+      // Adjacent whole-block arrival from the SAME request while block 1 is under review.
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 1,
+        proposalId: `blk-a-${mode}`,
+        requestId: `req-same-block-${mode}`,
+        replacement: "Added first block.",
+        wholeBlockAdd: true,
+      });
+      await placeCaretAtRun(window, 1, "Added first block.", 3);
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["Added first block."]);
+
+      await arriveProposal(window, mindId, {
+        paragraphIndex: 2,
+        proposalId: `blk-b-${mode}`,
+        requestId: `req-same-block-${mode}`,
+        replacement: "Added second block.",
+        wholeBlockAdd: true,
+      });
+      if (mode === "wide") {
+        // same-b in paragraph 0 + blk-a in paragraph 1 + blk-b in paragraph 2 = 3 separate cards.
+        await expect(window.getByTestId("change-card")).toHaveCount(3);
+      } else {
+        await expect(
+          window.getByTestId("changes-foot-bar").getByTestId("changes-foot-position"),
+        ).toHaveText("2/3");
+      }
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["Added first block."]);
+
+      if (mode === "wide") {
+        await pointAndClick(
+          window,
+          window.getByTestId("change-card").nth(1).getByTestId("change-reject"),
+        );
+      } else {
+        await pointAndClick(
+          window,
+          window.getByTestId("changes-foot-bar").getByTestId("changes-foot-reject"),
+        );
+      }
+      await expect(editor).not.toContainText("Added first block.");
+      await expect(editor).toContainText("Added second block.");
+    }
+  } finally {
+    await app.close();
+  }
+});
+
 test("with three concurrent runs and the conversation column open, Stop in the column stops only the shown run and Stop in a Note foot stops only that Note (#4243)", async () => {
   test.setTimeout(180_000);
   await writeFile(join(bin, "mode"), "wait");
@@ -1403,9 +1529,34 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     await pointAndClick(window, window.getByTestId("note-column-close"));
     await expect(column).toHaveCount(0);
 
-    // In Note Alpha's foot (with convD selected), Stop stops ONLY Note Alpha's run (convA); convD keeps running!
+    // In Note Alpha's folded foot (with convA running in Note Alpha and convD selected in Note Beta):
+    // Stop and the chip beside it belong to Note Alpha; Note Beta's run is named apart with its own
+    // way to open Note Beta, in EN and ZH (#4260).
     await expect(askBox).toBeVisible();
-    await expect(askBox.getByTestId("note-ask-working-note")).toContainText("Note Beta");
+    await expect(window.getByTestId("conversation-menu")).toBeHidden();
+    for (const lang of ["en", "zh-CN"] as const) {
+      await setLanguage(window, lang);
+      await expect(askBox.getByTestId("note-ask-working-note")).toHaveCount(0);
+      await expect(askBox.getByTestId("note-ask-note-chip")).toContainText("Note Alpha");
+      await expect(askBox.getByTestId("note-ask-stop")).toBeVisible();
+      const apart = askBox.getByTestId("note-ask-other-note-running");
+      await expect(apart).toBeVisible();
+      await expect(apart).toContainText("Note Beta");
+      await expect(apart.getByTestId("note-ask-other-note-running-open")).toHaveText(
+        lang === "en" ? "Open “Note Beta”" : "打开“Note Beta”",
+      );
+      if (process.env.INCARNAMIND_4260_SHOT_DIR) {
+        await window.screenshot({
+          path: join(process.env.INCARNAMIND_4260_SHOT_DIR, `after-folded-foot-${lang}.png`),
+        });
+      }
+    }
+    await setLanguage(window, "en");
+    // Pressing Note Beta's own open control switches to Note Beta.
+    await pointAndClick(window, askBox.getByTestId("note-ask-other-note-running-open"));
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", noteB, { timeout: 15_000 });
+    await openFromAllByKey(window, `mind:${noteA}`);
+    await expect(askBox.getByTestId("note-ask-note-chip")).toContainText("Note Alpha");
     await expect(askBox.getByTestId("note-ask-stop")).toBeVisible();
     await pointAndClick(window, askBox.getByTestId("note-ask-stop"));
 
@@ -1413,6 +1564,7 @@ test("with three concurrent runs and the conversation column open, Stop in the c
     // Now Note Alpha has no running turn -> Note Alpha's foot shows NO Stop button even though convD runs.
     await expect(askBox.getByTestId("note-ask-stop")).toHaveCount(0);
     await expect(askBox.getByTestId("note-ask-send")).toBeVisible();
+    await expect(askBox.getByTestId("note-ask-other-note-running")).toHaveCount(0);
 
     // Re-open the column (still showing convD in Note Beta while Note Alpha is in front) and press Escape
     // inside the column composer: Escape stops the shown conversation (convD), never mind-a (#4243 B4).

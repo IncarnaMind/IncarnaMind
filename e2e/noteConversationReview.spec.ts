@@ -1,4 +1,4 @@
-import { chmod, realpath, utimes, writeFile } from "node:fs/promises";
+import { chmod, realpath, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -615,7 +615,7 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
   }
 });
 
-test("previously installed program missing at preflight clears Working, shows Not sent and missing problem without opening a link in EN and ZH (#4243)", async () => {
+test("installed program with failing version probe says unreachable, and removed program says missing on both Ask and Check without opening a link in EN and ZH (#4243, #4260)", async () => {
   test.setTimeout(180_000);
   const launch = async () => {
     const launched = await launchApp(dataDir, {
@@ -651,7 +651,7 @@ test("previously installed program missing at preflight clears Working, shows No
     const noteId = await writeNote(
       running.window,
       "Harbour brief",
-      [{ text: "Morning ferry notes." }],
+      [{ text: "The morning ferry leaves at 07:40." }],
       { folderId },
     );
     await openNoteById(running.window, noteId);
@@ -659,16 +659,23 @@ test("previously installed program missing at preflight clears Working, shows No
     const input = () => group().getByTestId("note-ask-input");
     await expect(input()).toBeVisible({ timeout: 20_000 });
 
+    // 1. Binary stays on disk, but its --version probe fails: both Ask and Check report
+    //    "can’t be reached right now" / "暂时无法连接", never "isn’t installed" (#4260 #2).
     await nextMode("missing");
 
-    const checkIn = async (lang: "en" | "zh-CN", requestText: string) => {
+    const expectAskProblem = async (
+      lang: "en" | "zh-CN",
+      requestText: string,
+      key: "noteAsk.problem.unreachable" | "noteAsk.problem.missing",
+      forbidden: string,
+    ) => {
       await setLanguage(running.window, lang);
       await pointAndClick(running.window, input());
       await input().fill(requestText);
       await running.window.keyboard.press("Enter");
-      await expect(
-        group().locator('[data-testid="note-ask-pill"][data-state="failed"]'),
-      ).toContainText(translate(lang, "noteAsk.problem.missing", { agent: "Claude Code" }));
+      const pill = group().locator('[data-testid="note-ask-pill"][data-state="failed"]');
+      await expect(pill).toContainText(translate(lang, key, { agent: "Claude Code" }));
+      await expect(pill).not.toContainText(forbidden);
       expect(
         (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
       ).toHaveLength(0);
@@ -685,8 +692,47 @@ test("previously installed program missing at preflight clears Working, shows No
       ).toHaveText(lang === "en" ? "Not sent" : "未发送");
     };
 
-    await checkIn("en", "Check the morning timetable");
-    await checkIn("zh-CN", "检查早班渡轮时刻表");
+    const expectCheckProblem = async (
+      lang: "en" | "zh-CN",
+      key: "agents.ownCheck.problem.unreachable" | "noteAsk.problem.missing",
+      forbidden: string,
+    ) => {
+      await setLanguage(running.window, lang);
+      const checkBtn = group().getByTestId("note-check");
+      await expect(checkBtn).toBeVisible();
+      const stateBefore = await checkBtn.getAttribute("data-state");
+      await pointAndClick(running.window, checkBtn);
+      const line = running.window.getByTestId("checks-asked");
+      if (stateBefore === "check") {
+        await expect(checkBtn).toHaveAttribute("data-state", "failed", { timeout: 15_000 });
+        if ((await line.count()) === 0) {
+          await pointAndClick(running.window, checkBtn);
+        }
+      }
+      await expect(line).toBeVisible({ timeout: 15_000 });
+      await expect(line).toContainText(translate(lang, key, { agent: "Claude Code" }));
+      await expect(line).not.toContainText(forbidden);
+      expect(
+        (await urlsOpened(running.app)).filter((url) => url.startsWith("claude-cli://")),
+      ).toHaveLength(0);
+      await running.window.keyboard.press("Escape");
+      await expect(line).toHaveCount(0);
+    };
+
+    await expectAskProblem(
+      "en",
+      "Check the morning timetable",
+      "noteAsk.problem.unreachable",
+      "isn’t installed",
+    );
+    await expectCheckProblem("en", "agents.ownCheck.problem.unreachable", "isn’t installed");
+    await expectAskProblem(
+      "zh-CN",
+      "检查早班渡轮时刻表",
+      "noteAsk.problem.unreachable",
+      "尚未安装",
+    );
+    await expectCheckProblem("zh-CN", "agents.ownCheck.problem.unreachable", "尚未安装");
 
     await running.window.reload();
     await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId, {
@@ -695,6 +741,19 @@ test("previously installed program missing at preflight clears Working, shows No
     const panel = await ensurePanelOpen(running.window);
     await expect(panel.getByTestId("note-column-working")).toHaveCount(0);
     await expect(panel.getByTestId("note-column-not-sent")).toHaveCount(2);
+
+    // 2. Remove the binary from disk after it was seen installed: both Ask and Check report
+    //    missing ("isn’t installed") without falling back to a link (#4243, #4260 #3).
+    await unlink(join(bin, "claude"));
+    await expectAskProblem(
+      "en",
+      "Ask after uninstall",
+      "noteAsk.problem.missing",
+      "can’t be reached",
+    );
+    await expectAskProblem("zh-CN", "卸载后提问", "noteAsk.problem.missing", "暂时无法连接");
+    await expectCheckProblem("en", "noteAsk.problem.missing", "can’t be reached");
+    await expectCheckProblem("zh-CN", "noteAsk.problem.missing", "暂时无法连接");
   } finally {
     await running.app.close();
   }

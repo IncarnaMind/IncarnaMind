@@ -4,10 +4,17 @@ import { TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { beforeEach, describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
-import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core/api";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_INSERT_MARK,
+} from "../../src/core/api";
 import {
   ChangeCardMarks,
   changeCardMarksKey,
+  groupChangeCardsIn,
   selectedCardIdsIn,
   setSelectedCardIds,
   setShortcutTargetIds,
@@ -16,7 +23,11 @@ import {
   shortcutTargetIdsIn,
 } from "../../src/renderer/src/editor/changeCardDecorations";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { ProposalReview, pendingIn } from "../../src/renderer/src/editor/proposalReview";
+import {
+  ProposalReview,
+  pendingIn,
+  proposalReviewKey,
+} from "../../src/renderer/src/editor/proposalReview";
 import { APPLIED_CHANGE_KEY } from "../../src/shared/appliedChangeRecord";
 
 beforeEach(() => {
@@ -327,5 +338,136 @@ describe("ChangeCardMarks with Yjs updates", () => {
     setSteppedCardIds(editor, ["a"]);
     expect(shortcutProposalIdsIn(editor.state)).toEqual(["a", "b", "c"]);
     expect(currentTexts()).toEqual(["oldA", "newA", "BBB", "oldC", "newC"]);
+  });
+
+  // protects=a further change from the same request arriving next to the card under review becomes its own card instead of expanding the card being decided on (#4263); fails_when=groupChangeCards merges the arriving change into the card under review so highlight and Accept expand to include it
+  test("a further change from the same request arriving next to the card under review stays on its own card (#4263)", () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+    const insertMark = editor.schema.marks.proposalInsert;
+    if (!insertMark) throw new Error("proposal marks missing");
+
+    // First change `p1` arrives and is placed under review (caret inside `p1`).
+    const tr = editor.state.tr
+      .insert(
+        1,
+        editor.schema.text("First change.", [insertMark.create({ id: "p1", request: "req-1" })]),
+      )
+      .insertText(" ", 14);
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 4)));
+
+    const currentTexts = () =>
+      [...editor.view.dom.querySelectorAll(".proposal-current")].map((el) => el.textContent);
+    expect(currentTexts()).toEqual(["First change."]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["p1"]);
+
+    // Second change `p2` from the SAME request arrives next to `p1` in the same paragraph via Yjs.
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    remote.transact(() => {
+      const blocks = remote.getXmlFragment(MIND_CONTENT_FIELD);
+      const para = blocks.get(0);
+      if (para instanceof Y.XmlElement) {
+        const text = para.get(0);
+        if (text instanceof Y.XmlText) {
+          text.insert(text.length, "Second change.", {
+            [PROPOSAL_INSERT_MARK]: { id: "p2", request: "req-1" },
+          });
+        }
+      }
+    });
+    const update = Y.encodeStateAsUpdate(remote, Y.encodeStateVector(doc));
+    remote.destroy();
+    Y.applyUpdate(doc, update, "remote");
+
+    // The card under review (`p1`) keeps its exact extent; `p2` is NOT highlighted or targeted by Accept.
+    expect(pendingIn(editor.state).map((p) => [p.id, p.request])).toEqual([
+      ["p1", "req-1"],
+      ["p2", "req-1"],
+    ]);
+    expect(groupChangeCardsIn(editor.state).map((c) => c.ids)).toEqual([["p1"], ["p2"]]);
+    expect(currentTexts()).toEqual(["First change."]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["p1"]);
+
+    // Third change `p0` arriving immediately BEFORE `p1` (while caret is inside `p1`) also stays
+    // separate and never steals the highlight or shortcut target from `p1`.
+    const remoteBefore = new Y.Doc();
+    Y.applyUpdate(remoteBefore, Y.encodeStateAsUpdate(doc));
+    remoteBefore.transact(() => {
+      const blocks = remoteBefore.getXmlFragment(MIND_CONTENT_FIELD);
+      const para = blocks.get(0);
+      if (para instanceof Y.XmlElement) {
+        const text = para.get(0);
+        if (text instanceof Y.XmlText) {
+          text.insert(0, "Before. ", {
+            [PROPOSAL_INSERT_MARK]: { id: "p0", request: "req-1" },
+          });
+        }
+      }
+    });
+    const updateBefore = Y.encodeStateAsUpdate(remoteBefore, Y.encodeStateVector(doc));
+    remoteBefore.destroy();
+    Y.applyUpdate(doc, updateBefore, "remote");
+    expect(groupChangeCardsIn(editor.state).map((c) => c.ids)).toEqual([["p0"], ["p1"], ["p2"]]);
+    expect(currentTexts()).toEqual(["First change."]);
+    expect(shortcutProposalIdsIn(editor.state)).toEqual(["p1"]);
+
+    // Even if the User later moves the caret to `p0`, `p1` and `p2` stay separate cards.
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3)));
+    expect(groupChangeCardsIn(editor.state).map((c) => c.ids)).toEqual([["p0"], ["p1"], ["p2"]]);
+  });
+
+  // protects=hovering a margin card or reviewing a whole-block card keeps its extent when a further same-request change arrives next to it, while an unreviewed card still groups normally (#4263); fails_when=hovered or whole-block card absorbs the newly arriving block or unreviewed cards stop grouping
+  test("whole-block and hovered cards keep their extent on same-request arrival; unreviewed cards still group (#4263)", () => {
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    const editor = openEditor(doc);
+
+    const addRemoteBlock = (
+      blockId: string,
+      text: string,
+      proposal?: { id: string; request: string },
+    ) => {
+      const remote = new Y.Doc();
+      Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+      remote.transact(() => {
+        const blocks = remote.getXmlFragment(MIND_CONTENT_FIELD);
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, blockId);
+        if (proposal) {
+          (paragraph as unknown as Y.XmlElement<Record<string, object>>).setAttribute(
+            PROPOSAL_ATTRIBUTE,
+            {
+              id: proposal.id,
+              request: proposal.request,
+              kind: "insert",
+            },
+          );
+        }
+        const content = new Y.XmlText();
+        content.insert(0, text);
+        paragraph.insert(0, [content]);
+        blocks.insert(blocks.length, [paragraph]);
+      });
+      const update = Y.encodeStateAsUpdate(remote, Y.encodeStateVector(doc));
+      remote.destroy();
+      Y.applyUpdate(doc, update, "remote");
+    };
+
+    // Unreviewed case: caret stays in paragraph 0 (plain text); b1 then b2 arrive from same request -> merge.
+    addRemoteBlock("b-plain", "Plain opening.");
+    addRemoteBlock("b-1", "Block one.", { id: "b1", request: "req-block" });
+    expect(groupChangeCardsIn(editor.state).map((c) => c.ids)).toEqual([["b1"]]);
+    addRemoteBlock("b-2", "Block two.", { id: "b2", request: "req-block" });
+    expect(groupChangeCardsIn(editor.state).map((c) => c.ids)).toEqual([["b1", "b2"]]);
+
+    // Now hover the card (`b1`/`b2`) while caret is still outside: a third adjacent block `b3` arrives ->
+    // `b1`+`b2` keep their extent together, and `b3` becomes its own card!
+    editor.view.dispatch(editor.state.tr.setMeta(proposalReviewKey, { hovered: "b1" }));
+    expect(proposalReviewKey.getState(editor.state)?.hovered).toBe("b1");
+    expect([...(changeCardMarksKey.getState(editor.state)?.lockedIds ?? [])]).toEqual(["b1", "b2"]);
+    addRemoteBlock("b-3", "Block three.", { id: "b3", request: "req-block" });
+    expect(groupChangeCardsIn(editor.state).map((c) => c.ids)).toEqual([["b1", "b2"], ["b3"]]);
   });
 });

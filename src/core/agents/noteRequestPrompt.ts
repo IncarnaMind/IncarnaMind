@@ -227,6 +227,8 @@ export interface AgentNoteSearchScope {
   documents: readonly { id: string; name: string }[];
   tags?: readonly { id: string; name: string }[];
   folderParts?: AgentNoteFolderParts | null;
+  /** True when a meeting Note's Search scope includes live Documents that aren't searched here (#4292). */
+  narrowed?: true;
 }
 
 function scopeLines(scope: AgentNoteSearchScope | null): string[] {
@@ -236,7 +238,11 @@ function scopeLines(scope: AgentNoteSearchScope | null): string[] {
     ...(scope.tags ?? []).map((each) => `Tag “${each.name}”`),
     ...scope.documents.map((each) => `“${each.name}” (documentId: ${each.id})`),
   ];
-  if (items.length === 0) return [];
+  if (items.length === 0) {
+    return scope.narrowed
+      ? ["Part of this note's Search scope wasn't searched here; tell the User."]
+      : [];
+  }
   const docsOnly =
     scope.folders.length === 0 && (scope.tags?.length ?? 0) === 0 && scope.documents.length > 0;
   const line = docsOnly

@@ -11,7 +11,7 @@ import { useT } from "../../i18n";
 import { useNoAiForNote, useOwnAiOnly, useOwnAiPillAt } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { noAiFor } from "../ExampleLine";
-import { ProblemLine } from "../ProblemLine";
+import { NoAiLine } from "../NoAiLine";
 import { NoteCantReadLine } from "./NoteCantReadLine";
 import { OwnAiPill } from "./OwnAiPill";
 
@@ -46,7 +46,6 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
     (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
   );
   const folders = useAppStore((state) => state.library?.groups);
-  const openSettings = useAppStore((state) => state.openSettings);
   if (pill) {
     const first = pill.agents[0];
     const elsewhere = first !== undefined && asksOutsideNote(first.client);
@@ -91,17 +90,7 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   }
   return (
     <div data-testid="note-foot-ask" data-mind-id={mindId} className="mind-measure note-foot-ask">
-      <ProblemLine
-        role="status"
-        testId="note-ask-no-ai"
-        action={{
-          label: t("agents.install.connectYourAi"),
-          testId: "note-ask-connect",
-          onClick: () => openSettings("ai"),
-        }}
-      >
-        {t("noteAsk.noAi")}
-      </ProblemLine>
+      <NoAiLine testId="note-ask" />
     </div>
   );
 }

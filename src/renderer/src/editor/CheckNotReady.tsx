@@ -212,6 +212,7 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
                   "changed",
                   "timeout",
                   "bad-config",
+                  "unreachable",
                 ].includes(asked.asked.problem?.problem ?? "")
               ? t("agents.asked.tryAgain")
               : t(background ? "agents.asked.checkAgain" : "agents.asked.again")

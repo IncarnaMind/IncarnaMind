@@ -64,6 +64,7 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
+import { admitReachDocuments } from "./chosenScopeReach";
 import { explanationLanguage } from "./explanations";
 import {
   inValueCell,
@@ -82,6 +83,7 @@ import {
   type SingleSentenceCheckScope,
   updateOutsideMindCheck,
 } from "./narrowCheck";
+import { outsidePendingMark } from "./outsideMark";
 import {
   confirmOutsideVerdict,
   otherwiseQuotesOf,
@@ -441,6 +443,8 @@ function firstCiteOf(check: ClaimCheckAttributes): EvidenceUnkeptResult["cite"] 
 
 export interface LandedCheck {
   marked: number;
+  /** The check run's request id, matching each landed mark's `request` (#4303). */
+  request?: string;
   /** Landed verdicts of this report by sentence id, for `check_run` usage counts (#4048). */
   verdicts?: CheckVerdictEntry[];
   /** Supported or contradicted on no Citation IncarnaMind could confirm: marked Not checked. */
@@ -1169,6 +1173,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     mindId: string;
     sentence: GivenSentence;
     agent: string;
+    modelId?: string | null;
     scope: ClaimCheckScope;
     /**
      * Each mark already on this sentence when the evidence failure occurred, by id, with its
@@ -1326,11 +1331,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading") return { ok: false, reason: "reading" } as const;
     if (empty) return { ok: false, reason: "no-documents" } as const;
-    // A chosen scope is checkable by the agent when every Document it names is within `reach` (#4275).
-    const read = readsWithin(check.scope, reach, options.searched, Boolean(check.marked.chosen));
-    const reason: NotJudgedReason =
-      !allDocuments && check.marked.widened ? "no-documents" : "beyond-reach";
-    if (read === null) return { ok: false as const, reason };
+    const admitted = admitReachDocuments(check, reach, options.searched, allDocuments);
+    if (!admitted.ok) return admitted;
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),
       folderId,
@@ -1338,7 +1340,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       reach,
       title: options.titleOf?.(mindId) ?? "",
     };
-    return { ok: true as const, check, documentIds: new Set(read), reader };
+    return { ...admitted, reader };
   };
 
   const skippedOf = (mindId: string) =>
@@ -1704,33 +1706,19 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         for (const { sentence, n } of taskLines.matches) {
           if (!targetSet.has(n)) continue;
           if (share && share.held.get(lineId(sentence)) !== task) continue;
-          const mark: ClaimCheckAttributes = {
+          const mark = outsidePendingMark({
             id: randomUUID(),
             request,
-            action: "check-against-documents",
-            state: "checking",
-            reason: null,
-            detail: null,
-            providerId: null,
-            modelId: agent,
+            agent,
             text: sentence.text,
-            evidence: null,
-            says: null,
-            unsupported: null,
-            calculation: null,
-            citedCaseUnchecked: false,
-            citedCaseFound: false,
             scope: scope.check.marked,
-            versions: [],
-            excluded: [],
             checkedAt: at,
-            outside: true,
             ...(verification && {
               judgedWith: {
                 file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
               },
             }),
-          };
+          });
           const markedMark = options.withResult(mark, result, at, blocks, mindId, sentence.said);
           markSentence(sentence.element, sentence.from, sentence.to, markedMark);
           if (share) {
@@ -1798,7 +1786,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       });
     },
 
-    /** Marks the task's sentences with `judged`, the agent `agent` named as the model that judged. */
+    /** Marks the task's sentences with `judged`, naming the agent and optional model that judged. */
     land(
       mindId: string,
       reach: ReadonlySet<string>,
@@ -1810,6 +1798,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       runKey?: string,
       sessionReadIds?: readonly string[] | null,
       narrow?: SingleSentenceCheckScope,
+      reportedModel?: string | null,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion, narrow?.allDocuments);
@@ -2238,27 +2227,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
           for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
           for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
-          const mark: ClaimCheckAttributes = {
+          const mark = outsidePendingMark({
             id: narrowPendingId(sentence, narrow),
             request,
-            action: "check-against-documents",
-            state: "checking",
-            reason: null,
-            detail: null,
-            providerId: null,
-            modelId: agent,
+            agent,
+            modelId: reportedModel,
             text: sentence.text,
-            evidence: null,
-            says: null,
-            unsupported: null,
-            calculation: null,
-            citedCaseUnchecked: false,
-            citedCaseFound: false,
             scope: scope.check.marked,
-            versions: [],
-            excluded: [],
             checkedAt: at,
-            outside: true,
             judgedWith: verification
               ? {
                   file:
@@ -2276,7 +2252,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     }),
                 }
               : { framing: framing(sentence.element) },
-          };
+          });
           const givenChangeVal = changeOf(confirmedItem, result, sentence.text, values !== null);
           const change =
             givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
@@ -2328,6 +2304,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   said: sentence.said,
                 },
                 agent,
+                ...(reportedModel ? { modelId: reportedModel } : {}),
                 scope: scope.check.marked,
                 priorMarks: unrepaired.get(id)?.priorMarks ?? priorMarksOf(sentence),
               });
@@ -2551,6 +2528,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             marked,
+            request,
             verdicts,
             unconfirmed,
             ...(checkAnywayRefused.length > 0 && { checkAnywayRefused }),
@@ -2764,33 +2742,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (!sentence) continue;
           if (hasNewerSettledMark(existingMarks, sentence, entry.priorMarks)) continue;
           const id = lineId(sentence);
-          const mark: ClaimCheckAttributes = {
+          const mark = outsidePendingMark({
             id: randomUUID(),
             request,
-            action: "check-against-documents",
-            state: "checking",
-            reason: null,
-            detail: null,
-            providerId: null,
-            modelId: entry.agent,
+            agent: entry.agent,
+            modelId: entry.modelId,
             text: sentence.text,
-            evidence: null,
-            says: null,
-            unsupported: null,
-            calculation: null,
-            citedCaseUnchecked: false,
-            citedCaseFound: false,
             scope: entry.scope,
-            versions: [],
-            excluded: [],
             checkedAt: at,
-            outside: true,
             ...(verification && {
               judgedWith: {
                 file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
               },
             }),
-          };
+          });
           const full = options.withResult(
             mark,
             {

@@ -19,7 +19,7 @@ import {
   workbookFormulaText,
 } from "../../shared/figureSchedule";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
-import type { ChatModelChoice, Citation, FigureSchedule, FigureScheduleRow } from "../api";
+import type { Citation, FigureSchedule, FigureScheduleModel, FigureScheduleRow } from "../api";
 import { personCheck } from "../checkRecord/labels";
 import {
   gateFigureScheduleRow,
@@ -33,7 +33,7 @@ import type { SheetBook, SheetCell, SheetRow } from "./sheets";
 
 export interface FigureScheduleBookOptions {
   language: Language;
-  modelName(model: ChatModelChoice): string;
+  modelName(model: FigureScheduleModel): string;
   /** The live Documents, so a Citation of a Transcript names its Speaker as now (#138). */
   documents?: readonly LiveDocument[];
   gate?: WallGate;

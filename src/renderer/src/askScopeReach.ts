@@ -3,12 +3,10 @@ import {
   ALL_SHARED_ID,
   type LibraryGroup,
   NOT_IN_A_FOLDER_ID,
-  type NoteScopeOutside,
   type SearchScope,
 } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { hasSearchScope, oneFolderOf } from "../../shared/searchScope";
-import { cantReadWordingFor } from "./askNoneNotice";
 import { decideNoneNotice, folderReachable } from "./askYourAiStore";
 import { core } from "./core";
 import { folderWallOf } from "./folders";
@@ -59,7 +57,8 @@ function wallsInScope(
   return walls;
 }
 
-export function agentReachesScopeForNote(
+/** Whether `agent` can read every Folder and Document named by `scope` (ignoring new-note reach). */
+export function agentReachesScopeItems(
   agent: AgentPairing,
   scope: SearchScope | null,
   groups: readonly GroupRow[],
@@ -72,17 +71,30 @@ export function agentReachesScopeForNote(
     folderReachable(groups, agent.folderIds, id),
   );
   if (!reachesFolders) return false;
-  const reachesDocs = scope.documentIds.every((id) => {
+  return scope.documentIds.every((id) => {
     const folderId = folderByDoc.get(id) ?? NOT_IN_A_FOLDER_ID;
     return folderId === NOT_IN_A_FOLDER_ID
       ? agent.folderIds.includes(ALL_SHARED_ID) || agent.folderIds.includes(NOT_IN_A_FOLDER_ID)
       : folderReachable(groups, agent.folderIds, folderId);
   });
-  if (!reachesDocs) return false;
+}
+
+/**
+ * Whether `agent` can read every item in `scope` AND a new Note filed for it (#4275, #4292).
+ * A new unfiled Note (`target === null`) needs `ALL_SHARED_ID`, matching `filedReach` in core.
+ */
+export function agentReachesScopeForNote(
+  agent: AgentPairing,
+  scope: SearchScope | null,
+  groups: readonly GroupRow[],
+  folderByDoc: ReadonlyMap<string, string | null>,
+): boolean {
+  if (!agentReachesScopeItems(agent, scope, groups, folderByDoc)) return false;
+  if (!scope || !hasSearchScope(scope)) return agent.folderIds.includes(ALL_SHARED_ID);
   const target = targetFolderForScope(agent, scope, groups, folderByDoc);
   return target !== null
     ? folderReachable(groups, agent.folderIds, target)
-    : agent.folderIds.includes(ALL_SHARED_ID) || agent.folderIds.includes(NOT_IN_A_FOLDER_ID);
+    : agent.folderIds.includes(ALL_SHARED_ID);
 }
 
 export function isTargetWalled(
@@ -104,31 +116,13 @@ export function folderByDocumentMap(
   return new Map((assignments ?? []).map((each) => [each.documentId, each.groupId]));
 }
 
-export function reportScopeOutside(
-  agentName: string,
-  scopeOutside: NoteScopeOutside | undefined,
-): void {
-  if (!scopeOutside) return;
-  useNotices
-    .getState()
-    .showError(
-      new TranslatableError(
-        cantReadWordingFor(agentName, scopeOutside.target, scopeOutside.walled === true),
-      ),
-      {
-        label: (t) => t("meetings.notesAgent.settings"),
-        run: () => useAppStore.getState().openSettings("ai"),
-      },
-    );
-}
-
 export async function openHomeIfHostedReaches(scope: SearchScope): Promise<boolean> {
   const raw = typeof core.listNoteAgents === "function" ? await core.listNoteAgents(null) : [];
   const hosted = Array.isArray(raw) ? raw : [];
   const state = useAppStore.getState();
   const groups = state.library?.groups ?? [];
   const folderByDoc = folderByDocumentMap(state.library?.assignments);
-  if (!hosted.some((agent) => agentReachesScopeForNote(agent, scope, groups, folderByDoc))) {
+  if (!hosted.some((agent) => agentReachesScopeItems(agent, scope, groups, folderByDoc))) {
     return false;
   }
   setHomeAskScope(scope, true);
@@ -160,6 +154,7 @@ export async function showNoAskableAgentNotice(
       paused: agents?.paused ?? null,
       tickedOnly: Array.isArray(agents?.tickedOnly) ? agents.tickedOnly : [],
       consentTakenBack: Array.isArray(agents?.consentTakenBack) ? agents.consentTakenBack : [],
+      listenerUnavailable: agents?.listenerUnavailable === true,
     },
     walled ? { ...target, walled: true } : target,
   );
@@ -175,12 +170,7 @@ export async function showNoAskableAgentNotice(
     });
   } else {
     useNotices.getState().showError(new TranslatableError(decision.wording), {
-      label: (t) =>
-        t(
-          decision.settings === "privacy"
-            ? "noteAsk.settingsPrivacy"
-            : "meetings.notesAgent.settings",
-        ),
+      label: (t) => t(decision.actionLabel),
       run: () => useAppStore.getState().openSettings(decision.settings),
     });
   }
