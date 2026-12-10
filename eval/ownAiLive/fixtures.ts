@@ -149,6 +149,17 @@ export const TEST_DOCUMENTS: readonly FixtureDocument[] = [
   },
 ];
 
+/** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
+export const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {
+  filename: "Northwind-Archive-Annex.md",
+  content: [
+    "# Northwind Logistics — Archive Annex",
+    "",
+    "Northwind opened its Yokohama cold-storage depot on March 12, 2025 with 640 pallet bays.",
+    "The Yokohama depot holds backup refrigeration units rated for 72 hours of grid outage.",
+  ].join("\n"),
+};
+
 export type PromptLang = "en" | "zh";
 export type PromptShape = string;
 

@@ -31,20 +31,7 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { writeOpinionSentences } from "../../src/shared/opinions";
-import type { FixtureDocument, LiveProgramId } from "./fixtures";
-import { CHECK_CASES } from "./shapes/check";
-
-/** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
-const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {
-  filename: "Northwind-Archive-Annex.md",
-  content: [
-    "# Northwind Logistics — Archive Annex",
-    "",
-    "Northwind opened its Yokohama cold-storage depot on March 12, 2025 with 640 pallet bays.",
-    "The Yokohama depot holds backup refrigeration units rated for 72 hours of grid outage.",
-  ].join("\n"),
-};
-
+import { CHECK_ONE_ARCHIVE_DOC, type FixtureDocument, type LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
@@ -52,6 +39,7 @@ import {
   toNoteMode,
 } from "./hostTypes";
 import { inspectNoteSnapshot } from "./noteInspect";
+import { CHECK_CASES } from "./shapes/check";
 import {
   buildRequestProfile,
   type RequestProfile,
