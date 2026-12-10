@@ -68,7 +68,13 @@ export function NoAiLine({ testId }: { testId: string }) {
   const t = useT();
   const openSettings = useAppStore((state) => state.openSettings);
   const decision = useNoAiDecision(true);
-  if (!decision) return null;
+  if (!decision) {
+    return (
+      <span aria-hidden="true" className="font-sans text-ui leading-5">
+        &nbsp;
+      </span>
+    );
+  }
   if (decision.kind === "paused") {
     return (
       <ProblemLine

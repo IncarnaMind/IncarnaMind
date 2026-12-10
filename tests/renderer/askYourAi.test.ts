@@ -2106,6 +2106,17 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
         assignments,
       ),
     ).toEqual({ target: "folder", walled: true });
+    // Tag-only scope expanded with live tagged Documents reports out-of-reach Documents too.
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: [], tagIds: ["tag-desert"], documentIds: [] },
+        claudeCode,
+        groups,
+        docs,
+        assignments,
+        ["doc-b1"],
+      ),
+    ).toEqual({ target: "document" });
     // Deleted items are ignored; clearing scope or sharing clears the line.
     expect(
       noteScopeOutsideOf(

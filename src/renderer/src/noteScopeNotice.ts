@@ -25,12 +25,15 @@ export function noteScopeOutsideOf(
   groups: readonly GroupRow[],
   documents: readonly Pick<Document, "id">[],
   assignments?: readonly { documentId: string; groupId: string | null }[],
+  tagDocumentIds: readonly string[] = [],
 ): NoteScopeOutside | null {
   if (!scope || !hasSearchScope(scope) || !pairing) return null;
   const liveGroupIds = new Set(groups.map((each) => each.id));
   const wantedFolders = scope.folderIds.filter((id) => liveGroupIds.has(id));
   const liveDocIds = new Set(documents.map((each) => each.id));
-  const wantedDocs = scope.documentIds.filter((id) => liveDocIds.has(id));
+  const wantedDocs = [...new Set([...scope.documentIds, ...tagDocumentIds])].filter((id) =>
+    liveDocIds.has(id),
+  );
   if (wantedFolders.length === 0 && wantedDocs.length === 0) return null;
 
   const sharesAll = pairing.folderIds.includes(ALL_SHARED_ID);

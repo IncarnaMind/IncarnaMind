@@ -87,10 +87,10 @@ function readOf(value: unknown): WholeRead | null {
     : null;
 }
 
-/** Where a check looked: the Mind's chosen scope, else its Folder; null for every Document. */
+/** Where a check looked: the Mind's chosen scope, its narrowed reach subset, else its Folder; null for every Document. */
 export function checkedScope(scope: ClaimCheckScope): SearchScope | null {
-  if (scope.chosen) return scope.chosen;
-  return !scope.widened && scope.folderId !== null ? folderScope(scope.folderId) : null;
+  const s = scope.chosen ?? scope.searched;
+  return s ?? (!scope.widened && scope.folderId !== null ? folderScope(scope.folderId) : null);
 }
 
 /** Whether a check looked in a scope narrower than all Documents: a Folder, a Tag, or Documents the User picked. */

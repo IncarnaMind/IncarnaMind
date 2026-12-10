@@ -8,6 +8,7 @@
  *   `beyond-reach` when a chosen Document lies outside the pairing's reach;
  * - `getAgents().consentTakenBack` reports pairings whose consent was revoked in Privacy.
  */
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
@@ -1075,6 +1076,19 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
           }),
         );
         expect(rep.counts).toMatchObject({ canBeCited: 1, notChecked: 0 });
+        // Check record reports the actual narrowed subset (Harbor-A / Harbor-B), never "All Documents".
+        const outDir = await createTempDataFolder();
+        await env.core.setOutputLocation(outDir);
+        const saved = await env.core.saveCheckRecord(created.mindId);
+        if (saved.status !== "saved")
+          throw new Error(`Expected saved check record, got ${saved.status}`);
+        const csv = readFileSync(
+          join(outDir, saved.file.name.replace(/\.(pdf|csv)$/, ".csv")),
+          "utf8",
+        );
+        expect(csv).toContain("Harbor-A");
+        expect(csv).toContain("Harbor-B");
+        expect(csv).not.toContain("All Documents");
       } finally {
         await agent.close();
       }
@@ -1215,13 +1229,13 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       await env.waitForTurn(4);
       expect(seen.reports[1]?.counts).toMatchObject({ canBeCited: 1, notChecked: 0 });
       expect(seen.reports[1]?.next).toContain(
-        "1 Document in this note’s Search scope is kept inside another Folder and wasn’t searched.",
+        "Part of this note’s Search scope is kept inside another Folder and wasn’t searched.",
       );
       expect(seen.reports[1]?.next).not.toContain("Secret Vault");
       expect(seen.reports[1]?.next).not.toContain("Desert-C");
 
-      // Sub-case D: only chosen Document [docC] is walled -> refusal says it is kept inside another Folder,
-      // in Simplified Chinese too.
+      // Sub-case D: only chosen Document [docC] is walled -> refusal says it is kept inside another Folder
+      // without disclosing count, in Simplified Chinese too.
       await env.core.updateSettings({ user: { language: "zh-CN" } });
       const allWalledNote = await env.core.createMind({
         title: "All walled scope",
@@ -1231,7 +1245,9 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       await writeClaim(allWalledNote.id);
       await env.core.askInNote({ mindId: allWalledNote.id, words: "Check all walled." });
       await env.waitForTurn(5);
-      expect(seen.error).toBe("这篇笔记搜索范围中的文档仅保存在另一个文件夹内，无法在这里搜索。");
+      expect(seen.error).toBe(
+        "这篇笔记的搜索范围只包含保存在另一个文件夹内的文档，无法在这里搜索。",
+      );
     } finally {
       await env.stop();
     }
@@ -1318,6 +1334,24 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       expect(run.prompts[1]).not.toContain("only its Transcript is searched here");
+
+      // Tag-only scope on a meeting Note with tag-name sharing OFF, where the tagged Document IS
+      // readable by the AI, must NOT say only its Transcript is searched.
+      const tag = await core.createTag({ name: "Harbor Tag" });
+      await core.addDocumentTag(harborDoc.id, tag.id);
+      setMindScope(client.doc, { folderIds: [], tagIds: [tag.id], documentIds: [] });
+      await client.settled();
+      const tagStart = await core.askInNote({
+        mindId: recorded.mindId,
+        words: "Check the harbor tag.",
+        pairingId: pairing.id,
+        conversationId: null,
+      });
+      expect(tagStart.kind).toBe("started");
+      while (turns.length < 3 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(run.prompts[2]).not.toContain("only its Transcript is searched here");
     } finally {
       await core.close();
     }

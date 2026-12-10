@@ -1333,7 +1333,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       reach,
       title: options.titleOf?.(mindId) ?? "",
     };
-    return { ok: true as const, check, documentIds: new Set(admitted.documentIds), reader };
+    return { ...admitted, reader };
   };
 
   const skippedOf = (mindId: string) =>

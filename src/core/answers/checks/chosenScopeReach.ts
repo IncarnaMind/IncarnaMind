@@ -97,29 +97,19 @@ export function omittedChosenNotices(
     lines.push(t(key, { count: omitted.deleted }));
   }
   if (omitted.walled > 0) {
-    const key = allGone
-      ? omitted.walled === 1
-        ? "agents.check.chosenWalled.all.one"
-        : "agents.check.chosenWalled.all.other"
-      : omitted.walled === 1
-        ? "agents.check.chosenWalled.one"
-        : "agents.check.chosenWalled.other";
-    lines.push(t(key, { count: omitted.walled }));
+    lines.push(t(allGone ? "agents.check.chosenWalled.all" : "agents.check.chosenWalled"));
   }
   return lines;
 }
 
-/** Whether a check mark's scope lies beyond an outside agent's reach (#4275). */
+/** Whether a check mark's scope lies beyond an outside agent's reach (#4275, #4292). */
 export function isMarkScopeBeyondReach(
   scope: ClaimCheckScope,
   userLibrary: boolean,
   chosenCovered?: ChosenScopeCovered,
 ): boolean {
-  return (
-    scope.widened ||
-    userLibrary ||
-    (scope.chosen != null && !(chosenCovered?.(scope.chosen) ?? false))
-  );
+  const subset = scope.chosen ?? scope.searched;
+  return scope.widened || userLibrary || (subset != null && !(chosenCovered?.(subset) ?? false));
 }
 
 /** Picks `theUsers` for a User-made check mark and `theAgents` for one inside `reach` (#4275). */
@@ -143,18 +133,30 @@ export function markReaderFor<T>(
  * Admits a Note check's Documents for an outside agent with `reach` (#4275, #4292).
  * A Note in no Folder with no chosen scope checks against everything the AI was given.
  */
-export function admitReachDocuments(
-  check: { scope: EvidenceScope; marked: Pick<ClaimCheckScope, "folderId" | "widened" | "chosen"> },
+export function admitReachDocuments<
+  TCheck extends { scope: EvidenceScope; marked: ClaimCheckScope },
+>(
+  check: TCheck,
   reach: ReadonlySet<string>,
   searched: Searched,
   allDocuments = false,
-): { ok: true; documentIds: string[] } | { ok: false; reason: "beyond-reach" | "no-documents" } {
+):
+  | { ok: true; documentIds: Set<string>; check: TCheck }
+  | { ok: false; reason: "beyond-reach" | "no-documents" } {
   const { scope, marked } = check;
   if (!allDocuments && marked.folderId === null && !marked.chosen && !marked.widened) {
-    const admitted = [...searched(scope.documentIds)].filter((id) => reach.has(id));
-    return admitted.length === 0
-      ? { ok: false, reason: "no-documents" }
-      : { ok: true, documentIds: admitted };
+    const all = [...searched(scope.documentIds)];
+    const admitted = all.filter((id) => reach.has(id));
+    if (admitted.length === 0) return { ok: false, reason: "no-documents" };
+    const nextMarked: ClaimCheckScope =
+      admitted.length < all.length
+        ? { ...marked, searched: { folderIds: [], tagIds: [], documentIds: admitted } }
+        : marked;
+    return {
+      ok: true,
+      documentIds: new Set(admitted),
+      check: { ...check, scope: { ...scope, documentIds: admitted }, marked: nextMarked },
+    };
   }
   const admitted = readsWithin(scope, reach, searched, Boolean(marked.chosen));
   if (admitted === null) {
@@ -163,19 +165,27 @@ export function admitReachDocuments(
       reason: !allDocuments && marked.widened ? "no-documents" : "beyond-reach",
     };
   }
-  return { ok: true, documentIds: admitted };
+  return {
+    ok: true,
+    documentIds: new Set(admitted),
+    check: { ...check, scope: { ...scope, documentIds: admitted } },
+  };
 }
 
 /**
  * Admits a Note check's scope for an outside agent with `reach` (#4275, #4292).
- * Returns the narrowed Document ids to search, or the `NotAskedReason` to refuse with.
+ * Returns the narrowed Document ids and check scope to search, or the `NotAskedReason` to refuse with.
  */
-export function admitOutsideCheckDocuments(
-  found: { scope: EvidenceScope; marked: ClaimCheckScope },
+export function admitOutsideCheckDocuments<
+  TCheck extends { scope: EvidenceScope; marked: ClaimCheckScope },
+>(
+  found: TCheck,
   reach: ReadonlySet<string>,
   searched: Searched,
   sent: { widened: ReadonlySet<unknown>; userOwned: ReadonlySet<unknown> },
-): { ok: true; documentIds: string[] } | { ok: false; reason: "beyond-reach" | "no-documents" } {
+):
+  | { ok: true; documentIds: Set<string>; check: TCheck }
+  | { ok: false; reason: "beyond-reach" | "no-documents" } {
   if (sent.widened.size > 0 || sent.userOwned.size > 0)
     return { ok: false, reason: "beyond-reach" };
   if (found.marked.widened) return { ok: false, reason: "no-documents" };
