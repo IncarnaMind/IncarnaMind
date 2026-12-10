@@ -310,7 +310,7 @@ import {
   runSilentPreload,
   type SilentPreloadState,
 } from "./preloadCheckTask";
-import { createPreloadOfferState } from "./preloadOfferState";
+import { type AgentPreloadAccess, createAccessPreloadStates } from "./preloadMeetingTranscript";
 import { previewScopeStamp, rememberPreviewResult, syncPreviewCache } from "./previewCitationCache";
 import {
   ChangeRefused,
@@ -1310,7 +1310,7 @@ export interface AgentReadNamed {
 }
 
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
-export interface AgentAccess {
+export interface AgentAccess extends AgentPreloadAccess {
   requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
@@ -1378,10 +1378,6 @@ export interface AgentAccess {
   checkThisNote(signal?: AbortSignal): Promise<AgentThisNoteCheck>;
   /** The sentences of a Note the agent wrote, for it to judge with its own model (#3342). */
   checkMindYourself(input: AgentCheckYourselfInput): Promise<AgentCheckTask>;
-  /** Silently pre-draws a whole-Note check task to offer on turn 1, or null with zero state changes (#4213). */
-  preloadCheckTask?(mindId: string): Promise<string | null>;
-  /** Revalidates live reach and records disclosure/activity once when the preloaded check offer is delivered (#4213). */
-  deliverPreloadedCheckTask?(record?: boolean): string | null;
   /** Marks the Note with the agent's results, each on the Citations IncarnaMind can confirm. */
   reportCheck(input: AgentReportInput): Promise<AgentReported>;
   /** Runs code over what the agent may read, in IncarnaMind's sandbox (#3363). */
@@ -3598,22 +3594,32 @@ export function createAgentAccess(
     t,
   });
   const howFor = rulesTracker.howFor;
-  const preloadOffer = createPreloadOfferState<JudgingRules>({
+  const preloads = createAccessPreloadStates<JudgingRules, WindowedPassage>({
     pairingId,
     readDocumentsEffect: READ_DOCUMENTS,
     clipSummary: (title) => clip(title, SUMMARY_CHARS),
-    liveReach: () => checkReach(deps.admit(pairingId)),
+    checkReach: () => checkReach(deps.admit(pairingId)),
+    readReach: () => new Set(scopeOf(deps.admit(pairingId), undefined)),
+    canReadPassages: () => !grant || grant.tools.includes("read_passages"),
+    readWhole: (documentId) => {
+      const pairing = deps.admit(pairingId);
+      return readStart(pairing, new Set(scopeOf(pairing, undefined)), documentId, true, bound);
+    },
+    passagesBetween: deps.passagesBetween,
+    passageReading: (each) => passageReading(each),
     documentsNamed: deps.documentsNamed,
     passage: deps.passage,
-    recordDisclosure: (documentIds) =>
+    recordDisclosure: (tool, documentIds) =>
       recordToolDisclosure(
-        "check_mind_yourself",
+        tool,
         { documentIds },
         { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
       ),
     recordActivity: deps.record,
     reportError: deps.reportError,
+    preloadChecks: () => (grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined),
   });
+  const preloadOffer = preloads.offer;
 
   /**
    * What a call of a stopped run tells the AI: that the User stopped it, what it lost, or that its
@@ -14307,17 +14313,7 @@ export function createAgentAccess(
       });
     },
 
-    preloadCheckTask(mindId) {
-      return preloadOffer.preload(
-        mindId,
-        grant?.kind === "conversation" ? grant.preloadChecks?.() : undefined,
-        () => this.checkMindYourself({ mindId }),
-      );
-    },
-
-    deliverPreloadedCheckTask(record?: boolean) {
-      return preloadOffer.deliver(record);
-    },
+    ...preloads.methods,
 
     checkMindYourself(input) {
       const silentPreload = preloadOffer.takeSilent();
