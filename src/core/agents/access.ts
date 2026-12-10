@@ -6431,7 +6431,7 @@ export function createAgentAccess(
   /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
   const drawnTask = (mind: Mind, part: DrawnPart, notRead: string | null): AgentCheckTask => ({
     mindId: mind.id,
-    title: mindName(mind),
+    title: clipLabel(mindName(mind)),
     task: part.task,
     ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
     sentences: part.sentences,
@@ -14503,7 +14503,7 @@ export function createAgentAccess(
               giveBackHeldTasks(tasksGiven, share, deps.giveBack);
               heldTasks.delete(mind.id);
             }
-            const title = mindName(mind);
+            const title = clipLabel(mindName(mind));
             const isConversation = grant?.kind === "conversation";
             const checkRunKey = reportRunScopeFor(pairing.id, mind.id);
             const buildDrawn = (part: DrawnPart) => {
@@ -14663,7 +14663,7 @@ export function createAgentAccess(
                 : undefined;
             // Nothing is left to check and no run holds any sentence: never fall through to a
             // direct task while this turn holds a share (#4057).
-            const nothingLeft = await nothingLeftOf(task, clipLabel(title), tooLongNotice);
+            const nothingLeft = await nothingLeftOf(task, title, tooLongNotice);
             if (tooLongVerdicts && tooLongVerdicts.length > 0) {
               return {
                 ...nothingLeft,

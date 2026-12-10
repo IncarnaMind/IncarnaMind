@@ -77,6 +77,7 @@ interface DrawnPassage {
 
 interface DrawnTaskResult {
   task: string;
+  title?: string;
   how?: string;
   more?: string;
   sentences: DrawnSentence[];
@@ -170,6 +171,7 @@ async function setupNote(
     extraNoteLines = [],
     paddedSectionChars = 0,
     captureUsage = false,
+    title = "Harbour crossings",
   }: {
     sentenceCount: number;
     client?: NoteConversationClientId;
@@ -177,6 +179,7 @@ async function setupNote(
     extraNoteLines?: string[];
     paddedSectionChars?: number;
     captureUsage?: boolean;
+    title?: string;
   },
 ) {
   const usageEvents: UsageEventMessage[] = [];
@@ -244,7 +247,7 @@ async function setupNote(
     consents.push(request);
     void core.respondToConsent(request.requestId, true);
   });
-  const mind = await core.createMind({ title: "Harbour crossings", folderId: harbour.id });
+  const mind = await core.createMind({ title, folderId: harbour.id });
   const mindClient = await connectToMind(core, mind.id);
   writeMind(
     mindClient,
@@ -456,6 +459,57 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       }
     });
   }
+
+  // protects=#4339: a Note's name past Antigravity's bound is clipped on the shared draw's pages as on the direct page, so its 30 sentences come after the rule parts and every one is checked; fails_when=drawnTask or the shared draw puts the Note's name in unclipped and every sentence is too long to check
+  it.each([9_200, 9_400])(
+    "checks every sentence of a Note whose name is %i characters on Antigravity",
+    async (length) => {
+      const name = "Harbour crossings and berth logs "
+        .repeat(Math.ceil(length / 33))
+        .slice(0, length);
+      let seen = 0;
+      let firstTitle = "";
+      let partCount = 0;
+      const { adapter } = runner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+        const cites = new Map<string, string>();
+        const { page: first, ruleParts } = await drawPastRuleParts(async (task) =>
+          structured<DrawnTaskResult>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId, ...(task && { task }) },
+            }),
+          ),
+        );
+        partCount = ruleParts.length;
+        firstTitle = first.title ?? "";
+        let task = first.task;
+        let sentences = first.sentences;
+        while (sentences.length > 0) {
+          seen += sentences.length;
+          const reported = await reportBatch(agent, mindId, task, sentences, undefined, cites);
+          task = reported.task ?? "";
+          sentences = reported.sentences ?? [];
+        }
+        return { kind: "finished", reply: `Checked ${seen} sentences.` };
+      });
+      const { core, mindId, ended, counts, cleanup } = await setupNote(adapter, {
+        sentenceCount: 30,
+        client: "antigravity",
+        title: name,
+      });
+      try {
+        await core.askInNote({ mindId, words: "Check this Note." });
+        expect((await ended(1))?.state).toBe("landed");
+        expect(partCount).toBeGreaterThan(0);
+        expect(seen).toBe(30);
+        expect(firstTitle.length).toBeLessThan(250);
+        expect(await counts()).toEqual({ supported: 30, notChecked: 0 });
+      } finally {
+        cleanup();
+      }
+    },
+  );
 
   it.each(NOTE_CONVERSATION_CLIENTS)("keeps the compound Answer (%s)", async (client) => {
     const problems = [
