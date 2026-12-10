@@ -1236,103 +1236,167 @@ const table = (...rows: Content[]): Content => ({
 });
 const quoted = (content: Content): Content => ({ type: "blockquote", content: [content] });
 
-function textOf(state: Uint8Array): string {
+/** The Note's text once the User applies every change waiting in it. */
+function appliedText(state: Uint8Array): string {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, state);
-    return doc.getXmlFragment(MIND_CONTENT_FIELD).toString();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    resolveProposals(blocks, () => true, "accept");
+    return blocks.toString();
   } finally {
     doc.destroy();
   }
 }
 
+const yourWords = (text: string): Content => ({
+  type: "paragraph",
+  attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+  content: [{ type: "text", text }],
+});
+const headingRow = () => row(cell(aiWords("Owner")), cell(aiWords("Task")));
+const danaRow = (...beside: Content[]) =>
+  table(headingRow(), row(cell(aiWords("Dana")), cell(...beside)));
+
 describe("A meeting write that takes table parts out keeps the User's writing in them (#4319)", () => {
-  // protects=a removal that empties a table, a row or a column is judged on everything that part holds (#4319); fails_when=the removed cell paragraph is judged alone and the User's code block, picture or formula in the same part is taken out with it
+  // protects=a write that takes out or writes over a table, row, column or cell is judged on everything that part holds (#4319); fails_when=only the paragraphs the call names are judged and the User's code block, picture, formula or words in the same part go with them
   test.each([
     {
-      holds: "only AI text, the only named paragraph",
-      blocks: [table(row(cell(aiWords("Owner: Dana"))))],
-      remove: ["Owner: Dana"],
+      holds: "only AI text, its only named paragraph removed",
+      blocks: () => [table(row(cell(aiWords("Owner: Dana"))))],
+      ask: { at: ["Owner: Dana"] },
       refused: false,
       stays: [],
     },
     {
-      holds: "AI text and the User's code block in one cell",
-      blocks: [table(row(cell(aiWords("Owner: Dana"), yourCode)))],
-      remove: ["Owner: Dana"],
+      holds: "AI text and the User's code block in one cell, the paragraph removed",
+      blocks: () => [table(row(cell(aiWords("Owner: Dana"), yourCode)))],
+      ask: { at: ["Owner: Dana"] },
       refused: true,
       stays: ["const mine = 2;"],
     },
     {
-      holds: "the User's code block in the row taken out",
-      blocks: [
-        table(
-          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
-          row(cell(aiWords("Dana")), cell(yourCode)),
-        ),
-      ],
-      remove: ["Dana"],
+      holds: "the User's code block in the row its paragraphs' removal takes out",
+      blocks: () => [danaRow(yourCode)],
+      ask: { at: ["Dana"] },
       refused: true,
       stays: ["const mine = 2;"],
     },
     {
-      holds: "the User's code block in another row",
-      blocks: [
+      holds: "the User's code block in another row than the one taken out",
+      blocks: () => [
         table(
-          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
+          headingRow(),
           row(cell(aiWords("Dana")), cell(yourCode)),
           row(cell(aiWords("Lee")), cell(aiWords("Ship"))),
         ),
       ],
-      remove: ["Lee", "Ship"],
+      ask: { at: ["Lee", "Ship"] },
       refused: false,
       stays: ["const mine = 2;"],
     },
     {
       holds: "the User's picture in the column taken out",
-      blocks: [
-        table(
-          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
-          row(cell(aiWords("Dana")), cell(aiWords("Ship"), yourPicture)),
-        ),
+      blocks: () => [
+        table(headingRow(), row(cell(aiWords("Dana")), cell(aiWords("Ship"), yourPicture))),
       ],
-      remove: ["Task", "Ship"],
+      ask: { at: ["Task", "Ship"] },
       refused: true,
       stays: ["Whiteboard"],
     },
     {
-      holds: "the User's display formula, the table in a quote",
-      blocks: [quoted(table(row(cell(aiWords("Owner: Dana"), yourFormula))))],
-      remove: ["Owner: Dana"],
+      holds: "the User's display formula, the table in a quote, its only paragraph removed",
+      blocks: () => [quoted(table(row(cell(aiWords("Owner: Dana"), yourFormula))))],
+      ask: { at: ["Owner: Dana"] },
       refused: true,
       stays: ["x^2"],
     },
     {
-      holds: "the User's words in another cell",
-      blocks: [
-        table(
-          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
-          row(
-            cell(aiWords("Dana")),
-            cell({
-              type: "paragraph",
-              attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
-              content: [{ type: "text", text: "My own task" }],
-            }),
-          ),
-        ),
-      ],
-      remove: ["Dana"],
+      holds: "the User's words in another cell, one AI cell paragraph removed",
+      blocks: () => [danaRow(yourWords("My own task"))],
+      ask: { at: ["Dana"] },
       refused: false,
       stays: ["My own task"],
     },
-  ])("$holds: refused $refused", async ({ blocks, remove, refused, stays }) => {
+    {
+      holds: "the User's code block in the next cell, rows sent to a cell replace its row",
+      blocks: () => [danaRow(yourCode)],
+      ask: { at: ["Dana"], text: "| Dana | Ship |" },
+      refused: true,
+      stays: ["const mine = 2;"],
+    },
+    {
+      holds: "the User's code block in the AI's own cell, rows sent to it replace its row",
+      blocks: () => [
+        table(headingRow(), row(cell(aiWords("Dana"), yourCode), cell(aiWords("Ship")))),
+      ],
+      ask: { at: ["Dana"], text: "| Dana | Ship now |" },
+      refused: false,
+      stays: ["const mine = 2;", "Ship now"],
+    },
+    {
+      holds: "the User's picture in the next cell, rows sent to a cell replace its row",
+      blocks: () => [danaRow(yourPicture)],
+      ask: { at: ["Dana"], text: "| Dana | Ship |" },
+      refused: true,
+      stays: ["Whiteboard"],
+    },
+    {
+      holds: "the User's display formula in the next cell, rows sent to a cell replace its row",
+      blocks: () => [danaRow(yourFormula)],
+      ask: { at: ["Dana"], text: "| Dana | Ship |" },
+      refused: true,
+      stays: ["x^2"],
+    },
+    {
+      holds: "the User's words in the next cell, rows sent to a cell replace its row",
+      blocks: () => [danaRow(yourWords("My own task"))],
+      ask: { at: ["Dana"], text: "| Dana | Ship |" },
+      refused: true,
+      stays: ["My own task"],
+    },
+    {
+      holds: "the User's code block in the next cell, two rows sent to a cell",
+      blocks: () => [danaRow(yourCode)],
+      ask: { at: ["Dana"], text: "| Dana | Ship |\n| Lee | Test |" },
+      refused: true,
+      stays: ["const mine = 2;"],
+    },
+    {
+      holds: "the User's code block in a body cell, the whole table sent to a heading cell",
+      blocks: () => [danaRow(yourCode)],
+      ask: { at: ["Owner"], text: "| Owner | Task |\n| --- | --- |\n| Dana | Ship |" },
+      refused: true,
+      stays: ["const mine = 2;"],
+    },
+    {
+      holds: "AI words in the next cell, rows sent to a cell replace its row",
+      blocks: () => [danaRow(aiWords("Ship"))],
+      ask: { at: ["Dana"], text: "| Dana | Ship Friday |" },
+      refused: false,
+      stays: ["Ship Friday"],
+    },
+    {
+      holds: "an empty next cell, rows sent to a cell replace its row",
+      blocks: () => [danaRow({ type: "paragraph", attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() } })],
+      ask: { at: ["Dana"], text: "| Dana | Ship |" },
+      refused: false,
+      stays: ["Ship"],
+    },
+    {
+      holds: "the User's code block in the row, rows added after a cell grow the table",
+      blocks: () => [danaRow(yourCode)],
+      ask: { at: ["Dana"], text: "| Lee | Test |", add: true },
+      refused: false,
+      stays: ["const mine = 2;", "Lee"],
+    },
+  ])("$holds: refused $refused", async ({ blocks, ask, refused, stays }) => {
     const told: { isError: boolean; text: string }[] = [];
     const runner = ownAi(async (agent, request) => {
       const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
       const read = (await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }))
         .structuredContent as { markdown: string; version: string };
-      const names = remove.map(
+      const names = ask.at.map(
         (words) => new RegExp(`(¶\\d+) ${words}(?: \\||$)`, "m").exec(read.markdown)?.[1],
       );
       expect(names, read.markdown).not.toContain(undefined);
@@ -1341,14 +1405,18 @@ describe("A meeting write that takes table parts out keeps the User's writing in
         arguments: {
           mindId,
           version: read.version,
-          changes: names.map((paragraph) => ({ paragraph, remove: true })),
+          changes: names.map((paragraph) =>
+            ask.text === undefined
+              ? { paragraph, remove: true }
+              : { paragraph: ask.add ? `${paragraph}+` : paragraph, text: ask.text },
+          ),
         },
       });
       told.push({ isError: result.isError ?? false, text: result.content?.[0]?.text ?? "" });
       return { kind: "finished", reply: "Tidied the table." } as const;
     });
     const started = await meetingWithYours(runner.adapter, () =>
-      blocks.map((block) => createElement(block)),
+      blocks().map((block) => createElement(block)),
     );
     try {
       const end = await writeNotes(started);
@@ -1357,11 +1425,12 @@ describe("A meeting write that takes table parts out keeps the User's writing in
       expect(end.state).toBe(refused ? "failed" : "landed");
       if (refused) {
         expect(end.problem).toBe("kept-yours");
-        expect(told[0]?.text).toContain("the User’s writing it also holds");
+        expect(told[0]?.text).toContain("the User’s writing in the table");
       }
       const [after] = await started.core.readMindContents([started.meeting.mindId]);
       if (!after) throw new Error("Expected meeting Mind snapshot.");
-      for (const words of stays) expect(textOf(after.state)).toContain(words);
+      const applied = appliedText(after.state);
+      for (const words of stays) expect(applied).toContain(words);
     } finally {
       started.core.close();
     }

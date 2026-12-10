@@ -1,7 +1,13 @@
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
-import type { NamedChange, NamedNote } from "./proposals";
-import { type ReadTable, type TableAsk, TableRefused, tableOutcome } from "./tableChanges";
+import {
+  ChangeRefused,
+  type NamedChange,
+  type NamedNote,
+  type TableRows,
+  tableChangesIn,
+} from "./proposals";
+import { type ReadTable, TableRefused } from "./tableChanges";
 
 export function findElementById(
   parent: Y.XmlFragment | Y.XmlElement,
@@ -19,79 +25,84 @@ export function findElementById(
 export interface TablePartTaken {
   /** The table's name as read. */
   table: string;
-  /** The cell paragraphs whose removal takes the part out, by name. */
+  /** The paragraphs the call named in the table, or the one it added after. */
   names: string[];
-  /** The table, or each row and each column's cells that go with the paragraphs. */
+  /** What the call takes out or writes over there beyond what it named. */
   parts: Y.XmlElement[];
 }
 
-const childAt = (parent: Y.XmlElement | undefined, index: number) => {
+const childAt = (parent: Y.XmlElement | null | undefined, index: number) => {
   const child = parent?.toArray()[index];
-  return child instanceof Y.XmlElement ? child : undefined;
+  return child instanceof Y.XmlElement ? child : null;
 };
 
-function partsOf(table: Y.XmlElement, read: ReadTable, asks: readonly TableAsk[]): Y.XmlElement[] {
-  let outcome: ReturnType<typeof tableOutcome>;
-  try {
-    outcome = tableOutcome(read, asks);
-  } catch (error) {
-    // The write refuses these itself, with its own words.
-    if (error instanceof TableRefused) return [];
-    throw error;
-  }
-  if (outcome.kind === "remove-table") return [table];
-  if (outcome.kind !== "rows" || !outcome.kept) return [];
-  const { rows, columns } = outcome.kept;
-  const parts: Y.XmlElement[] = [];
-  read.rows.forEach((row, at) => {
-    const element = childAt(table, row.index);
-    if (!rows.includes(at)) {
-      if (element) parts.push(element);
-      return;
+/** The table's rows and columns the plan takes out, and the cells it writes anew. */
+function plannedParts(table: Y.XmlElement, work: TableRows): Y.XmlElement[] {
+  const { read, plan } = work;
+  const rowOf = (at: number) => childAt(table, read.rows[at]?.index ?? -1);
+  const cellOf = (row: number, column: number) =>
+    childAt(rowOf(row), read.rows[row]?.cells[column]?.index ?? -1);
+  const parts: (Y.XmlElement | null)[] = [];
+  const goneRows = new Set(
+    plan.rows.flatMap((pair) => (pair.old !== null && pair.next === null ? [pair.old] : [])),
+  );
+  for (const row of goneRows) parts.push(rowOf(row));
+  for (const pair of plan.columns) {
+    if (pair.old === null || pair.next !== null) continue;
+    for (let row = 0; row < read.rows.length; row += 1) {
+      if (!goneRows.has(row)) parts.push(cellOf(row, pair.old));
     }
-    row.cells.forEach((cell, column) => {
-      const gone = !columns.includes(column) && childAt(element, cell.index);
-      if (gone) parts.push(gone);
-    });
-  });
-  return parts;
+  }
+  for (const key of work.rebuilt.keys()) {
+    const [row, column] = key.split(",").map(Number);
+    parts.push(cellOf(row ?? -1, column ?? -1));
+  }
+  return parts.filter((part): part is Y.XmlElement => part !== null);
 }
 
+const holds = (read: ReadTable, at: number) =>
+  read.at === at || read.rows.some((row) => row.cells.some((cell) => cell.at.includes(at)));
+
 /**
- * What a call's removals of cell paragraphs take out with them (#4319), as `tableOutcome` plans
- * it: the table once every named cell goes, and each row or column whose named cells all go,
- * with whatever else they hold. A table the call names itself is judged as any paragraph is, and
- * one this run added is its own.
+ * What a call's changes to tables take out or write over beyond the paragraphs it names (#4319),
+ * as the write plans it: a table taken out whole, rows and columns taken out, cells written anew,
+ * and cell paragraphs rewritten from rows it sent. A table this run took out or added is its own.
  */
-export function tablePartsTakenOut(
+export function tablePartsTaken(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],
 ): TablePartTaken[] {
-  const removed = new Set(
-    changes.flatMap((change) => (change.kind === "remove" ? [change.at] : [])),
-  );
-  if (removed.size === 0) return [];
+  if (note.tables.size === 0) return [];
+  let planned: ReturnType<typeof tableChangesIn>;
+  try {
+    planned = tableChangesIn(blocks, note, changes);
+  } catch (error) {
+    // The write plans it again and refuses it there, with its own words.
+    if (error instanceof ChangeRefused || error instanceof TableRefused) return [];
+    throw error;
+  }
+  const named = new Set(changes.flatMap((change) => (change.kind === "add" ? [] : [change.at])));
   const taken: TablePartTaken[] = [];
   for (const [id, read] of note.tables) {
-    const named = note.paragraphs[read.at];
-    if (!named || named.yours === "added" || removed.has(read.at)) continue;
-    const asks = read.rows.flatMap((row) =>
-      row.cells.flatMap((cell) =>
-        cell.at
-          .filter((at) => removed.has(at))
-          .map((at) => ({
-            kind: "remove" as const,
-            name: note.paragraphs[at]?.name ?? "",
-            paragraph: at,
-          })),
-      ),
-    );
-    const table = asks.length > 0 ? findElementById(blocks, id) : null;
-    if (!table) continue;
-    const parts = partsOf(table, read, asks);
-    if (parts.length > 0)
-      taken.push({ table: named.name, names: asks.map((ask) => ask.name), parts });
+    const own = note.paragraphs[read.at];
+    const table = findElementById(blocks, id);
+    if (!own || !table || own.yours === "added") continue;
+    const work = planned.tables.find((each) => each.at === read.at);
+    const parts = work && !work.taken ? plannedParts(table, work) : [];
+    for (const change of planned.changes) {
+      if (change.kind === "add" || named.has(change.at) || !holds(read, change.at)) continue;
+      const element = findElementById(blocks, note.paragraphs[change.at]?.blockId ?? "");
+      if (element) parts.push(element);
+    }
+    if (parts.length === 0) continue;
+    const names = changes.flatMap((change) => {
+      const at = change.kind === "add" ? change.after : change.at;
+      if (at === null || !holds(read, at)) return [];
+      const name = note.paragraphs[at]?.name ?? "";
+      return [change.kind === "add" ? `${name}+` : name];
+    });
+    taken.push({ table: own.name, names: [...new Set(names)], parts });
   }
   return taken;
 }

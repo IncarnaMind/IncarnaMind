@@ -16,7 +16,7 @@ import {
 import { fillFingerprint } from "../meetings/refill";
 import { layout, textBlocksOf } from "../proposals/write";
 import type { CallHears } from "./askedChecks";
-import { findElementById, tablePartsTakenOut } from "./meetingTableParts";
+import { findElementById, tablePartsTaken } from "./meetingTableParts";
 import { type InvalidNoteWrite, invalidNoteWrite } from "./noteWriteRefusal";
 import type { NamedChange, NamedNote, NamedOptions, NamedParagraph } from "./proposals";
 
@@ -125,16 +125,12 @@ export function classifyMeetingBlock(element: Y.XmlElement): "wrote" | "changed"
   return ai > 0 ? null : "wrote";
 }
 
-/** Whether a table's parts a call takes out hold anything of the User's, or nothing at all. */
-function holdsYours(parts: readonly Y.XmlElement[]): boolean {
-  let ai = 0;
-  for (const part of parts) {
-    const { ai: written, user, hasUser } = tallyTableBlocks(part);
-    if (user > 0 || hasUser) return true;
-    ai += written;
-  }
-  return ai === 0;
-}
+/** Whether any of a table's parts holds the User's writing: text, a code block or a figure. */
+const holdsYours = (parts: readonly Y.XmlElement[]): boolean =>
+  parts.some((part) => {
+    const { user, hasUser } = tallyTableBlocks(part);
+    return user > 0 || hasUser;
+  });
 
 /**
  * Paragraph names targeted for removal or replacement by a meeting-notes `propose_changes` call
@@ -244,7 +240,7 @@ export function prepareMeetingWrite(
   if (!meetingNotes) return undefined;
   const blocked = protectedMeetingBlocks(blocks, note, placed);
   if (blocked.length > 0) throw meetingProtectedError(t, blocked);
-  const taken = tablePartsTakenOut(blocks, note, placed).find((each) => holdsYours(each.parts));
+  const taken = tablePartsTaken(blocks, note, placed).find((each) => holdsYours(each.parts));
   if (taken) {
     throw invalidNoteWrite(t, "keep-yours", "agents.propose.meetingKeepUserTable", {
       names: taken.names.join(t("agents.propose.namesJoin")),
