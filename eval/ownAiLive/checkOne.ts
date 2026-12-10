@@ -699,6 +699,12 @@ export async function waitForDocumentsReady(
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     const docs = await host.listDocuments();
+    const failed = docs.find((d) => d.status === "failed");
+    if (failed) {
+      throw new Error(
+        `Seeded Document "${failed.name}" failed to index: ${failed.failure?.message ?? failed.failure?.reason ?? "unknown"}`,
+      );
+    }
     if (docs.length >= expectedCount && docs.every((d) => d.status === "ready")) return docs;
     await delay(100);
   }

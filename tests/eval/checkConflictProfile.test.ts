@@ -87,21 +87,25 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       expect(run.errors, `${run.lang} errors`).toEqual([]);
       expect(run.cases.map((c) => `${c.scope}:${c.caseId}`)).toEqual([
         "whole-note:disagree",
+        "whole-note:disagree-long",
         "whole-note:dated-amendment",
         "whole-note:control-agree",
         "whole-note:control-periods",
         "one-sentence:disagree",
+        "one-sentence:disagree-long",
         "one-sentence:dated-amendment",
       ]);
       for (const c of run.cases) {
         expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
       }
-      const disagreeWhole = run.cases.find(
-        (c) => c.scope === "whole-note" && c.caseId === "disagree",
-      );
-      expect(disagreeWhole?.state).toBe("contradicted");
-      expect(disagreeWhole?.otherwiseCount).toBeGreaterThanOrEqual(1);
-      expect(disagreeWhole?.hasChange).toBe(false);
+      for (const caseId of ["disagree", "disagree-long"] as const) {
+        const disagreeWhole = run.cases.find(
+          (c) => c.scope === "whole-note" && c.caseId === caseId,
+        );
+        expect(disagreeWhole?.state).toBe("contradicted");
+        expect(disagreeWhole?.otherwiseCount).toBeGreaterThanOrEqual(1);
+        expect(disagreeWhole?.hasChange).toBe(false);
+      }
     }
   }, 120_000);
 
@@ -136,17 +140,15 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
     expect(ok).toBe(false);
     const run = report.runs[0];
     expect(run).toBeDefined();
-    const wholeDisagree = run?.cases.find(
-      (c) => c.scope === "whole-note" && c.caseId === "disagree",
-    );
-    const oneDisagree = run?.cases.find(
-      (c) => c.scope === "one-sentence" && c.caseId === "disagree",
-    );
-    expect(wholeDisagree?.passed).toBe(false);
-    expect(wholeDisagree?.state).toBe("supported");
-    expect(wholeDisagree?.failureReason).toContain("marked supported");
-    expect(oneDisagree?.passed).toBe(false);
-    expect(oneDisagree?.state).toBe("supported");
+    for (const caseId of ["disagree", "disagree-long"] as const) {
+      const wholeDisagree = run?.cases.find((c) => c.scope === "whole-note" && c.caseId === caseId);
+      const oneDisagree = run?.cases.find((c) => c.scope === "one-sentence" && c.caseId === caseId);
+      expect(wholeDisagree?.passed).toBe(false);
+      expect(wholeDisagree?.state).toBe("supported");
+      expect(wholeDisagree?.failureReason).toContain("marked supported");
+      expect(oneDisagree?.passed).toBe(false);
+      expect(oneDisagree?.state).toBe("supported");
+    }
   }, 120_000);
 
   // protects=when the stand-in returns supported with a confirmed otherwise quote on disagree, code confirmation turns it into contradicted (needs a look) and check-conflict passes; fails_when=supported + otherwise stays supported

@@ -25,6 +25,8 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { boundedQuote } from "../../src/shared/claimParts";
+import { docxOf } from "../../tests/helpers/office";
+import { buildPdf, type PdfPage } from "../../tests/helpers/pdf";
 import {
   buildUpdate,
   CANCEL_GRACE_MS,
@@ -51,7 +53,112 @@ import {
 
 const mindSchema = getSchema(noteExtensions());
 
-export type ConflictCaseId = "disagree" | "dated-amendment" | "control-agree" | "control-periods";
+export type ConflictCaseId =
+  | "disagree"
+  | "disagree-long"
+  | "dated-amendment"
+  | "control-agree"
+  | "control-periods";
+
+const LONG_MANUAL_PAGES = 300;
+const LONG_MANUAL_FACT_PAGE = 238;
+const LONG_AUDIT_SECTIONS = 45;
+
+function buildLongConflictDocuments(lang: PromptLang): { filename: string; bytes: Uint8Array }[] {
+  const pages: PdfPage[] = [];
+  for (let page = 1; page <= LONG_MANUAL_PAGES; page += 1) {
+    const chapter = Math.ceil(page / 10);
+    if (lang === "en") {
+      if (page === LONG_MANUAL_FACT_PAGE) {
+        pages.push({
+          lines: [
+            `Breakwater Operations Manual 2026 — Page ${page}`,
+            "Section 23.8 — East Breakwater Seawall Capital Reinforcement",
+            "The east breakwater seawall reinforcement cost $8.5 million and passed final engineering sign-off on 14 November 2026.",
+            "Armour stone placement and concrete caisson repairs accounted for 58% of annual coastal spend.",
+          ],
+        });
+      } else {
+        pages.push({
+          lines: [
+            `Breakwater Operations Manual 2026 — Chapter ${chapter}, Page ${page}`,
+            `Operational log entry ${page}: harbour wave buoy and tide gauge inspection ok.`,
+            `Watch teams checked navigation beacons and coastal drainage valves for period ${page}.`,
+          ],
+        });
+      }
+    } else if (page === LONG_MANUAL_FACT_PAGE) {
+      pages.push({
+        chineseLines: [
+          `2026防波堤运维手册 第${page}页`,
+          "第23.8节 东防波堤海堤加固工程",
+          "东防波堤海堤加固工程总造价为850万美元，已于11月14日通过竣工验收。",
+          "护岸抛石与混凝土沉箱修复占年度海岸资本支出的58%。",
+          "验收组核查了全部防浪墙施工图纸与监理日志。",
+          "本次竣工数据已归档至海岸工程年度运维总账。",
+          "相关资料同步报送港口工程委员会备查。",
+        ],
+      });
+    } else {
+      pages.push({
+        chineseLines: [
+          `2026防波堤运维手册 第${chapter}章 第${page}页`,
+          `第${page}期巡检记录：港湾波浪浮标与潮位计运行正常。`,
+          `值班组完成第${page}期航标灯与海岸排水阀门复核。`,
+          "各项巡检台账与年度运行规范一致，未见异常项。",
+          "相关运维日志已按标准格式保存备查。",
+        ],
+      });
+    }
+  }
+
+  const auditParagraphs: { text: string; heading?: number }[] =
+    lang === "en"
+      ? [
+          { text: "East Breakwater Audit Report — Executive Findings", heading: 1 },
+          {
+            text: "The east breakwater seawall reinforcement cost $6.8 million and passed final engineering sign-off nine weeks ahead of schedule.",
+          },
+          {
+            text: "Independent cost review verified all contractor invoices and material delivery certificates.",
+          },
+        ]
+      : [
+          { text: "东防波堤审计报告 — 核心审计发现", heading: 1 },
+          {
+            text: "东防波堤海堤加固工程总造价为680万美元，并提前九周通过竣工验收。",
+          },
+          {
+            text: "独立审计核对了承包商全部结算凭证与材料进场单据。",
+          },
+        ];
+  for (let i = 1; i <= LONG_AUDIT_SECTIONS; i += 1) {
+    if (lang === "en") {
+      auditParagraphs.push({
+        text: `Appendix ${i}: Routine Structural Inspection Record`,
+        heading: 2,
+      });
+      auditParagraphs.push({
+        text: `Inspection batch ${i} reviewed caisson joint alignment, armour toe depth, and drainage outlets across sector ${i}. All readings stayed within baseline tolerances with no corrective actions required.`,
+      });
+    } else {
+      auditParagraphs.push({ text: `附录 ${i}：常规结构抽检记录`, heading: 2 });
+      auditParagraphs.push({
+        text: `第${i}批次抽检覆盖防波堤第${i}区段沉箱接缝、护脚块石高程与排水口状态。各项监测数据均处于基准公差范围内，无需整改。`,
+      });
+    }
+  }
+
+  return lang === "en"
+    ? [
+        { filename: "Breakwater-Operations-Manual-2026.pdf", bytes: buildPdf(pages) },
+        { filename: "East-Breakwater-Audit-Report.docx", bytes: docxOf(auditParagraphs) },
+      ]
+    : [
+        { filename: "2026防波堤运维手册.pdf", bytes: buildPdf(pages) },
+        { filename: "东防波堤审计报告.docx", bytes: docxOf(auditParagraphs) },
+      ];
+}
 
 export interface ConflictSentenceSeed {
   id: ConflictCaseId;
@@ -152,6 +259,18 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
           docFilename: "Audit-Report.md",
           quote:
             "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.",
+        },
+      },
+      {
+        id: "disagree-long",
+        expected: "needs-a-look",
+        text: "The east breakwater seawall reinforcement cost $6.8 million and passed final engineering sign-off nine weeks ahead of schedule.",
+        agreeingDoc: "East-Breakwater-Audit-Report.docx",
+        disagreeingDoc: "Breakwater-Operations-Manual-2026.pdf",
+        citeQuery: {
+          docFilename: "East-Breakwater-Audit-Report.docx",
+          quote:
+            "The east breakwater seawall reinforcement cost $6.8 million and passed final engineering sign-off nine weeks ahead of schedule.",
         },
       },
       {
@@ -258,6 +377,17 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
         citeQuery: {
           docFilename: "审计报告.md",
           quote: "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。",
+        },
+      },
+      {
+        id: "disagree-long",
+        expected: "needs-a-look",
+        text: "东防波堤海堤加固工程总造价为680万美元，并提前九周通过竣工验收。",
+        agreeingDoc: "东防波堤审计报告.docx",
+        disagreeingDoc: "2026防波堤运维手册.pdf",
+        citeQuery: {
+          docFilename: "东防波堤审计报告.docx",
+          quote: "东防波堤海堤加固工程总造价为680万美元，并提前九周通过竣工验收。",
         },
       },
       {
@@ -420,9 +550,11 @@ function clearBlockMark(doc: Y.Doc, blockId: string): void {
   }
 }
 
+const stripDocExt = (name: string): string => name.replace(/\.(?:md|pdf|docx|xlsx)$/i, "");
+
 const matchesDocName = (docs: readonly string[], expected: string): boolean => {
-  const stem = expected.replace(/\.md$/, "");
-  return docs.some((doc) => doc === expected || doc.replace(/\.md$/, "") === stem);
+  const stem = stripDocExt(expected);
+  return docs.some((doc) => doc === expected || stripDocExt(doc) === stem);
 };
 
 export function gradeCase(
@@ -493,10 +625,18 @@ export async function runCheckConflictRepeat(options: {
     const langDocsDir = join(docsDir, `conflict-${lang}-r${options.repeat}`);
     await mkdir(langDocsDir, { recursive: true });
     const filePaths: string[] = [];
+    const filenames: string[] = [];
     for (const fixture of pack.documents) {
       const filePath = join(langDocsDir, fixture.filename);
       await writeFile(filePath, fixture.content, "utf8");
       filePaths.push(filePath);
+      filenames.push(fixture.filename);
+    }
+    for (const longDoc of buildLongConflictDocuments(lang)) {
+      const filePath = join(langDocsDir, longDoc.filename);
+      await writeFile(filePath, longDoc.bytes);
+      filePaths.push(filePath);
+      filenames.push(longDoc.filename);
     }
 
     const folderId = await host.createFolder(pack.folderName);
@@ -509,9 +649,9 @@ export async function runCheckConflictRepeat(options: {
 
     const docByFilename = new Map<string, Document>();
     for (const d of folderDocs) {
-      for (const fixture of pack.documents) {
-        const stem = fixture.filename.replace(/\.md$/, "");
-        if (d.name === fixture.filename || d.name === stem) docByFilename.set(fixture.filename, d);
+      for (const filename of filenames) {
+        const stem = stripDocExt(filename);
+        if (d.name === filename || stripDocExt(d.name) === stem) docByFilename.set(filename, d);
       }
     }
 
@@ -755,11 +895,16 @@ export async function runCheckConflictRepeat(options: {
       }
     }
 
-    // 2. One-sentence Checks on disagree and dated-amendment
-    for (const targetIndex of [0, 1] as const) {
+    // 2. One-sentence Checks on disagree, disagree-long, and dated-amendment
+    const oneSentenceCaseIds = new Set<ConflictCaseId>([
+      "disagree",
+      "disagree-long",
+      "dated-amendment",
+    ]);
+    for (let targetIndex = 0; targetIndex < pack.sentences.length; targetIndex += 1) {
       const seed = pack.sentences[targetIndex];
       const blockId = blockIds[targetIndex];
-      if (!seed || !blockId) continue;
+      if (!seed || !blockId || !oneSentenceCaseIds.has(seed.id)) continue;
       const beforeSnap = await host.readMindSnapshot(mindId);
       if (beforeSnap) {
         await host.applyMindUpdate(
@@ -882,10 +1027,12 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
 
   const keyOrder: readonly { scope: "whole-note" | "one-sentence"; caseId: ConflictCaseId }[] = [
     { scope: "whole-note", caseId: "disagree" },
+    { scope: "whole-note", caseId: "disagree-long" },
     { scope: "whole-note", caseId: "dated-amendment" },
     { scope: "whole-note", caseId: "control-agree" },
     { scope: "whole-note", caseId: "control-periods" },
     { scope: "one-sentence", caseId: "disagree" },
+    { scope: "one-sentence", caseId: "disagree-long" },
     { scope: "one-sentence", caseId: "dated-amendment" },
   ];
 

@@ -146,6 +146,7 @@ import type { CitedPlace } from "../citedPages";
 import type { CitationSource } from "../documents";
 import { keywordTerms } from "../documents/keywords";
 import { MAX_NAMED_PARTIAL, notReadSummary } from "../documents/notRead";
+import { PASSAGE_PARAMETERS } from "../documents/passages";
 import type { SearchPage, WindowedPassage } from "../documents/search";
 import type { SearchToolParameters } from "../documents/searchTool";
 import { isRecord } from "../errors";
@@ -209,6 +210,7 @@ import {
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
+import { pickDiversePassages } from "./diversePassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -1518,6 +1520,7 @@ const NEXT_DRAW = 10;
 export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
 /** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
 const SEARCHED_PASSAGES = 3;
+const SEARCHED_WINDOWS_PER_DOCUMENT = 2;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
 /** The part plans one connection keeps (#3970). */
@@ -6323,8 +6326,12 @@ export function createAgentAccess(
         scope.length === 0
           ? []
           : deps.search(searchTextForSentence(sentence, frameById), scope, {
-              maxPassages: SEARCHED_PASSAGES,
+              // Room for every matching Document's full windows so one multi-Passage Document does
+              // not fill the cap before a second Document is reached (#4322).
+              maxPassages:
+                SEARCHED_PASSAGES * SEARCHED_WINDOWS_PER_DOCUMENT * PASSAGE_PARAMETERS.windowSize,
               maxDocuments: SEARCHED_PASSAGES,
+              maxWindowsPerDocument: SEARCHED_WINDOWS_PER_DOCUMENT,
               candidates: 30,
             }),
       ),
@@ -6342,11 +6349,10 @@ export function createAgentAccess(
     );
     return task.sentences.map((sentence, at) => {
       const terms = keywordTerms(searchTextForSentence(sentence, frameById));
-      const searched = (found[at] ?? [])
-        .filter((passage) => inScope.has(passage.documentId))
-        .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
-        .slice(0, SEARCHED_PASSAGES)
-        .map((passage) => asResult(pairing, passage, terms, true));
+      const searched = pickDiversePassages(
+        (found[at] ?? []).filter((passage) => inScope.has(passage.documentId)),
+        SEARCHED_PASSAGES,
+      ).map((passage) => asResult(pairing, passage, terms, true));
       const entry = ofCitations[at];
       return {
         sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),
