@@ -1,0 +1,143 @@
+[
+  {
+    "name": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "file:<id1>",
+      "title": "Report",
+      "task": "<task1>",
+      "frames": [
+        {
+          "id": 1,
+          "heading": "Harbour report"
+        }
+      ],
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Harbour report",
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 2,
+          "text": "Berth 1 handled 511 vessels in 2025.",
+          "frame": 1,
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 3,
+          "text": "Dredging at Berth 2 finished in May.",
+          "frame": 1,
+          "passages": [
+            "P1"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Harbour log",
+          "location": "§ Harbour log",
+          "text": "<cite1> # Harbour log\n\n<cite2> Berth 1 handled 511 vessels in 2025."
+        }
+      ],
+      "left": 4,
+      "how": "#cfb6d66e7d6741b4 (16651)"
+    },
+    "text": "#876d274a1c082f8a (17259)"
+  },
+  {
+    "name": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "file:<id1>",
+      "title": "Report",
+      "marked": 3,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": "#873a81f0d0e96bc8 (715)",
+      "task": "<task2>",
+      "how": "#e891ca56e2895e53 (16730)",
+      "frames": [
+        {
+          "id": 1,
+          "heading": "Harbour report"
+        }
+      ],
+      "sentences": [
+        {
+          "n": 4,
+          "text": "[1] Aldridge, A.",
+          "frame": 1,
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 5,
+          "text": "(2001).",
+          "frame": 1,
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 6,
+          "text": "Coastal Sediment Record.",
+          "frame": 1,
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 7,
+          "text": "Maritime Press, 14(2), 45-62.",
+          "frame": 1,
+          "passages": [
+            "P1"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Harbour log",
+          "location": "§ Harbour log",
+          "text": "<cite1> # Harbour log\n\n<cite2> Berth 1 handled 511 vessels in 2025."
+        }
+      ],
+      "left": 0
+    },
+    "text": "#d0c3c8353e55131c (18155)"
+  },
+  {
+    "name": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "file:<id1>",
+      "title": "Report",
+      "marked": 4,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    },
+    "text": "{\"mindId\":\"file:<id1>\",\"title\":\"Report\",\"marked\":4,\"unconfirmed\":[],\"unreported\":[],\"next\":null}"
+  },
+  {
+    "record": {
+      "at": "<time>",
+      "sentences": 7,
+      "stop": null,
+      "skipped": [],
+      "unexamined": []
+    }
+  }
+]

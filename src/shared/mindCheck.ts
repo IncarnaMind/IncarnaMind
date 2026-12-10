@@ -49,6 +49,8 @@ export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
       : { skipped: [], unexamined: keysOf(value.skipped) }),
     ...(unchecked.length > 0 && { unchecked }),
     ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
+    ...(Number.isInteger(value.referenceEntries) &&
+      Number(value.referenceEntries) > 0 && { referenceEntries: Number(value.referenceEntries) }),
   };
 }
 

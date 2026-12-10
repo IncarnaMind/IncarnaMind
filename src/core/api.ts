@@ -9188,6 +9188,8 @@ export interface MindCheckRun {
    * removed, while User edits in other Blocks stay under `#3840`.
    */
   uncheckedBlocks?: string[];
+  /** Of `skipped`, how many entries of a file's reference list its model and code agreed on (#4244). */
+  referenceEntries?: number;
 }
 
 /** What a workbook's sheet holds, for choosing what to check (#3278). */

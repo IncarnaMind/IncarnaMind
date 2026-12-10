@@ -59,6 +59,8 @@ export const messages = {
   "references.import.undo": "Imported references from “{name}”",
   "references.import.unmatched": "Without a Document: {count}",
   "references.import.unmatchedHint": "Add the PDF to link it, or import again afterwards.",
+  "references.leftOut": "{count} reference entries aren’t checked as sentences.",
+  "references.leftOut.one": "1 reference entry isn’t checked as a sentence.",
   "references.listLabel": "Checked references",
   "references.localMode": "Can’t look up references: “Keep everything on this computer” is on.",
   "references.localMode.turnOff": "Turn it off",

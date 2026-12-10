@@ -111,6 +111,16 @@ export interface ListedReference {
   text: string;
 }
 
+/** An entry as the reference check reads it, with where it was read from (#4244). */
+export interface ParsedReference {
+  /** Each Block it was read from, in order. */
+  blockIds: string[];
+  /** Which list it is in, by the headings that start one. */
+  list: number;
+  /** Whether the reference check looks it up. */
+  checkable: boolean;
+}
+
 /** Folds case and accents, so "Müller" is "muller". */
 const folded = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 
@@ -169,6 +179,12 @@ function partsOf(blocks: readonly ListBlock[]): Part[] {
   });
 }
 
+/** An entry being read: its text so far, the parts it was read from, and its list. */
+interface Entry extends ListedReference {
+  parts: number[];
+  list: number;
+}
+
 /** A heading: a list starts at one that names it, and ends at any other. */
 const isHeading = (part: Part) => part.heading || HEADING.test(part.text);
 
@@ -183,7 +199,7 @@ const continues = (text: string) =>
  * until the next number, and one whose authors stand alone goes on into the
  * paragraph with its year. The list ends at a paragraph that is neither.
  */
-function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
+function referenceEntries(blocks: readonly ListBlock[]) {
   const parts = partsOf(blocks);
   const numberedLater = (from: number) => {
     for (const part of parts.slice(from + 1)) {
@@ -192,15 +208,22 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     }
     return false;
   };
-  const entries: ListedReference[] = [];
+  const entries: Entry[] = [];
   // An object, so the closures below and the loop see one state.
   const state: {
     listing: boolean;
-    current: ListedReference | null;
-    opening: ListedReference | null;
-  } = { listing: false, current: null, opening: null };
-  const start = (part: Part) => {
-    state.current = { blockId: part.blockId, text: part.text };
+    list: number;
+    current: Entry | null;
+    opening: Entry | null;
+  } = { listing: false, list: 0, current: null, opening: null };
+  const entryOf = (part: Part, at: number): Entry => ({
+    blockId: part.blockId,
+    text: part.text,
+    parts: [at],
+    list: state.list,
+  });
+  const start = (part: Part, at: number) => {
+    state.current = entryOf(part, at);
     entries.push(state.current);
   };
   const closeOpening = () => {
@@ -213,14 +236,16 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
     state.listing = false;
     state.current = null;
   };
-  const append = (entry: ListedReference, text: string) => {
+  const append = (entry: Entry, text: string, at: number) => {
     entry.text = `${entry.text} ${text}`;
+    entry.parts.push(at);
   };
   for (const [at, part] of parts.entries()) {
     const { text } = part;
     if (isHeading(part)) {
       end();
       state.listing = HEADING.test(text);
+      if (state.listing) state.list += 1;
       continue;
     }
     if (!state.listing) continue;
@@ -235,36 +260,60 @@ function referenceEntries(blocks: readonly ListBlock[]): ListedReference[] {
       // A dated sentence after an undated entry is prose, not the entry's end.
       end();
     } else if (state.opening) {
-      append(state.opening, text);
+      append(state.opening, text, at);
       if (REFERENCE_SIGN.test(text)) closeOpening();
       else if (state.opening.text.length > LONGEST_OPENING) {
         state.opening = null;
         end();
       }
     } else if (numbered) {
-      start(part);
+      start(part, at);
     } else if (state.current && NUMBER_START.test(state.current.text)) {
       const lastFinishes =
         yearOf(state.current.text) === null &&
         REFERENCE_SIGN.test(text) &&
         endsReference(text) &&
         text.length <= SHORT_PART;
-      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, text);
+      if (numberedLater(at) || continues(text) || lastFinishes) append(state.current, text, at);
       else end();
     } else if (startsEntry) {
-      if (REFERENCE_SIGN.test(text)) start(part);
-      else state.opening = { blockId: part.blockId, text };
+      if (REFERENCE_SIGN.test(text)) start(part, at);
+      else state.opening = entryOf(part, at);
     } else if (state.current && continues(text)) {
-      append(state.current, text);
+      append(state.current, text, at);
     } else if (entries.length === 0 && REFERENCE_SIGN.test(text)) {
-      start(part);
+      start(part, at);
     } else {
       end();
     }
   }
   closeOpening();
-  return entries;
+  return { parts, entries };
 }
 
 export const checkableReferences = (blocks: readonly ListBlock[]): ListedReference[] =>
-  referenceEntries(blocks).filter((entry) => isCheckable(entry.text));
+  referenceEntries(blocks)
+    .entries.filter((entry) => isCheckable(entry.text))
+    .map(({ blockId, text }) => ({ blockId, text }));
+
+/**
+ * The entries the reference check reads, in order, and the Blocks that hold
+ * anything else as well: a heading, or words no entry was read from (#4244).
+ */
+export function parsedReferences(blocks: readonly ListBlock[]): {
+  entries: ParsedReference[];
+  other: ReadonlySet<string>;
+} {
+  const { parts, entries } = referenceEntries(blocks);
+  const read = new Set(entries.flatMap((entry) => entry.parts));
+  return {
+    entries: entries.map((entry) => ({
+      blockIds: [...new Set(entry.parts.map((at) => parts[at]?.blockId ?? entry.blockId))],
+      list: entry.list,
+      checkable: isCheckable(entry.text),
+    })),
+    other: new Set(
+      parts.filter((part, at) => isHeading(part) || !read.has(at)).map((part) => part.blockId),
+    ),
+  };
+}

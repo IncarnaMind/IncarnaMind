@@ -22,6 +22,12 @@ import {
 } from "./checkConflict";
 import { renderCheckOneMarkdown, runCheckOne } from "./checkOne";
 import {
+  type CheckReferencesReport,
+  type ReferenceFileRun,
+  renderCheckReferencesMarkdown,
+  runCheckReferencesRepeat,
+} from "./checkReferences";
+import {
   LIVE_CASES,
   type LiveProgramId,
   type LiveShapeCase,
@@ -248,6 +254,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
             v === "check" ||
             v === "check-one" ||
             v === "check-conflict" ||
+            v === "check-references" ||
             v === "scoped" ||
             v === "meeting-templates" ||
             v === "update-citation",
@@ -259,7 +266,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
   if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
       throw new Error(
-        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped, meeting-templates, update-citation",
+        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, check-references, scoped, meeting-templates, update-citation",
       );
     }
     if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
@@ -1541,7 +1548,7 @@ async function main() {
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
-        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped,meeting-templates,update-citation (default: question,summary,check)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,check-references,scoped,meeting-templates,update-citation (default: question,summary,check)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1617,6 +1624,7 @@ async function main() {
 
     const isCheckOne = !customRequests && args.shapes.includes("check-one");
     const isCheckConflict = !customRequests && args.shapes.includes("check-conflict");
+    const isCheckReferences = !customRequests && args.shapes.includes("check-references");
     const isUpdateCitation = !customRequests && args.shapes.includes("update-citation");
     const isMeetingTemplates = !customRequests && args.shapes.includes("meeting-templates");
 
@@ -1627,7 +1635,8 @@ async function main() {
     if (args.dryRun) {
       targetCommand = process.execPath;
       if (
-        ((isCheckOne || isCheckConflict || isMeetingTemplates) && spec.sealedCheck) ||
+        ((isCheckOne || isCheckConflict || isCheckReferences || isMeetingTemplates) &&
+          spec.sealedCheck) ||
         (isUpdateCitation && spec.id === "claude-code")
       ) {
         const scenarioDir = join(
@@ -1639,6 +1648,9 @@ async function main() {
               : "check-one-scenario",
         );
         await mkdir(scenarioDir, { recursive: true });
+        if (isCheckReferences) {
+          await writeFile(join(scenarioDir, "check.json"), JSON.stringify({ references: "all" }));
+        }
         prefixArgs = [OWN_AI_CHECK_DRIVER];
         envOverrides.INCARNAMIND_STRESS_SCENARIO_DIR = scenarioDir;
       } else if (spec.id === "claude-code") {
@@ -1846,6 +1858,63 @@ async function main() {
       } finally {
         await host.close().catch(() => {});
       }
+      return;
+    }
+
+    if (isCheckReferences) {
+      const runs: ReferenceFileRun[] = [];
+      for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
+        const runDataDir = join(workspaceDir, `data-check-references-r${repeat}`);
+        const runAppHome = join(workspaceDir, `app-home-check-references-r${repeat}`);
+        const host = args.appPath
+          ? await openAppHost({
+              appPath: args.appPath,
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapBinDir,
+              tapCommand: tapShim,
+            })
+          : await openSourceHost({
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapCommand: tapShim,
+              timeoutMs,
+            });
+        try {
+          runs.push(
+            ...(await runCheckReferencesRepeat({
+              repeat,
+              host,
+              programId: spec.id,
+              docsDir,
+              runDataDir,
+              wireOut,
+              langs: args.langs,
+              timeoutMs,
+            })),
+          );
+        } finally {
+          await host.close().catch(() => {});
+        }
+      }
+      const report: CheckReferencesReport = {
+        program: spec.id,
+        title: spec.title,
+        host: args.appPath ? "app" : "source",
+        dryRun: args.dryRun,
+        repeats: args.repeats,
+        langs: args.langs,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        runs,
+      };
+      const markdown = renderCheckReferencesMarkdown(report);
+      await writeFile(outPath, markdown, "utf8");
+      await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+      process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+      if (runs.some((run) => run.errors.length > 0)) process.exitCode = 1;
       return;
     }
 

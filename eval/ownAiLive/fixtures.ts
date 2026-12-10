@@ -260,6 +260,7 @@ export type PromptShape =
   | "check"
   | "check-one"
   | "check-conflict"
+  | "check-references"
   | "scoped"
   | "meeting-templates"
   | "update-citation";
