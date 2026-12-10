@@ -111,6 +111,7 @@ export function recordOwnAiTurnUses(
   rest: Partial<Omit<NoteTurnEvent, "state" | "problem">>,
   changedCount: number,
   noteChanges: readonly NoteTurnChange[],
+  onError?: (error: unknown) => void,
 ): void {
   if (!recordAiUse) return;
   const changedThisNote =
@@ -129,7 +130,13 @@ export function recordOwnAiTurnUses(
     steps: rest.steps ?? [],
     changedThisNote,
   });
-  if (rows.length > 0) recordAiUse(rows);
+  if (rows.length === 0) return;
+  try {
+    recordAiUse(rows);
+  } catch (error) {
+    // A Note deleted mid-turn has no record to hold its uses; never suppress turn completion.
+    onError?.(error);
+  }
 }
 
 /** Formats the model label for one `ai_use` entry, combining agent + reported model when present (#4303). */

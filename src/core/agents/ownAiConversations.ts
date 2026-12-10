@@ -1651,6 +1651,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         rest,
         changedCount,
         noteChanges,
+        (error) =>
+          options.log.warn("agents.ownAiConversation.aiUseFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          }),
       );
       noteAskPurpose.notifyMeetingNotesTurnEnd(
         db,
