@@ -13921,7 +13921,9 @@ export type NoteTurnProblem =
   /** The program is no longer installed on this computer. */
   | "missing"
   /** IncarnaMind closed while this request was still running (#4270). */
-  | "app-closed";
+  | "app-closed"
+  /** A meeting rewrite tried to remove something the User added and never corrected itself (#4319). */
+  | "kept-yours";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14404,6 +14406,7 @@ export const NOTE_WRITE_PROBLEMS = [
   "formula",
   "citation",
   "preserve-text",
+  "keep-yours",
   "table",
   "visual",
   "figure",

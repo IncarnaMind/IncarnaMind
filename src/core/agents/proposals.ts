@@ -3003,7 +3003,7 @@ function namedElements(blocks: Y.XmlFragment): Map<string, Y.XmlElement> {
 }
 
 /** A table's rows and columns as a call's changes leave it (#3958), for `writeTableRows`. */
-interface TableRows {
+export interface TableRows {
   /** The table's own name's place in the reading's paragraphs. */
   at: number;
   read: ReadTable;
@@ -3134,7 +3134,7 @@ function tableRefusal(error: unknown, name: string): unknown {
  * replaced whole. A handle carried in a table names what the table holds wherever it is sent,
  * once (`tableHeldIds`); `used` are those that stay where they were, for no other to keep again.
  */
-function tableChangesIn(
+export function tableChangesIn(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],
