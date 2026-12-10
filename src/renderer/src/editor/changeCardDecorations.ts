@@ -22,7 +22,7 @@ import {
   sameCardLockList,
   sameIdSet,
 } from "./changeCardTargets";
-import { pendingDomRangeSelection } from "./heldSelection";
+import { pendingDomSelection } from "./heldSelection";
 import {
   type PendingProposal,
   pendingAtSelection,
@@ -249,10 +249,11 @@ export const ChangeCardMarks = Extension.create({
 
 function dispatchMarkMeta(editor: Editor, meta: CardMarksMeta): void {
   if (editor.isDestroyed) return;
-  const tr = editor.state.tr.setMeta(changeCardMarksKey, meta);
-  const pendingSel = pendingDomRangeSelection(editor);
-  if (pendingSel) tr.setSelection(pendingSel).setMeta("addToHistory", false);
-  editor.view.dispatch(tr);
+  const pendingSel = pendingDomSelection(editor);
+  if (pendingSel) {
+    editor.view.dispatch(editor.state.tr.setSelection(pendingSel).setMeta("addToHistory", false));
+  }
+  editor.view.dispatch(editor.state.tr.setMeta(changeCardMarksKey, meta));
 }
 
 const toIdSet = (ids: readonly string[]): ReadonlySet<string> =>

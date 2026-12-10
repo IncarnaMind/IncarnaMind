@@ -1656,6 +1656,56 @@ test("selecting across restored changes right as Undo returns them keeps all thr
       await expect.poll(() => currentParagraphIndices(window)).toEqual([1, 2, 3]);
       const collapsed = await window.evaluate(() => document.getSelection()?.isCollapsed ?? true);
       expect(collapsed).toBe(false);
+
+      // Reverse fault: accept p1..p3 again, then place a collapsed caret inside p3 synchronously
+      // when Undo restores p1..p3 -> caret stays in p3 (never yanked back to p1) and p3 is current.
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator('[data-proposal-id="p1"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p4"]')).not.toHaveCount(0);
+      await window.evaluate(() => {
+        const w = window as unknown as { __undoCaretPlaced?: boolean };
+        w.__undoCaretPlaced = false;
+        const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+        const observer = new MutationObserver(() => {
+          if (!ed.querySelector('[data-proposal-id="p1"]')) return;
+          if (!ed.querySelector('[data-proposal-id="p3"]')) return;
+          observer.disconnect();
+          const p3 = ed.querySelectorAll(":scope > p")[3] as HTMLElement;
+          const walker = document.createTreeWalker(p3, NodeFilter.SHOW_TEXT);
+          let node: Node | null = walker.nextNode();
+          while (node) {
+            if (node.textContent?.includes("Revised third")) break;
+            node = walker.nextNode();
+          }
+          if (!node) return;
+          const range = document.createRange();
+          range.setStart(node, 7);
+          range.collapse(true);
+          const sel = document.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          w.__undoCaretPlaced = true;
+        });
+        observer.observe(ed, { childList: true, subtree: true });
+      });
+
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect
+        .poll(() =>
+          window.evaluate(
+            () => (window as unknown as { __undoCaretPlaced?: boolean }).__undoCaretPlaced,
+          ),
+        )
+        .toBe(true);
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([3]);
+      const caretAnchor = await window.evaluate(() => ({
+        collapsed: document.getSelection()?.isCollapsed ?? false,
+        text: document.getSelection()?.anchorNode?.textContent ?? "",
+        offset: document.getSelection()?.anchorOffset ?? -1,
+      }));
+      expect(caretAnchor.collapsed).toBe(true);
+      expect(caretAnchor.text).toContain("Revised third");
+      expect(caretAnchor.offset).toBe(7);
     }
   } finally {
     await app.close();

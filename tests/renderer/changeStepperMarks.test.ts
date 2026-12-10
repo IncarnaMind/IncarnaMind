@@ -497,8 +497,76 @@ describe("changeStepper and ProposalBars card-mark transitions (#4243)", () => {
     },
   );
 
-  // protects=setSteppedCardIds / dispatchMarkMeta syncs a non-empty live DOM selection before selectionchange arrives rather than letting ProseMirror selectionToDOM collapse it (#4263); fails_when=dispatchMarkMeta dispatches with stale collapsed state.selection over a live DOM range
-  test("setSteppedCardIds preserves a pending non-empty DOM selection before selectionchange syncs (#4263)", () => {
+  // protects=clicking to place a collapsed caret right after Undo restores changes keeps the caret where the person clicked rather than yanking it back to the first restored card (#4263); fails_when=restoredCard effect runs focusProposal over a user caret move
+  test.each(["narrow", "wide"] as const)(
+    "Undo restore in %s mode keeps a clicked collapsed caret where the person placed it (#4263)",
+    (mode) => {
+      const mindId = `mind-undo-caret-reverse-${mode}`;
+      const doc = new Y.Doc();
+      onTestFinished(() => {
+        setChangeCardsLayoutInfo(mindId, null);
+        doc.destroy();
+      });
+      setChangeCardsLayoutInfo(mindId, {
+        beside: mode === "wide",
+        waitingCardCount: 4,
+        hasApplied: false,
+      });
+      const editor = openEditor(doc, { wide: mode === "wide" });
+      const insertMark = editor.schema.marks.proposalInsert;
+      const paragraph = editor.schema.nodes.paragraph;
+      if (!insertMark || !paragraph) {
+        throw new Error("proposalInsert mark or paragraph node missing");
+      }
+
+      const p = (text: string, id?: string, req?: string) =>
+        paragraph.create(
+          null,
+          id && req
+            ? editor.schema.text(text, [insertMark.create({ id, request: req })])
+            : editor.schema.text(text),
+        );
+      const seedTr = editor.state.tr.replaceWith(0, editor.state.doc.content.size, [
+        p("Plain intro"),
+        p("First", "p1", "req-1"),
+        p("Second", "p2", "req-2"),
+        p("Third", "p3", "req-3"),
+        p("Fourth", "p4", "req-4"),
+      ]);
+      editor.view.dispatch(seedTr.setSelection(TextSelection.create(seedTr.doc, 2)));
+      yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
+
+      mountProposalControls(editor, mindId, doc);
+
+      act(() => {
+        resolveCardsAndAdvance(editor, mindId, ["p1", "p2", "p3"], "accept");
+      });
+      expect(pendingIn(editor.state).map((each) => each.id)).toEqual(["p4"]);
+
+      // Person clicks to place a collapsed caret inside p3 right after Undo restores p1..p3.
+      let clickedPos = 0;
+      act(() => {
+        editor.commands.undo();
+        const third = pendingIn(editor.state).find((each) => each.id === "p3");
+        if (!third) throw new Error("p3 missing");
+        clickedPos = third.from + 2;
+        editor.view.dispatch(
+          editor.state.tr.setSelection(TextSelection.create(editor.state.doc, clickedPos)),
+        );
+      });
+
+      expect(editor.state.selection.empty).toBe(true);
+      expect(editor.state.selection.from).toBe(clickedPos);
+      expect(shortcutProposalIdsIn(editor.state)).toEqual(["p3"]);
+      const currentTexts = [...editor.view.dom.querySelectorAll(".proposal-current")].map(
+        (el) => el.textContent,
+      );
+      expect(currentTexts).toEqual(["Third"]);
+    },
+  );
+
+  // protects=setSteppedCardIds / dispatchMarkMeta syncs a live DOM selection only when focused and not composing IME, and skips stale DOM selections when unfocused or composing (#4263); fails_when=dispatchMarkMeta wipes a focused live DOM range or applies a stale range while unfocused or composing
+  test("setSteppedCardIds syncs a focused live DOM range before selectionchange, and ignores stale DOM ranges while unfocused or composing (#4263)", () => {
     const mindId = "mind-pending-dom-sel";
     const doc = new Y.Doc();
     onTestFinished(() => {
@@ -534,6 +602,15 @@ describe("changeStepper and ProposalBars card-mark transitions (#4243)", () => {
 
     const ownerDoc = editor.view.dom.ownerDocument;
     const prevGetSelection = ownerDoc.getSelection;
+    const prevCreateRange = ownerDoc.createRange;
+    const prevHasFocus = editor.view.hasFocus.bind(editor.view);
+    let focused = false;
+    editor.view.hasFocus = () => focused;
+    Object.defineProperty(ownerDoc, "createRange", {
+      configurable: true,
+      writable: true,
+      value: () => ({ setStart: () => undefined, setEnd: () => undefined }),
+    });
     Object.defineProperty(ownerDoc, "getSelection", {
       configurable: true,
       writable: true,
@@ -543,9 +620,18 @@ describe("changeStepper and ProposalBars card-mark transitions (#4243)", () => {
         anchorOffset: 1,
         focusNode,
         focusOffset: 3,
+        setBaseAndExtent: () => undefined,
+        removeAllRanges: () => undefined,
+        addRange: () => undefined,
       }),
     });
     onTestFinished(() => {
+      editor.view.hasFocus = prevHasFocus;
+      Object.defineProperty(ownerDoc, "createRange", {
+        configurable: true,
+        writable: true,
+        value: prevCreateRange,
+      });
       Object.defineProperty(ownerDoc, "getSelection", {
         configurable: true,
         writable: true,
@@ -553,8 +639,25 @@ describe("changeStepper and ProposalBars card-mark transitions (#4243)", () => {
       });
     });
 
-    setSteppedCardIds(editor, ["p1"]);
+    // 1. Unfocused editor: stale DOM range is ignored by setSelectedCardIds.
+    focused = false;
+    setSelectedCardIds(editor, ["p1"]);
+    expect(editor.state.selection.empty).toBe(true);
 
+    // 2. Active IME composition: DOM range is ignored by setSteppedCardIds.
+    focused = true;
+    const prevComposing = Object.getOwnPropertyDescriptor(editor.view, "composing");
+    Object.defineProperty(editor.view, "composing", { configurable: true, value: true });
+    setSteppedCardIds(editor, ["p2"]);
+    expect(editor.state.selection.empty).toBe(true);
+    if (prevComposing) {
+      Object.defineProperty(editor.view, "composing", prevComposing);
+    } else {
+      Object.defineProperty(editor.view, "composing", { configurable: true, value: false });
+    }
+
+    // 3. Focused, non-composing editor: live DOM range is preserved and highlights all three.
+    setSteppedCardIds(editor, ["p1"]);
     expect(editor.state.selection.empty).toBe(false);
     expect(shortcutProposalIdsIn(editor.state)).toEqual(["p1", "p2", "p3"]);
     const currentTexts = [...editor.view.dom.querySelectorAll(".proposal-current")].map(

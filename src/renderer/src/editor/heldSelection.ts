@@ -17,12 +17,10 @@ export function isSelectionHeld(state: EditorState): boolean {
   return !state.selection.empty && KEY.getState(state) === true;
 }
 
-function liveDomRangeSelection(editor: Editor): Selection | null {
+function liveDomSelection(editor: Editor): Selection | null {
   const domSel = editor.view.dom.ownerDocument?.getSelection?.();
   if (
-    !domSel ||
-    domSel.isCollapsed ||
-    !domSel.anchorNode ||
+    !domSel?.anchorNode ||
     !domSel.focusNode ||
     !editor.view.dom.contains(domSel.anchorNode) ||
     !editor.view.dom.contains(domSel.focusNode)
@@ -32,25 +30,26 @@ function liveDomRangeSelection(editor: Editor): Selection | null {
   return domSel;
 }
 
-/** Whether the editor (or its live DOM selection before `selectionchange` syncs) holds a non-empty range. */
-export function hasNonEmptyEditorSelection(editor: Editor): boolean {
-  return !editor.state.selection.empty || liveDomRangeSelection(editor) !== null;
-}
-
-/** Reads a non-empty live DOM selection inside the editor before async `selectionchange` syncs it. */
-export function pendingDomRangeSelection(editor: Editor): ProseMirrorSelection | null {
-  if (!editor.state.selection.empty) return null;
-  const domSel = liveDomRangeSelection(editor);
-  if (!domSel || !domSel.anchorNode || !domSel.focusNode) return null;
+/**
+ * Reads the live DOM selection inside a focused, non-composing editor when it differs from
+ * `editor.state.selection` (before async `selectionchange` syncs it). Stateless: returns `null`
+ * when unfocused, during IME composition, for non-text selections, or once ProseMirror matches DOM.
+ */
+export function pendingDomSelection(editor: Editor): ProseMirrorSelection | null {
+  if (editor.isDestroyed || editor.view.composing || !editor.view.hasFocus()) return null;
+  const current = editor.state.selection;
+  if (!(current instanceof TextSelection)) return null;
+  const domSel = liveDomSelection(editor);
+  if (!domSel?.anchorNode || !domSel.focusNode) return null;
   try {
     const anchor = editor.view.posAtDOM(domSel.anchorNode, domSel.anchorOffset);
     const head = editor.view.posAtDOM(domSel.focusNode, domSel.focusOffset);
-    if (anchor === head) return null;
-    const selection = TextSelection.between(
+    if (anchor === current.anchor && head === current.head) return null;
+    const next = TextSelection.between(
       editor.state.doc.resolve(anchor),
       editor.state.doc.resolve(head),
     );
-    return selection.empty ? null : selection;
+    return next.eq(current) ? null : next;
   } catch {
     return null;
   }
