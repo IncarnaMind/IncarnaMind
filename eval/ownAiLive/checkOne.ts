@@ -479,11 +479,15 @@ export async function readLatestCheckTracePrompt(
   sentences: { n: number; text: string }[] | null;
   howTail: string | null;
   modelRequests: number;
+  searchCalls: number;
+  readPassagesCalls: number;
 }> {
   const root = join(runDataDir, "request-traces");
   let sentences: { n: number; text: string }[] | null = null;
   let howTail: string | null = null;
   let modelRequests = 0;
+  let searchCalls = 0;
+  let readPassagesCalls = 0;
   const files = await collectJsonlFiles(root);
   for (const file of files) {
     const raw = await readFile(file, "utf8").catch(() => "");
@@ -502,6 +506,13 @@ export async function readLatestCheckTracePrompt(
         if (!matchedStart) continue;
         if (ev.event === "end" && typeof ev.data?.modelRequests === "number") {
           modelRequests += ev.data.modelRequests;
+        }
+        if (ev.event === "tool.end" && typeof ev.data?.name === "string") {
+          const toolName = ev.data.name;
+          if (toolName === "search" || toolName.endsWith("__search")) searchCalls += 1;
+          if (toolName === "read_passages" || toolName.endsWith("__read_passages")) {
+            readPassagesCalls += 1;
+          }
         }
         if (ev.event === "tool.end" && ev.data?.name === "check_mind_yourself") {
           const rawResult = ev.data.result as
@@ -542,7 +553,7 @@ export async function readLatestCheckTracePrompt(
       }
     }
   }
-  return { sentences, howTail, modelRequests };
+  return { sentences, howTail, modelRequests, searchCalls, readPassagesCalls };
 }
 
 function readSentenceMark(

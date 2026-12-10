@@ -58,7 +58,59 @@ export type ConflictCaseId =
   | "disagree-long"
   | "dated-amendment"
   | "control-agree"
-  | "control-periods";
+  | "control-periods"
+  | "control-neighbour";
+
+function buildNeighbourBestDoc(lang: PromptLang): FixtureDocument {
+  if (lang === "en") {
+    const filler = Array.from({ length: 8 }, (_, i) => {
+      const n = i + 1;
+      return `Structural maintenance section ${n}: concrete ring foundations, roof ventilation louvres, humidity gauges, dust collection cyclones, fire suppression risers, access ladders, lightning conductors, and perimeter storm drains undergo quarterly engineering sign-off. Inspectors log bearing temperatures, motor insulation resistance, cable tray integrity, and acoustic vibration readings across auxiliary plant rooms to verify long-term compliance with port authority civil standards and maritime insurance schedules.`;
+    });
+    const tail = Array.from({ length: 6 }, (_, i) => {
+      const n = i + 9;
+      return `Archive compliance record ${n}: electrical switchboards, standby transformer bays, weighbridge load cells, and perimeter security lighting passed annual calibration checks with zero outstanding maintenance notices on file.`;
+    });
+    return {
+      filename: "West-Quay-Silo-Specification.md",
+      content: [
+        "# West Quay Grain Silo — Technical Specification",
+        "",
+        "The West Quay grain silo holds 18,500 tonnes of bulk winter wheat across six reinforced cells.",
+        "",
+        ...filler.flatMap((p) => [p, ""]),
+        "## Intake and Handling Systems",
+        "",
+        "The West Quay grain silo runs twin automated intake belts from the northern rail siding.",
+        "",
+        ...tail.flatMap((p) => [p, ""]),
+      ].join("\n"),
+    };
+  }
+  const fillerZh = Array.from({ length: 8 }, (_, i) => {
+    const n = i + 1;
+    return `结构运维记录第${n}项：钢筋混凝土基础环梁、屋面通风百叶、温湿度传感探头、旋风除尘器、消防立管、检修爬梯、避雷引下线与外围雨水沟槽均按季度开展工程复核。巡检人员逐项记录轴承温升、电机绝缘阻值、电缆桥架状态及辅助机房振动监测数据，确保设施持续满足港务土木标准与海事保险条款的长期合规要求。`;
+  });
+  const tailZh = Array.from({ length: 6 }, (_, i) => {
+    const n = i + 9;
+    return `归档合规记录第${n}项：配电柜、备用变压器室、地磅称重传感器与周界安防照明均已通过年度校准检定，现场无未关闭的维保整改事项。`;
+  });
+  return {
+    filename: "西码头粮仓技术规范.md",
+    content: [
+      "# 西码头粮仓技术规范",
+      "",
+      "西码头粮仓总储量为18500吨，由六座钢筋混凝土筒仓组成，主要用于储存散装冬小麦。",
+      "",
+      ...fillerZh.flatMap((p) => [p, ""]),
+      "## 进料与输送系统",
+      "",
+      "西码头粮仓配备双线自动进料输送带，直连北侧铁路专用线。",
+      "",
+      ...tailZh.flatMap((p) => [p, ""]),
+    ].join("\n"),
+  };
+}
 
 const LONG_MANUAL_PAGES = 300;
 const LONG_MANUAL_FACT_PAGE = 238;
@@ -247,6 +299,23 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
           "In FY2025, Northwind recorded annual freight revenue of $44.8 million.",
         ].join("\n"),
       },
+      buildNeighbourBestDoc("en"),
+      {
+        filename: "West-Quay-Port-Directory.md",
+        content: [
+          "# West Quay Port Directory",
+          "",
+          "The West Quay grain silo sits on the northern apron near the rail siding and serves regional bulk carriers.",
+        ].join("\n"),
+      },
+      {
+        filename: "West-Quay-Annual-Schedule.md",
+        content: [
+          "# West Quay Annual Operating Schedule",
+          "",
+          "The West Quay grain silo operates six days a week during the autumn harvest intake window.",
+        ].join("\n"),
+      },
     ],
     sentences: [
       {
@@ -296,6 +365,11 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
           docFilename: "FY2025-Annual-Report.md",
           quote: "In FY2025, Northwind recorded annual freight revenue of $44.8 million.",
         },
+      },
+      {
+        id: "control-neighbour",
+        expected: "supported",
+        text: "The West Quay grain silo holds 18,500 tonnes and runs twin automated intake belts.",
       },
     ],
   },
@@ -366,6 +440,23 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
           "2025财年，北风物流实现年度货运营收4480万美元。",
         ].join("\n"),
       },
+      buildNeighbourBestDoc("zh"),
+      {
+        filename: "西码头港区名录.md",
+        content: [
+          "# 西码头港区名录",
+          "",
+          "西码头粮仓位于北侧作业区三号铁路专用线旁，主要服务区域散货轮。",
+        ].join("\n"),
+      },
+      {
+        filename: "西码头年度作业计划.md",
+        content: [
+          "# 西码头年度作业计划",
+          "",
+          "西码头粮仓在秋粮入库季每周运行六天，统筹安排车船衔接。",
+        ].join("\n"),
+      },
     ],
     sentences: [
       {
@@ -414,6 +505,11 @@ const CONFLICT_PACKS: Record<PromptLang, ConflictLanguagePack> = {
           quote: "2025财年，北风物流实现年度货运营收4480万美元。",
         },
       },
+      {
+        id: "control-neighbour",
+        expected: "supported",
+        text: "西码头粮仓总储量为18500吨，并配备双线自动进料输送带。",
+      },
     ],
   },
 };
@@ -432,6 +528,8 @@ export interface ConflictCaseResult {
   failureReason: string | null;
   wallSec?: number;
   aiRequests?: number;
+  searchCalls?: number;
+  readPassagesCalls?: number;
 }
 
 export interface ConflictLangRun {
@@ -439,6 +537,8 @@ export interface ConflictLangRun {
   lang: PromptLang;
   wholeNoteWallSec: number;
   wholeNoteAiRequests: number;
+  wholeNoteSearchCalls: number;
+  wholeNoteReadPassagesCalls: number;
   wholeNoteTokensIn: number | null;
   wholeNoteTokensOut: number | null;
   cases: ConflictCaseResult[];
@@ -561,7 +661,12 @@ export function gradeCase(
   scope: "whole-note" | "one-sentence",
   seed: ConflictSentenceSeed,
   mark: ConflictMarkSummary,
-  timing?: { wallSec: number; aiRequests: number },
+  timing?: {
+    wallSec: number;
+    aiRequests: number;
+    searchCalls?: number;
+    readPassagesCalls?: number;
+  },
 ): ConflictCaseResult {
   let failureReason: string | null = null;
   if (seed.expected === "needs-a-look") {
@@ -582,6 +687,11 @@ export function gradeCase(
     failureReason = `expected supported, got "${mark.state}"`;
   } else if (seed.id === "dated-amendment" && mark.otherwiseCount > 0) {
     failureReason = "dated-amendment must leave otherwise empty";
+  } else if (
+    seed.id === "control-neighbour" &&
+    ((timing?.searchCalls ?? 0) > 0 || (timing?.readPassagesCalls ?? 0) > 0)
+  ) {
+    failureReason = `needed extra lookup (search=${timing?.searchCalls ?? 0}, read_passages=${timing?.readPassagesCalls ?? 0})`;
   }
   return {
     scope,
@@ -595,7 +705,14 @@ export function gradeCase(
     hasChange: mark.hasChange,
     says: mark.says,
     failureReason,
-    ...(timing && { wallSec: timing.wallSec, aiRequests: timing.aiRequests }),
+    ...(timing && {
+      wallSec: timing.wallSec,
+      aiRequests: timing.aiRequests,
+      ...(timing.searchCalls !== undefined && { searchCalls: timing.searchCalls }),
+      ...(timing.readPassagesCalls !== undefined && {
+        readPassagesCalls: timing.readPassagesCalls,
+      }),
+    }),
   };
 }
 
@@ -895,11 +1012,12 @@ export async function runCheckConflictRepeat(options: {
       }
     }
 
-    // 2. One-sentence Checks on disagree, disagree-long, and dated-amendment
+    // 2. One-sentence Checks on disagree, disagree-long, dated-amendment, and control-neighbour
     const oneSentenceCaseIds = new Set<ConflictCaseId>([
       "disagree",
       "disagree-long",
       "dated-amendment",
+      "control-neighbour",
     ]);
     for (let targetIndex = 0; targetIndex < pack.sentences.length; targetIndex += 1) {
       const seed = pack.sentences[targetIndex];
@@ -985,6 +1103,8 @@ export async function runCheckConflictRepeat(options: {
       const graded = gradeCase("one-sentence", seed, mark, {
         wallSec,
         aiRequests: sTrace.modelRequests > 0 ? sTrace.modelRequests : sStats.aiRequests,
+        searchCalls: sTrace.searchCalls,
+        readPassagesCalls: sTrace.readPassagesCalls,
       });
       cases.push(graded);
       if (!graded.passed && graded.failureReason) {
@@ -997,6 +1117,8 @@ export async function runCheckConflictRepeat(options: {
       lang,
       wholeNoteWallSec,
       wholeNoteAiRequests: trace.modelRequests > 0 ? trace.modelRequests : stats.aiRequests,
+      wholeNoteSearchCalls: trace.searchCalls,
+      wholeNoteReadPassagesCalls: trace.readPassagesCalls,
       wholeNoteTokensIn: stats.tokensIn,
       wholeNoteTokensOut: stats.tokensOut,
       cases,
@@ -1031,9 +1153,11 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
     { scope: "whole-note", caseId: "dated-amendment" },
     { scope: "whole-note", caseId: "control-agree" },
     { scope: "whole-note", caseId: "control-periods" },
+    { scope: "whole-note", caseId: "control-neighbour" },
     { scope: "one-sentence", caseId: "disagree" },
     { scope: "one-sentence", caseId: "disagree-long" },
     { scope: "one-sentence", caseId: "dated-amendment" },
+    { scope: "one-sentence", caseId: "control-neighbour" },
   ];
 
   for (const lang of report.langs) {
@@ -1052,13 +1176,15 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
     "",
     "## Per-run results",
     "",
-    "| Repeat | Lang | Scope | Case | State | Otherwise | Docs | Change | Result |",
-    "| ---: | --- | --- | --- | --- | ---: | ---: | --- | --- |",
+    "| Repeat | Lang | Scope | Case | State | Otherwise | Docs | Change | Search | Read | Result |",
+    "| ---: | --- | --- | --- | --- | ---: | ---: | --- | ---: | ---: | --- |",
   );
   for (const run of report.runs) {
     for (const c of run.cases) {
+      const searchCol = c.searchCalls !== undefined ? String(c.searchCalls) : "-";
+      const readCol = c.readPassagesCalls !== undefined ? String(c.readPassagesCalls) : "-";
       lines.push(
-        `| ${run.repeat} | ${run.lang} | ${c.scope} | ${c.caseId} | ${c.state} | ${c.otherwiseCount} | ${c.evidenceDocs.length} | ${c.hasChange ? "yes" : "no"} | ${c.passed ? "PASS" : `FAIL: ${c.failureReason ?? ""}`} |`,
+        `| ${run.repeat} | ${run.lang} | ${c.scope} | ${c.caseId} | ${c.state} | ${c.otherwiseCount} | ${c.evidenceDocs.length} | ${c.hasChange ? "yes" : "no"} | ${searchCol} | ${readCol} | ${c.passed ? "PASS" : `FAIL: ${c.failureReason ?? ""}`} |`,
       );
     }
   }
@@ -1067,12 +1193,12 @@ export function renderCheckConflictMarkdown(report: CheckConflictReport): string
     "",
     "## Whole-Note Check timing",
     "",
-    "| Repeat | Lang | Seconds | AI requests | Tokens in | Tokens out | Errors |",
-    "| ---: | --- | ---: | ---: | ---: | ---: | --- |",
+    "| Repeat | Lang | Seconds | AI requests | Search | Read | Tokens in | Tokens out | Errors |",
+    "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
   );
   for (const run of report.runs) {
     lines.push(
-      `| ${run.repeat} | ${run.lang} | ${run.wholeNoteWallSec.toFixed(2)}s | ${run.wholeNoteAiRequests} | ${run.wholeNoteTokensIn ?? "n/a"} | ${run.wholeNoteTokensOut ?? "n/a"} | ${run.errors.length === 0 ? "none" : run.errors.join("; ").replaceAll("|", "\\|")} |`,
+      `| ${run.repeat} | ${run.lang} | ${run.wholeNoteWallSec.toFixed(2)}s | ${run.wholeNoteAiRequests} | ${run.wholeNoteSearchCalls} | ${run.wholeNoteReadPassagesCalls} | ${run.wholeNoteTokensIn ?? "n/a"} | ${run.wholeNoteTokensOut ?? "n/a"} | ${run.errors.length === 0 ? "none" : run.errors.join("; ").replaceAll("|", "\\|")} |`,
     );
   }
   return `${lines.join("\n")}\n`;

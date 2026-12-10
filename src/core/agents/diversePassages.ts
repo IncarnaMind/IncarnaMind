@@ -1,6 +1,8 @@
 /**
- * Selects up to `limit` searched Passages by taking the best-ranked match from each distinct
- * Document before taking a second Passage from any Document (#4322).
+ * Selects up to `limit` searched Passages: the best-ranked Passage from each of the top two
+ * matching Documents, then the best Document's next-ranked Passage (or the second Document's when
+ * the best Document has only one) so top-two Documents keep their neighbour, and only then a third
+ * Document or remaining Passages in rank order (#4322).
  */
 export function pickDiversePassages<P extends { documentId: string; rank?: number }>(
   passages: readonly P[],
@@ -22,17 +24,17 @@ export function pickDiversePassages<P extends { documentId: string; rank?: numbe
     bucket.push(passage);
   }
   const picked: P[] = [];
-  for (let round = 0; picked.length < limit; round += 1) {
-    let added = false;
-    for (const bucket of queues) {
-      const next = bucket[round];
-      if (next !== undefined) {
-        picked.push(next);
-        added = true;
-        if (picked.length >= limit) break;
-      }
-    }
-    if (!added) break;
-  }
+  const seen = new Set<P>();
+  const take = (item: P | undefined): void => {
+    if (item === undefined || seen.has(item) || picked.length >= limit) return;
+    seen.add(item);
+    picked.push(item);
+  };
+  take(queues[0]?.[0]);
+  take(queues[1]?.[0]);
+  take(queues[0]?.[1]);
+  take(queues[1]?.[1]);
+  for (const bucket of queues.slice(2)) take(bucket[0]);
+  for (const passage of sorted) take(passage);
   return picked;
 }

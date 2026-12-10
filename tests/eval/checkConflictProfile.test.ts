@@ -91,13 +91,21 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
         "whole-note:dated-amendment",
         "whole-note:control-agree",
         "whole-note:control-periods",
+        "whole-note:control-neighbour",
         "one-sentence:disagree",
         "one-sentence:disagree-long",
         "one-sentence:dated-amendment",
+        "one-sentence:control-neighbour",
       ]);
       for (const c of run.cases) {
         expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
       }
+      const oneNeighbour = run.cases.find(
+        (c) => c.scope === "one-sentence" && c.caseId === "control-neighbour",
+      );
+      expect(oneNeighbour?.state).toBe("supported");
+      expect(oneNeighbour?.searchCalls).toBe(0);
+      expect(oneNeighbour?.readPassagesCalls).toBe(0);
       for (const caseId of ["disagree", "disagree-long"] as const) {
         const disagreeWhole = run.cases.find(
           (c) => c.scope === "whole-note" && c.caseId === caseId,
@@ -234,5 +242,28 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
     });
     expect(amendmentWithOtherwise.passed).toBe(false);
     expect(amendmentWithOtherwise.failureReason).toContain("otherwise empty");
+
+    const neighbourSeed: ConflictSentenceSeed = {
+      id: "control-neighbour",
+      expected: "supported",
+      text: "The West Quay grain silo holds 18,500 tonnes and runs twin automated intake belts.",
+    };
+    const neighbourWithExtraSearch = gradeCase(
+      "one-sentence",
+      neighbourSeed,
+      {
+        state: "supported",
+        unsupportedWord: null,
+        otherwiseCount: 0,
+        evidenceDocs: ["West-Quay-Silo-Specification.md"],
+        agreeingDocs: ["West-Quay-Silo-Specification.md"],
+        otherwiseDocs: [],
+        hasChange: false,
+        says: "Supported.",
+      },
+      { wallSec: 1.2, aiRequests: 4, searchCalls: 1, readPassagesCalls: 0 },
+    );
+    expect(neighbourWithExtraSearch.passed).toBe(false);
+    expect(neighbourWithExtraSearch.failureReason).toContain("needed extra lookup");
   });
 });
