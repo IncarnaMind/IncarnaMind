@@ -138,8 +138,9 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
 import type { OwnAiNoteCheck } from "./ownRun";
-import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
+import { parseTurnSteps } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
   createRunReadTracker,
@@ -1541,67 +1542,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return earlierReadingFrom(versionsByTurn);
   };
 
-  const recordTurnModel = (turnId: string, model: string | null) => {
-    const clean = model?.trim();
-    if (clean)
-      db.run("UPDATE own_ai_turns SET model = ? WHERE id = ? AND model IS NULL", [clean, turnId]);
-  };
-
-  const finishTurn = (
-    turnId: string,
-    outcome: NoteTurn["outcome"],
-    problem: NoteTurnProblem | null,
-    reply: string,
-    replyCitations: readonly NoteCitation[],
-    mode: string | null,
-    changedCount: number,
-    noteChanges: readonly NoteTurnChange[],
-    endedAtAsk = false,
-    runRecord?: TurnRunRecord,
-    problemDetail: StoredProblemDetail | null = null,
-    resultMeta: StoredResultMeta | null = null,
-    seenAt: string | null = null,
-    turnModel: string | null = null,
-  ) => {
-    const kept = runRecord ? persistedStepsOf(runRecord.steps, outcome === "stopped") : [];
-    const stepsJson = JSON.stringify(kept);
-    const workedMs = runRecord ? Math.max(0, Math.round(runRecord.workedMs)) : null;
-    const readingJson =
-      runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null;
-    const versionsJson = runRecord ? JSON.stringify(runRecord.readVersions) : "[]";
-    const compacted = runRecord?.compacted ? 1 : 0;
-    const cleanModel = turnModel?.trim() || null;
-    db.run(
-      `UPDATE own_ai_turns
-       SET outcome = ?, problem = ?, problem_detail = ?, result_meta = ?,
-           seen_at = COALESCE(seen_at, ?), reply = ?, reply_citations = ?, mode = ?,
-           model = COALESCE(model, ?), changed_count = ?, note_changes = ?, ended_at_ask = ?,
-           steps = ?, worked_ms = ?, reading = ?, read_versions = ?, compacted = ?, updated_at = ?
-       WHERE id = ?`,
-      [
-        outcome,
-        problem,
-        serializeProblemDetail(problemDetail),
-        serializeResultMeta(resultMeta),
-        seenAt,
-        reply,
-        JSON.stringify(replyCitations),
-        mode,
-        cleanModel,
-        changedCount,
-        JSON.stringify(noteChanges),
-        endedAtAsk ? 1 : 0,
-        stepsJson,
-        workedMs,
-        readingJson,
-        versionsJson,
-        compacted,
-        options.now(),
-        turnId,
-      ],
-    );
-  };
-
   /**
    * Ends a turn: its record, and every window told. Not while IncarnaMind quits, when the database
    * may be closing: its next start settles the turn.
@@ -1684,22 +1624,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const turnModel = rest.model ?? null;
       const outcomeKind =
         outcome.state === "failed" ? "failed" : outcome.state === "stopped" ? "stopped" : "landed";
-      finishTurn(
-        turn.turnId,
-        outcomeKind,
-        outcome.problem,
+      persistFinishedTurn(db, {
+        turnId: turn.turnId,
+        outcome: outcomeKind,
+        problem: outcome.problem,
+        problemDetailJson: serializeProblemDetail(problemDetail),
+        resultMetaJson: serializeResultMeta(resultMeta),
+        seenAt: autoSeen,
         reply,
-        storedCitations,
-        rest.mode ?? null,
+        replyCitations: storedCitations,
+        mode: rest.mode ?? null,
+        turnModel,
         changedCount,
         noteChanges,
-        rest.endedAtAsk === true,
-        runRecord,
-        problemDetail,
-        resultMeta,
-        autoSeen,
-        turnModel,
-      );
+        endedAtAsk: rest.endedAtAsk === true,
+        ...(runRecord && { runRecord }),
+        now: options.now(),
+      });
       recordOwnAiTurnUses(
         options.recordAiUse,
         turn.mindId,
@@ -3912,7 +3853,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "model") {
         answeredOn = step.model;
         ranOn.set(conversation.id, step.model);
-        recordTurnModel(current?.turnId ?? turn.turnId, step.model);
+        recordTurnModel(db, current?.turnId ?? turn.turnId, step.model);
         activeGrant?.setModel?.(step.model);
         tellWorking();
         return;
