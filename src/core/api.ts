@@ -13617,7 +13617,7 @@ export interface AskedSelection {
  */
 export type AgentAsk =
   | { kind: "organize"; target: OrganizeTarget }
-  | { kind: "meeting"; meetingId: string }
+  | { kind: "meeting"; meetingId: string; templateId?: string | null }
   | { kind: "fix"; sentences: AskedSentence[] }
   | { kind: "question"; text: string }
   | { kind: "note" }
@@ -13658,7 +13658,9 @@ export interface AskAgentInput {
  * "opened": the agent's app opened with the request's line typed in it; "copy": the line, `text`,
  * for the User to paste. The rest of the request waits in IncarnaMind for that agent (#3419).
  */
-export type AskAgentResult = { kind: "opened" } | { kind: "copy"; text: string };
+export type AskAgentResult =
+  | { kind: "opened"; templateFallback?: true }
+  | { kind: "copy"; text: string; templateFallback?: true };
 
 /**
  * Why a check IncarnaMind started on the User's own command-line AI (ADR-0032) didn't land: not
@@ -13711,6 +13713,8 @@ export type OwnAiCheckProblem =
   | "managed-settings"
   | "bad-config"
   | "missing"
+  /** The program is on disk, but its version or status probe failed (#4260). */
+  | "unreachable"
   | "failed";
 
 /**
@@ -17340,7 +17344,7 @@ export interface CoreApi extends VersionsApi {
    * Removes a request of the conversation that was never sent, or a message held for it, which
    * then is never sent (#3765); any other stays.
    */
-  discardInNote(conversationId: string, turnId: string): Promise<void>;
+  discardInNote(conversationId: string, turnId: string): Promise<boolean>;
   /**
    * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
    * Says whether it was restored, was already back, or can't be brought back because the

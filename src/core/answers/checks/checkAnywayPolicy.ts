@@ -19,11 +19,14 @@ export async function dispatchNarrowOwnAiCheck(
   askable: (mindId: string) => readonly AgentPairing[],
 ): Promise<OwnAiNarrowOutcome> {
   const sealed = await sealedRunner.checkNarrowed(input);
-  if (sealed.kind !== "no-own-ai") return sealed;
+  if (sealed.kind !== "no-own-ai" && !(sealed.kind === "problem" && sealed.problem === "missing")) {
+    return sealed;
+  }
   if (acpRunner) {
     const acp = await acpRunner.checkNarrowed(input);
     if (acp.kind !== "no-own-ai") return acp;
   }
+  if (sealed.kind === "problem") return sealed;
   const fallback = askable(input.mindId)[0];
   return fallback ? { kind: "problem", pairing: fallback, problem: "check-unsupported" } : sealed;
 }

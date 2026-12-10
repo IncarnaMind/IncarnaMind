@@ -10,6 +10,50 @@ export interface CitationSentenceSpan {
   after: string;
 }
 
+const stripInline = (text: string) => text.replaceAll(INLINE_NODE, "");
+
+/**
+ * Finds the sentence span for Update the sentence (#4292):
+ * - On the Citation's own hard-break line, takes the sentence containing it, or — when the
+ *   Citation leads its paragraph or hard-break line ahead of text — the sentence following it.
+ * - When a Citation stands alone on its hard-break line with no words on that line, falls back to
+ *   the whole-Block sentence span (the sentence on the line above, matching `sentenceAround`).
+ */
+function updateSpanForCitation(
+  text: string,
+  at: number,
+  figures: readonly number[],
+): { from: number; to: number; sentenceFrom: number } | null {
+  const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+  const nextBreak = text.indexOf("\n", at);
+  const lineEnd = nextBreak === -1 ? text.length : nextBreak;
+  const lineText = text.slice(lineStart, lineEnd);
+  const localAt = at - lineStart;
+  const lineFigures = figures
+    .filter((place) => place >= lineStart && place < lineEnd)
+    .map((place) => place - lineStart);
+  const spans = sentenceSpans(lineText, lineFigures);
+  const containing = spans.find((each) => each.from <= localAt && localAt < each.to);
+  if (containing) {
+    return {
+      from: lineStart + containing.from,
+      to: lineStart + containing.to,
+      sentenceFrom: lineStart + containing.from,
+    };
+  }
+  const following = spans.find((each) => each.from > localAt);
+  if (following) {
+    const leadingOnly = stripInline(lineText.slice(0, following.from)).trim() === "";
+    return {
+      from: lineStart + Math.min(localAt, following.from),
+      to: lineStart + following.to,
+      sentenceFrom: leadingOnly ? lineStart : lineStart + Math.min(localAt, following.from),
+    };
+  }
+  const whole = sentenceSpans(text, figures).find((each) => each.from <= at && at < each.to);
+  return whole ? { from: whole.from, to: whole.to, sentenceFrom: whole.from } : null;
+}
+
 /**
  * The sentence an inline node at `pos` is in, as checks read sentences, with its text as they read
  * it; null outside a paragraph's text.
@@ -34,6 +78,28 @@ export function sentenceAround(
     : { from, to, text: places.text.slice(span.from, span.to) };
 }
 
+/** Update-the-sentence span around `pos`, including leading Citations on a line (#4292). */
+export function sentenceForUpdate(
+  doc: ProseMirrorNode,
+  pos: number,
+): { from: number; to: number; text: string } | null {
+  const $pos = doc.resolve(pos);
+  if (!$pos.parent.isTextblock || $pos.depth === 0) return null;
+  const places = paragraphPlaces($pos.parent, $pos.before());
+  const at = places.inline.find((each) => each.pos === pos)?.at;
+  if (at === undefined) return null;
+  const figures = places.inline.flatMap(({ node, at: place }) =>
+    node.type.name === CALCULATED_FIGURE_NODE ? [place] : [],
+  );
+  const span = updateSpanForCitation(places.text, at, figures);
+  if (!span) return null;
+  const from = places.starts[span.from];
+  const to = places.ends[span.to - 1];
+  return from === undefined || to === undefined
+    ? null
+    : { from, to, text: places.text.slice(span.from, span.to) };
+}
+
 /**
  * The cited Block id and exact prose before, inside, and after the sentence around `pos` (#4285),
  * matching the Block prose `updateCitationGuard` reads from Yjs.
@@ -52,13 +118,12 @@ export function citationSentenceSpan(
   const figures = places.inline.flatMap(({ node, at: place }) =>
     node.type.name === CALCULATED_FIGURE_NODE ? [place] : [],
   );
-  const span = sentenceSpans(places.text, figures).find((each) => each.from <= at && at < each.to);
+  const span = updateSpanForCitation(places.text, at, figures);
   if (!span) return null;
-  const strip = (text: string) => text.replaceAll(INLINE_NODE, "");
   return {
     blockId: rawId,
-    before: strip(places.text.slice(0, span.from)),
-    sentence: strip(places.text.slice(span.from, span.to)),
-    after: strip(places.text.slice(span.to)),
+    before: stripInline(places.text.slice(0, span.sentenceFrom)),
+    sentence: stripInline(places.text.slice(span.sentenceFrom, span.to)),
+    after: stripInline(places.text.slice(span.to)),
   };
 }

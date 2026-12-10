@@ -29,7 +29,7 @@ import {
   replyTargetId,
   type SingleSentenceCheckScope,
 } from "./askedChecks";
-import { clientDefinition, clientWaitsForToolsListed } from "./clients";
+import { clientWaitsForToolsListed } from "./clients";
 import {
   monotonicProgress,
   type NoteCheckShareLease,
@@ -45,9 +45,10 @@ import {
   HALTING_FAILURES,
   type OwnAiNoteCheck,
   observeCheck,
-  ownAiClientOf,
+  pickOwnAiCheckCandidate,
   runNarrowedAttempt,
   SINGLE_RUN_INSTRUCTIONS,
+  targetHasLink,
   WHOLE_NOTE_INSTRUCTIONS,
 } from "./ownRunPrompts";
 
@@ -143,6 +144,10 @@ export interface OwnAiChecksOptions {
   onCheckRun?(fields: UsageEventFields<"check_run">): void;
   /** Called when a run fails in a way that says the program's sign-in or binary changed. */
   onPreflightInvalidated?(client: OwnAiClient): void;
+  /** Whether a pairing exists only from the Settings › AI tick (no external link setup). */
+  isTickedOnly?(pairing: AgentPairing): boolean;
+  /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
+  everInstalled?: Set<OwnAiClient>;
   lifetime: AbortSignal;
   log: Logger;
 }
@@ -172,6 +177,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
   const pressing = new Map<string, CheckAttempt>();
   const activeUsage = new Set<() => void>();
+  const everInstalled = options.everInstalled ?? new Set<OwnAiClient>();
   let launched = 0;
 
   function stopTarget(targetId: string): void {
@@ -183,49 +189,22 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     running.get(targetId)?.observation.note.stop();
   }
 
-  /**
-   * The first agent that can run the check in the background, in the order the Ask pill lists
-   * them (`pairingId`: that one only), passing over those `tried`: its command on this computer,
-   * its consent given, and ready. One that isn't goes on to the next, except a Claude Code that
-   * can't run now, which says why.
-   */
-  const hasLink = (target: CheckTarget, client: OwnAiClient): boolean =>
-    target.kind === "note" && clientDefinition(client)?.prompt !== undefined;
-
-  async function pick(
+  const pick = (
     runner: OwnAiRunner,
     target: CheckTarget,
     pairingId: string | undefined,
     tried: ReadonlySet<string>,
-  ): Promise<{ pairing: AgentPairing; client: OwnAiClient } | OwnAiCheckStart> {
-    for (const pairing of options.askable(target.scopeMindId)) {
-      if (pairingId !== undefined && pairing.id !== pairingId) continue;
-      if (tried.has(pairing.id)) continue;
-      const client = ownAiClientOf(pairing);
-      if (!client) continue;
-      // An agent that isn't on this computer can't run: no consent to ask for.
-      if (!(await runner.installed(client))) continue;
-      // Nothing of the User's agent is started, its `--version` included, before the consent.
-      if (!(await options.consented(pairing))) continue;
-      const status = await runner.status(client);
-      if (status.kind === "ready") return { pairing, client };
-      if (status.kind === "missing") continue;
-      if (status.kind === "unsupported") {
-        if (hasLink(target, client)) continue;
-        return { kind: "problem", pairing, problem: "check-unsupported" };
-      }
-      if (status.kind === "signed-out") return { kind: "problem", pairing, problem: "signed-out" };
-      if (status.kind === "restricted-mode") return { kind: "problem", pairing, problem: "failed" };
-      if (status.kind === "unknown") return { kind: "problem", pairing, problem: "no-answer" };
-      return {
-        kind: "problem",
-        pairing,
-        problem: "too-old",
-        versions: { found: status.found, lowest: status.lowest },
-      };
-    }
-    return { kind: "link" };
-  }
+  ) =>
+    pickOwnAiCheckCandidate({
+      runner,
+      target,
+      pairingId,
+      tried,
+      askable: options.askable(target.scopeMindId),
+      everInstalled,
+      ...(options.isTickedOnly && { isTickedOnly: options.isTickedOnly }),
+      consented: options.consented,
+    });
 
   function startTarget(
     target: CheckTarget,
@@ -601,7 +580,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           if (outcome.outcome === "stopped") {
             told({ kind: "stopped" });
           } else if (firstEnd?.kind === "failed" && firstEnd.reason === "unsupported" && !lost) {
-            if (hasLink(target, client)) {
+            if (targetHasLink(target, client)) {
               options.log.info("agents.ownCheckByLink", { client });
               told({ kind: "link" });
             } else {
