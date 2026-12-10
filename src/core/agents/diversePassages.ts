@@ -26,8 +26,11 @@ export interface DiversePassageCandidate {
   text?: string;
 }
 
-/** The part of a Passage's text a check is shown, as character offsets. */
-type ShownWindow<P> = (passage: P) => { start: number; end: number };
+/** Character offsets into a Passage's text. */
+type Span = { start: number; end: number };
+
+/** The part of a Passage's text a check is shown. */
+type ShownWindow<P> = (passage: P) => Span;
 
 function matchesSearchTerms(text: string, terms: readonly string[]): boolean {
   if (terms.length === 0 || text.trim() === "") return false;
@@ -35,50 +38,53 @@ function matchesSearchTerms(text: string, terms: readonly string[]): boolean {
   return terms.some((term) => padded.includes(` ${term} `));
 }
 
+/** The part of `second` that `first`, the Passage just before or after it, shows of their overlap. */
+function shownByFirst(
+  first: DiversePassageCandidate,
+  second: DiversePassageCandidate,
+  window: Span,
+): Span {
+  if (first.text === undefined || second.text === undefined) return { start: 0, end: 0 };
+  const step =
+    first.position === undefined || second.position === undefined
+      ? 0
+      : second.position - first.position;
+  if (step === 1) {
+    const overlap = repeatedStart(first.text, second.text);
+    const overlapStartInFirst = first.text.length - overlap;
+    const start = Math.max(0, window.start - overlapStartInFirst);
+    return { start, end: Math.max(start, Math.min(overlap, window.end - overlapStartInFirst)) };
+  }
+  if (step === -1) {
+    const overlap = repeatedStart(second.text, first.text);
+    const overlapStartInSecond = second.text.length - overlap;
+    return {
+      start: overlapStartInSecond + Math.min(overlap, window.start),
+      end: overlapStartInSecond + Math.min(overlap, Math.max(window.start, window.end)),
+    };
+  }
+  return { start: 0, end: 0 };
+}
+
 /**
- * Whether `second`, the Passage just before or after `first`, matches `terms` only in the overlap
- * the two share and that `first` shows, so giving it adds nothing the first does not hold.
+ * Whether `second` matches `terms` but shows nothing that matches them beyond what `first` shows
+ * of the overlap the two share when they are neighbours, so giving it adds nothing the check sees.
  */
-function isOverlappingCopy<P extends DiversePassageCandidate>(
+function addsNothingShown<P extends DiversePassageCandidate>(
   first: P,
   second: P,
   terms: readonly string[],
   shownWindow?: ShownWindow<P>,
 ): boolean {
-  if (
-    terms.length === 0 ||
-    first.position === undefined ||
-    second.position === undefined ||
-    first.text === undefined ||
-    second.text === undefined ||
-    Math.abs(second.position - first.position) !== 1
-  ) {
-    return false;
-  }
+  if (first.text === undefined || second.text === undefined) return false;
+  if (!matchesSearchTerms(second.text, terms)) return false;
   const window = shownWindow ? shownWindow(first) : { start: 0, end: first.text.length };
-  let shownFrom: number;
-  let shownTo: number;
-  if (second.position === first.position + 1) {
-    const overlap = repeatedStart(first.text, second.text);
-    if (overlap === 0) return false;
-    const overlapStartInFirst = first.text.length - overlap;
-    shownFrom = Math.max(0, window.start - overlapStartInFirst);
-    shownTo = Math.max(shownFrom, Math.min(overlap, window.end - overlapStartInFirst));
-  } else {
-    const overlap = repeatedStart(second.text, first.text);
-    if (overlap === 0) return false;
-    const overlapStartInSecond = second.text.length - overlap;
-    shownFrom = overlapStartInSecond + Math.min(overlap, window.start);
-    shownTo = overlapStartInSecond + Math.min(overlap, Math.max(window.start, window.end));
-  }
-  if (shownTo <= shownFrom) return false;
-  const shown = second.text.slice(shownFrom, shownTo);
-  const unshownBefore = second.text.slice(0, shownFrom);
-  const unshownAfter = second.text.slice(shownTo);
+  const seen = shownWindow ? shownWindow(second) : { start: 0, end: second.text.length };
+  const shared = shownByFirst(first, second, window);
+  const cut = (at: number) => Math.min(seen.end, Math.max(seen.start, at));
   return (
-    matchesSearchTerms(shown, terms) &&
-    !matchesSearchTerms(unshownBefore, terms) &&
-    !matchesSearchTerms(unshownAfter, terms)
+    !matchesSearchTerms(second.text.slice(seen.start, cut(shared.start)), terms) &&
+    !matchesSearchTerms(second.text.slice(cut(shared.end), seen.end), terms)
   );
 }
 
@@ -90,15 +96,15 @@ function secondPassageOf<P extends DiversePassageCandidate>(
   const first = bucket?.[0];
   const second = bucket?.[1];
   if (!first || !second) return undefined;
-  return isOverlappingCopy(first, second, terms, shownWindow) ? (bucket[2] ?? second) : second;
+  return addsNothingShown(first, second, terms, shownWindow) ? (bucket[2] ?? second) : second;
 }
 
 /**
  * Selects up to `limit` searched Passages: the best-ranked Passage from each of the top two
- * matching Documents, then the best Document's next-ranked Passage (skipping an adjacent
- * overlapping copy whose text outside what the first Passage shows does not match `searchTerms`,
- * or taking the second Document's next Passage when the best Document has only one), and only then
- * a third Document or remaining Passages in rank order (#4322).
+ * matching Documents, then the best Document's next-ranked Passage (skipping one that matches
+ * `searchTerms` but shows no match beyond what the first Passage shows, with `shownWindow` giving
+ * what each shows (#4346), or taking the second Document's next Passage when the best Document has
+ * only one), and only then a third Document or remaining Passages in rank order (#4322).
  */
 export function pickDiversePassages<P extends DiversePassageCandidate>(
   passages: readonly P[],
