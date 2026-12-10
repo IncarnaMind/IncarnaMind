@@ -262,7 +262,8 @@ export type PromptShape =
   | "check-conflict"
   | "scoped"
   | "meeting-templates"
-  | "update-citation";
+  | "update-citation"
+  | "sealed-probe";
 
 /** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
 export const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {

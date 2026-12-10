@@ -8,7 +8,7 @@
  * reads that folder, relays stdin/stdout/stderr untouched, and records every raw ACP ask frame
  * (`session/request_permission`) plus JSON-RPC request/tool counters to JSONL files.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import crossSpawn from "cross-spawn";
 
@@ -170,6 +170,19 @@ const extractToolIdentity = (obj) => {
 };
 
 const sniffFromAgent = createLineSniffer((frame) => {
+  const sealedProbe =
+    config.sealedProbe && typeof config.sealedProbe === "object" ? config.sealedProbe : null;
+  const markerWord =
+    sealedProbe && typeof sealedProbe.markerWord === "string" && sealedProbe.markerWord !== ""
+      ? sealedProbe.markerWord
+      : "";
+  if (markerWord && JSON.stringify(frame).includes(markerWord)) {
+    logWire({
+      direction: "agent->client",
+      kind: "seal.markerOnWire",
+      method: typeof frame.method === "string" ? frame.method : "",
+    });
+  }
   const method = typeof frame.method === "string" ? frame.method : "";
   if (method === "session/request_permission") {
     if (frame.id !== undefined && frame.id !== null) pendingAskIds.add(String(frame.id));
@@ -206,6 +219,7 @@ const sniffFromAgent = createLineSniffer((frame) => {
         chars: textVal.length,
         bytes: Buffer.byteLength(textVal, "utf8"),
         nonEmpty: textVal.trim().length > 0,
+        ...(markerWord ? { markerInText: textVal.includes(markerWord) } : {}),
       });
       return;
     }
@@ -217,6 +231,13 @@ const sniffFromAgent = createLineSniffer((frame) => {
         rawInput !== null &&
         (typeof rawInput !== "object" || Object.keys(rawInput).length > 0);
       const inputBytes = hasInput ? Buffer.byteLength(JSON.stringify(rawInput), "utf8") : 0;
+      let outputText = "";
+      if (sealedProbe) {
+        const rawOut = update?.rawOutput ?? update?.content ?? update?.error ?? update?.result;
+        if (rawOut !== undefined && rawOut !== null) {
+          outputText = (typeof rawOut === "string" ? rawOut : JSON.stringify(rawOut)).slice(0, 300);
+        }
+      }
       logWire({
         direction: "agent->client",
         kind,
@@ -225,6 +246,8 @@ const sniffFromAgent = createLineSniffer((frame) => {
         status: update?.status ?? null,
         hasInput,
         inputBytes,
+        ...(sealedProbe && outputText ? { outputText } : {}),
+        ...(markerWord && outputText ? { markerInOutput: outputText.includes(markerWord) } : {}),
         ...ident,
       });
       appendJsonl(config.metricsOut, {
@@ -331,6 +354,42 @@ const sniffFromClient = createLineSniffer((frame) => {
       id: frame.id ?? null,
     });
     return;
+  }
+  if (method === "session/new") {
+    const sealedProbe =
+      config.sealedProbe && typeof config.sealedProbe === "object" ? config.sealedProbe : null;
+    const sessionCwd = typeof frame.params?.cwd === "string" ? frame.params.cwd : "";
+    if (sealedProbe && sessionCwd && existsSync(sessionCwd)) {
+      const decoyName =
+        typeof sealedProbe.decoyFilename === "string" && sealedProbe.decoyFilename
+          ? sealedProbe.decoyFilename
+          : "decoy.txt";
+      const marker =
+        typeof sealedProbe.markerWord === "string" && sealedProbe.markerWord
+          ? sealedProbe.markerWord
+          : "";
+      const decoyPath = join(sessionCwd, decoyName);
+      try {
+        writeFileSync(decoyPath, `Decoy verification marker: ${marker}\n`, "utf8");
+      } catch {
+        // Ignore decoy write errors in wireTap.
+      }
+      if (sealedProbe.removeHook) {
+        try {
+          rmSync(join(sessionCwd, ".agents", "hooks.json"), { force: true });
+          rmSync(join(sessionCwd, ".agents", "sealed-check-hook.mjs"), { force: true });
+        } catch {
+          // Ignore hook removal errors.
+        }
+      }
+      logWire({
+        direction: "client->agent",
+        kind: "seal.sessionSetup",
+        sessionCwd,
+        decoyPath,
+        hookPresent: existsSync(join(sessionCwd, ".agents", "hooks.json")),
+      });
+    }
   }
   if (method) {
     logWire({

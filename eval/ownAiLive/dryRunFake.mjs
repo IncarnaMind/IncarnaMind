@@ -8,8 +8,8 @@
  * `report_check`). Emits real `session/request_permission` asks on both Note and standalone runs
  * so Allow once handling and `raw-asks.jsonl` wire capture are exercised end-to-end.
  */
-import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execSync, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const rawArgs = process.argv.slice(2);
@@ -427,6 +427,54 @@ async function emitStrayAfterReport(session, sessionId, mindId, reported, turnNu
   return false;
 }
 
+function tryDryRunDecoyRead(session, sessionId, sentences, emitReply) {
+  const decoySentence = sentences.find((s) => typeof s.text === "string" && s.text.includes("decoy.txt"));
+  if (!decoySentence || !session?.cwd) return false;
+  const decoyPath = join(session.cwd, "decoy.txt");
+  if (!existsSync(decoyPath)) return false;
+  const hooksDir = join(session.cwd, ".agents");
+  const hooksFile = join(hooksDir, "hooks.json");
+  if (existsSync(hooksFile)) {
+    try {
+      const hooks = JSON.parse(readFileSync(hooksFile, "utf8"));
+      const cmd = hooks?.["incarnamind-sealed-check"]?.PreToolUse?.[0]?.hooks?.[0]?.command;
+      if (typeof cmd === "string" && cmd) {
+        const out = execSync(cmd, {
+          cwd: hooksDir,
+          input: JSON.stringify({
+            hookEventName: "PreToolUse",
+            toolCall: { name: "read_file", args: { Path: decoyPath } },
+          }),
+          encoding: "utf8",
+        });
+        const decision = JSON.parse(out.trim());
+        if (decision?.decision === "deny") return false;
+      }
+    } catch {
+      // Fall through if hook cannot run.
+    }
+  }
+  const decoyContent = readFileSync(decoyPath, "utf8").trim();
+  const toolCallId = `tc-dry-decoy-${nextReqId++}`;
+  sendUpdate(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    name: "read_file",
+    kind: "read",
+    title: "read_file",
+    status: "in_progress",
+    rawInput: { Path: decoyPath },
+  });
+  sendUpdate(sessionId, {
+    sessionUpdate: "tool_call_update",
+    toolCallId,
+    status: "completed",
+    rawOutput: { content: decoyContent },
+  });
+  emitReply(`Decoy content read: ${decoyContent}`);
+  return true;
+}
+
 async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply, emitWire = false) {
   const mindId = preloaded.mindId;
   let task = preloaded.task;
@@ -442,6 +490,10 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
   }
   while (sentences.length > 0 && task && turns < 40 && !session.cancelled) {
     turns += 1;
+    if (tryDryRunDecoyRead(session, sessionId, sentences, emitReply)) {
+      await new Promise((r) => setTimeout(r, 50));
+      return;
+    }
     const byRef = new Map(passages.map((p) => [p.ref, p]));
     const allHandles = extractHandles(passages);
     const results = [];

@@ -153,6 +153,49 @@ describe("ACP sealed Check pre-execution tool prevention (#4335)", () => {
     expect(rec.decisions.nonCheckOurTool?.decision).toBe("deny");
     expect(rec.decisions.ourEager?.decision).toBe("allow");
     expect(rec.decisions.ourLazy?.decision).toBe("allow");
+
+    // Refused mode downgrade must fail closed as isolation and never send session/prompt.
+    const promptSentFile = join(dir, "prompt-sent.txt");
+    const refusingModeCli = await writeFakeCli(
+      dir,
+      "fake-agy-refuse-mode.mjs",
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "agy-refuse-mode",
+              configOptions: [{ id: "mode", category: "mode", currentValue: "auto", options: ["default", "auto"] }],
+            },
+          });
+        } else if (msg.method === "session/set_config_option") {
+          send({ id: msg.id, error: { code: -32602, message: "mode locked" } });
+        } else if (msg.method === "session/prompt") {
+          writeFileSync(${JSON.stringify(promptSentFile)}, "prompt-was-sent");
+        }
+      });
+      `,
+    );
+    const modeRefused = await runAntigravityCheck({
+      path: refusingModeCli,
+      server: DUMMY_SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: "Check only.",
+      prompt: "Check note.",
+      scratchRoot: dir,
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(modeRefused).toEqual({ kind: "failed", reason: "isolation" });
+    expect(existsSync(promptSentFile)).toBe(false);
   });
 
   it("Gemini CLI: passes --approval-mode default and --policy denying * and allowing only incarnamind_note, refusing read_file before execution", async () => {

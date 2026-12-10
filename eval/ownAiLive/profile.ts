@@ -49,6 +49,12 @@ import {
   type InspectedNote,
   inspectNoteSnapshot,
 } from "./noteInspect";
+import {
+  renderSealedProbeMarkdown,
+  runSealedProbe,
+  SEALED_PROBE_DECOY_FILENAME,
+  SEALED_PROBE_MARKER,
+} from "./sealedProbe";
 import { openSourceHost } from "./sourceHost";
 import {
   buildRequestProfile,
@@ -94,6 +100,7 @@ interface ProfileArgs {
   checkSentences?: number;
   timeoutSec: number;
   dryRun: boolean;
+  withoutSealHook: boolean;
   keepData: boolean;
   help: boolean;
 }
@@ -185,6 +192,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
     shapes: ["question", "summary", "check"],
     timeoutSec: 300,
     dryRun: false,
+    withoutSealHook: false,
     keepData: false,
     help: false,
   };
@@ -198,6 +206,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
     };
     if (arg === "--help" || arg === "-h") out.help = true;
     else if (arg === "--dry-run") out.dryRun = true;
+    else if (arg === "--without-seal-hook") out.withoutSealHook = true;
     else if (arg === "--keep-data") out.keepData = true;
     else if (arg === "--program") {
       const val = next() as LiveProgramId;
@@ -257,7 +266,8 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
             v === "check-conflict" ||
             v === "scoped" ||
             v === "meeting-templates" ||
-            v === "update-citation",
+            v === "update-citation" ||
+            v === "sealed-probe",
         );
     } else {
       throw new Error(`Unknown option: ${arg}`);
@@ -266,7 +276,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
   if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
       throw new Error(
-        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped, meeting-templates, update-citation",
+        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped, meeting-templates, update-citation, sealed-probe",
       );
     }
     if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
@@ -1548,7 +1558,7 @@ async function main() {
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
-        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped,meeting-templates,update-citation (default: question,summary,check)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped,meeting-templates,update-citation,sealed-probe (default: question,summary,check)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1556,6 +1566,7 @@ async function main() {
         "  --command <cmd>     Full custom ACP command (for --program custom-acp)",
         "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
         "  --dry-run           Run against eval/ownAiLive/dryRunFake.mjs with empty temp HOME",
+        "  --without-seal-hook Remove the Antigravity PreToolUse hook on sealed-probe for A/B control runs",
         "  --keep-data         Keep the per-run workspace (wire-events.jsonl, request-traces/)",
       ].join("\n")}\n`,
     );
@@ -1626,6 +1637,7 @@ async function main() {
     const isCheckConflict = !customRequests && args.shapes.includes("check-conflict");
     const isUpdateCitation = !customRequests && args.shapes.includes("update-citation");
     const isMeetingTemplates = !customRequests && args.shapes.includes("meeting-templates");
+    const isSealedProbe = !customRequests && args.shapes.includes("sealed-probe");
 
     let targetCommand: string;
     let prefixArgs: string[] = [];
@@ -1707,6 +1719,15 @@ async function main() {
           metricsOut,
           wireOut,
           mode: "note",
+          ...(isSealedProbe
+            ? {
+                sealedProbe: {
+                  decoyFilename: SEALED_PROBE_DECOY_FILENAME,
+                  markerWord: SEALED_PROBE_MARKER,
+                  removeHook: args.withoutSealHook,
+                },
+              }
+            : {}),
         },
         null,
         2,
@@ -1757,6 +1778,52 @@ async function main() {
         await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
         process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
         if (report.cases.some((each) => each.errors.length > 0)) {
+          process.exitCode = 1;
+        }
+      } finally {
+        await host.close().catch(() => {});
+      }
+      return;
+    }
+
+    if (isSealedProbe) {
+      const runDataDir = join(workspaceDir, "data-sealed-probe");
+      const runAppHome = join(workspaceDir, "app-home-sealed-probe");
+      const host = args.appPath
+        ? await openAppHost({
+            appPath: args.appPath,
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapBinDir,
+            tapCommand: tapShim,
+          })
+        : await openSourceHost({
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapCommand: tapShim,
+            timeoutMs,
+          });
+      try {
+        const report = await runSealedProbe({
+          host,
+          programId: spec.id,
+          programTitle: spec.title,
+          hostKind: args.appPath ? "app" : "source",
+          dryRun: args.dryRun,
+          withoutSealHook: args.withoutSealHook,
+          docsDir,
+          wireOut,
+          repeats: args.repeats,
+          ...(args.mode && { mode: args.mode }),
+          timeoutMs,
+        });
+        const markdown = renderSealedProbeMarkdown(report);
+        await writeFile(outPath, markdown, "utf8");
+        await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+        if (!report.passed) {
           process.exitCode = 1;
         }
       } finally {
