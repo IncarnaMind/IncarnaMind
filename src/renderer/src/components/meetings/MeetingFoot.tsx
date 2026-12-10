@@ -198,11 +198,11 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const hasModel = chatReadiness?.ready === true;
   const ownAiRoutesNote =
     hasOwnAi &&
-    chatReadiness !== null &&
+    chatReadiness != null &&
     !chatReadiness.ready &&
     chatReadiness.reason === "no-provider";
   const localModeCleared = useAppStore(
-    (state) => state.embedding !== null && state.embedding.localOnly !== true,
+    (state) => state.embedding != null && state.embedding.localOnly !== true,
   );
   const templateFillProblemActive =
     templateProblem?.kind === "fill-problem" &&
