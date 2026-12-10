@@ -352,6 +352,7 @@ export function createWorkWall(options: WorkWallOptions) {
     scopeInsideWall,
     constrainedScope,
     resolveScope,
+    chosenDocuments: (scope: SearchScope) => resolveSearchScope(scope, sources) ?? [],
     folderIdsInScope,
     walledFolderId,
     walledDocument,

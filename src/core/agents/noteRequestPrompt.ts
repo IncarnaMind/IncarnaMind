@@ -216,8 +216,8 @@ export interface AgentNoteSearchScope {
   documents: readonly { id: string; name: string }[];
   tags?: readonly { id: string; name: string }[];
   folderParts?: AgentNoteFolderParts | null;
-  /** True when a meeting Note has live chosen scope items none of which this AI can read so only its Transcript is searched (#4292). */
-  transcriptOnly?: true;
+  /** True when a meeting Note's Search scope includes live Documents that aren't searched here (#4292). */
+  narrowed?: true;
 }
 
 function scopeLines(scope: AgentNoteSearchScope | null): string[] {
@@ -228,10 +228,8 @@ function scopeLines(scope: AgentNoteSearchScope | null): string[] {
     ...scope.documents.map((each) => `“${each.name}” (documentId: ${each.id})`),
   ];
   if (items.length === 0) {
-    return scope.transcriptOnly
-      ? [
-          "This note's Search scope includes Documents that aren't shared with you, so only its Transcript is searched here; tell the User the rest of the Search scope was left out.",
-        ]
+    return scope.narrowed
+      ? ["Part of this note's Search scope wasn't searched here; tell the User."]
       : [];
   }
   const docsOnly =

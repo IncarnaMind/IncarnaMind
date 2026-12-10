@@ -997,6 +997,7 @@ export interface AgentMindCheck extends AgentCheckedNote {
    */
   status: "checked" | "running" | "stopped";
   stopped: string | null;
+  message?: string;
 }
 
 /** Deduplicated structural frame shared by sentences in a check response (#3973). */
@@ -14245,12 +14246,17 @@ export function createAgentAccess(
             : stopped
               ? ("stopped" as const)
               : ("checked" as const);
+        const omitted =
+          status === "running"
+            ? []
+            : omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, false);
         return {
           result: fitChecked(note, listed, (fitted) => ({
             mindId: mind.id,
             title: mindName(mind),
             status,
             stopped,
+            ...(omitted.length > 0 && { message: omitted.join(" ") }),
             ...fitted,
           })),
           count: listed,

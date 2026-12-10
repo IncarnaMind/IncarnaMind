@@ -78,28 +78,14 @@ export function chosenScopeAccess(
   };
 }
 
-/** Plain lines explaining why chosen Documents in a Note's Search scope were omitted (#4292). */
+/** Plain line telling the AI that chosen Documents in a Note's Search scope weren't searched (#4292). */
 export function omittedChosenNotices(
   omitted: OmittedChosenDocuments | undefined,
   t: (key: MessageKey, params?: MessageParams) => string,
   allGone: boolean,
 ): string[] {
   if (!omitted || (omitted.deleted === 0 && omitted.walled === 0)) return [];
-  const lines: string[] = [];
-  if (omitted.deleted > 0) {
-    const key = allGone
-      ? omitted.deleted === 1
-        ? "agents.check.chosenDeleted.all.one"
-        : "agents.check.chosenDeleted.all.other"
-      : omitted.deleted === 1
-        ? "agents.check.chosenDeleted.one"
-        : "agents.check.chosenDeleted.other";
-    lines.push(t(key, { count: omitted.deleted }));
-  }
-  if (omitted.walled > 0) {
-    lines.push(t(allGone ? "agents.check.chosenWalled.all" : "agents.check.chosenWalled"));
-  }
-  return lines;
+  return [t(allGone ? "agents.check.chosenOmitted.all" : "agents.check.chosenOmitted")];
 }
 
 /** Whether a check mark's scope lies beyond an outside agent's reach (#4275, #4292). */

@@ -191,7 +191,9 @@ const {
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
-const { decideNoneNotice } = await import("../../src/renderer/src/askYourAiStore");
+const { cantReadWordingFor, decideNoneNotice } = await import(
+  "../../src/renderer/src/askNoneNotice"
+);
 const { agentReachesScopeForNote, agentReachesScopeItems } = await import(
   "../../src/renderer/src/askScopeReach"
 );
@@ -2164,6 +2166,138 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
       ),
     ).toBeNull();
     expect(noteScopeOutsideOf(null, claudeCode, groups, docs, assignments)).toBeNull();
+
+    // Quiet-line wording in en and zh-CN for walled Folder, walled Document(s), partly outside,
+    // and queued turns (#4292 review point 3).
+    const docsWithTwoWalled = [...docs, { id: "doc-w2" }];
+    const assignmentsWithTwoWalled = [
+      ...assignments,
+      { documentId: "doc-w2", groupId: "folder-w" },
+    ];
+    const renderQuietLine = (
+      lang: "en" | "zh-CN",
+      scope: { folderIds: string[]; tagIds: string[]; documentIds: string[] },
+      who: AgentPairing,
+    ) => {
+      const outside = noteScopeOutsideOf(
+        scope,
+        who,
+        groups,
+        docsWithTwoWalled,
+        assignmentsWithTwoWalled,
+      );
+      if (!outside) return null;
+      const wording = cantReadWordingFor(who.name, outside.target, outside.walled === true);
+      return translate(lang, wording.key, wording.values);
+    };
+
+    // 1. Walled Folder under ALL_SHARED_ID.
+    expect(
+      renderQuietLine("en", { folderIds: ["folder-w"], tagIds: [], documentIds: [] }, allAi),
+    ).toBe("Claude Code can’t read this Folder: it keeps its work inside it.");
+    expect(
+      renderQuietLine("zh-CN", { folderIds: ["folder-w"], tagIds: [], documentIds: [] }, allAi),
+    ).toBe("Claude Code 无法读取这个文件夹：此文件夹只在本文件夹内工作。");
+
+    // 2. A walled Document (and multiple walled Documents) under ALL_SHARED_ID.
+    expect(
+      renderQuietLine("en", { folderIds: [], tagIds: [], documentIds: ["doc-w"] }, allAi),
+    ).toBe("Claude Code can’t read this Document: its Folder keeps its work inside it.");
+    expect(
+      renderQuietLine("zh-CN", { folderIds: [], tagIds: [], documentIds: ["doc-w"] }, allAi),
+    ).toBe("Claude Code 无法读取这个文档：所在文件夹只在本文件夹内工作。");
+    expect(
+      renderQuietLine("en", { folderIds: [], tagIds: [], documentIds: ["doc-w", "doc-w2"] }, allAi),
+    ).toBe("Claude Code can’t read these Documents: their Folder keeps its work inside it.");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: [], tagIds: [], documentIds: ["doc-w", "doc-w2"] },
+        allAi,
+      ),
+    ).toBe("Claude Code 无法读取这些文档：所在文件夹只在本文件夹内工作。");
+
+    // 3. Partly outside (1 reachable + 1 outside; 1 reachable + 2 outside; 1 reachable + 1 outside Folder).
+    expect(
+      renderQuietLine(
+        "en",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code wasn’t given this Document");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code 无权读取这个文档");
+    expect(
+      renderQuietLine(
+        "en",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1", "doc-b2"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code wasn’t given these Documents");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1", "doc-b2"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code 无权读取这些文档");
+    expect(
+      renderQuietLine(
+        "en",
+        { folderIds: ["folder-a", "folder-b"], tagIds: [], documentIds: [] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code wasn’t given this Folder");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: ["folder-a", "folder-b"], tagIds: [], documentIds: [] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code 无权读取这个文件夹");
+
+    // 4. Queued turn while a previous turn runs: zero error toast, queued turn accepted, quiet line still resolves.
+    try {
+      let calls = 0;
+      bridge.nextNoteAskStart = () => {
+        calls += 1;
+        return calls === 1
+          ? {
+              kind: "started",
+              pairing: claudeCode,
+              conversationId: "conv-queued",
+              turnId: "turn-q1",
+              scopeOutside: { target: "document" },
+            }
+          : {
+              kind: "sent",
+              pairing: claudeCode,
+              conversationId: "conv-queued",
+              turnId: "turn-q2",
+              scopeOutside: { target: "document" },
+            };
+      };
+      useNotices.setState({ errors: [], confirmation: null });
+      const first = await askInNote(MIND, { words: "First ask.", quote: "", selection: null });
+      const queued = await askInNote(MIND, { words: "Queued ask.", quote: "", selection: null });
+      expect(first).toBe("started");
+      expect(queued).toBe("sent");
+      expect(useNotices.getState().errors).toHaveLength(0);
+      expect(
+        renderQuietLine(
+          "en",
+          { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1"] },
+          claudeCode,
+        ),
+      ).toBe("Claude Code wasn’t given this Document");
+    } finally {
+      bridge.nextNoteAskStart = null;
+    }
 
     // Item 7 (#4292): ruled paused wordings in en and zh-CN (short statement + fixing action link).
     expect(translate("en", "noteAsk.paused.consent.one", { agent: "Claude Code" })).toBe(
