@@ -11,7 +11,6 @@ import { join, resolve } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
-import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
 import type { AgentLaunch, OwnAiCheckEnd } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
@@ -284,103 +283,38 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     );
   });
 
-  // protects=the run's grant lists and reaches only the check's Tools, for that Note, and dies with the run; fails_when=tools/list advertises non-check Tools, the background run can read or write other Notes, call other Tools, or its launch still works afterwards
-  it("lists only CHECK_RUN_TOOLS, refuses every other Tool and Note, and kills its launch once ended", async () => {
-    let listedTools: string[] = [];
-    let rejected: string[] = [];
-    let elsewhereRefusal = "";
+  // protects=the run's grant reaches only the check's Tools, for that Note, and dies with the run; fails_when=the background run can read or write other Notes, call other Tools, or its launch still works afterwards
+  it("refuses the run every other Tool and Note, and its launch once it ended", async () => {
+    let tried: string[] = [];
     const run = runner(async (agent, request) => {
-      listedTools = (await agent.listTools()).tools.map((tool) => tool.name).sort();
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const disallowed: [string, Record<string, unknown>][] = [
-        ["list_minds", {}],
-        ["read_mind", { mindId }],
-        ["create_mind", { title: "Planted", markdown: "Planted." }],
-        // It would open the Note in the User's window: never one of a run's Tools.
-        ["show_citation", { note: mindId }],
-      ];
-      rejected = [];
-      for (const [name, args] of disallowed) {
-        try {
-          const res = await agent.callTool({ name, arguments: args });
-          rejected.push(refusal(res));
-        } catch (error) {
-          rejected.push(error instanceof Error ? error.message : String(error));
-        }
-      }
+      const other = await agent.callTool({ name: "list_minds", arguments: {} });
+      const write = await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Planted", markdown: "Planted." },
+      });
       const elsewhere = await agent.callTool({
         name: "check_mind_yourself",
         arguments: { mindId: "another-note" },
       });
-      elsewhereRefusal = refusal(elsewhere);
+      // It would open the Note in the User's window: never one of a run's Tools.
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const shown = await agent.callTool({ name: "show_citation", arguments: { note: mindId } });
+      tried = [refusal(other), refusal(write), refusal(elsewhere), refusal(shown)];
       return checks(agent, request);
     });
     const { core, mindId, ended } = await written(run.adapter);
     await core.checkWithOwnAi(mindId);
     expect((await ended())?.outcome).toBe("landed");
-    expect(listedTools).toEqual([...CHECK_RUN_TOOLS].sort());
-    for (const message of rejected) {
-      expect(message).toMatch(/not found/i);
-    }
-    expect(elsewhereRefusal).toBe(
-      "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
+    expect(tried).toEqual(
+      Array(4).fill(
+        "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
+      ),
     );
     expect((await core.listMinds()).map((mind) => mind.title)).not.toContain("Planted");
 
     const [launch] = run.launches;
     if (!launch) throw new Error("No run was started.");
     await expect(connectLegacyAgent(launch)).rejects.toThrow(/no longer connected/);
-  });
-
-  // protects=every sealed-Check program's check grant advertises exactly CHECK_RUN_TOOLS in tools/list; fails_when=any sealed-Check client sees non-check tools such as read_mind or propose_changes
-  it("advertises exactly CHECK_RUN_TOOLS in tools/list for every sealed-Check program", async () => {
-    const clients: OwnAiClient[] = ["claude-code", "codex", "opencode", "qwen-code"];
-    for (const client of clients) {
-      let listed: string[] = [];
-      const run = runner(async (agent, request) => {
-        listed = (await agent.listTools()).tools.map((tool) => tool.name).sort();
-        return checks(agent, request);
-      });
-      const started = await startAgentsCore(
-        checkingModel({}, []),
-        { ownAi: run.adapter },
-        { modelSetUp: false },
-      );
-      const { core } = started;
-      try {
-        core.on("consent.requested", (request) => {
-          void core.respondToConsent(request.requestId, true);
-        });
-        const sources = await createSourceFolder();
-        const [tides] = await addAndProcess(core, [
-          await writeSourceFile(sources, "Tides.md", TIDES),
-        ]);
-        if (!tides) throw new Error("Tides wasn't added.");
-        const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
-        await core.assignDocumentGroup(tides.id, coast.id);
-        await core.setAgentsEnabled(true);
-        const connected = await core.connectAgent({
-          name: client,
-          client,
-          folderIds: [coast.id],
-          propose: false,
-        });
-        const mind = await core.createMind({ title: "Tide notes", folderId: coast.id });
-        const mindClient = await connectToMind(core, mind.id);
-        writeMind(mindClient, [note(SPRING), note(NEAP)]);
-        await mindClient.settled();
-        const ends: OwnAiCheckEnd[] = [];
-        core.on("agents.ownCheck", (end) => ends.push(end));
-        const res = await core.checkWithOwnAi(mind.id, connected.pairing.id);
-        expect(res.kind, `client ${client}`).toBe("started");
-        await expect.poll(() => ends.length).toBeGreaterThan(0);
-        expect(ends[0]?.outcome, `client ${client}`).toBe("landed");
-        expect(listed, `client ${client}`).toEqual([...CHECK_RUN_TOOLS].sort());
-        mindClient.doc.destroy();
-      } finally {
-        core.close();
-      }
-    }
   });
 
   // protects=a User the background can't serve keeps today's link: no runner on this host, only an agent that runs in its own app, or Claude Code not installed, which on a connection made before asks no consent for a run that can't happen; fails_when=the press does nothing, starts a run that can't work, or asks the User to allow an agent that isn't there

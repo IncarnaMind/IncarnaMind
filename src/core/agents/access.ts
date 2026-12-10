@@ -10682,7 +10682,7 @@ export function createAgentAccess(
     get partBound() {
       return currentPartBound();
     },
-    ...(grant && { allowedTools: grant.tools }),
+    ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
