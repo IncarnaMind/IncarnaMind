@@ -1086,6 +1086,11 @@ async function runTurn(message) {
 
   // Default plain reply
   const asked = askedWordsOf(prompt);
+  if (scenario.gated) {
+    sayText(scenario.streamText ?? "Tides rise and fall as the Moon pulls on the sea.");
+    markStage(key, "streaming");
+    await waitGate(key, 1);
+  }
   await agent.close();
   finish(scenario.reply || `Done: ${asked}`);
 }

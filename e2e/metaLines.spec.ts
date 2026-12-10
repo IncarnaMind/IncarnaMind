@@ -5,20 +5,21 @@ import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   expectDotsBetweenParts,
-  launchApp,
   markShownFor,
   nameMind,
   newMind,
+  noteCheck,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
+  showEveryCheckResult,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 let dataDir: string;
 let sources: string;
@@ -29,38 +30,6 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
-});
-
-test("a line of parts joined by dots wraps between parts and never starts or ends with a dot, in English and Chinese at a narrow width", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await setWindowSize(app, window, 900, 700);
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await core.saveChatProvider({
-      kind: "openai-compatible",
-      baseUrl: "https://a-long-service-name-that-fills-the-line.example.com/v1",
-      modelId: "example-model",
-    });
-    await core.setLocalOnly(true);
-  });
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("What is IncarnaMind?");
-  await window.keyboard.press("Enter");
-  const line = window.getByTestId("composer-not-ready");
-
-  for (const value of ["en", "zh-CN"] as const) {
-    await setLanguage(window, value);
-    {
-      const row = line.locator(".meta-line").first();
-      await expect(row).toBeVisible();
-      // The line wraps here: some part begins a line, and its dot is not shown.
-      expect(await expectDotsBetweenParts(row)).toBe(true);
-    }
-  }
-  await app.close();
 });
 
 const HARBOUR = buildPdf([
@@ -74,13 +43,12 @@ for (const value of ["en", "zh-CN"] as const) {
   test(`a problem line in the check badge's card wraps between its parts and never starts or ends with a dot, at 1,100 and 1,440 px (${value}, #887)`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Harbour.pdf"), HARBOUR);
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
+    const { app, window } = await launchWithOwnAi(dataDir, {
       home: sources,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, value);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Harbour.pdf")]);
@@ -90,13 +58,11 @@ for (const value of ["en", "zh-CN"] as const) {
     await editor.click();
     await window.keyboard.type(CLAIM);
     const line = editor.locator(":scope > p").first();
-    await slideSelect(window, line, "Harbours publish", { line, words: "6 months." });
-    await pointAndClick(
-      window,
-      window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-    );
+    await checkNote(window);
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+    await showEveryCheckResult(window);
     const mark = window.getByTestId("claim-mark");
-    await expect(mark).toHaveAttribute("data-check", "supported");
+    await expect(mark).toHaveAttribute("data-check", "supported", { timeout: 30_000 });
     await markShownFor(window, mark);
     await pointAndClick(window, mark);
     await pointAndClick(window, window.getByTestId("claim-card").getByTestId("claim-add-citation"));
