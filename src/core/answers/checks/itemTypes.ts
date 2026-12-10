@@ -64,7 +64,27 @@ export type FileCheckResult =
   | {
       kind: "not-asked";
       reason: "not-ready" | "consent-needed" | "local-mode" | "beyond-reach" | "no-documents";
-    };
+    }
+  /** Only a program that checks in a Note's conversation is set up, which a file has none of (#4343). */
+  | ({ kind: "not-asked"; reason: "conversation-only" } & ConversationOnly);
+
+/** The User's program that checks only in a Note's conversation, and the programs that check files. */
+export interface ConversationOnly {
+  agent: string;
+  /** The programs that check files: those installed or seen before, else every one. */
+  can: string[];
+  /** False when none of `can` is installed or was seen before. */
+  installed: boolean;
+}
+
+/** The Check in a Note's conversation, where no program of the User's runs a background Check. */
+export interface ConversationChecks {
+  /** Null when no program takes the Check there either. */
+  checkWhole(mindId: string, pairingId?: string): Promise<OwnAiCheckStart | null>;
+  stopWhole(mindId: string): void;
+  runningWhole(): readonly { mindId: string }[];
+  conversationOnly(targetId: string): Promise<ConversationOnly | null>;
+}
 
 /**
  * Who checks an item, as `checkItem` decided (#4170): IncarnaMind's own model when one is set up,
@@ -78,8 +98,11 @@ export type CheckItemStart =
   | { kind: "app"; targetId: string; result: FileCheckResult | null }
   /** The User's own AI, in the background, with nothing opened in its app. */
   | { kind: "own-ai"; targetId: string; start: OwnAiCheckStart }
-  /** No model is set up and no AI of the User's runs in the background: the window asks one. */
-  | { kind: "ask"; targetId: string }
+  /**
+   * No model is set up and no AI of the User's runs in the background: the window asks one. For a
+   * file, `conversationOnly` when the User's program checks only in a Note's conversation.
+   */
+  | { kind: "ask"; targetId: string; conversationOnly?: ConversationOnly }
   /** The file's check couldn't be made: nothing was checked. */
   | { kind: "refused"; made: Exclude<FileCheckMade, { ok: true }> };
 

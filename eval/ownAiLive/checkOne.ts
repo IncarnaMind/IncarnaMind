@@ -31,16 +31,12 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { writeOpinionSentences } from "../../src/shared/opinions";
-import {
-  CHECK_ONE_ARCHIVE_DOC,
-  type FixtureDocument,
-  LIVE_CASES,
-  type LiveProgramId,
-} from "./fixtures";
+import { CHECK_ONE_ARCHIVE_DOC, type FixtureDocument, type LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
   type LiveCoreHost,
+  pressNoteCheck,
   toNoteMode,
 } from "./hostTypes";
 import { inspectNoteSnapshot } from "./noteInspect";
@@ -929,10 +925,6 @@ export async function runCheckOne(options: {
     } else if (!acpPairingId) {
       errors.push(`No hosted Note agent found for ${options.programId}`);
     } else {
-      const checkCase = LIVE_CASES.find((c) => c.lang === "en" && c.shape === "check");
-      const checkPrompt =
-        checkCase?.notePrompt ??
-        "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";
       const answeredIds = new Set<string>();
       const bufferedEvents: { ev: NoteTurnEvent; atMs: number }[] = [];
       let resolveDone!: (ev: NoteTurnEvent) => void;
@@ -982,16 +974,12 @@ export async function runCheckOne(options: {
         processTurnEvent(ev, now);
       });
       try {
-        const start = await host.askInNote({
-          mindId,
-          words: checkPrompt,
-          pairingId: acpPairingId,
-          conversationId: null,
-          ...(noteMode !== undefined ? { mode: noteMode } : {}),
-          ...(requestModel ? { model: requestModel } : {}),
+        const start = await pressNoteCheck(host, mindId, acpPairingId, {
+          ...(noteMode !== undefined && { mode: noteMode }),
+          ...(requestModel && { model: requestModel }),
         });
         if (start.kind !== "started") {
-          errors.push(`Whole-Note askInNote=${start.kind}`);
+          errors.push(`Whole-Note ${start.error}`);
         } else {
           activeConversationId = start.conversationId;
           activeTurnId = start.turnId;

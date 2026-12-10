@@ -1,4 +1,4 @@
-import type { CheckMindMode } from "../../core/api";
+import type { CheckMindMode, OwnAiCheckStart } from "../../core/api";
 import { heardOwnAiStart, useAgentAsked } from "./askedAgent";
 import { askFirstAgent, noModel } from "./askYourAi";
 import { checkSentences, useChecks } from "./checks";
@@ -7,6 +7,7 @@ import { shownClaims } from "./editor/claimChecks";
 import { setBackgroundCheckRunning, setOwnAiProblemReporter } from "./editor/followClaimCheck";
 import { mindEditor } from "./editor/openEditors";
 import { editorDoc } from "./editor/proposalReview";
+import { openColumnAt, selectConversation, setSelectedPairingForMind } from "./noteConversations";
 import { useAppStore } from "./store";
 
 setBackgroundCheckRunning((mindId) => {
@@ -58,6 +59,14 @@ async function recheckAddedOnOwnAi(mindId: string): Promise<boolean> {
   return true;
 }
 
+/** A Check asked in the Note's conversation (#4343) shows its request there, as a typed one does. */
+function showInConversation(mindId: string, start: OwnAiCheckStart): void {
+  if (start.kind !== "started" || !start.conversationId || !start.turnId) return;
+  setSelectedPairingForMind(mindId, start.pairing.id);
+  selectConversation(start.pairing.id, start.conversationId);
+  openColumnAt(start.turnId);
+}
+
 /**
  * A Check with no model set up goes to the User's own AI at once (#3587): in the background where
  * their command-line AI can run it (#3606), else by the link. Whether it went.
@@ -69,7 +78,10 @@ export async function askToCheck(mindId: string, mode?: CheckMindMode): Promise<
       item: { kind: "note", mindId },
       ...(mode === "all" && { again: true }),
     });
-    if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start)) return true;
+    if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start)) {
+      showInConversation(mindId, start.start);
+      return true;
+    }
   } catch (error) {
     useAppStore.getState().reportError(error);
     return false;

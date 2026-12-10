@@ -6,7 +6,10 @@ import {
 } from "../../src/renderer/src/editor/checkButtonState";
 import type { FileCheckOutcome } from "../../src/renderer/src/itemCheck";
 import type { NoteState } from "../../src/renderer/src/noteState";
-import { itemCheckButtonView } from "../../src/renderer/src/viewer/fileCheckProblem";
+import {
+  fileCheckProblem,
+  itemCheckButtonView,
+} from "../../src/renderer/src/viewer/fileCheckProblem";
 import { translate } from "../../src/shared/i18n";
 
 /*
@@ -413,6 +416,13 @@ for (const language of ["en", "zh-CN"] as const) {
         { kind: "not-ready", readiness: { ready: false, reason: "no-provider" } },
         { kind: "not-asked", reason: "no-documents" },
         { kind: "not-asked", reason: "not-ready" },
+        {
+          kind: "not-asked",
+          reason: "conversation-only",
+          agent: "Antigravity",
+          can: ["Claude Code"],
+          installed: true,
+        },
       ];
       for (const outcome of nonFailures) {
         const view = itemCheckButtonView({ ...base, outcome }, t, language);
@@ -448,6 +458,37 @@ for (const language of ["en", "zh-CN"] as const) {
         words: words.check,
         title: translate(language, "checkButton.nothingToCheck"),
         disabled: true,
+      });
+    });
+
+    // protects=#4343: a file's Check on a program that checks only in a Note's conversation says so in one line, naming the programs that check files (installed ones, or any to install), and leads to Settings rather than a button that fails; fails_when=the line names no program, joins them wrongly, or the card offers Check again
+    test("a file's Check where only a conversation checks names the programs that can", () => {
+      const line = (can: string[], installed: boolean) =>
+        fileCheckProblem(
+          { kind: "not-asked", reason: "conversation-only", agent: "Antigravity", can, installed },
+          t,
+          language,
+        );
+      const expected = {
+        en: [
+          "Antigravity can’t check files. Claude Code and Codex can.",
+          "Antigravity can’t check files. Claude Code can.",
+          "Antigravity can’t check files. Install Claude Code, Codex, OpenCode, or Qwen Code to check them.",
+        ],
+        "zh-CN": [
+          "Antigravity 无法核对文件。Claude Code 和 Codex 可以。",
+          "Antigravity 无法核对文件。Claude Code 可以。",
+          "Antigravity 无法核对文件。安装 Claude Code、Codex、OpenCode 或 Qwen Code 后即可核对。",
+        ],
+      }[language];
+      expect(line(["Claude Code", "Codex"], true)).toEqual({
+        words: expected[0],
+        next: "settings",
+      });
+      expect(line(["Claude Code"], true)).toEqual({ words: expected[1], next: "settings" });
+      expect(line(["Claude Code", "Codex", "OpenCode", "Qwen Code"], false)).toEqual({
+        words: expected[2],
+        next: "settings",
       });
     });
   });

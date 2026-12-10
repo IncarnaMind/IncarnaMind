@@ -181,14 +181,17 @@ async function follow(
       const asked = await askFirstAgent(start.targetId, { kind: "check" });
       if (asked === "none") {
         // The card says why nothing checked it: for a Note, as its own run would, such as an AI
-        // of the User's that can't read it; for a file or a Canvas, no model and no AI to ask.
+        // of the User's that can't read it; for a file or a Canvas, no model and no AI to ask, or
+        // only one that checks in a Note's conversation (#4343).
         if (item.kind === "note") {
           await startCheckAsking(item.mindId);
           return true;
         }
         setOutcome(
           itemKey(item),
-          { kind: "not-asked", reason: "not-ready" },
+          start.conversationOnly
+            ? { kind: "not-asked", reason: "conversation-only", ...start.conversationOnly }
+            : { kind: "not-asked", reason: "not-ready" },
           startHash ?? currentHashOf(item),
         );
       }

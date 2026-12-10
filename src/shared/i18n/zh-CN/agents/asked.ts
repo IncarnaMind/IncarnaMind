@@ -5,6 +5,7 @@ export const messages = {
   "agents.asked.changing": "{agent}正在修改你选中的文字。",
   "agents.asked.checkAgain": "重新核对",
   "agents.asked.checking": "{agent}正在核对这篇笔记。",
+  "agents.asked.checking.file": "{agent}正在核对这个文件。",
   "agents.asked.copied": "已为{agent}复制：粘贴到那里并发送请求。",
   "agents.asked.opened": "已交给{agent}：在那里发送请求即可。",
   "agents.asked.organizing": "{agent}正在整理文档。",

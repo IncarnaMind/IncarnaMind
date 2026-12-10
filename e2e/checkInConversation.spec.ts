@@ -100,6 +100,9 @@ test("with only Antigravity ticked, the Note's Check asks in the Note's conversa
     await shown("after the press");
 
     await expect(window.getByTestId("checks-asked")).toHaveCount(0);
+    await expect(
+      window.getByText("Check this note against my Documents.", { exact: true }).first(),
+    ).toBeVisible({ timeout: 15_000 });
     await expect
       .poll(async () => (await bridge.evaluate((c, id) => c.noteTurnsForMind(id), mindId)).length, {
         timeout: 15_000,

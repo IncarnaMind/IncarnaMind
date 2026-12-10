@@ -20,6 +20,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { parseLocation } from "../../shared/locations";
 import { mindName, quotedName, quoteOf as shortQuote } from "../../shared/naming";
 import type { Logger } from "../adapters";
+import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import {
   type AgentAsk,
   type AgentPairing,
@@ -216,12 +217,14 @@ export function agentRequest(
       };
     case "question":
       return questionRequest(note, ask.text, looking, say);
-    case "check":
+    case "check": {
+      const file = fileCheckIdOf(note.mindId) !== null;
       return {
-        line: say("agents.ask.line.check", { title }),
-        request: say("agents.ask.request.check", named),
+        line: say(file ? "agents.ask.line.checkFile" : "agents.ask.line.check", { title }),
+        request: say(file ? "agents.ask.request.checkFile" : "agents.ask.request.check", named),
         sentences: [],
       };
+    }
     case "note":
       return {
         line: say("agents.ask.line.note", { title }),

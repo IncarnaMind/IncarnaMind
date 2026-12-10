@@ -10,6 +10,7 @@ import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
   type LiveCoreHost,
+  pressNoteCheck,
   toNoteMode,
 } from "./hostTypes";
 import { buildAcceptProposalsUpdate, inspectNoteSnapshot } from "./noteInspect";
@@ -110,16 +111,24 @@ async function runOneNoteTurn(
 
   const unsubscribe = await host.onNoteTurn(handleEvent);
   try {
-    const start = await host.askInNote({
-      mindId,
-      words: testCase.notePrompt,
-      pairingId,
-      conversationId,
-      ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
-    });
+    // A check shape presses Check, as the window does (#4343); the others type their request.
+    const start =
+      testCase.shape === "check"
+        ? await pressNoteCheck(host, mindId, pairingId, {
+            ...(conversationId === null && noteMode !== undefined && { mode: noteMode }),
+          })
+        : await host.askInNote({
+            mindId,
+            words: testCase.notePrompt,
+            pairingId,
+            conversationId,
+            ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
+          });
     if (start.kind !== "started") {
       errors.push(
-        `askInNote returned kind=${start.kind}${"problem" in start && start.problem ? ` (${String(start.problem)})` : ""}`,
+        start.kind === "error"
+          ? start.error
+          : `askInNote returned kind=${start.kind}${"problem" in start && start.problem ? ` (${String(start.problem)})` : ""}`,
       );
       return {
         conversationId: activeConversationId,

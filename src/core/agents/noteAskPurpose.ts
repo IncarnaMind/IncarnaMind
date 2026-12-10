@@ -25,7 +25,9 @@ export type NoteRequestPurpose =
   | {
       kind: "update-citation";
       target?: UpdateCitationTarget;
-    };
+    }
+  /** The Note's Check, pressed where the program runs no background Check (#4343). */
+  | { kind: "check" };
 
 const CONTROL = /[\p{Cc}\p{Cf}]/u;
 const MAX_TEMPLATE_ID = 200;
@@ -78,6 +80,7 @@ export function parseNoteRequestPurpose(value: unknown): NoteRequestPurpose | un
     throw new InvalidInputError({ key: "error.agent.askRequest" });
   }
   const raw = value as Record<string, unknown>;
+  if (raw.kind === "check") return { kind: "check" };
   if (raw.kind === "update-citation") {
     const target = parseUpdateCitationTarget(raw.target);
     return target ? { kind: "update-citation", target } : { kind: "update-citation" };

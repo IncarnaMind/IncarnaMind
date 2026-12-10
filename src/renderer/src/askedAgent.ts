@@ -444,6 +444,8 @@ export function useAskedAgent(
   const now = useAgentAsked((state) => (key === null ? undefined : state.byKey[key]));
   if (!now || now.state === "landed") return null;
   const agent = runnerName(now);
+  // A file's or a Canvas's check is kept under `file:` (#4170): its line says file, not note.
+  const onFile = now.for.kind === "check" && now.for.mindId.startsWith("file:");
   const problem = now.problem?.problem ?? "failed";
   const count = now.problem?.count;
   const problemKey = ownCheckProblemKey(problem, now.agent.client, {
@@ -467,7 +469,7 @@ export function useAskedAgent(
       : now.state === "asked"
         ? t(now.copied ? "agents.asked.copied" : "agents.asked.opened", { agent })
         : now.state === "working"
-          ? t(WORKING[now.for.kind], { agent })
+          ? t(onFile ? "agents.asked.checking.file" : WORKING[now.for.kind], { agent })
           : t("agents.asked.quiet", { agent });
   const short =
     now.state === "failed" && (problem === "evidence-unkept" || problem === "partly-checked")

@@ -13724,7 +13724,11 @@ export type OwnAiCheckProblem =
  * "problem", the agent that would run it can't now.
  */
 export type OwnAiCheckStart =
-  | { kind: "started"; pairing: AgentPairing }
+  /**
+   * `conversationId` and `turnId` where a program with no background Check asks in the Note's
+   * conversation instead (#4343): the turn its request went in.
+   */
+  | { kind: "started"; pairing: AgentPairing; conversationId?: string; turnId?: string }
   | { kind: "link" }
   | { kind: "stopped" }
   | {
