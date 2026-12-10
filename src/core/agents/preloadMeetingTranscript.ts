@@ -208,7 +208,7 @@ export function attachDeliveredMeetingTranscript(
   if (prepared === undefined || !meeting?.stopped || !meeting.documentId) return meeting;
   const delivered = deliver?.(recordDelivery) ?? null;
   if (!delivered || delivered.documentId !== meeting.documentId) return meeting;
-  if (recordDelivery && delivered.newlyRecorded && target) {
+  if (recordDelivery && target) {
     target.readDocIds.add(delivered.documentId);
     target.found.add(delivered.documentId);
     target.tracker.recordRead(delivered.read);

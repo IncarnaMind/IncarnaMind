@@ -416,7 +416,7 @@ export async function runCodexConversation(
       asking.sandboxed = alreadyOpen.sandboxed;
       if (alreadyOpen.mode) progress?.({ kind: "mode", mode: alreadyOpen.mode });
       if (alreadyOpen.model !== "") progress?.({ kind: "model", model: alreadyOpen.model });
-      startTurn(run.prompt, null);
+      startTurn(run.deliverPrompt ?? run.prompt, null);
       return;
     }
     // The id comes from a file of IncarnaMind's: a thread of another folder is never resumed here.

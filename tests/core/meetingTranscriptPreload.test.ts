@@ -149,6 +149,13 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
         }),
       );
       expect(proposed.status).toBe("applied");
+      const beforeParityRows = (await started.core.listAgentActivity(started.pairing.id)).filter(
+        (entry) =>
+          entry.tool === "read_passages" &&
+          entry.outcome === "done" &&
+          entry.documentIds.includes(preloadedFromPrompt?.documentId ?? ""),
+      );
+      expect(beforeParityRows).toHaveLength(1);
       // Compare with what an explicit read_passages(cited: true) call returns on the same connection.
       liveReadPassages = structured<AgentReadResult>(
         await agent.callTool({
@@ -199,8 +206,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
           entry.outcome === "done" &&
           entry.documentIds.includes(saved.documentId ?? ""),
       );
-      // One row from deliverPrompt (durationMs 0) + one row from the parity read_passages call above.
-      expect(readRows.filter((entry) => entry.durationMs === 0)).toHaveLength(1);
+      expect(readRows).toHaveLength(2);
     } finally {
       started.core.close();
     }
