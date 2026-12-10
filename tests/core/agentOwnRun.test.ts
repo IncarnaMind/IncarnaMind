@@ -283,32 +283,52 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     );
   });
 
-  // protects=the run's grant reaches only the check's Tools, for that Note, and dies with the run; fails_when=the background run can read or write other Notes, call other Tools, or its launch still works afterwards
+  // protects=the run's grant lists and reaches only the check's Tools, for that Note, and dies with the run; fails_when=the background run advertises or calls other Tools, reads or writes other Notes, or its launch still works afterwards
   it("refuses the run every other Tool and Note, and its launch once it ended", async () => {
-    let tried: string[] = [];
+    let listed: string[] = [];
+    let blockedTools: string[] = [];
+    let elsewhereRefusal = "";
     const run = runner(async (agent, request) => {
-      const other = await agent.callTool({ name: "list_minds", arguments: {} });
-      const write = await agent.callTool({
-        name: "create_mind",
-        arguments: { title: "Planted", markdown: "Planted." },
-      });
+      listed = (await agent.listTools()).tools.map((t) => t.name).sort();
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const tryDisallowed = async (name: string, args: Record<string, unknown>) => {
+        try {
+          return refusal(await agent.callTool({ name, arguments: args }));
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      };
+      blockedTools = [
+        await tryDisallowed("list_minds", {}),
+        await tryDisallowed("create_mind", { title: "Planted", markdown: "Planted." }),
+        // It would open the Note in the User's window: never one of a run's Tools.
+        await tryDisallowed("show_citation", { note: mindId }),
+      ];
       const elsewhere = await agent.callTool({
         name: "check_mind_yourself",
         arguments: { mindId: "another-note" },
       });
-      // It would open the Note in the User's window: never one of a run's Tools.
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const shown = await agent.callTool({ name: "show_citation", arguments: { note: mindId } });
-      tried = [refusal(other), refusal(write), refusal(elsewhere), refusal(shown)];
+      elsewhereRefusal = refusal(elsewhere);
       return checks(agent, request);
     });
     const { core, mindId, ended } = await written(run.adapter);
     await core.checkWithOwnAi(mindId);
     expect((await ended())?.outcome).toBe("landed");
-    expect(tried).toEqual(
-      Array(4).fill(
-        "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
-      ),
+    expect(listed).toEqual(
+      [
+        "check_mind_yourself",
+        "cite",
+        "read_passages",
+        "report_check",
+        "run_analysis",
+        "search",
+      ].sort(),
+    );
+    for (const msg of blockedTools) {
+      expect(msg).toMatch(/not found/i);
+    }
+    expect(elsewhereRefusal).toBe(
+      "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
     );
     expect((await core.listMinds()).map((mind) => mind.title)).not.toContain("Planted");
 
@@ -322,8 +342,11 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     const none = await written();
     expect(await none.core.checkWithOwnAi(none.mindId)).toEqual({ kind: "link" });
 
-    const missing = await written(runner(checks, { kind: "missing" }).adapter);
-    expect(await missing.core.checkWithOwnAi(missing.mindId)).toEqual({ kind: "link" });
+    const installedButBroken = await written(runner(checks, { kind: "missing" }).adapter);
+    expect(await installedButBroken.core.checkWithOwnAi(installedButBroken.mindId)).toMatchObject({
+      kind: "problem",
+      problem: "unreachable",
+    });
 
     const absent = runner(checks, { kind: "missing" }, false);
     const older = await written(absent.adapter);

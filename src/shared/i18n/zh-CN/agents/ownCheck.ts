@@ -60,5 +60,6 @@ export const messages = {
   "agents.ownCheck.problem.tools-unavailable":
     "{agent} 无法连接 IncarnaMind 的工具，没有开始核对。再试一次。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
+  "agents.ownCheck.problem.unreachable": "暂时无法连接 {agent}。",
   "agents.ownCheck.problem.unreadable": "{agent} 未完成就停止了。在 {agent} 中打开这次核对。",
 } satisfies Record<keyof typeof english, string>;

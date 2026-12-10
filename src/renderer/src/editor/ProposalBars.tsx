@@ -23,12 +23,13 @@ import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEdit
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
 import {
+  groupChangeCardsIn,
   setSelectedCardIds,
   setShortcutTargetIds,
   setSteppedCardIds,
   shortcutProposalIdsIn,
 } from "./changeCardDecorations";
-import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
+import { type ChangeCardGroup, describeAppliedChange } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
 import {
   type CardSnapshot,
@@ -450,7 +451,7 @@ function WaitingChangesFootBar({
         if (agent === null) allAgents = false;
         else if (!agentNames.includes(agent)) agentNames.push(agent);
       }
-      const cards = groupChangeCards(current.state.doc, all).filter((card) => !card.theirs);
+      const cards = groupChangeCardsIn(current.state, all).filter((card) => !card.theirs);
       // Only the caret entering a waiting change moves the stepper, never pointer hover (#4226).
       const atSel = pendingAtSelection(current.state);
       const shortcutIds = shortcutProposalIdsIn(current.state);

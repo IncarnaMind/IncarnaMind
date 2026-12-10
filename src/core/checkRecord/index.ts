@@ -159,7 +159,8 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
           folderId: mind.folderId,
           title: resolvedTitle,
           t,
-          model: (providerId, modelId) => describeModel(providers, providerId, modelId),
+          model: (providerId, modelId, agent) =>
+            describeModel(providers, providerId, modelId, agent),
           readQuote: (attributes) =>
             attributes.quote
               ? (deps.readableQuote(attributes) ?? readableQuoteText(attributes.quote))

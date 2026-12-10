@@ -26,12 +26,15 @@ export const messages = {
   "noteAsk.cantReadFolder.walled": "Your AI can’t read this Folder: it keeps its work inside it.",
   "noteAsk.cantReadFolder.walled.one":
     "{agent} can’t read this Folder: it keeps its work inside it.",
-  "noteAsk.paused.consent": "Your AI is paused: its permission was turned off in Privacy.",
-  "noteAsk.paused.consent.one": "{agent} is paused: its permission was turned off in Privacy.",
+  "noteAsk.allowInPrivacy": "Allow it in Privacy",
+  "noteAsk.paused.consent": "Your AI is paused",
+  "noteAsk.paused.consent.one": "{agent} is paused",
   "noteAsk.paused.localMode": "Your AI is paused: “Keep everything on this computer” is on.",
   "noteAsk.paused.off": "Your AI is paused: “Connect AI agents” is off.",
-  "noteAsk.paused.unavailable": "Your AI isn’t available on this computer right now.",
-  "noteAsk.paused.unavailable.one": "{agent} isn’t available on this computer right now.",
+  "noteAsk.paused.unavailable": "Your AI wasn’t found on this computer",
+  "noteAsk.paused.unavailable.one": "{agent} wasn’t found on this computer",
+  "noteAsk.paused.unreachable": "Your AI can’t be reached right now",
+  "noteAsk.paused.unreachable.one": "{agent} can’t be reached right now",
   "noteAsk.settingsPrivacy": "Settings › Privacy",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.connect": "Connect",
@@ -220,6 +223,7 @@ export const messages = {
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was sent.",
   "noteAsk.problem.unmoved":
     "This conversation’s files are still in the data folder and couldn’t be moved, so nothing was sent.",
+  "noteAsk.problem.unreachable": "{agent} can’t be reached right now.",
   "noteAsk.problem.unreadable": "{agent} stopped before it finished.",
   "noteAsk.problem.unsafe-settings":
     "{agent} didn’t start: the conversation’s settings file is a link or couldn’t be replaced safely.",

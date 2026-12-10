@@ -2,19 +2,25 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
 import type { SearchScope } from "../../../../core/api";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { hasSearchScope } from "../../../../shared/searchScope";
+import { cantReadWordingFor } from "../../askNoneNotice";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
+import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
+import { noteScopeOutsideOf } from "../../noteScopeNotice";
 import { useBackgroundAgent } from "../../ownAiInNote";
+import { useAppStore } from "../../store";
 import { NoteScopeChip } from "../AskScopeChips";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
-import { ProblemMark } from "../ProblemLine";
+import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { NoteModeChoice } from "./NoteModeChoice";
 import { NoteModelChoice } from "./NoteModelChoice";
@@ -94,6 +100,35 @@ export function NoteAskInput({
   const t = useT();
   const language = useLanguage();
   const activePairing = useBackgroundAgent(mindId);
+  const library = useAppStore((state) => state.library);
+  const documents = useAppStore((state) => state.documents);
+  const openSettings = useAppStore((state) => state.openSettings);
+  const tagKey = scope?.tagIds.join(",") ?? "";
+  const [tagDocIds, setTagDocIds] = useState<string[]>([]);
+  useEffect(() => {
+    const tagIds = tagKey ? tagKey.split(",") : [];
+    if (tagIds.length === 0) {
+      setTagDocIds((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    const liveIds = new Set(documents.map((doc) => doc.id));
+    let current = true;
+    void Promise.all(tagIds.map((tagId) => core.listDocuments({ tagId })))
+      .then((lists) => {
+        if (!current) return;
+        setTagDocIds([
+          ...new Set(
+            lists.flatMap((list) => list.map((doc) => doc.id)).filter((id) => liveIds.has(id)),
+          ),
+        ]);
+      })
+      .catch(() => {
+        if (current) setTagDocIds([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [tagKey, documents]);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
   const composing = useRef<{ words: string; at: number } | null>(null);
@@ -284,6 +319,39 @@ export function NoteAskInput({
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />
         <NoteModeChoice mindId={mindId} conversationId={conversationId} />
       </div>
+      {(() => {
+        const outside =
+          !workingElsewhere && scope && hasSearchScope(scope) && activePairing
+            ? noteScopeOutsideOf(
+                scope,
+                activePairing,
+                library?.groups ?? [],
+                documents,
+                library?.assignments,
+                tagDocIds,
+              )
+            : null;
+        if (!outside || !activePairing) return null;
+        const wording = cantReadWordingFor(
+          activePairing.name,
+          outside.target,
+          outside.walled === true,
+        );
+        return (
+          <ProblemLine
+            role="status"
+            testId="note-ask-scope-outside"
+            className="px-3.5 pb-2"
+            action={{
+              label: t("meetings.notesAgent.settings"),
+              testId: "note-ask-scope-settings",
+              onClick: () => openSettings("ai"),
+            }}
+          >
+            {t(wording.key, wording.values)}
+          </ProblemLine>
+        );
+      })()}
       {activePairing?.client === "custom-acp" && (
         <p
           data-testid="note-ask-custom-acp-mode-note"

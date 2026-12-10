@@ -170,11 +170,14 @@ export function outsideAgentMade(
   instruction: string | undefined,
   mode: "standard" | "held" | "core-accept" | "editor-stage",
   fromFixAsk: boolean,
+  modelId?: string | null,
 ) {
+  const cleanModel = modelId?.trim() || null;
   return {
     source: "outside-agent" as const,
     agent: pairing.name,
     pairingId: pairing.id,
+    ...(cleanModel !== null && { modelId: cleanModel }),
     createdAt,
     ...(instruction !== undefined && { requested: "edit" as const, instruction }),
     ...(mode === "held" && { held: true as const }),

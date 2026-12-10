@@ -117,6 +117,8 @@ export interface CheckRun {
    * the check's end finalizes its own runs and no other check's (#3961).
    */
   runPrefix?: string;
+  /** Model id reported by the program for this run, or null when unreported (#4303). */
+  reportedModel?(): string | null;
 }
 
 /**
@@ -152,6 +154,8 @@ export interface ConversationRun extends ConversationHears {
   tools: readonly AgentToolName[];
   /** Version reported at `initialize` when the run also set the program's output limit (#4043). */
   programVersion?(): string | null;
+  /** Model id reported by the program for this turn, or null when unreported (#4303). */
+  reportedModel?(): string | null;
   /** Whether the active delivery path is verified to carry a larger part without cutting it (#3948). */
   partDeliveryVerified?(): boolean;
   /**

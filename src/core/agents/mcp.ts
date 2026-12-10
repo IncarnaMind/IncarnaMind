@@ -932,6 +932,7 @@ export function createAgentServer(
         title: z.string(),
         status: z.enum(["checked", "running", "stopped"]),
         stopped: z.string().nullable(),
+        message: z.string().optional(),
         ...checkedNote.shape,
       }),
       // It marks the Note's claims and changes none of its words; its sentences go to the User's AI model.

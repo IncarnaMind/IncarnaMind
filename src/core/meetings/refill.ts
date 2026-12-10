@@ -142,15 +142,21 @@ export async function startMeetingRefill(options: {
   checkBusy();
   if ("problem" in route) {
     const target = route.agentId ? { agentId: route.agentId } : { problem: route.problem };
-    return options.setFill(
-      nonModelRefillRecord(
-        previous,
-        previousTemplateId,
-        options.templateId,
-        target,
-        original?.ownAiTemplates,
-      ),
+    const hasNotes =
+      previous.blocks.length > 0 ||
+      (original?.ownAiTemplates?.some(
+        (each) => each.state === "applied" || each.state === "pending-apply",
+      ) ??
+        false);
+    const keepChoice = !route.agentId && !hasNotes;
+    const nextFill = nonModelRefillRecord(
+      previous,
+      previousTemplateId,
+      options.templateId,
+      target,
+      original?.ownAiTemplates,
     );
+    return keepChoice ? options.setFill(nextFill, options.templateId) : options.setFill(nextFill);
   }
   const chosen = options.setFill(
     {

@@ -23,18 +23,51 @@ export type MeetingTemplateProblem =
 const useWriting = create<{
   asked: Readonly<Record<string, string | null>>;
   templateProblems: Readonly<Record<string, MeetingTemplateProblem>>;
+  pendingTemplates: Readonly<Record<string, string | null>>;
 }>(() => ({
   asked: {},
   templateProblems: {},
+  pendingTemplates: {},
 }));
 
+let nextPendingVersion = 0;
+const pendingVersions = new Map<string, number>();
+
+const bumpPendingVersion = (meetingId: string): void => {
+  pendingVersions.set(meetingId, ++nextPendingVersion);
+};
+
+export const pendingTemplateVersion = (meetingId: string): number =>
+  pendingVersions.get(meetingId) ?? 0;
+
 export function setWriting(meeting: CallStop, asked: boolean): void {
+  if (asked) bumpPendingVersion(meeting.id);
   useWriting.setState((state) => {
     const { [meeting.id]: _, ...rest } = state.asked;
     if (!asked) return { asked: rest };
     const { [meeting.id]: _problem, ...templateProblems } = state.templateProblems;
-    return { asked: { ...rest, [meeting.id]: meeting.stoppedAt }, templateProblems };
+    const { [meeting.id]: _pending, ...pendingTemplates } = state.pendingTemplates;
+    return {
+      asked: { ...rest, [meeting.id]: meeting.stoppedAt },
+      templateProblems,
+      pendingTemplates,
+    };
   });
+}
+
+export function setPendingTemplate(meetingId: string, templateId: string | null | undefined): void {
+  bumpPendingVersion(meetingId);
+  useWriting.setState((state) => {
+    const { [meetingId]: _, ...rest } = state.pendingTemplates;
+    return {
+      pendingTemplates: templateId !== undefined ? { ...rest, [meetingId]: templateId } : rest,
+    };
+  });
+}
+
+export function pendingTemplateOf(meetingId: string): string | null | undefined {
+  const { pendingTemplates } = useWriting.getState();
+  return meetingId in pendingTemplates ? pendingTemplates[meetingId] : undefined;
 }
 
 export function setTemplateProblem(
