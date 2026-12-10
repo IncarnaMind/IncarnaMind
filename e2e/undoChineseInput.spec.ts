@@ -20,10 +20,10 @@ import {
   openDocumentMenu,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Undo after Chinese text entered in a Note (#4166):
@@ -91,10 +91,10 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.txt"), "Harbours publish the times of high water.\n");
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     try {
       await dismissChatSetup(window);
-      await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, 1200, 860);
 
@@ -169,8 +169,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await undoKey(window);
       expect(await documentNames(window)).toEqual(["Tides"]);
 
-      // Other text places (assistant composer, rename field, Library search) keep Undo local too.
-      const composer = window.getByTestId("composer-input");
+      // Other text places (Note ask box, rename field, Library search) keep Undo local too.
+      const composer = window.getByTestId("note-ask-input");
       await pointAndClick(window, composer);
       await undoKey(window);
       await clickEditItem(app, "edit.undo");
@@ -226,10 +226,10 @@ test("Esc from a single-citation card opened by pressing cited words returns foc
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const { app, window } = await launchApp(dataDir, {
     citationNumbers: false,
-    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, "zh-CN");
     await setWindowSize(app, window, 1100, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);

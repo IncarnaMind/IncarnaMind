@@ -8,9 +8,7 @@ import {
   type ApplyAskedChangesInput,
   type AskedChangeApplication,
   type AskedChangeTransition,
-  type AskInConversationInput,
   type ConversationAnswer,
-  type ConversationAskResult,
   DEFAULT_ASSISTANT,
   type LayoutChange,
   MIND_CONTENT_FIELD,
@@ -18,7 +16,6 @@ import {
   type TabItem,
   type WindowLayout,
 } from "../../src/core/api";
-import { arrivingInMind } from "../../src/renderer/src/arrivingChanges";
 import { AppliedEditLine, appliedLineIn } from "../../src/renderer/src/editor/appliedEditLine";
 import type { FollowedSteps } from "../../src/renderer/src/editor/editorUndo";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -129,17 +126,11 @@ const listeners = new Map<string, Set<(payload: unknown) => void>>();
 let activeUndoBridge: UndoBridge | null = null;
 let activeApply: ApplyBridge = async () => null;
 let activeLayout: LayoutBridge = async () => OPEN_LAYOUT;
-let activeAsk: (input: AskInConversationInput) => Promise<ConversationAskResult> = async () => {
-  throw new Error("No Question is asked in this test.");
-};
-let activeRegenerate: () => Promise<ConversationAskResult> = async () => {
-  throw new Error("No Answer is regenerated in this test.");
-};
 const delegatedBridge = {
+  listChatProviders: async () => [],
+  getSettings: async () => ({ user: { chatModel: null } }),
   listConversations: async () => [],
   getConversation: async () => ({ messages: [] }),
-  askInConversation: (input: AskInConversationInput) => activeAsk(input),
-  regenerateConversationAnswer: () => activeRegenerate(),
   on: (event: string, listener: (payload: unknown) => void) => {
     const registered = listeners.get(event) ?? new Set<(payload: unknown) => void>();
     registered.add(listener);
@@ -179,7 +170,7 @@ function mountDom(
     "text/html",
   );
   const window = document.defaultView;
-  Object.assign(window, { location: { search: "?testAssistantPanel=1" } });
+  Object.assign(window, { location: { search: "" } });
   Object.assign(globalThis, {
     window,
     document,
@@ -261,6 +252,10 @@ function emitConversation(answer: ConversationAnswer): void {
 }
 
 async function applyCoreChange(doc: Y.Doc, application: AskedChangeApplication): Promise<Editor> {
+  const { legacyAssistantPanelAllowed } = await import("../../src/renderer/src/ownAiPanel");
+  expect(legacyAssistantPanelAllowed()).toBe(false);
+  expect(await delegatedBridge.listChatProviders()).toEqual([]);
+  expect((await delegatedBridge.getSettings()).user.chatModel).toBeNull();
   const { applyArrived } = await import("../../src/renderer/src/appliedEdits");
   const editor = editorWith(doc);
   expect(
@@ -665,80 +660,6 @@ const openedMade = (opens: LayoutChange[], mindId: string): OpenChange | null =>
     (change): change is OpenChange =>
       change.type === "open" && change.item.kind === "mind" && change.item.mindId === mindId,
   ) ?? null;
-
-const askedAs = (answer: ConversationAnswer): ConversationAskResult => ({
-  asked: true,
-  conversation: {
-    id: answer.conversationId,
-    title: "",
-    autoTitle: "Make a note",
-    folderId: null,
-    askedFrom: [],
-    createdAt: answer.createdAt,
-    updatedAt: answer.updatedAt,
-  },
-  questionId: answer.questionId,
-  answerId: answer.id,
-});
-
-/** A Question asked with Library in front beside a Note the assistant reads. */
-async function askFromLibrary(madeId: string) {
-  const { application } = applicationWithChange(false);
-  const opens: LayoutChange[] = [];
-  const shown = layoutShowing({ kind: "library" }, { kind: "mind", mindId: "overview" });
-  const editors = new Set<string>();
-  /** The tab opening mounts its editor, which the application then waits for. */
-  const mount = (mindId: string) => {
-    if (editors.has(mindId)) return;
-    editors.add(mindId);
-    const editor = editorWith(new Y.Doc());
-    onTestFinished(registerMindEditor(mindId, editor));
-  };
-  mountDom(
-    {
-      undoAskedChanges: async () => null,
-      redoAskedChanges: async () => null,
-      releaseAskedChanges: async () => undefined,
-    },
-    {
-      apply: async () => application,
-      layout: async (change) => {
-        opens.push(change);
-        if (change.type === "open" && change.item.kind === "mind") mount(change.item.mindId);
-        return shown;
-      },
-    },
-  );
-  const { useAppStore } = await import("../../src/renderer/src/store");
-  useAppStore.setState({ layout: shown });
-  const answer = conversationWithOnlyMade(application, madeId);
-  activeAsk = async () => askedAs(answer);
-  const { askInAssistant } = await import("../../src/renderer/src/conversations");
-  await askInAssistant({ text: "Make a note about the tides.", mindId: "overview" });
-  const show = (item: TabItem) => useAppStore.setState({ layout: layoutShowing(item) });
-  return { answer, opens, show };
-}
-
-// Value: protects=the place a Question was asked is the tab in front, not the Note the assistant reads; fails_when=Library beside a Note records the Note and flips the made Note's placement; why_new=#2572 review found split groups; seam=askInAssistant with Library in front beside Overview; no_claim=how the core reads the Note.
-test("a Question asked from Library beside a Note comes back to Library when the Note is made (#2572)", async () => {
-  const { answer, opens } = await askFromLibrary("made-from-library");
-  emitConversation(answer);
-
-  const open = await eventually(() => openedMade(opens, "made-from-library"));
-  expect(open.behind).toBe(false);
-  const { useAskedChanges } = await import("../../src/renderer/src/askedChanges");
-  await eventually(() => (useAskedChanges.getState().arriving.has(answer.id) ? null : true));
-});
-
-// Value: protects=going elsewhere is measured from the tab that was in front, not the Note the assistant reads; fails_when=selecting that Note while the Answer runs lets the made Note take focus; why_new=#2572 review found the same origin bug; seam=the User selecting Overview after asking from Library; no_claim=the answer's own line.
-test("a Question asked from Library is left behind when the User selects the Note the assistant reads (#2572)", async () => {
-  const { answer, opens, show } = await askFromLibrary("made-left-behind");
-  show({ kind: "mind", mindId: "overview" });
-  emitConversation(answer);
-
-  const open = await eventually(() => openedMade(opens, "made-left-behind"));
-  expect(open.behind).toBe(true);
-});
 
 // Value: protects=a moved User keeps the Note in front while the core writes a made Note; fails_when=placement is decided before the core's reply; why_new=#2572 review held the reply and switched Notes; seam=held core application, then another Note in front; no_claim=the open failing.
 test("a made Note stays behind when the User moves while the core writes it (#2572)", async () => {
@@ -1502,67 +1423,6 @@ test("Undo pressed while the Note opens stays undone when its editor opens (#230
   doc.destroy();
 });
 
-// Value: protects=a new Answer's changes stay applied when it ends while an Undo still runs; fails_when=asking makes way for the Answer's own changes after the Undo and erases its outcome; why_new=#2302; seam=held unrelated Undo, then the Answer's last write; no_claim=asking again (makes way on purpose, covered above)
-test("a new Answer that ends while an Undo runs keeps what it applied (#2302)", async () => {
-  const { doc, application } = applicationWithChange(false);
-  let undoCalls = 0;
-  mountDom(
-    {
-      undoAskedChanges: async () => {
-        undoCalls += 1;
-        return transitionOfMind(doc);
-      },
-      redoAskedChanges: async () => transitionOfMind(doc),
-      releaseAskedChanges: async () => undefined,
-    },
-    {
-      apply: async () => application,
-      layout: async () => {
-        throw new Error("Open failed.");
-      },
-    },
-  );
-  const answer = conversationWithChange(application);
-  const asking = Promise.withResolvers<ConversationAskResult>();
-  activeAsk = () => asking.promise;
-  const { useAskedChanges } = await import("../../src/renderer/src/askedChanges");
-  const { askInAssistant } = await import("../../src/renderer/src/conversations");
-  const otherUndo = Promise.withResolvers<void>();
-  useUndo.getState().push({
-    said: () => "Other change",
-    undo: () => otherUndo.promise,
-    redo: async () => undefined,
-  });
-  const earlier = useUndo.getState().undo();
-  const asked = askInAssistant({ text: "Add a line about tides.", mindId: null });
-  asking.resolve({
-    asked: true,
-    conversation: {
-      id: answer.conversationId,
-      title: "",
-      autoTitle: "Add a line about tides.",
-      folderId: null,
-      askedFrom: [],
-      createdAt: answer.createdAt,
-      updatedAt: answer.updatedAt,
-    },
-    questionId: answer.questionId,
-    answerId: answer.id,
-  });
-  for (let index = 0; index < 10; index++) await Promise.resolve();
-  emitConversation(answer);
-  await eventually(() => useAskedChanges.getState().outcomes[answer.id]?.mind ?? null);
-  otherUndo.resolve();
-  await earlier;
-  await asked;
-  await undoSettled();
-
-  expect(undoCalls).toBe(0);
-  expect(useAskedChanges.getState().outcomes[answer.id]?.mind).toBe("applied");
-  expect(useAskedChanges.getState().facts[`${answer.id} mind`]).toMatchObject({ mindId: "mind" });
-  doc.destroy();
-});
-
 // Value: protects=an editor that opens while the card's Undo runs asks the core for nothing; fails_when=recovery asks the core to apply again before the Undo has ended; why_new=#2302 review; seam=held core Undo, then the editor opening; no_claim=recovery before the Undo (covered above)
 test("an editor opened while the card's Undo runs doesn't ask the core to apply again (#2302)", async () => {
   const { doc, application } = applicationWithChange(false);
@@ -1644,219 +1504,4 @@ test("Undo while the Note opens, then another change, leaves it undone when the 
   expect(appliedLineIn(editor.state)).toBeNull();
   expect(useUndo.getState().done).toHaveLength(1);
   doc.destroy();
-});
-
-describe("A regenerate that never starts (#1325)", () => {
-  const refused = {
-    asked: false,
-    reason: "not-ready",
-    readiness: { ready: false, reason: "no-provider" },
-  } as unknown as ConversationAskResult;
-
-  async function regenerate(regenerateCore: () => Promise<ConversationAskResult>) {
-    mountDom({
-      undoAskedChanges: async () => null,
-      redoAskedChanges: async () => null,
-      releaseAskedChanges: async () => undefined,
-    });
-    activeRegenerate = regenerateCore;
-    const { regenerateAnswer, useConversations } = await import(
-      "../../src/renderer/src/conversations"
-    );
-    const { applyNotAsked, useAskedChanges } = await import("../../src/renderer/src/askedChanges");
-    // Nothing from an earlier test is still on its way when this one starts.
-    for (const id of useAskedChanges.getState().arriving) applyNotAsked(id);
-    useConversations.setState({ openId: "conversation" });
-    return { regenerateAnswer, useAskedChanges };
-  }
-
-  test("a core that refuses the regenerate leaves nothing of it on its way", async () => {
-    let called = 0;
-    const { regenerateAnswer, useAskedChanges } = await regenerate(async () => {
-      called += 1;
-      return refused;
-    });
-
-    await regenerateAnswer("answer-1");
-
-    expect(called).toBe(1);
-    const arriving = useAskedChanges.getState().arriving;
-    expect(arriving.has("answer-1")).toBe(false);
-    expect(arrivingInMind([], "mind", arriving)).toEqual({
-      requests: new Set(),
-      known: new Set(),
-      open: false,
-    });
-  });
-
-  test("a regenerate that throws leaves nothing of it on its way", async () => {
-    let called = 0;
-    const { regenerateAnswer, useAskedChanges } = await regenerate(async () => {
-      called += 1;
-      throw new Error("The core is gone.");
-    });
-
-    await regenerateAnswer("answer-1");
-
-    expect(called).toBe(1);
-    const arriving = useAskedChanges.getState().arriving;
-    expect(arriving.has("answer-1")).toBe(false);
-    expect(arrivingInMind([], "mind", arriving)).toEqual({
-      requests: new Set(),
-      known: new Set(),
-      open: false,
-    });
-  });
-
-  /** The Answer ended by a Stop: what the core writes last, with no changes. */
-  const stopped = (id: string): ConversationAnswer => ({
-    ...conversationWithChange(applicationWithChange(false).application),
-    id,
-    toolCalls: [],
-    status: "stopped",
-  });
-
-  // Value: protects=a regenerate that doesn't start leaves nothing held on what the Answer says next (#3123's hold on messages that aren't streaming); fails_when=a regenerate the core refuses or that throws keeps the hold, so the Answer, asked again later, never finishes in this window; why_new=Use all holds the Answer's messages until the core says it began again; seam=regenerateAnswer failing, then the Answer asked for again and ended; no_claim=how the later ask is made.
-  test.each([
-    {
-      how: "refuses",
-      core: async () => refused,
-    },
-    {
-      how: "throws",
-      core: async (): Promise<ConversationAskResult> => {
-        throw new Error("The core is gone.");
-      },
-    },
-  ])(
-    "a core that $how Use all leaves no hold on the Answer's next messages (#3123)",
-    async ({ core: regenerateCore }) => {
-      const { regenerateAnswer, useAskedChanges } = await regenerate(regenerateCore);
-      const { applyWhatIsAsked } = await import("../../src/renderer/src/askedChanges");
-
-      await regenerateAnswer("answer-1", { clearScope: true });
-      applyWhatIsAsked("answer-1", null);
-      emitConversation(stopped("answer-1"));
-
-      await eventually(() => (useAskedChanges.getState().arriving.has("answer-1") ? null : true));
-    },
-  );
-
-  // Value: protects=an Answer the core began again, but whose streaming message this window never heard, as when Stop comes first, still finishes; fails_when=the hold waits for a message that never comes, so the Stop is ignored and the Answer stays arriving; why_new=Use all holds the Answer's messages until the core says it began again, or answers that it did; seam=regenerateAnswer answered, then the Answer's end; no_claim=the core's own order of events.
-  test("an Answer the core began again finishes at its end though no restart message was heard (#3123)", async () => {
-    const { regenerateAnswer, useAskedChanges } = await regenerate(async () =>
-      askedAs(stopped("answer-1")),
-    );
-
-    await regenerateAnswer("answer-1", { clearScope: true });
-    emitConversation(stopped("answer-1"));
-
-    await eventually(() => (useAskedChanges.getState().arriving.has("answer-1") ? null : true));
-  });
-});
-
-/**
- * A Note's copy in an open editor that holds only its own paragraph and the record of the change
- * the Answer asked for first, and the update that brings the change `request` into it.
- */
-function noteAskedForTwice(request: string): { copy: Y.Doc; arrives: () => void } {
-  const parse = (content: JSONContent[]) => {
-    const source = new Editor({
-      element: null,
-      extensions: noteExtensions(),
-      content: { type: "doc", content },
-    });
-    const doc = new Y.Doc();
-    prosemirrorToYXmlFragment(source.state.doc, doc.getXmlFragment(MIND_CONTENT_FIELD));
-    source.destroy();
-    return doc;
-  };
-  const record = {
-    source: "answer-added",
-    requested: "write",
-    providerId: "local",
-    modelId: "local",
-    createdAt: "2026-01-01T00:00:00.000Z",
-  } as const;
-  const core = parse([
-    { type: "paragraph", attrs: { id: "original" }, content: [{ type: "text", text: "Original" }] },
-  ]);
-  recordProposalRequest(core, "first", record);
-  const copy = new Y.Doc();
-  Y.applyUpdate(copy, Y.encodeStateAsUpdate(core));
-  const written = parse([
-    {
-      type: "paragraph",
-      attrs: { id: "added", [PROPOSAL_ATTRIBUTE]: { id: "change", request, kind: "insert" } },
-      content: [{ type: "text", text: "AI text" }],
-    },
-  ]);
-  const block = written.getXmlFragment(MIND_CONTENT_FIELD).get(0);
-  if (!(block instanceof Y.XmlElement)) throw new Error("No written paragraph.");
-  core.getXmlFragment(MIND_CONTENT_FIELD).insert(1, [block.clone()]);
-  recordProposalRequest(core, request, record);
-  written.destroy();
-  return {
-    copy,
-    arrives: () => Y.applyUpdate(copy, Y.encodeStateAsUpdate(core, Y.encodeStateVector(copy))),
-  };
-}
-
-// Value: protects=Use all's rewrite applies, with Undo, though the first generation writes its Answer once more after Use all began and before the core says it began again; fails_when=that late write of the Answer it left is taken for the rewrite's end, which takes the Answer out of what this window applies, so the rewrite's changes wait with no Undo; why_new=#3123: the first generation's checks write the Answer after it ended, and a write landing in that gap showed as a revision to accept; seam=regenerateAnswer, and the Answer's messages in the order the core sends them when Use all comes while the first generation's checks are still landing; no_claim=which write of the first generation lands there.
-test.each([
-  { late: false, title: "with no late write" },
-  { late: true, title: "though the first generation writes its Answer once more first" },
-])("Use all's rewrite applies with Undo, $title (#3123)", async ({ late }) => {
-  mountDom({
-    undoAskedChanges: async () => null,
-    redoAskedChanges: async () => null,
-    releaseAskedChanges: async () => undefined,
-  });
-  const { applyNotAsked, applyWhatIsAsked, useAskedChanges } = await import(
-    "../../src/renderer/src/askedChanges"
-  );
-  const { regenerateAnswer, useConversations } = await import(
-    "../../src/renderer/src/conversations"
-  );
-  // Nothing from an earlier test is still on its way when this one starts.
-  for (const id of useAskedChanges.getState().arriving) applyNotAsked(id);
-  useConversations.setState({ openId: "conversation" });
-  const { copy, arrives } = noteAskedForTwice("second");
-  const editor = editorWith(copy);
-  onTestFinished(registerMindEditor("mind", editor));
-  const first = conversationWithChange({
-    undoId: "unused",
-    reviewBefore: new Uint8Array(),
-    afterVector: new Uint8Array(),
-    afterFingerprint: "",
-    accepted: [],
-    requests: ["first"],
-    held: false,
-  });
-  const [call] = first.toolCalls;
-  const change = call?.mindChange;
-  if (!call || !change) throw new Error("No change.");
-  first.toolCalls = [{ ...call, mindChange: { ...change, request: "first" } }];
-  applyWhatIsAsked(first.id, null);
-  emitConversation(first);
-  for (let index = 0; index < 10; index++) await Promise.resolve();
-  // The core, in the order it sends: a write of the Answer it ended, then the Answer begun again,
-  // its change reaching the Note, and its end.
-  activeRegenerate = async () => {
-    if (late) emitConversation({ ...first, updatedAt: "2026-01-01T00:00:01.000Z" });
-    emitConversation({ ...first, status: "streaming", toolCalls: [], text: "" });
-    arrives();
-    emitConversation({
-      ...first,
-      toolCalls: [{ ...call, mindChange: { ...change, request: "second" } }],
-    });
-    return askedAs(first);
-  };
-
-  await regenerateAnswer(first.id, { clearScope: true });
-
-  await eventually(() => useAskedChanges.getState().outcomes[first.id]?.mind ?? null);
-  expect(useAskedChanges.getState().outcomes[first.id]?.mind).toBe("applied");
-  expect(useUndo.getState().done).toHaveLength(1);
-  copy.destroy();
 });

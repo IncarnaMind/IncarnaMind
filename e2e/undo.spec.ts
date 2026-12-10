@@ -23,8 +23,8 @@ import {
   openManageTags,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Undo (#227): every change outside the note goes on one stack for the session.
@@ -96,8 +96,9 @@ const mindFolder = (window: Page, title: string) =>
 
 test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and again with ⇧⌘Z, as the core has them", async () => {
   test.setTimeout(120_000);
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const finance = await read(
     window,
     async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
@@ -207,8 +208,9 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
   await writeFile(join(sources, "Ferries.txt"), "The ferry leaves at noon.\n");
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const finance = await read(
     window,
     async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
@@ -297,8 +299,9 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
 test("Tags: renamed, recoloured, merged and deleted in Manage Tags, each back with ⌘Z and again with ⇧⌘Z", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Lab notes.txt"), "Notes from the lab.\n");
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await addDocuments(window, [join(sources, "Lab notes.txt")]);
   const ids = await read(window, async (core) => {
     const tags = await core.listTags();
@@ -384,9 +387,10 @@ test("Tags: renamed, recoloured, merged and deleted in Manage Tags, each back wi
 });
 
 test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async () => {
-  const { window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
+  const { window } = await launchApp(dataDir, { examples: true });
   await openExample(window);
   await leaveFirstOpen(window);
+  await assertNoBuiltInChatModel(window);
   const exampleMind = () => read(window, async (core) => (await core.getExamples()).mindId);
   await pointAndClick(window, (await examplesMenu(window)).getByTestId("examples-remove"));
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Removed the examples");
@@ -402,114 +406,122 @@ test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async 
 });
 
 test("⌘Z goes to the note's own undo in the note, to a field's in a field, and to the last change elsewhere; the Edit menu too, naming it", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-  await dismissChatSetup(window);
-  // With no model and no AI there is no assistant (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-  const finance = await read(
-    window,
-    async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
-  );
-  await newMind(window);
-  await nameMind(window, "Shortlist");
-  await enterContent(window);
-  const shortlist = await mindRow(window, "Shortlist");
-  await shortlist.hover();
-  await shortlist.getByTestId("mind-menu").click();
-  await shortlist.getByTestId("mind-actions").getByTestId("mind.moveTo").click();
-  await window
-    .getByTestId("move-to-picker")
-    .getByTestId("move-to-option")
-    .filter({ hasText: "Finance" })
-    .click();
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
-  await shortlist.getByTestId("all-open").click();
+  const { app, window } = await launchWithOwnAi(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    const finance = await read(
+      window,
+      async (core) => (await core.createLibraryGroup({ name: "Finance", description: "" })).id,
+    );
+    await newMind(window);
+    await nameMind(window, "Shortlist");
+    await enterContent(window);
+    const shortlist = await mindRow(window, "Shortlist");
+    await shortlist.hover();
+    await shortlist.getByTestId("mind-menu").click();
+    await shortlist.getByTestId("mind-actions").getByTestId("mind.moveTo").click();
+    await window
+      .getByTestId("move-to-picker")
+      .getByTestId("move-to-option")
+      .filter({ hasText: "Finance" })
+      .click();
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
+    await shortlist.getByTestId("all-open").click();
 
-  // In the note: only the note's text goes.
-  const editor = window.getByTestId("mind-editor");
-  await pointAndClick(window, editor);
-  await window.keyboard.type("Ask about ferries");
-  await expect(editor).toContainText("Ask about ferries");
-  await expect.poll(() => editItem(app, "edit.undo")).toEqual({ label: "Undo", enabled: true });
-  await undo(window);
-  await expect(editor).not.toContainText("Ask about ferries");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
-  // The Edit menu's Undo, chosen there, is the note's too.
-  await window.keyboard.type("Ferries at noon");
-  await expect(editor).toContainText("Ferries at noon");
-  await clickEditItem(app, "edit.undo");
-  await expect(editor).not.toContainText("Ferries at noon");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // In the note: only the note's text goes.
+    const editor = window.getByTestId("mind-editor");
+    await pointAndClick(window, editor);
+    await window.keyboard.type("Ask about ferries");
+    await expect(editor).toContainText("Ask about ferries");
+    await expect.poll(() => editItem(app, "edit.undo")).toEqual({ label: "Undo", enabled: true });
+    await undo(window);
+    await expect(editor).not.toContainText("Ask about ferries");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // The Edit menu's Undo, chosen there, is the note's too.
+    await window.keyboard.type("Ferries at noon");
+    await expect(editor).toContainText("Ferries at noon");
+    await clickEditItem(app, "edit.undo");
+    await expect(editor).not.toContainText("Ferries at noon");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
 
-  // In a field: only the field's text goes.
-  const composer = window.getByTestId("composer-input");
-  await pointAndClick(window, composer);
-  await window.keyboard.type("How cold");
-  await expect(composer).toHaveValue("How cold");
-  await undo(window);
-  // The field's own undo takes its typing back, as far as it groups it.
-  await expect(composer).not.toHaveValue("How cold");
-  expect("How cold".startsWith(await composer.inputValue())).toBe(true);
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
-  // And the Edit menu's, chosen there.
-  await composer.fill("");
-  await window.keyboard.type("Tides");
-  await expect(composer).toHaveValue("Tides");
-  await clickEditItem(app, "edit.undo");
-  await expect(composer).not.toHaveValue("Tides");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
-  // Even chosen right after clicking into the field from where the menu names the last change.
-  await composer.fill("");
-  await window.keyboard.type("Neap");
-  await leaveText(window);
-  await expect
-    .poll(() => editItem(app, "edit.undo"))
-    .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
-  await pointAndClick(window, composer);
-  await clickEditItem(app, "edit.undo");
-  await expect(composer).not.toHaveValue("Neap");
-  expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // In a field: only the field's text goes.
+    const composer = window.getByTestId("note-ask-input");
+    await pointAndClick(window, composer);
+    await window.keyboard.type("How cold");
+    await expect(composer).toHaveValue("How cold");
+    await undo(window);
+    // The field's own undo takes its typing back, as far as it groups it.
+    await expect(composer).not.toHaveValue("How cold");
+    expect("How cold".startsWith(await composer.inputValue())).toBe(true);
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // And the Edit menu's, chosen there.
+    await composer.fill("");
+    await window.keyboard.type("Tides");
+    await expect(composer).toHaveValue("Tides");
+    await clickEditItem(app, "edit.undo");
+    await expect(composer).not.toHaveValue("Tides");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
+    // Even chosen right after clicking into the field from where the menu names the last change.
+    await composer.fill("");
+    await window.keyboard.type("Neap");
+    await leaveText(window);
+    await expect
+      .poll(() => editItem(app, "edit.undo"))
+      .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
+    await pointAndClick(window, composer);
+    await clickEditItem(app, "edit.undo");
+    await expect(composer).not.toHaveValue("Neap");
+    expect(await mindFolder(window, "Shortlist")).toBe(finance);
 
-  // Anywhere else: the last change, and the Edit menu names it.
-  await leaveText(window);
-  await expect
-    .poll(() => editItem(app, "edit.undo"))
-    .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
-  await expect.poll(() => editItem(app, "edit.redo")).toEqual({ label: "Redo", enabled: false });
-  await undo(window);
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
-  await expect
-    .poll(() => editItem(app, "edit.redo"))
-    .toEqual({ label: "Redo Move “Shortlist”", enabled: true });
-  // The menu's Redo goes the same way.
-  await clickEditItem(app, "edit.redo");
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
-  await clickEditItem(app, "edit.undo");
-  await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
+    // Anywhere else: the last change, and the Edit menu names it.
+    await leaveText(window);
+    await expect
+      .poll(() => editItem(app, "edit.undo"))
+      .toEqual({ label: "Undo Move “Shortlist”", enabled: true });
+    await expect.poll(() => editItem(app, "edit.redo")).toEqual({ label: "Redo", enabled: false });
+    await undo(window);
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
+    await expect
+      .poll(() => editItem(app, "edit.redo"))
+      .toEqual({ label: "Redo Move “Shortlist”", enabled: true });
+    // The menu's Redo goes the same way.
+    await clickEditItem(app, "edit.redo");
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBe(finance);
+    await clickEditItem(app, "edit.undo");
+    await expect.poll(() => mindFolder(window, "Shortlist")).toBeNull();
+  } finally {
+    await app.close();
+  }
 });
 
-test("in the composer, a run of typing is one step to undo and to redo, with ⌘Z and the Edit menu", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-  await dismissChatSetup(window);
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-  await newMind(window);
-  const field = window.getByTestId("composer-input");
-  await pointAndClick(window, field);
-  await window.keyboard.type("abc");
-  await expect(field).toHaveValue("abc");
-  await undo(window);
-  await expect(field).toHaveValue("");
-  await redo(window);
-  await expect(field).toHaveValue("abc");
-  await clickEditItem(app, "edit.undo");
-  await expect(field).toHaveValue("");
-  await clickEditItem(app, "edit.redo");
-  await expect(field).toHaveValue("abc");
+test("in the Note's ask box, a run of typing is one step to undo and to redo, with ⌘Z and the Edit menu", async () => {
+  const { app, window } = await launchWithOwnAi(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await newMind(window);
+    const field = window.getByTestId("note-ask-input");
+    await pointAndClick(window, field);
+    await window.keyboard.type("abc");
+    await expect(field).toHaveValue("abc");
+    await undo(window);
+    await expect(field).toHaveValue("");
+    await redo(window);
+    await expect(field).toHaveValue("abc");
+    await clickEditItem(app, "edit.undo");
+    await expect(field).toHaveValue("");
+    await clickEditItem(app, "edit.redo");
+    await expect(field).toHaveValue("abc");
+  } finally {
+    await app.close();
+  }
 });
 
 test("an undo the core can't do shows one problem line where it happened, in Chinese too, and its action lets it happen", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const folders = await read(window, async (core) => {
     await core.updateSettings({ user: { language: "zh-CN" } });
     const finance = await core.createLibraryGroup({ name: "Finance", description: "" });
