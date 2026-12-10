@@ -261,6 +261,7 @@ export type PromptShape =
   | "check-one"
   | "check-conflict"
   | "scoped"
+  | "meeting-templates"
   | "update-citation";
 
 /** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */

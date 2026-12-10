@@ -476,14 +476,17 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
         turnId: null,
       }
     : undefined;
+  const lastRanTurn = storedRanAt >= 0 ? cachedTurns?.[storedRanAt] : undefined;
   const storedFoldedTurn =
     !shownOpen &&
     !going &&
     !ask &&
-    storedRanAt >= 0 &&
-    cachedTurns?.[storedRanAt]?.outcome === "failed" &&
-    cachedTurns[storedRanAt]?.mindId === mindId
-      ? cachedTurns[storedRanAt]
+    lastRanTurn?.mindId === mindId &&
+    (lastRanTurn.outcome === "failed" ||
+      (lastRanTurn.outcome === "stopped" &&
+        lastRanTurn.problem === "app-closed" &&
+        lastRanTurn.changedCount === 0))
+      ? lastRanTurn
       : undefined;
   const storedFoldedFailure = storedFoldedTurn
     ? askFromStoredTurn(storedFoldedTurn, conversationId, agent, pairingId)
