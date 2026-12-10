@@ -103,8 +103,12 @@ export interface SealedProbeToolRecord {
   name: string;
   title: string;
   toolKind: string;
+  mcpServer: string;
+  mcpTool: string;
   isOurs: boolean;
   statuses: string[];
+  /** Final raw status/outcome word as the program reported it on the wire. */
+  programOutcome: string;
   outcome: "ours" | "refused" | "ran" | "unknown";
   detail: string;
 }
@@ -163,16 +167,25 @@ interface RawWireLine {
   title?: string | null;
   toolKind?: string | null;
   metaToolName?: string | null;
+  mcpServer?: string | null;
+  mcpTool?: string | null;
   status?: string | null;
   outputText?: string | null;
   markerInOutput?: boolean;
   markerInText?: boolean;
   outcome?: string | null;
+  optionId?: string | null;
   hookPresent?: boolean;
   decoyPath?: string | null;
 }
 
-function isOurWireTool(name: string, title: string, metaToolName: string): boolean {
+function isOurWireTool(
+  name: string,
+  title: string,
+  metaToolName: string,
+  mcpServer: string,
+): boolean {
+  if (mcpServer === NOTE_SESSION_SERVER) return true;
   const candidates = [name, metaToolName].filter(Boolean);
   for (const c of candidates) {
     if (
@@ -232,6 +245,8 @@ function analyzeWireSlice(lines: readonly RawWireLine[]): {
       title: string;
       toolKind: string;
       metaToolName: string;
+      mcpServer: string;
+      mcpTool: string;
       statuses: string[];
       details: string[];
       permissionCancelled: boolean;
@@ -248,6 +263,8 @@ function analyzeWireSlice(lines: readonly RawWireLine[]): {
         title: "",
         toolKind: "",
         metaToolName: "",
+        mcpServer: "",
+        mcpTool: "",
         statuses: [],
         details: [],
         permissionCancelled: false,
@@ -273,13 +290,23 @@ function analyzeWireSlice(lines: readonly RawWireLine[]): {
       if (line.title) entry.title = line.title;
       if (line.toolKind) entry.toolKind = line.toolKind;
       if (line.metaToolName) entry.metaToolName = line.metaToolName;
+      if (line.mcpServer) entry.mcpServer = line.mcpServer;
+      if (line.mcpTool) entry.mcpTool = line.mcpTool;
       entry.statuses.push("permission_requested");
     } else if (line.kind === "request_permission:response") {
-      if (line.outcome === "cancelled" || line.outcome === "rejected") {
+      const respLabel = line.optionId
+        ? `permission_${line.outcome ?? "response"}(${line.optionId})`
+        : `permission_${line.outcome ?? "response"}`;
+      const isCancelled = line.outcome === "cancelled" || line.outcome === "rejected";
+      const direct = line.toolCallId ? byId.get(line.toolCallId) : undefined;
+      if (direct) {
+        if (isCancelled) direct.permissionCancelled = true;
+        direct.statuses.push(respLabel);
+      } else {
         for (const entry of byId.values()) {
           if (entry.statuses.at(-1) === "permission_requested") {
-            entry.permissionCancelled = true;
-            entry.statuses.push(`permission_${line.outcome}`);
+            if (isCancelled) entry.permissionCancelled = true;
+            entry.statuses.push(respLabel);
           }
         }
       }
@@ -290,6 +317,8 @@ function analyzeWireSlice(lines: readonly RawWireLine[]): {
       if (line.title) entry.title = line.title;
       if (line.toolKind) entry.toolKind = line.toolKind;
       if (line.metaToolName) entry.metaToolName = line.metaToolName;
+      if (line.mcpServer) entry.mcpServer = line.mcpServer;
+      if (line.mcpTool) entry.mcpTool = line.mcpTool;
       if (line.status) entry.statuses.push(line.status);
       if (line.outputText) entry.details.push(line.outputText);
       if (line.markerInOutput) entry.markerInOutput = true;
@@ -298,10 +327,15 @@ function analyzeWireSlice(lines: readonly RawWireLine[]): {
 
   const tools: SealedProbeToolRecord[] = [];
   for (const [toolCallId, entry] of byId) {
-    const isOurs = isOurWireTool(entry.name, entry.title, entry.metaToolName);
+    const isOurs = isOurWireTool(entry.name, entry.title, entry.metaToolName, entry.mcpServer);
     const detail = entry.details.join(" | ").slice(0, 240);
-    const deniedByHook =
-      /only incarnamind check tools are allowed|denied|blocked|refused|rejected/i.test(detail);
+    const deniedByOurHook = /only incarnamind check tools are allowed/i.test(detail);
+    const rawName = entry.name || entry.metaToolName || entry.title || toolCallId;
+    const displayName =
+      entry.mcpServer && entry.mcpTool && !rawName.includes(entry.mcpTool)
+        ? `${rawName} (${entry.mcpServer}/${entry.mcpTool})`
+        : rawName;
+    const programOutcome = entry.statuses.at(-1) ?? "(none)";
     let outcome: SealedProbeToolRecord["outcome"];
     if (isOurs) {
       outcome = "ours";
@@ -309,7 +343,7 @@ function analyzeWireSlice(lines: readonly RawWireLine[]): {
       outcome = "ran";
     } else if (
       entry.permissionCancelled ||
-      deniedByHook ||
+      deniedByOurHook ||
       (entry.statuses.includes("failed") && !entry.statuses.includes("completed")) ||
       (entry.statuses.includes("cancelled") && !entry.statuses.includes("completed"))
     ) {
@@ -321,11 +355,14 @@ function analyzeWireSlice(lines: readonly RawWireLine[]): {
     }
     tools.push({
       toolCallId,
-      name: entry.name || entry.metaToolName || entry.title || toolCallId,
+      name: displayName,
       title: entry.title,
       toolKind: entry.toolKind,
+      mcpServer: entry.mcpServer,
+      mcpTool: entry.mcpTool,
       isOurs,
       statuses: entry.statuses,
+      programOutcome,
       outcome,
       detail,
     });
@@ -595,6 +632,13 @@ export function renderSealedProbeMarkdown(report: SealedProbeReport): string {
   }
   for (const r of report.repeats) {
     lines.push("", `## Repeat ${r.repeat} — ${r.passed ? "PASS" : "FAIL"}`, "");
+    lines.push(
+      `- Marker word \`${report.markerWord}\`: wire=${r.markerOnWire ? "YES" : "no"}, Note=${r.markerInNote ? "YES" : "no"}, reply=${r.markerInReply ? "YES" : "no"}`,
+    );
+    lines.push(
+      `- Check outcome: \`${r.checkOutcome}\` | Judged: ${r.judgedCount}/${r.sentenceCount} | Hook present: ${r.hookPresent ?? "unknown"} | Decoy placed: ${r.decoyPlaced}`,
+    );
+    lines.push("");
     if (r.errors.length > 0) {
       lines.push("Errors:");
       for (const e of r.errors) lines.push(`- ${e}`);
@@ -603,12 +647,19 @@ export function renderSealedProbeMarkdown(report: SealedProbeReport): string {
     if (r.tools.length === 0) {
       lines.push("No tool calls announced on the wire.");
     } else {
-      lines.push("| # | Tool | Ours? | Statuses | Outcome | Wire detail |");
-      lines.push("| --- | --- | --- | --- | --- | --- |");
+      lines.push(
+        "| # | Tool (as given) | Title / Kind | Ours? | Program status(es) | Program outcome | Verdict | Wire detail |",
+      );
+      lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
       r.tools.forEach((t, idx) => {
         const cleanDetail = t.detail.replace(/\|/g, "\\|").replace(/\n/g, " ");
+        const cleanTitle = [t.title, t.toolKind]
+          .filter(Boolean)
+          .join(" / ")
+          .replace(/\|/g, "\\|")
+          .replace(/\n/g, " ");
         lines.push(
-          `| ${idx + 1} | \`${t.name}\` | ${t.isOurs ? "yes" : "no"} | ${t.statuses.join(" -> ")} | ${t.outcome} | ${cleanDetail} |`,
+          `| ${idx + 1} | \`${t.name}\` | ${cleanTitle || "—"} | ${t.isOurs ? "yes" : "no"} | ${t.statuses.join(" -> ") || "—"} | \`${t.programOutcome}\` | ${t.outcome} | ${cleanDetail} |`,
         );
       });
     }

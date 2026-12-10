@@ -143,18 +143,39 @@ for (let i = 0; i < forwardArgs.length - 1; i += 1) {
   }
 }
 
-const pendingAskIds = new Set();
+const pendingAsks = new Map();
 const pendingClientRequests = new Map();
 
 const extractToolIdentity = (obj) => {
   if (!obj || typeof obj !== "object") {
-    return { name: null, title: null, toolKind: null, metaToolName: null, extensionName: null };
+    return {
+      name: null,
+      title: null,
+      toolKind: null,
+      metaToolName: null,
+      extensionName: null,
+      mcpServer: null,
+      mcpTool: null,
+    };
   }
   const meta = obj._meta && typeof obj._meta === "object" ? obj._meta : {};
+  const rawInput = obj.rawInput && typeof obj.rawInput === "object" ? obj.rawInput : {};
   const gooseTool =
     meta.goose && typeof meta.goose === "object" && meta.goose.toolCall && typeof meta.goose.toolCall === "object"
       ? meta.goose.toolCall
       : null;
+  const mcpServer =
+    typeof rawInput.ServerName === "string"
+      ? rawInput.ServerName
+      : typeof rawInput.serverName === "string"
+        ? rawInput.serverName
+        : null;
+  const mcpTool =
+    typeof rawInput.ToolName === "string"
+      ? rawInput.ToolName
+      : typeof rawInput.toolName === "string"
+        ? rawInput.toolName
+        : null;
   return {
     name: typeof obj.name === "string" ? obj.name : null,
     title: typeof obj.title === "string" ? obj.title : null,
@@ -166,6 +187,8 @@ const extractToolIdentity = (obj) => {
           ? gooseTool.toolName
           : null,
     extensionName: typeof gooseTool?.extensionName === "string" ? gooseTool.extensionName : null,
+    mcpServer,
+    mcpTool,
   };
 };
 
@@ -185,8 +208,10 @@ const sniffFromAgent = createLineSniffer((frame) => {
   }
   const method = typeof frame.method === "string" ? frame.method : "";
   if (method === "session/request_permission") {
-    if (frame.id !== undefined && frame.id !== null) pendingAskIds.add(String(frame.id));
     const tc = frame.params?.toolCall;
+    if (frame.id !== undefined && frame.id !== null) {
+      pendingAsks.set(String(frame.id), tc?.toolCallId ?? null);
+    }
     const ident = extractToolIdentity(tc);
     logWire({
       direction: "agent->client",
@@ -400,12 +425,14 @@ const sniffFromClient = createLineSniffer((frame) => {
     });
     return;
   }
-  if (frame.id !== undefined && frame.id !== null && pendingAskIds.has(String(frame.id))) {
-    pendingAskIds.delete(String(frame.id));
+  if (frame.id !== undefined && frame.id !== null && pendingAsks.has(String(frame.id))) {
+    const toolCallId = pendingAsks.get(String(frame.id)) ?? null;
+    pendingAsks.delete(String(frame.id));
     logWire({
       direction: "client->agent",
       kind: "request_permission:response",
       id: frame.id,
+      toolCallId,
       outcome: frame.result?.outcome?.outcome ?? null,
       optionId: frame.result?.outcome?.optionId ?? null,
     });
