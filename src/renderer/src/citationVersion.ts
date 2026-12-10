@@ -100,11 +100,11 @@ export function useCitationRecheck(
 }
 
 /**
- * The re-check a shown line about the quote is worded from (an open card, the viewer): `recheck`
- * itself, or, where it found the quote isn't at its cited place, the core asked again with where
- * the quote stands now (#3041), which reads the whole version: null while that is looked for, and
- * "failed" when it couldn't be, so the line says only that the Document changed. A Note's
- * Citations that aren't shown never ask.
+ * The re-check a shown line about the quote is worded from (an open card, the viewer, or a
+ * mounted Citation in an open Note): `recheck` itself, or, where it found the quote isn't at its
+ * cited place, the core asked again with where the quote stands now (#3041), which reads the whole
+ * version: null while that is looked for, and "failed" when it couldn't be, so the line says only
+ * that the Document changed.
  */
 export function useQuoteLook(
   citation: Rechecked,

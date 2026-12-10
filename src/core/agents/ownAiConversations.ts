@@ -3040,6 +3040,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       words: turn.request,
       folder: null,
       ...(turn.fixAsk && { fixAsk: true as const }),
+      ...(turn.purpose && { purpose: turn.purpose }),
       ...(noteAskPurpose.isMeetingNotesPurpose(turn.purpose) && { meetingNotes: true as const }),
       ...(turn.reviseProposal && { reviseProposal: turn.reviseProposal }),
     };
@@ -3646,6 +3647,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         front.words = taken.words;
         if (taken.fixAsk) front.fixAsk = true;
         else delete front.fixAsk;
+        if (taken.purpose) front.purpose = taken.purpose;
+        else delete front.purpose;
         if (noteAskPurpose.isMeetingNotesPurpose(taken.purpose)) front.meetingNotes = true;
         else delete front.meetingNotes;
         if (taken.reviseProposal) front.reviseProposal = taken.reviseProposal;

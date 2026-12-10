@@ -174,6 +174,8 @@ export const messages = {
   "agents.propose.tableWordsWithTable":
     "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send the text and then the table, whole, to {name}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
   "agents.propose.text": "Give the text for {name}.",
+  "agents.propose.updateCitationNoDelete":
+    "Updating a citation can only rewrite the cited sentence and cite the new version. It can’t delete the sentence, leave its words unchanged, or change other text.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",

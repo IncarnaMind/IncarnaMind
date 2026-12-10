@@ -13828,9 +13828,9 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
-import type { NoteRequestPurpose } from "./agents/noteAskPurpose";
+import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
 
-export type { NoteRequestPurpose };
+export type { NoteRequestPurpose, UpdateCitationTarget };
 
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
