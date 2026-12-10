@@ -1,0 +1,169 @@
+import type { Editor } from "@tiptap/core";
+import { useSyncExternalStore } from "react";
+import type { CitationAttributes, RecheckResult, UpdateCitationTarget } from "../../core/api";
+import { whereQuoteStands } from "../../shared/citations";
+import { citationSentenceSpan } from "./editor/citationSentence";
+
+export interface OwnAiCitationUpdate {
+  documentId: string;
+  documentName: string;
+  newQuote: string | null;
+  target?: UpdateCitationTarget;
+  updatingKey?: string | null;
+}
+
+const activeUpdates = new Set<string>();
+const updateListeners = new Set<() => void>();
+
+function notifyActiveUpdates(): void {
+  for (const listener of updateListeners) listener();
+}
+
+export function startCitationUpdate(key: string | null): boolean {
+  if (key === null) return true;
+  if (activeUpdates.has(key)) return false;
+  activeUpdates.add(key);
+  notifyActiveUpdates();
+  return true;
+}
+
+export function finishCitationUpdate(key: string | null): void {
+  if (key === null || !activeUpdates.delete(key)) return;
+  notifyActiveUpdates();
+}
+
+export function citationUpdateKey(
+  mindId: string | null,
+  attributes: Partial<Pick<CitationAttributes, "id" | "documentId" | "contentHash" | "quote">>,
+): string | null {
+  if (!mindId) return null;
+  if (attributes.id) return `${mindId}:id:${attributes.id}`;
+  if (attributes.documentId) {
+    return `${mindId}:q:${attributes.documentId}:${attributes.contentHash ?? ""}:${attributes.quote ?? ""}`;
+  }
+  return null;
+}
+
+export function useCitationUpdating(
+  mindId: string | null,
+  attributes: Partial<Pick<CitationAttributes, "id" | "documentId" | "contentHash" | "quote">>,
+): boolean {
+  const key = citationUpdateKey(mindId, attributes);
+  return useSyncExternalStore(
+    (listener) => {
+      updateListeners.add(listener);
+      return () => updateListeners.delete(listener);
+    },
+    () => key !== null && activeUpdates.has(key),
+  );
+}
+
+export function ownAiUpdateOf(input: {
+  editor: Editor;
+  mindId: string | null;
+  pos: number | undefined;
+  attributes: CitationAttributes;
+  documentId: string;
+  documentName: string;
+  newQuote: string | null;
+  lookedAt: string | null;
+}): OwnAiCitationUpdate {
+  const { editor, mindId, pos, attributes, documentId, documentName, newQuote, lookedAt } = input;
+  const span = pos === undefined ? null : citationSentenceSpan(editor.state.doc, pos);
+  const target: UpdateCitationTarget | undefined =
+    span && lookedAt
+      ? {
+          ...span,
+          documentId,
+          newContentHash: lookedAt,
+          ...(attributes.id && { citationId: attributes.id }),
+        }
+      : undefined;
+  return {
+    documentId,
+    documentName,
+    newQuote,
+    target,
+    updatingKey: citationUpdateKey(mindId, attributes),
+  };
+}
+
+/** Whether a stale Citation's quote was removed in the Document's current version (#4285). */
+export function citationQuoteGone(
+  attributes: Partial<Pick<CitationAttributes, "pageFrom" | "pageTo" | "location">>,
+  recheck: RecheckResult | "failed" | null,
+  lookedAt: string | null,
+): boolean {
+  return (
+    lookedAt !== null &&
+    recheck !== null &&
+    recheck !== "failed" &&
+    !("keptInside" in recheck) &&
+    !recheck.changed &&
+    whereQuoteStands(attributes, recheck)?.standing === "gone"
+  );
+}
+
+export interface WaitableNoteAsks {
+  endedByTurn?: Record<string, { state: string; changed: number; waiting?: true }>;
+  byConversation: Record<
+    string,
+    {
+      turnId: string | null;
+      mindId: string;
+      state: string;
+      changed: number;
+      waiting: readonly { mindId: string; count: number }[];
+      held: readonly string[];
+      queued: readonly string[];
+    }
+  >;
+}
+
+/** Resolves once `turnId` ends or, when queued as a held message, is discarded before starting. */
+export function waitForNoteTurn<E extends { state: string; changed: number; waiting?: true }>(
+  store: {
+    getState: () => WaitableNoteAsks;
+    subscribe: (listener: (state: WaitableNoteAsks) => void) => () => void;
+  },
+  conversationId: string,
+  turnId: string,
+  queued = false,
+): Promise<E> {
+  return new Promise((resolve) => {
+    let seenHeld = false;
+    const settled = (state: WaitableNoteAsks): boolean => {
+      const ended = state.endedByTurn?.[turnId];
+      if (ended) {
+        resolve(ended as E);
+        return true;
+      }
+      const ask = state.byConversation[conversationId];
+      if (!ask) return false;
+      if (queued && ask.turnId !== turnId && ask.state === "working") {
+        if (ask.held.includes(turnId) || ask.queued.includes(turnId)) {
+          seenHeld = true;
+          return false;
+        }
+        if (seenHeld) {
+          resolve({ state: "stopped", changed: 0 } as E);
+          return true;
+        }
+        return false;
+      }
+      if (ask.turnId !== turnId || ask.state === "working") return false;
+      resolve({
+        state: ask.state,
+        changed: ask.changed,
+        ...(ask.waiting.some((each) => each.mindId === ask.mindId && each.count > 0) && {
+          waiting: true as const,
+        }),
+      } as E);
+      return true;
+    };
+    if (settled(store.getState())) return;
+    const stop = store.subscribe((state) => {
+      if (settled(state)) stop();
+    });
+  });
+}

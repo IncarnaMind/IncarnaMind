@@ -286,6 +286,39 @@ async function placeCaretAtRun(
   );
 }
 
+async function selectBetweenRuns(
+  window: Page,
+  start: { para: number; text: string; at: number },
+  end: { para: number; text: string; at: number },
+): Promise<void> {
+  await window.evaluate(
+    ({ s, e }) => {
+      const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
+      const ps = ed.querySelectorAll(":scope > p");
+      ed.focus();
+      const findNode = (para: number, text: string): Node => {
+        const p = ps[para] as HTMLElement;
+        const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        let node: Node | null = walker.nextNode();
+        while (node) {
+          if (node.textContent?.includes(text)) return node;
+          node = walker.nextNode();
+        }
+        throw new Error(`Text run containing "${text}" not found in paragraph ${para}`);
+      };
+      const startNode = findNode(s.para, s.text);
+      const endNode = findNode(e.para, e.text);
+      const range = document.createRange();
+      range.setStart(startNode, s.at);
+      range.setEnd(endNode, e.at);
+      const sel = document.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    },
+    { s: start, e: end },
+  );
+}
+
 const currentProposalTexts = (window: Page) =>
   window.evaluate(() => {
     const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
@@ -752,11 +785,7 @@ test("stale Undo flag, withdrawn or revised changes, and tab-return Undo keep cu
       // Bar updates 2/4 -> 3/5 (p2 stays current), caret stays in paragraph 6 (never jumps to paragraph 0!).
       await expect(pos).toHaveText(fmt(3, 5));
       await expect.poll(() => caretParagraphIndex(window)).toBe(6);
-      if (mode === "narrow") {
-        await expect.poll(() => currentParagraphIndices(window)).toEqual([2]);
-      } else {
-        await expect.poll(() => currentParagraphIndices(window)).toEqual([]);
-      }
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([2]);
 
       // B1-2 (S6d): Undo of a single typed char then arrival after current also keeps current & caret put.
       await window.keyboard.type("x");
@@ -832,6 +861,7 @@ test("stale Undo flag, withdrawn or revised changes, and tab-return Undo keep cu
       await withdrawProposal(window, mindId, 3);
       await expect(pos).toHaveText(fmt(3, 3));
       await expect.poll(() => caretParagraphIndex(window)).toBe(6);
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([4]);
 
       // B1-4 (S11): Accept card 2, leave the Note to another Note and return, Undo returns to card 2.
       await pointAndClick(window, paragraphs.nth(2).locator("ins.proposal-insert").first());
@@ -1080,6 +1110,127 @@ test("adjacent boundary shortcuts resolve only the shown current change and draw
     await expect(
       window.getByTestId("mind-editor").locator(`[data-proposal-id="${wordId}"]`),
     ).toHaveCount(1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("multi-change selection highlights every change it resolves whole, and Prev from first of three touching changes wraps to last (#4263)", async () => {
+  test.setTimeout(180_000);
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  try {
+    await setLanguage(window, "en");
+
+    for (const mode of ["narrow", "wide"] as const) {
+      await setWindowSize(app, window, mode === "narrow" ? 1100 : 1440, 860);
+      const mindId = await seedNoteWithFourChanges(window, `Span ${mode}`);
+      if (mode === "wide") {
+        if ((await window.getByTestId("change-cards-layer").count()) === 0) {
+          await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        }
+        await expect(window.getByTestId("change-cards-layer")).toBeVisible();
+      } else if ((await window.getByTestId("change-cards-layer").count()) > 0) {
+        await pointAndClick(window, window.getByTestId("sidebar-toggle"));
+        await expect(window.getByTestId("change-cards-layer")).toHaveCount(0);
+      }
+
+      const editor = window.getByTestId("mind-editor");
+      const footBar = window.getByTestId("changes-foot-bar");
+
+      // Case 1: select from inside change 1 to inside change 3 -> all three changes (del + ins) are
+      // drawn `.proposal-current` whole while change 4 is not, and Cmd+Enter resolves all three.
+      await selectBetweenRuns(
+        window,
+        { para: 1, text: "Revised first", at: 8 },
+        { para: 3, text: "Revised third", at: 7 },
+      );
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([1, 2, 3]);
+      await expect
+        .poll(() => currentProposalTexts(window))
+        .toEqual([
+          PARAGRAPHS[1],
+          "Revised first paragraph about spring tides.",
+          PARAGRAPHS[2],
+          "Revised second paragraph about neap tides.",
+          PARAGRAPHS[3],
+          "Revised third paragraph about estuary swell.",
+        ]);
+
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator('[data-proposal-id="p1"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p2"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p3"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p4"]')).not.toHaveCount(0);
+
+      // Undo restores all three; selecting across 1..3 again and rejecting (via foot bar in narrow,
+      // Cmd+Backspace in wide) resolves all three while leaving change 4 waiting.
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(editor.locator('[data-proposal-id="p1"]')).not.toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p2"]')).not.toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p3"]')).not.toHaveCount(0);
+      await selectBetweenRuns(
+        window,
+        { para: 1, text: "Revised first", at: 8 },
+        { para: 3, text: "Revised third", at: 7 },
+      );
+      await expect.poll(() => currentParagraphIndices(window)).toEqual([1, 2, 3]);
+      if (mode === "narrow") {
+        await pointAndClick(window, footBar.getByTestId("changes-foot-reject"));
+      } else {
+        await window.keyboard.press("ControlOrMeta+Backspace");
+      }
+      await expect(editor.locator('[data-proposal-id="p1"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p2"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p3"]')).toHaveCount(0);
+      await expect(editor.locator('[data-proposal-id="p4"]')).not.toHaveCount(0);
+
+      // Case 2: three adjacent touching changes A, B, C -> Prev from A wraps to C ("3/3" / "3 of 3"),
+      // draws ONLY C as current, and Cmd+Enter resolves ONLY C.
+      const touchId = await writeNote(window, `Touch ${mode}`, [{ text: "Start " }]);
+      await openFromAllByKey(window, `mind:${touchId}`);
+      await expect(editor.locator(":scope > p")).toHaveCount(1);
+      await arriveProposal(window, touchId, {
+        paragraphIndex: 0,
+        proposalId: `touch-a-${mode}`,
+        requestId: `req-touch-a-${mode}`,
+        replacement: "AAA",
+        appendOnly: true,
+        noSpace: true,
+      });
+      await arriveProposal(window, touchId, {
+        paragraphIndex: 0,
+        proposalId: `touch-b-${mode}`,
+        requestId: `req-touch-b-${mode}`,
+        replacement: "BBB",
+        appendOnly: true,
+        noSpace: true,
+      });
+      await arriveProposal(window, touchId, {
+        paragraphIndex: 0,
+        proposalId: `touch-c-${mode}`,
+        requestId: `req-touch-c-${mode}`,
+        replacement: "CCC",
+        appendOnly: true,
+        noSpace: true,
+      });
+      const pos = footBar.getByTestId("changes-foot-position");
+      const fmt = (n: number, total: number) =>
+        mode === "narrow" ? `${n}/${total}` : `${n} of ${total}`;
+      await placeCaretAtRun(window, 0, "AAA", 1);
+      await expect(pos).toHaveText(fmt(1, 3));
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["AAA"]);
+
+      await pointAndClick(window, footBar.getByTestId("changes-foot-prev"));
+      await expect(pos).toHaveText(fmt(3, 3));
+      await expect.poll(() => currentProposalTexts(window)).toEqual(["CCC"]);
+
+      await window.keyboard.press("ControlOrMeta+Enter");
+      await expect(editor.locator(`[data-proposal-id="touch-c-${mode}"]`)).toHaveCount(0);
+      await expect(editor.locator(`[data-proposal-id="touch-a-${mode}"]`)).toHaveCount(1);
+      await expect(editor.locator(`[data-proposal-id="touch-b-${mode}"]`)).toHaveCount(1);
+      expect(mindId).toBeTruthy();
+    }
   } finally {
     await app.close();
   }

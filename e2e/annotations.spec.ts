@@ -185,8 +185,12 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   // Its colour, from the highlight's own menu.
   await pointAndClick(window, popover.getByTestId("annotation-colour-pink"));
   await expect(viewer.locator("[data-annotation-id]").first()).toHaveClass(/pink/);
-  // Esc closes the note.
+  // Esc and an outside press both close the note.
   await window.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+  await pointAndClick(window, noteMark(viewer));
+  await expect(popover).toBeVisible();
+  await pointAndClick(window, window.getByTestId("viewer-title"));
   await expect(popover).toHaveCount(0);
 
   // Its Document's tab lists it, with its quote, note and Location.

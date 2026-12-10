@@ -142,3 +142,48 @@ export function finishTurnApplyTracking(turnId: string): void {
   if (inflight) void inflight.finally(() => unmarkTurnFoldable(turnId));
   else unmarkTurnFoldable(turnId);
 }
+
+/** Patches `endedByTurn` when a turn reaches a non-working terminal state. */
+export function patchEndedTurn<E>(
+  state: { endedByTurn: Record<string, E> },
+  event: NoteTurnEvent,
+  changed: number,
+): { endedByTurn: Record<string, E> } {
+  if (event.state === "working") return state;
+  const entry = {
+    state: event.state,
+    changed,
+    ...(event.waiting.some((each) => each.mindId === event.mindId && each.count > 0) && {
+      waiting: true as const,
+    }),
+  } as E;
+  return { endedByTurn: { ...state.endedByTurn, [event.turnId]: entry } };
+}
+
+/** Patches `useNoteAsks` when a held/unsent turn is discarded (or restored via Undo). */
+export function patchDiscardedTurn<
+  T extends { held: readonly string[]; turnId?: string | null },
+  E extends { state: string; changed: number },
+>(
+  state: { byConversation: Record<string, T>; endedByTurn: Record<string, E> },
+  conversationId: string,
+  turnId: string,
+  restored = false,
+): { byConversation?: Record<string, T>; endedByTurn: Record<string, E> } {
+  if (restored) {
+    if (!(turnId in state.endedByTurn)) return state;
+    const { [turnId]: _gone, ...endedByTurn } = state.endedByTurn;
+    return { endedByTurn };
+  }
+  const running = state.byConversation[conversationId];
+  if (running?.turnId === turnId) return state;
+  return {
+    endedByTurn: { ...state.endedByTurn, [turnId]: { state: "stopped", changed: 0 } as E },
+    ...(running?.held.includes(turnId) && {
+      byConversation: {
+        ...state.byConversation,
+        [conversationId]: { ...running, held: running.held.filter((id) => id !== turnId) },
+      },
+    }),
+  };
+}

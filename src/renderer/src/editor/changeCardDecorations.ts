@@ -74,8 +74,10 @@ function cardIdsForProposal(
 }
 
 /**
- * Single source of truth for `.proposal-current` (#4243): at most one Change Card is drawn as
- * current at a time, matching what a boundary shortcut resolves and what the margin opens.
+ * Single source of truth for `.proposal-current` (#4243, #4263): for a non-empty selection
+ * touching changes, every change the shortcut will resolve is drawn current; otherwise at most one
+ * Change Card is drawn as current, matching what a boundary shortcut resolves and what the margin
+ * opens.
  */
 function resolveCurrentHighlightIds(
   state: EditorState,
@@ -85,9 +87,12 @@ function resolveCurrentHighlightIds(
   shortcutTargetIds: ReadonlySet<string>,
 ): ReadonlySet<string> {
   if (proposals.length === 0) return EMPTY_IDS;
+  const atSel = proposalsAt(proposals, state.selection);
+  if (!state.selection.empty && atSel.length > 0) {
+    return new Set(atSel.map((each) => each.id));
+  }
   const explicit = liveIdsOf(proposals, selectedIds) ?? liveIdsOf(proposals, steppedIds);
   if (explicit) return explicit;
-  const atSel = proposalsAt(proposals, state.selection);
   if (atSel.length === 0) return EMPTY_IDS;
   if (shortcutTargetIds.size > 0) {
     const targeted = atSel.find((each) => shortcutTargetIds.has(each.id));
@@ -165,12 +170,18 @@ export function changeCardMarksPlugin(): Plugin<CardMarksState> {
         if (meta && "steppedIds" in meta) steppedIds = meta.steppedIds;
         if (meta && "shortcutTargetIds" in meta) shortcutTargetIds = meta.shortcutTargetIds;
         const syncMeta = tr.getMeta(ySyncPluginKey) as { isChangeOrigin?: boolean } | undefined;
+        const review = proposalReviewKey.getState(state);
+        const proposals = review ? review.proposals : proposalsIn(state.doc);
         if (tr.selectionSet && !meta && !syncMeta?.isChangeOrigin) {
           selectedIds = EMPTY_IDS;
           shortcutTargetIds = EMPTY_IDS;
+          if (steppedIds.size > 0) {
+            const atSel = proposalsAt(proposals, state.selection);
+            if (atSel.length > 0 && !atSel.some((each) => steppedIds.has(each.id))) {
+              steppedIds = EMPTY_IDS;
+            }
+          }
         }
-        const review = proposalReviewKey.getState(state);
-        const proposals = review ? review.proposals : proposalsIn(state.doc);
         const currentIds = resolveCurrentHighlightIds(
           state,
           proposals,

@@ -21,3 +21,26 @@ export function fixRequestWords(sentences: readonly AskedSentence[], language: L
       .join("\n"),
   });
 }
+
+/** What Update the sentence asks of the User's own AI when a cited Document changed (#4285). */
+export function updateCitationRequestWords(
+  {
+    sentence,
+    documentName,
+    newQuote,
+  }: { sentence: string; documentName: string; newQuote: string | null },
+  language: Language,
+): string {
+  const quote = newQuote?.trim() ?? "";
+  if (quote !== "") {
+    return translate(language, "agents.ask.inNote.updateCitation", {
+      document: quotedName(documentName),
+      sentence: quotedName(sentence),
+      quote: quotedName(quote),
+    });
+  }
+  return translate(language, "agents.ask.inNote.updateCitation.noQuote", {
+    document: quotedName(documentName),
+    sentence: quotedName(sentence),
+  });
+}

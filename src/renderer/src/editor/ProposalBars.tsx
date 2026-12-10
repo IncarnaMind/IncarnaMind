@@ -507,7 +507,7 @@ function WaitingChangesFootBar({
       if (!narrow) setSelectedCardIds(editor, restoredCard.ids);
     }
   }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
-  const steppedIdsKey = visible && narrow ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
+  const steppedIdsKey = visible ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
   useEffect(() => {
     setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
     return () => setSteppedCardIds(editor, []);
@@ -530,6 +530,8 @@ function WaitingChangesFootBar({
     setSteppedId(target.id);
     clearHovered(editor);
     focusProposal(editor, target);
+    setShortcutTargetIds(editor, target.ids);
+    setSteppedCardIds(editor, target.ids);
     if (!narrow) setSelectedCardIds(editor, target.ids);
   };
 
@@ -537,7 +539,12 @@ function WaitingChangesFootBar({
     if (repeated(event.nativeEvent)) return;
     const target = state.cards[activeIndex];
     if (!target) return;
-    const { resolved, nextCard } = resolveCardsAndAdvance(editor, mindId, target.ids, outcome);
+    const waitingIds = new Set(state.waiting.map((each) => each.id));
+    const rangeIds = !editor.state.selection.empty
+      ? shortcutProposalIdsIn(editor.state).filter((id) => waitingIds.has(id))
+      : [];
+    const ids = rangeIds.length > 0 ? rangeIds : target.ids;
+    const { resolved, nextCard } = resolveCardsAndAdvance(editor, mindId, ids, outcome);
     if (!resolved) {
       setSteppedId(target.id);
       return;
