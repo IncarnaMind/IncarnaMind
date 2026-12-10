@@ -567,5 +567,34 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(summaryMd).toContain("| 4. Refill with Team sync | 4.23 | 5.30 |");
     expect(tablesMd).toContain("### 4. Refill with Team sync (on screen 4.23s, total 5.30s");
     expect(tablesMd).toContain(", refused");
+
+    // A wire-only unfinished tool call (no completion / timed out) must not populate resultOnScreenMs.
+    const unfinishedProfile = buildRequestProfile({
+      repeat: 1,
+      mode: "note",
+      lang: "en",
+      shape: "meeting-templates",
+      label: "unfinished write",
+      startedAtMs: t0,
+      finishedAtMs: t0 + 3000,
+      firstWordsMs: null,
+      landedResultMs: null,
+      wireEvents: [
+        { tsMs: t0 + 100, direction: "client->agent", kind: "request:session/prompt", id: 1 },
+        {
+          tsMs: t0 + 1500,
+          direction: "agent->client",
+          kind: "tool_call",
+          toolCallId: "tc-pending",
+          name: "mcp_incarnamind_note_propose_changes",
+          status: "in_progress",
+        },
+      ],
+      traceEvents: [],
+      noteSummary: "no",
+      checkCounts: null,
+      errors: ["timeout"],
+    });
+    expect(unfinishedProfile.resultOnScreenMs).toBeNull();
   });
 });

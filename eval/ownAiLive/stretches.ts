@@ -54,6 +54,7 @@ export interface StretchRow {
     firstTokenMs?: number | null;
     thoughtChunks?: number;
     toolName?: string;
+    ok?: boolean;
     callToServerMs?: number;
     ourHandlingMs?: number;
     resultBackMs?: number;
@@ -444,6 +445,7 @@ export function buildRequestProfile(input: {
         toolCallId: wt.toolCallId,
         meta: {
           toolName: displayTool,
+          ok: matchedTrace.ok,
           callToServerMs,
           ourHandlingMs,
           resultBackMs,
@@ -462,6 +464,7 @@ export function buildRequestProfile(input: {
         toolCallId: wt.toolCallId,
         meta: {
           toolName: displayTool,
+          ok: wt.status === "completed",
           wireUpdates: wt.updates,
           ...(wt.inputBytesSeries.length > 0 ? { inputBytesSeries: wt.inputBytesSeries } : {}),
         },
@@ -484,6 +487,7 @@ export function buildRequestProfile(input: {
       detail: `ours=${t.durationMs}ms (${t.resultBytes}B, trace-only${t.ok ? "" : ", refused"})`,
       meta: {
         toolName: t.name,
+        ok: t.ok,
         callToServerMs: 0,
         ourHandlingMs: t.durationMs,
         resultBackMs: 0,
@@ -719,17 +723,13 @@ export function buildRequestProfile(input: {
   if (input.mode === "note" && input.landedResultMs == null) {
     if (isWriteResultShape) {
       for (const s of stretches) {
-        if (s.kind === "write" && !s.detail.includes(", refused")) {
+        if (s.kind === "write" && s.meta?.ok === true) {
           fallbackLandedMs = s.endOffsetMs;
         }
       }
     } else if (isCheckResultShape) {
       for (const s of stretches) {
-        if (
-          s.kind === "tool" &&
-          s.meta?.toolName === "report_check" &&
-          !s.detail.includes(", refused")
-        ) {
+        if (s.kind === "tool" && s.meta?.toolName === "report_check" && s.meta?.ok === true) {
           fallbackLandedMs = s.endOffsetMs;
         }
       }
