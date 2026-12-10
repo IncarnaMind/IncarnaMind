@@ -880,8 +880,8 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
     );
   });
 
-  // protects=refactoring ownRun.ts for narrowed checks leaves the whole-Note check's system prompt, user prompt, and first check_mind_yourself task byte-equal to origin/main; fails_when=any character of the whole-Note check's instructions, user prompt, or first task drifts from main's captured fixture
-  it("keeps whole-Note Check system prompt, user prompt, and first task byte-equal to main", async () => {
+  // protects=refactoring ownRun.ts for narrowed checks leaves the whole-Note check's system prompt, user prompt, and first check_mind_yourself task matching the recorded fixture; fails_when=any character of the whole-Note check's instructions, user prompt, or first task drifts unexpectedly from wholeNoteOwnAiMain.json
+  it("keeps whole-Note Check system prompt, user prompt, and first task matching the recorded fixture", async () => {
     const fixture = JSON.parse(
       readFileSync(join(__dirname, "fixtures/wholeNoteOwnAiMain.json"), "utf8"),
     ) as {

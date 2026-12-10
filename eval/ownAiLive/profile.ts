@@ -14,6 +14,12 @@ import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
 import { openAppHost } from "./appHost";
+import {
+  type CheckConflictReport,
+  type ConflictLangRun,
+  renderCheckConflictMarkdown,
+  runCheckConflictRepeat,
+} from "./checkConflict";
 import { renderCheckOneMarkdown, runCheckOne } from "./checkOne";
 import {
   LIVE_CASES,
@@ -34,6 +40,7 @@ import {
   type LiveCoreHost,
   toNoteMode,
 } from "./hostTypes";
+import { renderMeetingTemplatesMarkdown, runMeetingTemplates } from "./meetingTemplates";
 import {
   buildAcceptProposalsUpdate,
   buildClearMindScopeUpdate,
@@ -54,6 +61,7 @@ import {
   type WireEvent,
 } from "./stretches";
 import type { CheckCounts } from "./table";
+import { renderUpdateCitationMarkdown, runUpdateCitation } from "./updateCitation";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const WIRE_TAP = join(HERE, "wireTap.mjs");
@@ -239,7 +247,10 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
             v === "summary" ||
             v === "check" ||
             v === "check-one" ||
-            v === "scoped",
+            v === "check-conflict" ||
+            v === "scoped" ||
+            v === "meeting-templates" ||
+            v === "update-citation",
         );
     } else {
       throw new Error(`Unknown option: ${arg}`);
@@ -248,7 +259,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
   if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
       throw new Error(
-        "--shapes must include at least one of: question, summary, check, check-one, scoped",
+        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped, meeting-templates, update-citation",
       );
     }
     if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
@@ -1530,7 +1541,7 @@ async function main() {
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
-        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,scoped (default: question,summary,check)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped,meeting-templates,update-citation (default: question,summary,check)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1605,6 +1616,9 @@ async function main() {
     }
 
     const isCheckOne = !customRequests && args.shapes.includes("check-one");
+    const isCheckConflict = !customRequests && args.shapes.includes("check-conflict");
+    const isUpdateCitation = !customRequests && args.shapes.includes("update-citation");
+    const isMeetingTemplates = !customRequests && args.shapes.includes("meeting-templates");
 
     let targetCommand: string;
     let prefixArgs: string[] = [];
@@ -1612,8 +1626,18 @@ async function main() {
     const envOverrides: Record<string, string> = {};
     if (args.dryRun) {
       targetCommand = process.execPath;
-      if (isCheckOne && spec.sealedCheck) {
-        const scenarioDir = join(workspaceDir, "check-one-scenario");
+      if (
+        ((isCheckOne || isCheckConflict || isMeetingTemplates) && spec.sealedCheck) ||
+        (isUpdateCitation && spec.id === "claude-code")
+      ) {
+        const scenarioDir = join(
+          workspaceDir,
+          isMeetingTemplates
+            ? "meeting-templates-scenario"
+            : isUpdateCitation
+              ? "driver-scenario"
+              : "check-one-scenario",
+        );
         await mkdir(scenarioDir, { recursive: true });
         prefixArgs = [OWN_AI_CHECK_DRIVER];
         envOverrides.INCARNAMIND_STRESS_SCENARIO_DIR = scenarioDir;
@@ -1621,6 +1645,13 @@ async function main() {
         prefixArgs = [DRY_RUN_FAKE, "--claude-cli"];
       } else {
         prefixArgs = [DRY_RUN_FAKE];
+      }
+      if (isCheckConflict) {
+        envOverrides.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS = "1";
+      }
+      if (process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE) {
+        envOverrides.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE =
+          process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE;
       }
       if (spec.id === "custom-acp") standaloneArgs = [];
     } else if (spec.id === "custom-acp") {
@@ -1682,6 +1713,51 @@ async function main() {
     );
 
     const timeoutMs = args.timeoutSec * 1000;
+    if (isUpdateCitation) {
+      const runDataDir = join(workspaceDir, "data-update-citation");
+      const runAppHome = join(workspaceDir, "app-home-update-citation");
+      const host = args.appPath
+        ? await openAppHost({
+            appPath: args.appPath,
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapBinDir,
+            tapCommand: tapShim,
+          })
+        : await openSourceHost({
+            spec,
+            dataDir: runDataDir,
+            appHome: runAppHome,
+            tapCommand: tapShim,
+            timeoutMs,
+          });
+      try {
+        const report = await runUpdateCitation({
+          host,
+          programId: spec.id,
+          programTitle: spec.title,
+          hostKind: args.appPath ? "app" : "source",
+          dryRun: args.dryRun,
+          workspaceDir,
+          ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
+          ...(args.mode && { mode: args.mode }),
+          ...(args.model && { model: args.model }),
+          timeoutMs,
+        });
+        const markdown = renderUpdateCitationMarkdown(report);
+        await writeFile(outPath, markdown, "utf8");
+        await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+        if (report.cases.some((each) => each.errors.length > 0)) {
+          process.exitCode = 1;
+        }
+      } finally {
+        await host.close().catch(() => {});
+      }
+      return;
+    }
+
     if (isCheckOne) {
       const runDataDir = join(workspaceDir, "data-check-one");
       const runAppHome = join(workspaceDir, "app-home-check-one");
@@ -1726,6 +1802,111 @@ async function main() {
         }
       } finally {
         await host.close().catch(() => {});
+      }
+      return;
+    }
+
+    if (isMeetingTemplates) {
+      if (args.appPath) {
+        throw new Error(
+          "--shapes meeting-templates requires source mode (omit --app) so it can seed a meeting Transcript.",
+        );
+      }
+      const runDataDir = join(workspaceDir, "data-meeting-templates");
+      const runAppHome = join(workspaceDir, "app-home-meeting-templates");
+      const host = await openSourceHost({
+        spec,
+        dataDir: runDataDir,
+        appHome: runAppHome,
+        tapCommand: tapShim,
+        timeoutMs,
+        enableSeededMeetings: true,
+      });
+      try {
+        const report = await runMeetingTemplates({
+          host,
+          programId: spec.id,
+          programTitle: spec.title,
+          hostKind: "source",
+          dryRun: args.dryRun,
+          runDataDir,
+          wireOut,
+          ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
+          ...(args.mode && { mode: args.mode }),
+          ...(args.model && { model: args.model }),
+          timeoutMs,
+        });
+        const markdown = renderMeetingTemplatesMarkdown(report);
+        await writeFile(outPath, markdown, "utf8");
+        await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+        if (report.runs.some((run) => run.errors.length > 0)) {
+          process.exitCode = 1;
+        }
+      } finally {
+        await host.close().catch(() => {});
+      }
+      return;
+    }
+
+    if (isCheckConflict) {
+      const runs: ConflictLangRun[] = [];
+      for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
+        const runDataDir = join(workspaceDir, `data-check-conflict-r${repeat}`);
+        const runAppHome = join(workspaceDir, `app-home-check-conflict-r${repeat}`);
+        const host = args.appPath
+          ? await openAppHost({
+              appPath: args.appPath,
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapBinDir,
+              tapCommand: tapShim,
+            })
+          : await openSourceHost({
+              spec,
+              dataDir: runDataDir,
+              appHome: runAppHome,
+              tapCommand: tapShim,
+              timeoutMs,
+            });
+        try {
+          const repeatRuns = await runCheckConflictRepeat({
+            repeat,
+            host,
+            programId: spec.id,
+            sealedCheck: Boolean(spec.sealedCheck),
+            docsDir,
+            runDataDir,
+            wireOut,
+            langs: args.langs,
+            ...(args.mode && { mode: args.mode }),
+            ...(args.model && { model: args.model }),
+            timeoutMs,
+          });
+          runs.push(...repeatRuns);
+        } finally {
+          await host.close().catch(() => {});
+        }
+      }
+      const report: CheckConflictReport = {
+        program: spec.id,
+        title: spec.title,
+        host: args.appPath ? "app" : "source",
+        dryRun: args.dryRun,
+        ...(args.mode && { mode: args.mode }),
+        repeats: args.repeats,
+        langs: args.langs,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        runs,
+      };
+      const markdown = renderCheckConflictMarkdown(report);
+      await writeFile(outPath, markdown, "utf8");
+      await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+      process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+      if (runs.some((run) => run.errors.length > 0 || run.cases.some((c) => !c.passed))) {
+        process.exitCode = 1;
       }
       return;
     }

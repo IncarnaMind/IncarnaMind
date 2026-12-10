@@ -1302,7 +1302,10 @@ function MindEditorView({
         cursorPlaced.current = true;
       } else if (
         !assistant?.contains(target) &&
-        !(target instanceof Element && target.closest("dialog"))
+        !(
+          target instanceof Element &&
+          target.closest('dialog, .note-ask-foot, [data-testid="note-column"]')
+        )
       ) {
         cursorInMind.current = false;
       }

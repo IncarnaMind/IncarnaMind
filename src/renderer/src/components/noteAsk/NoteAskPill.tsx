@@ -247,9 +247,13 @@ export function NoteAskPill({
       </div>
     );
   }
-  if (ask.state === "failed") {
+  if (ask.state === "failed" || (ask.state === "stopped" && ask.problem === "app-closed")) {
     return (
-      <div data-testid="note-ask-pill" data-state="failed" className="note-ask-pill note-ask-end">
+      <div
+        data-testid="note-ask-pill"
+        data-state={ask.state === "failed" ? "failed" : "stopped"}
+        className="note-ask-pill note-ask-end"
+      >
         <FailureLine ask={ask} mindId={mindId} className="note-ask-problem-line" />
       </div>
     );
@@ -343,7 +347,7 @@ export function OtherNoteActivityLine({
       <span aria-hidden="true" className="note-ask-other-note-sep">
         ·
       </span>
-      {ask.state === "failed" ? (
+      {ask.state === "failed" || (ask.state === "stopped" && ask.problem === "app-closed") ? (
         <FailureLine ask={ask} mindId={ask.mindId} className="note-ask-other-note-detail" />
       ) : (
         <>
@@ -414,7 +418,7 @@ export function FailureLine({
   const client = ask.client ?? pairing?.client;
   const tryAgainAction: ProblemAction | undefined = again
     ? {
-        label: t("noteAsk.tryAgain"),
+        label: t(ask.problem === "app-closed" ? "ownAsk.askAgain" : "noteAsk.tryAgain"),
         testId: "note-ask-try-again",
         onClick: () =>
           void askAgainInNote(retryMindId, again, ask.conversationId).catch(

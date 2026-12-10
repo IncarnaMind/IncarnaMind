@@ -170,6 +170,7 @@ export const messages = {
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "Ask, or describe a change…",
   "noteAsk.problem.access": "{agent} can no longer read this note, so it stopped.",
+  "noteAsk.problem.app-closed": "IncarnaMind closed before this request finished.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",
   "noteAsk.problem.bad-config":

@@ -1,4 +1,4 @@
-import type { CitationAttributes, QuotedPiece } from "../../../core/api";
+import type { ChangedQuote, CitationAttributes, QuotedPiece } from "../../../core/api";
 import { closestWordsMessage, parseQuotedWords } from "../../../shared/citations";
 import { useT } from "../i18n";
 
@@ -61,6 +61,27 @@ export function CitationQuotedWords({ attributes }: { attributes: CitationAttrib
           testId="citation-closest-words"
         />
       )}
+    </>
+  );
+}
+
+export function ChangedWords({ words }: { words: ChangedQuote }) {
+  const t = useT();
+  return (
+    <>
+      <p className="citation-card-note">{t("citation.changed.words")}</p>
+      <figure className="citation-card-quote">
+        <blockquote data-testid="citation-changed-words" className="citation-card-changed-words">
+          {words.parts.map((part, index) => {
+            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
+            if (part.kind === "removed") return <del key={index}>{part.text}</del>;
+            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
+            if (part.kind === "added") return <ins key={index}>{part.text}</ins>;
+            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
+            return <span key={index}>{part.text}</span>;
+          })}
+        </blockquote>
+      </figure>
     </>
   );
 }

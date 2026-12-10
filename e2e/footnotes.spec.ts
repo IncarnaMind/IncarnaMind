@@ -151,6 +151,11 @@ test("footnotes by keyboard, the / menu, the selection menu and ^[…], edited i
   await window.keyboard.type("At the quarter moons.");
   await window.keyboard.press("Escape");
   await expect(popover).toHaveCount(0);
+  // Clicking back into the Note also closes the footnote popover (its virtual anchor uses the editor as contextElement).
+  await editor.getByTestId("footnote-marker").first().click();
+  await expect(popover).toBeVisible();
+  await paragraphs.nth(0).click({ position: { x: 4, y: 8 } });
+  await expect(popover).toHaveCount(0);
   await expect(areaTexts(window)).toHaveText(["At the quarter moons.", "Twice a month."]);
   await expect(editor.getByTestId("footnote-marker")).toHaveText(["1", "2"]);
   await expect(paragraphs).toHaveText([

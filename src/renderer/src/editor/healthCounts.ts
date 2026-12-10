@@ -130,7 +130,7 @@ export interface SentenceInput {
 }
 
 export interface NoteHealthInput extends SentenceInput {
-  citationCheck: (attributes: CitationAttributes) => CitationCheck;
+  citationCheck: (attributes: CitationAttributes, pos?: number) => CitationCheck;
   /**
    * What an Analysis's own table shows (#2378): it needs a look once, as one figure; a column not
    * recalculated counts as one figure not recalculated; one worked out again is a verdict earned.
@@ -716,7 +716,7 @@ export function noteHealth(doc: ProseMirrorNode, input: NoteHealthInput): NoteHe
           ...place,
           citations: place.citations.map((citation) => ({
             ...citation,
-            check: input.citationCheck(citation.attributes),
+            check: input.citationCheck(citation.attributes, citation.pos),
           })),
         },
         input.unexamined,

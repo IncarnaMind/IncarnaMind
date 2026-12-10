@@ -223,6 +223,7 @@ import {
   sentenceRefTag,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import * as meetingGuard from "./meetingNotesGuard";
 import {
   type ChangeEnd,
   changeEndOf,
@@ -399,6 +400,7 @@ import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
+import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
 import {
@@ -3789,6 +3791,7 @@ export function createAgentAccess(
           ),
         );
       }
+      assertUpdateCitationScope(grant, effects, t);
       pairing = deps.admit(pairingId);
     } catch (error) {
       // A pairing that no longer exists has no activity list to keep this in.
@@ -9531,10 +9534,7 @@ export function createAgentAccess(
     mindId?: string,
     rev?: Parameters<typeof revise.withReviseTarget>[1],
   ): NamedOptions =>
-    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, {
-      wrote: t("agents.mind.usersWrote"),
-      changed: t("agents.mind.usersChanged"),
-    });
+    revise.namedOptionsFor(own, ownPending, grant, mindId, rev, t, deps.noteTranscripts());
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
@@ -13189,6 +13189,7 @@ export function createAgentAccess(
         }
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
+        assertUpdateCitationScope(grant, mind.id, t);
         const madeFor =
           grant?.kind === "conversation" && grant.front.mindId === mind.id
             ? { ...grant.front }
@@ -13543,9 +13544,17 @@ export function createAgentAccess(
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
           const placed = placeChanges(changes, note, t);
+          const rewrittenBefore = meetingGuard.prepareMeetingWrite(
+            madeFor?.meetingNotes,
+            blocks,
+            note,
+            placed,
+            t,
+          );
           return {
             note,
             placed,
+            rewrittenBefore,
             read,
             prevKnown,
             prevMovedFrom,
@@ -13561,6 +13570,14 @@ export function createAgentAccess(
           neutralSettled: settledOf(blocks, pairing.id, () => false).version,
           waitingInNote: waitingChanges(blocks, forUser),
         });
+        const proposeBase = {
+          request,
+          cited: (token: string) => tokens.get(token)?.cited ?? null,
+          notFound: t("agents.answer.notFound"),
+          visuals,
+          newId: deps.newId,
+          updateCitation: madeFor?.purpose,
+        };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
         if (immediate && resolvedAsked.some((each) => each.kind !== "add")) {
@@ -13573,7 +13590,7 @@ export function createAgentAccess(
                 Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
                 const copyBlocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
                 proposeNamed(copyBlocks, note, placed, {
-                  request,
+                  ...proposeBase,
                   made: {
                     source: "outside-agent",
                     agent: pairing.name,
@@ -13585,10 +13602,6 @@ export function createAgentAccess(
                         instruction: madeFor.words,
                       }),
                   },
-                  cited: (token) => tokens.get(token)?.cited ?? null,
-                  notFound: t("agents.answer.notFound"),
-                  visuals,
-                  newId: deps.newId,
                   allowEmptyTab: true,
                 });
                 return waitsForUser(copy, new Set([request]), mind.id);
@@ -13607,6 +13620,7 @@ export function createAgentAccess(
           const {
             note,
             placed,
+            rewrittenBefore,
             read,
             prevKnown,
             prevMovedFrom,
@@ -13640,7 +13654,7 @@ export function createAgentAccess(
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
-            request,
+            ...proposeBase,
             made: revise.outsideAgentMade(
               pairing,
               deps.now(),
@@ -13650,10 +13664,6 @@ export function createAgentAccess(
               mode,
               fromFixAsk,
             ),
-            cited: (token) => tokens.get(token)?.cited ?? null,
-            notFound: t("agents.answer.notFound"),
-            visuals,
-            newId: deps.newId,
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
             ...((askedHere || reviseTarget !== null) && {
@@ -13723,29 +13733,11 @@ export function createAgentAccess(
           }));
           const left = leftAs(blocks);
           const emptyNote = note.paragraphs.every((paragraph) => paragraph.name === "¶0");
-          const firstRemovedAt = placed.reduce(
-            (earliest, change) =>
-              change.kind === "remove" ? Math.min(earliest, change.at) : earliest,
-            Number.POSITIVE_INFINITY,
+          const removalNeighbors = revise.removalNeighborsOf(
+            placed,
+            note.paragraphs,
+            left.now.paragraphs,
           );
-          const survivingIds = new Set(
-            left.now.paragraphs
-              .filter((paragraph) => paragraph.yours !== "removed" && !paragraph.gone)
-              .map((paragraph) => paragraph.blockId),
-          );
-          const removalNeighbors: string[] = [];
-          if (Number.isFinite(firstRemovedAt)) {
-            const afterRemoval = note.paragraphs
-              .slice(firstRemovedAt + 1)
-              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
-            const beforeRemoval = note.paragraphs
-              .slice(0, firstRemovedAt)
-              .reverse()
-              .find((paragraph) => survivingIds.has(paragraph.blockId))?.blockId;
-            if (afterRemoval) removalNeighbors.push(afterRemoval);
-            if (beforeRemoval && beforeRemoval !== afterRemoval)
-              removalNeighbors.push(beforeRemoval);
-          }
           return {
             ...proposed,
             kinds,
@@ -13761,6 +13753,7 @@ export function createAgentAccess(
             removalNeighbors,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,
             beforeIds: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)),
+            ...(rewrittenBefore && { rewrittenBefore }),
             rewrittenIds: new Set(
               placed.flatMap((change) =>
                 change.kind === "rewrite" ? (note.paragraphs[change.at]?.blockId ?? []) : [],
@@ -13908,6 +13901,12 @@ export function createAgentAccess(
         // What the agent is told applied: at once, or this run's own at the foot it was asked from.
         const applied = appliedNow || (askedHere && written.holds === null);
         const writtenInfo = writtenByChange(written.beforeIds, written.rewrittenIds, written.now);
+        meetingGuard.reportMeetingWrite(
+          madeFor?.meetingNotes,
+          hears,
+          written,
+          writtenInfo.blockIds,
+        );
         const blockIds = [
           ...new Set([
             ...(written.summary?.firstBlockId ? [written.summary.firstBlockId] : []),

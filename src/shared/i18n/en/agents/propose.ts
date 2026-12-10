@@ -84,6 +84,10 @@ export const messages = {
     "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.lost":
     "In {name}, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
+  "agents.propose.meetingKeepUser.one":
+    "Nothing was written: {name} is the User’s and can’t be removed or replaced when writing meeting notes. Keep {name} intact and resend only changes to earlier AI-written notes or additions.",
+  "agents.propose.meetingKeepUser.other":
+    "Nothing was written: {names} are the User’s and can’t be removed or replaced when writing meeting notes. Keep them intact and resend only changes to earlier AI-written notes or additions.",
   "agents.propose.misnamed":
     "The text for {name} doesn’t say clearly which paragraph it replaces, so nothing was written.",
   "agents.propose.missingNumber":
@@ -170,6 +174,8 @@ export const messages = {
   "agents.propose.tableWordsWithTable":
     "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send the text and then the table, whole, to {name}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
   "agents.propose.text": "Give the text for {name}.",
+  "agents.propose.updateCitationNoDelete":
+    "Updating a citation can only rewrite the cited sentence and cite the new version. It can’t delete the sentence, leave its words unchanged, or change other text.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",

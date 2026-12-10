@@ -9697,6 +9697,9 @@
     box-sizing: border-box;
     width: 360px;
     max-width: calc(100vw - 16px);
+    max-height: min(calc(100vh - 16px), var(--card-room, 100vh));
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 14px 16px;
     border-radius: 10px;
     background: var(--color-sheet);
@@ -9710,6 +9713,23 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .citation-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .citation-card-top > .citation-badge,
+  .citation-card-top > .citation-screen-where {
+    flex: 1;
+    min-width: 0;
+  }
+  .citation-run-pager {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
   }
   /* The card's ⋯: at its top right, after its actions in the reading order, so the first action keeps the focus. */
   .citation-card-menu {

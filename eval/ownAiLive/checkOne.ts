@@ -44,6 +44,14 @@ import {
   toNoteMode,
 } from "./hostTypes";
 import { inspectNoteSnapshot } from "./noteInspect";
+import {
+  buildRequestProfile,
+  type RequestProfile,
+  renderPerRequestStretchTablesMarkdown,
+  renderPerStretchSummaryMarkdown,
+  type TraceEvent,
+  type WireEvent,
+} from "./stretches";
 
 const mindSchema = getSchema(noteExtensions());
 
@@ -243,6 +251,7 @@ export interface CheckOneStepReport {
     checkTaskSentences: { n: number; text: string }[] | null;
     checkTaskHowTail: string | null;
   } | null;
+  profile?: RequestProfile;
   errors: string[];
   diagnostics?: CheckOneDiagnostics;
 }
@@ -277,14 +286,14 @@ interface RawWireEntry {
   error?: unknown;
 }
 
-const CANCEL_GRACE_MS = 15_000;
+export const CANCEL_GRACE_MS = 15_000;
 
-function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
+export function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
   if (question.answers.includes("once")) return "once";
   return question.answers[0] ?? "once";
 }
 
-function waitWithTimeout<T>(
+export function waitWithTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
 ): Promise<{ status: "resolved"; value: T } | { status: "timeout" }> {
@@ -299,7 +308,7 @@ function waitWithTimeout<T>(
   });
 }
 
-function snapshotTurn(ev: NoteTurnEvent): CheckOneTurnSnapshot {
+export function snapshotTurn(ev: NoteTurnEvent): CheckOneTurnSnapshot {
   const doing = ev.doing
     ? `${ev.doing.kind}${ev.doing.kind === "call" ? `:${ev.doing.tool}` : ""}`
     : null;
@@ -318,7 +327,7 @@ function snapshotTurn(ev: NoteTurnEvent): CheckOneTurnSnapshot {
   };
 }
 
-function formatWireLog(entries: readonly RawWireEntry[], t0: number): string[] {
+export function formatWireLog(entries: readonly RawWireEntry[], t0: number): string[] {
   return entries.slice(-60).map((entry) => {
     const dt =
       typeof entry.tsMs === "number" ? `+${((entry.tsMs - t0) / 1000).toFixed(2)}s` : "+?s";
@@ -334,9 +343,40 @@ function formatWireLog(entries: readonly RawWireEntry[], t0: number): string[] {
   });
 }
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function readWireLines(filePath: string): Promise<RawWireEntry[]> {
+async function readTraceEventsForTurn(
+  runDataDir: string,
+  conversationId: string | null,
+  turnId: string | null,
+): Promise<TraceEvent[]> {
+  if (!conversationId || !turnId) return [];
+  const tracePath = join(runDataDir, "request-traces", conversationId, `${turnId}.jsonl`);
+  let events: TraceEvent[] = [];
+  for (let attempt = 0; attempt < 15; attempt += 1) {
+    let raw: string;
+    try {
+      raw = await readFile(tracePath, "utf8");
+    } catch {
+      raw = "";
+    }
+    events = [];
+    for (const line of raw.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        events.push(JSON.parse(trimmed) as TraceEvent);
+      } catch {
+        // ignore partial lines
+      }
+    }
+    if (events.some((ev) => ev.event === "end")) break;
+    await delay(25);
+  }
+  return events;
+}
+
+export async function readWireLines(filePath: string): Promise<RawWireEntry[]> {
   let raw: string;
   try {
     raw = await readFile(filePath, "utf8");
@@ -361,7 +401,7 @@ function isCheckRunSpawn(entry: RawWireEntry): boolean {
   return !entry.args.includes("--version") && !entry.args.includes("auth");
 }
 
-function sumTokensFromWire(entries: readonly RawWireEntry[]): {
+export function sumTokensFromWire(entries: readonly RawWireEntry[]): {
   aiRequests: number;
   tokensIn: number | null;
   tokensOut: number | null;
@@ -472,7 +512,7 @@ async function collectJsonlFiles(dir: string): Promise<string[]> {
   return out;
 }
 
-async function readLatestCheckTracePrompt(
+export async function readLatestCheckTracePrompt(
   runDataDir: string,
   sinceIso: string,
 ): Promise<{
@@ -598,7 +638,10 @@ function readSentenceMark(
   }
 }
 
-function buildUpdate(snapshot: MindContentSnapshot, mutate: (doc: Y.Doc) => void): Uint8Array {
+export function buildUpdate(
+  snapshot: MindContentSnapshot,
+  mutate: (doc: Y.Doc) => void,
+): Uint8Array {
   const doc = new Y.Doc();
   try {
     const bytes =
@@ -689,7 +732,7 @@ function ensureOpinionRecorded(doc: Y.Doc, blockId: string, text: string): strin
   return opinionId;
 }
 
-async function waitForDocumentsReady(
+export async function waitForDocumentsReady(
   host: LiveCoreHost,
   expectedCount: number,
 ): Promise<Document[]> {
@@ -853,6 +896,10 @@ export async function runCheckOne(options: {
     const errors: string[] = [];
     const asks: CheckOneAskRecord[] = [];
     let lastTurn: CheckOneTurnSnapshot | null = null;
+    let activeConversationId: string | null = null;
+    let activeTurnId: string | null = null;
+    let firstWordsMs: number | null = null;
+    let landedResultMs: number | null = null;
 
     if (options.sealedCheck) {
       let endResolve!: (end: OwnAiCheckEnd) => void;
@@ -886,10 +933,8 @@ export async function runCheckOne(options: {
       const checkPrompt =
         checkCase?.notePrompt ??
         "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";
-      let activeConversationId: string | null = null;
-      let activeTurnId: string | null = null;
       const answeredIds = new Set<string>();
-      const bufferedEvents: NoteTurnEvent[] = [];
+      const bufferedEvents: { ev: NoteTurnEvent; atMs: number }[] = [];
       let resolveDone!: (ev: NoteTurnEvent) => void;
       const donePromise = new Promise<NoteTurnEvent>((resolve) => {
         resolveDone = resolve;
@@ -912,22 +957,29 @@ export async function runCheckOne(options: {
         }
       };
 
-      const processTurnEvent = (ev: NoteTurnEvent) => {
+      const processTurnEvent = (ev: NoteTurnEvent, atMs: number) => {
         if (ev.turnId !== activeTurnId) return;
+        if (firstWordsMs === null && ev.reply.trim().length > 0) {
+          firstWordsMs = Math.max(0, atMs - t0);
+        }
+        if (landedResultMs === null && ev.doing?.kind === "landed" && ev.doing.what === "checked") {
+          landedResultMs = Math.max(0, atMs - t0);
+        }
         lastTurn = snapshotTurn(ev);
         answerQuestions(ev);
         if (ev.state !== "working") resolveDone(ev);
       };
 
       const unsub = await host.onNoteTurn((ev) => {
+        const now = Date.now();
         if (!activeTurnId) {
           if (!activeConversationId || ev.conversationId === activeConversationId) {
             answerQuestions(ev);
           }
-          bufferedEvents.push(ev);
+          bufferedEvents.push({ ev, atMs: now });
           return;
         }
-        processTurnEvent(ev);
+        processTurnEvent(ev, now);
       });
       try {
         const start = await host.askInNote({
@@ -943,10 +995,10 @@ export async function runCheckOne(options: {
         } else {
           activeConversationId = start.conversationId;
           activeTurnId = start.turnId;
-          for (const ev of bufferedEvents) processTurnEvent(ev);
+          for (const item of bufferedEvents) processTurnEvent(item.ev, item.atMs);
           bufferedEvents.length = 0;
           const nowEv = await host.noteTurnNow(start.conversationId);
-          if (nowEv) processTurnEvent(nowEv);
+          if (nowEv) processTurnEvent(nowEv, Date.now());
           const waited = await waitWithTimeout(donePromise, timeoutMs);
           if (waited.status === "timeout") {
             errors.push(
@@ -969,7 +1021,8 @@ export async function runCheckOne(options: {
         unsub();
       }
     }
-    const wallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
+    const finishedAtMs = Date.now();
+    const wallSec = Number(((finishedAtMs - t0) / 1000).toFixed(2));
     await delay(100);
     const wireSlice = (await readWireLines(wireOut)).slice(wireStart);
     const stats = sumTokensFromWire(wireSlice);
@@ -977,9 +1030,41 @@ export async function runCheckOne(options: {
     const snap = await host.readMindSnapshot(mindId);
     const inspected = snap ? inspectNoteSnapshot(snap, docs, folderA) : null;
     const counts = inspected?.checkCounts;
+    const wholeNoteLabel = "Whole-Note check (30 sentences, Check button)";
+    const profile = !options.sealedCheck
+      ? buildRequestProfile({
+          repeat: 1,
+          mode: "note",
+          lang: "en",
+          shape: "check-one",
+          label: wholeNoteLabel,
+          startedAtMs: t0,
+          finishedAtMs,
+          firstWordsMs,
+          landedResultMs,
+          wireEvents: (wireSlice as unknown as WireEvent[]).filter(
+            (ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50,
+          ),
+          traceEvents: await readTraceEventsForTurn(runDataDir, activeConversationId, activeTurnId),
+          noteSummary: "—",
+          checkCounts: counts
+            ? {
+                supported: counts.supported,
+                contradicted: counts.contradicted,
+                unsupported: counts.unsupported,
+                notFound: counts.notFound,
+                needLook: counts.needLook,
+                notChecked: counts.notChecked,
+                unreported: counts.unreported,
+                total: counts.total,
+              }
+            : null,
+          errors,
+        })
+      : undefined;
     steps.push({
       id: "whole-note",
-      label: "Whole-Note check (30 sentences, Check button)",
+      label: wholeNoteLabel,
       sentence: null,
       wallSec,
       mark: counts
@@ -990,6 +1075,7 @@ export async function runCheckOne(options: {
       tokensIn: stats.tokensIn,
       tokensOut: stats.tokensOut,
       prompt: null,
+      ...(profile && { profile }),
       errors,
       ...(errors.length > 0 && {
         diagnostics: { lastTurn, asks, wireLog: formatWireLog(wireSlice, t0) },
@@ -1016,11 +1102,22 @@ export async function runCheckOne(options: {
     const answeredIds = new Set<string>();
     let lastTurn: CheckOneTurnSnapshot | null = null;
     let activeConversationId: string | null = null;
+    let activeTurnId: string | null = null;
+    let firstWordsMs: number | null = null;
+    let landedResultMs: number | null = null;
     const requestId = randomUUID();
 
     const unsubTurn = await host.onNoteTurn((ev) => {
       if (ev.mindId !== mindId) return;
+      const now = Date.now();
       activeConversationId = ev.conversationId;
+      activeTurnId = ev.turnId;
+      if (firstWordsMs === null && ev.reply.trim().length > 0) {
+        firstWordsMs = Math.max(0, now - t0);
+      }
+      if (landedResultMs === null && ev.doing?.kind === "landed" && ev.doing.what === "checked") {
+        landedResultMs = Math.max(0, now - t0);
+      }
       lastTurn = snapshotTurn(ev);
       for (const q of ev.questions) {
         if (answeredIds.has(q.id)) continue;
@@ -1068,7 +1165,8 @@ export async function runCheckOne(options: {
     } finally {
       unsubTurn();
     }
-    const wallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
+    const finishedAtMs = Date.now();
+    const wallSec = Number(((finishedAtMs - t0) / 1000).toFixed(2));
     await delay(100);
     const wireSlice = (await readWireLines(wireOut)).slice(wireStart);
     const stats = sumTokensFromWire(wireSlice);
@@ -1099,6 +1197,26 @@ export async function runCheckOne(options: {
         // ignore
       }
     }
+    const profile = !options.sealedCheck
+      ? buildRequestProfile({
+          repeat: 1,
+          mode: "note",
+          lang: "en",
+          shape: "check-one",
+          label: config.label,
+          startedAtMs: t0,
+          finishedAtMs,
+          firstWordsMs,
+          landedResultMs,
+          wireEvents: (wireSlice as unknown as WireEvent[]).filter(
+            (ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50,
+          ),
+          traceEvents: await readTraceEventsForTurn(runDataDir, activeConversationId, activeTurnId),
+          noteSummary: "—",
+          checkCounts: null,
+          errors,
+        })
+      : undefined;
     steps.push({
       id: config.id,
       label: config.label,
@@ -1115,6 +1233,7 @@ export async function runCheckOne(options: {
         checkTaskSentences,
         checkTaskHowTail,
       },
+      ...(profile && { profile }),
       errors,
       ...(errors.length > 0 && {
         diagnostics: { lastTurn, asks, wireLog: formatWireLog(wireSlice, t0) },
@@ -1219,6 +1338,15 @@ export function renderCheckOneMarkdown(report: CheckOneReport): string {
   for (const step of report.steps) {
     lines.push(
       `| ${step.label} | ${step.wallSec.toFixed(2)}s | ${step.mark.replaceAll("|", "\\|")} | ${step.aiRequests} | ${step.tokensIn ?? "n/a"} | ${step.tokensOut ?? "n/a"} | ${step.errors.length === 0 ? "none" : step.errors.join("; ").replaceAll("|", "\\|")} |`,
+    );
+  }
+  const stretchProfiles = report.steps
+    .map((step) => step.profile)
+    .filter((p): p is RequestProfile => p !== undefined);
+  if (stretchProfiles.length > 0) {
+    lines.push(
+      ...renderPerStretchSummaryMarkdown(stretchProfiles),
+      ...renderPerRequestStretchTablesMarkdown(stretchProfiles, { showModePrefix: false }),
     );
   }
   const failedSteps = report.steps.filter((s) => s.errors.length > 0 && s.diagnostics);

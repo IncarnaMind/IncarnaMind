@@ -1,4 +1,5 @@
 import type {
+  AddedLinkedFolder,
   AgentClientId,
   AgentPairing,
   CheckItemInput,
@@ -6,6 +7,7 @@ import type {
   CheckSentencesInput,
   CheckSentencesResult,
   Document,
+  DocumentText,
   MindContentSnapshot,
   NoteAnswer,
   NoteMode,
@@ -15,8 +17,12 @@ import type {
   NoteTurnEvent,
   OwnAiCheckEnd,
   PassageSearchResult,
+  RecheckCitationInput,
+  RecheckResult,
   SearchPassagesOptions,
   SearchScope,
+  Skill,
+  SkillSaveResult,
 } from "../../src/core/api";
 
 export type LiveConversationMode = "asks" | "acts";
@@ -56,7 +62,10 @@ export async function applyVerifiedNoteMode(
 
 export interface LiveCoreHost {
   addDocuments(paths: string[]): Promise<string[]>;
+  addLinkedFolder(path: string): Promise<AddedLinkedFolder>;
   listDocuments(): Promise<Document[]>;
+  readDocumentText(documentId: string): Promise<DocumentText>;
+  recheckCitation(input: RecheckCitationInput): Promise<RecheckResult>;
   createFolder(name: string): Promise<string>;
   assignDocumentGroup(documentId: string, folderId: string): Promise<void>;
   setAgentsEnabled(enabled: boolean): Promise<void>;
@@ -82,5 +91,18 @@ export interface LiveCoreHost {
   checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
   cancelCheck(requestId: string): Promise<void>;
   onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;
+  listSkills?(): Promise<Skill[]>;
+  createSkill?(input: {
+    name: string;
+    description: string;
+    steps: string;
+    meetingTemplate?: boolean;
+  }): Promise<SkillSaveResult>;
+  seedStoppedMeeting?(input: {
+    folderId: string;
+    lines: readonly string[];
+    theirLines?: readonly string[];
+  }): Promise<{ meetingId: string; mindId: string; transcriptDocumentId: string }>;
+  setMeetingWriteupTemplate?(meetingId: string, templateId: string | null): Promise<unknown>;
   close(): Promise<void>;
 }

@@ -78,6 +78,10 @@ export const messages = {
     "列出 1 到 {max} 处修改。其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
   "agents.propose.lost":
     "{name} 中有引用放在了公式或链接地址这类无法保留引用的地方：把它写在所引用的文字之后。",
+  "agents.propose.meetingKeepUser.one":
+    "未写入任何内容：{name} 是用户自己的内容，整理会议笔记时不能删除或替换。请保留 {name} 原样，只修改或替换此前由 AI 写的会议笔记，或新增内容。",
+  "agents.propose.meetingKeepUser.other":
+    "未写入任何内容：{names} 是用户自己的内容，整理会议笔记时不能删除或替换。请保留这些段落原样，只修改或替换此前由 AI 写的会议笔记，或新增内容。",
   "agents.propose.misnamed": "{name} 的文字没有说清替换哪一段，因此没有写入任何修改。",
   "agents.propose.missingNumber":
     "{name} 的文字漏掉了[缺少数字]，它表示一个未能计算的数字，因此没有写入任何修改。请按原样保留[缺少数字]。",
@@ -157,6 +161,8 @@ export const messages = {
   "agents.propose.tableWordsWithTable":
     "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，把文字连同其后的整张表格一起发送给 {name}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
   "agents.propose.text": "给出 {name} 的文字。",
+  "agents.propose.updateCitationNoDelete":
+    "更新引用时只能修改被引用的这句话并引用新版本，不能删去原句、保留原话不变或改动其他文字。",
   "agents.propose.textTooLong":
     "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",

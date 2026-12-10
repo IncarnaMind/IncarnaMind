@@ -25,7 +25,7 @@
  * accepts them at once (#3371).
  */
 import * as Y from "yjs";
-import { asGenerated, INLINE_CODE_MARK } from "../../shared/aiText";
+import { asGenerated } from "../../shared/aiText";
 import { type NodeJSON, replaceMarkers } from "../../shared/blockJson";
 import { REFUSAL_WORDS } from "../../shared/changeRefusals";
 import { gridOfTable, readChart, redrawnData } from "../../shared/charts";
@@ -70,7 +70,6 @@ import {
   CITATION_NODE,
   CLAIM_CHECK_MARK,
   FOOTNOTE_NODE,
-  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
@@ -115,6 +114,7 @@ import {
 } from "../proposals/write";
 import { addedColumnLook, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
+import { blockUsersFor, classifyMeetingBlock, whoseRun } from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 import {
@@ -138,6 +138,7 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
+import { checkedUpdateCitation, type UpdateCitationGuard } from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -239,7 +240,7 @@ export interface NamedOptions {
    * text mark, which the User's typing never carries. A title line is never marked: the one a Note
    * is made with from its name carries no mark, whoever named it.
    */
-  users?: { wrote: string; changed: string };
+  users?: { wrote: string; changed: string; allBlocks?: true };
   /**
    * The requests of this run whose changes apply in the Note once the request ends, as the window
    * that asked applies them (ADR-0034): read with their words in and what they add named in its
@@ -578,31 +579,6 @@ function shownText(selection: Selection, words: NamedWords, held?: HeldIds): str
   );
 }
 
-/** Whose a run's words are, by the AI text mark the Note stores; null for words that tell nobody's. */
-function whoseRun(attributes: Attributes): "user" | "ai" | null {
-  // Waiting words aren't in the Note yet, and code never carries the AI text mark.
-  if (hasMarkIn(PROPOSAL_INSERT_MARK, attributes) || INLINE_CODE_MARK in attributes) return null;
-  return attributes[GENERATED_MARK] != null ? "ai" : "user";
-}
-
-/** Whether a paragraph's words are the User's: every one, some, or none (or none that can be told). */
-function usersWordsIn(element: Y.XmlElement): NamedParagraph["users"] {
-  let theirs = 0;
-  let ai = 0;
-  for (const { node } of layout(element)) {
-    if (!(node instanceof Y.XmlText)) continue;
-    for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
-      if (typeof run.insert !== "string") continue;
-      const whose = whoseRun(run.attributes ?? {});
-      const counted = run.insert.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-      if (whose === "ai") ai += counted;
-      else if (whose === "user") theirs += counted;
-    }
-  }
-  if (theirs === 0) return null;
-  return ai === 0 ? "wrote" : "changed";
-}
-
 /** A stretch of the names an agent read that a change moved, each by `by`; `to` null: to the last. */
 export interface MovedNames {
   from: string;
@@ -826,7 +802,7 @@ export function namedNote(
       blockId,
       text: "",
       held: others ? "waiting" : null,
-      users: null,
+      users: options.users?.allBlocks && !added ? classifyMeetingBlock(table) : null,
       table: true,
       content: table
         .toArray()
@@ -857,7 +833,7 @@ export function namedNote(
         blockId,
         text: whole,
         held: busy ? "busy" : waits && !taken ? "waiting" : null,
-        users: null,
+        users: options.users?.allBlocks && !added ? classifyMeetingBlock(element) : null,
         ...(isVisual ? { visual: true as const } : { whole: true as const }),
         content: wholeBlockContent(element),
         ...(added && { yours: "added" as const }),
@@ -905,7 +881,7 @@ export function namedNote(
       blockId,
       text,
       held,
-      users: options.users && !title ? usersWordsIn(element) : null,
+      users: blockUsersFor(element, options.users, added, title),
       ...(element.nodeName === "heading" && { heading: true as const }),
       ...(yours && { yours }),
       ...takes,
@@ -994,7 +970,11 @@ export function namedNote(
       tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged, labels });
     }
     const what = rendered.text === "" ? undefined : words.table?.(rowsShown(rendered.rows));
-    const headLine = head ? [named(head), status(head), what].filter(Boolean).join(" ") : "";
+    const headLine = head
+      ? [named(head), status(head), head.users && options.users?.[head.users], what]
+          .filter(Boolean)
+          .join(" ")
+      : "";
     const text = [headLine, rendered.text].filter(Boolean).join("\n");
     const place = places[index] ?? 0;
     if (text !== "") shown.push({ at: place, text });
@@ -1553,6 +1533,8 @@ export interface ProposeOptions {
   checkpoint?(): void;
   /** True when the change will apply at once even though its Checkpoint is saved on the editor thread (#3839). */
   allowEmptyTab?: boolean;
+  /** Enforces Update-the-sentence constraints on `propose_changes` (#4285). */
+  updateCitation?: UpdateCitationGuard;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
@@ -1574,6 +1556,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
+      | "agents.propose.updateCitationNoDelete"
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
       | "agents.propose.visualKept"
@@ -1892,10 +1875,9 @@ export function newBlocks(
     const at = attributes ? cited.indexOf(attributes) : -1;
     if (at >= 0) cited.splice(at, 1);
   }
-  const parsedNodes = placed.blocks;
   const { nodes, refused } = options.visuals
-    ? placeVisuals(parsedNodes, pictures, options.visuals, before)
-    : { nodes: parsedNodes, refused: [] };
+    ? placeVisuals(placed.blocks, pictures, options.visuals, before)
+    : { nodes: placed.blocks, refused: [] };
   // A token the parse took into a formula or a link's address is neither a Citation nor words:
   // it never came back, or its held place is still there.
   const kept = JSON.stringify(nodes);
@@ -2078,9 +2060,8 @@ export function proposeNamed(
   options: ProposeOptions,
 ): Written {
   const doc = blocks.doc;
-  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks) {
+  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks)
     throw new Error("The Note's Blocks aren't in its document.");
-  }
   // This one Note, already in the caller's transaction: any id names it.
   const notes: Pick<MindContent, "read" | "edit"> = {
     read: (_mindId, look) => look(blocks),
@@ -2093,7 +2074,11 @@ export function proposeNamed(
     made,
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
-  const outcome = change.write((copy) => writeNamed(copy, note, changes, options));
+  const outcome = change.write((copy) =>
+    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, () => {
+      throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
+    }),
+  );
   switch (outcome.kind) {
     case "written":
       return outcome.value;

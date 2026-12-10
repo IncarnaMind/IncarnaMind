@@ -163,6 +163,7 @@ export const messages = {
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "提问，或描述要做的修改…",
   "noteAsk.problem.access": "{agent} 已无法读取这篇笔记，已停止。",
+  "noteAsk.problem.app-closed": "此请求还没完成，IncarnaMind 就关闭了。",
   "noteAsk.problem.background-stopped": "{agent} 的后台任务仍在运行，已停止。",
   "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
   "noteAsk.problem.beyond-reach":
