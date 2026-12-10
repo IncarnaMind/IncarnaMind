@@ -102,7 +102,11 @@ import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { readableTagIds } from "./noteScopeReach";
 import { createPassageCiteRegistry } from "./passageCites";
-import { prepareCheckTaskOn } from "./preloadCheckTask";
+import {
+  createConversationPreloadHooks,
+  prepareCheckTaskOn,
+  prepareMeetingTranscriptOn,
+} from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import { partBoundFor, resultBoundFor } from "./resultBound";
 import {
@@ -978,6 +982,8 @@ export function createAgents(options: AgentsOptions) {
         tools: (id) => conversationToolsFor(findPairing(id)?.client),
         acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
+        prepareMeetingTranscript: (access, docId) =>
+          prepareMeetingTranscriptOn(access, docId, options.log),
       },
       pairingId,
       scope,
@@ -1812,19 +1818,7 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       front: ConversationRun["front"],
       hears: ConversationHears = {},
-    ): {
-      launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
-      onToolsUnavailable(listener: () => void): () => void;
-      discoverOnlyUnlisted(): boolean;
-      setProgramVersion(version: string | null): void;
-      programVersion(): string | null;
-      setModel(model: string | null): void;
-      setPartDelivery(verified: boolean): void;
-      prepareCheckTask(): Promise<string | null>;
-      deliverPreloadedCheckTask(record?: boolean): string | null;
-      end(): Promise<void>;
-    } {
+    ) {
       let version: string | null = null;
       let model: string | null = null;
       let partDelivery = false;
@@ -1841,25 +1835,25 @@ export function createAgents(options: AgentsOptions) {
       const issued = grantFor(pairingId, runGrant, () => sharedAccess);
       return {
         ...issued,
-        setProgramVersion: (reported) => {
+        setProgramVersion: (reported: string | null) => {
           version = reported;
         },
         programVersion: () => version,
-        setModel: (reported) => {
+        setModel: (reported: string | null) => {
           model = reported;
         },
-        setPartDelivery: (verified) => {
+        setPartDelivery: (verified: boolean) => {
           partDelivery = verified;
         },
-        prepareCheckTask: async () => {
-          const candidate =
-            sharedAccess ?? createAgentAccess(hostedAccessDeps, pairingId, runGrant);
-          const task = await prepareCheckFor(candidate, pairingId, front.mindId);
-          if (task !== null) sharedAccess = candidate;
-          return task;
-        },
-        deliverPreloadedCheckTask: (record?: boolean) =>
-          sharedAccess?.deliverPreloadedCheckTask?.(record) ?? null,
+        ...createConversationPreloadHooks({
+          getAccess: () => sharedAccess,
+          createAccess: () => createAgentAccess(hostedAccessDeps, pairingId, runGrant),
+          setAccess: (access) => {
+            sharedAccess = access;
+          },
+          prepareCheck: (access) => prepareCheckFor(access, pairingId, front.mindId),
+          log: options.log,
+        }),
       };
     },
 

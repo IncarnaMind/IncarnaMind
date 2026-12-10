@@ -143,6 +143,11 @@ import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
+  attachDeliveredMeetingTranscript,
+  type ConversationPreloadHooks,
+  prepareMeetingTranscriptForTurn,
+} from "./preloadMeetingTranscript";
+import {
   createRunReadTracker,
   type EarlierReadingState,
   earlierReadingFrom,
@@ -273,7 +278,7 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
   return false;
 };
 
-interface ConversationTurnGrant {
+interface ConversationTurnGrant extends Partial<ConversationPreloadHooks> {
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
   onToolsUnavailable?(listener: () => void): () => void;
   discoverOnlyUnlisted?(): boolean;
@@ -282,8 +287,6 @@ interface ConversationTurnGrant {
   programVersion?(): string | null;
   setModel?(model: string | null): void;
   setPartDelivery?(verified: boolean): void;
-  prepareCheckTask?(): Promise<string | null>;
-  deliverPreloadedCheckTask?(record?: boolean): string | null;
   end(): Promise<void>;
 }
 
@@ -4801,15 +4804,25 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
+    const isMeetingNotes = noteAskPurpose.isMeetingNotesPurpose(turn.purpose);
     let preloadedCheckTask: string | undefined;
     let checkPreloadAttempted = false;
+    let preloadedMeetingTranscript: string | undefined;
+    let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     const promptForTurn = (resume: boolean, recordDelivery = false) => {
       const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
       turn.request = wordsNow;
-      const meeting = withMeetingTemplate(
-        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) ?? null,
+      const live = withMeetingTemplate(
+        options.liveMeeting?.(mindId, isMeetingNotes) ?? null,
         resolvedMeetingTemplate,
+      );
+      const meeting = attachDeliveredMeetingTranscript(
+        live,
+        preloadedMeetingTranscript,
+        grant.deliverPreloadedMeetingTranscript,
+        recordDelivery,
+        current ?? latest,
       );
       const ok = !resume && !fallbackPartBound.has(conversation.id);
       const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
@@ -4838,12 +4851,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (signal.aborted) {
         return { kind: "failed" as const, reason: "other" as const };
       }
-      if (
-        resolvedMeetingTemplate === undefined &&
-        noteAskPurpose.isMeetingNotesPurpose(turn.purpose)
-      ) {
+      if (resolvedMeetingTemplate === undefined && isMeetingNotes) {
         resolvedMeetingTemplate =
           (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
+        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+      }
+      if (!transcriptPreloadAttempted) {
+        transcriptPreloadAttempted = true;
+        preloadedMeetingTranscript = await prepareMeetingTranscriptForTurn(
+          turn,
+          isMeetingNotes,
+          () => options.liveMeeting?.(mindId, true) ?? null,
+          grant.prepareMeetingTranscript,
+        );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
       if (
@@ -4883,7 +4903,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               instructions: instructionsOf(options.language?.() ?? null),
               prompt: promptForTurn(resume, false),
               buildPrompt: () => promptForTurn(resume, false),
-              ...((turn.fix !== undefined || preloadedCheckTask !== undefined) && {
+              ...((turn.fix !== undefined ||
+                preloadedCheckTask !== undefined ||
+                preloadedMeetingTranscript !== undefined) && {
                 deliverPrompt: () => promptForTurn(resume, true),
               }),
               onProgramVersion: (reported) =>
