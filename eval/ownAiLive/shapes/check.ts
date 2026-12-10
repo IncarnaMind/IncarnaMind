@@ -3,6 +3,8 @@ import { join } from "node:path";
 import type { LiveShapeCase } from "../fixtures";
 import type { LiveShape } from "../shapeRegistry";
 
+const RULE_PART = /Part \d+ of \d+ of the rules/;
+
 const CHECK_RE =
   /Check every claim|核对这篇笔记里的每一条说法|对照这篇笔记的搜索范围核对|核对你刚才写的三点摘要/i;
 
@@ -67,7 +69,12 @@ export const shape: LiveShape = {
       const solarCite = helpers.findHandle(handles, "22%");
       const onTimeCite = helpers.findHandle(handles, "96.7%");
 
-      const checked = await session.mcp.callTool("check_mind_yourself", { mindId });
+      let checked = await session.mcp.callTool("check_mind_yourself", { mindId });
+      // Under Antigravity's result bound the rules come first, in parts with no sentence (#4339).
+      for (let parts = 0; parts < 8 && RULE_PART.test(String(checked.more ?? "")); parts++) {
+        if (Array.isArray(checked.sentences) && checked.sentences.length > 0) break;
+        checked = await session.mcp.callTool("check_mind_yourself", { mindId, task: checked.task });
+      }
       if (Array.isArray(checked.passages) && checked.passages.length > 0) {
         await helpers.handlePreloadedCheck(session, sessionId, { ...checked, mindId }, emitReply);
         return;
