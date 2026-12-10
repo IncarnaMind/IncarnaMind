@@ -276,4 +276,111 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
       await rm(temp, { recursive: true, force: true });
     }
   }, 60_000);
+
+  // protects=a sealed ACP check fails closed with isolation when a worker calls read_file or read_mind after report_check, preserving already-landed marks and spawning no replacement worker (#4213); fails_when=a stray call after report_check continues silently, wipes landed marks, or spawns a fresh worker after an isolation breach
+  it.each(["read_file", "read_mind"] as const)(
+    "fails closed with isolation when a sealed Antigravity worker calls %s after report_check",
+    async (strayTool) => {
+      const temp = await mkdtemp(join(tmpdir(), `im-co-stray-${strayTool}-`));
+      const outMd = join(temp, "report.md");
+      const outJson = join(temp, "report.json");
+      try {
+        let failedExit = false;
+        try {
+          await execFileAsync(
+            process.execPath,
+            [
+              "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+              "--import",
+              "./eval/ownAiLive/tsLoader.mjs",
+              "eval/ownAiLive/profile.ts",
+              "--program",
+              "antigravity",
+              "--mode",
+              "acts",
+              "--shapes",
+              "check-one",
+              "--dry-run",
+              "--data-dir",
+              temp,
+              "--out",
+              outMd,
+            ],
+            {
+              cwd: REPO_ROOT,
+              timeout: 120_000,
+              maxBuffer: 10 * 1024 * 1024,
+              env: { ...process.env, EVAL_CHECK_ONE_STRAY_AFTER_REPORT: strayTool },
+            },
+          );
+        } catch {
+          failedExit = true;
+        }
+        expect(failedExit).toBe(true);
+
+        const report = JSON.parse(await readFile(outJson, "utf8")) as CheckOneReport;
+        const whole = report.steps.find((s) => s.id === "whole-note");
+        expect(whole?.errors.some((e) => e.includes("problem=isolation"))).toBe(true);
+        expect(whole?.workerRuns).toBe(2);
+        expect(whole?.markDetails.total).toBe(30);
+        // Landed first-page marks stay; remaining sentences stay unchecked until the User presses Check again.
+        expect(whole?.markDetails.supported ?? 0).toBeGreaterThanOrEqual(2);
+        expect(whole?.markDetails.notChecked ?? 0).toBeGreaterThan(0);
+      } finally {
+        await rm(temp, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
+
+  // protects=sealed Antigravity whole-Note Check neither advertises read_mind in tools/list nor exceeds Antigravity's spill threshold on any check_mind_yourself or report_check response (#4213); fails_when=read_mind is listed on a check grant or a check response exceeds 22000 bytes and triggers a spilled read_file isolation breach
+  it("completes 30-sentence Antigravity Check with zero isolation breaches under spill and unlisted-tool traps", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "im-co-agy-guard-"));
+    const outMd = join(temp, "report.md");
+    const outJson = join(temp, "report.json");
+    try {
+      await execFileAsync(
+        process.execPath,
+        [
+          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+          "--import",
+          "./eval/ownAiLive/tsLoader.mjs",
+          "eval/ownAiLive/profile.ts",
+          "--program",
+          "antigravity",
+          "--mode",
+          "acts",
+          "--shapes",
+          "check-one",
+          "--dry-run",
+          "--data-dir",
+          temp,
+          "--out",
+          outMd,
+        ],
+        {
+          cwd: REPO_ROOT,
+          timeout: 120_000,
+          maxBuffer: 10 * 1024 * 1024,
+          env: {
+            ...process.env,
+            EVAL_CHECK_ONE_SPILL_BYTES: "22000",
+            EVAL_CHECK_ONE_STRAY_IF_LISTED: "read_mind",
+          },
+        },
+      );
+
+      const report = JSON.parse(await readFile(outJson, "utf8")) as CheckOneReport;
+      const whole = report.steps.find((s) => s.id === "whole-note");
+      expect(whole?.errors).toEqual([]);
+      expect(whole?.workerRuns).toBe(2);
+      expect(whole?.markDetails.total).toBe(30);
+      expect(whole?.markDetails.supported).toBe(27);
+      expect(whole?.markDetails.contradicted).toBe(1);
+      expect(whole?.markDetails.unsupported).toBe(1);
+      expect(whole?.markDetails.notChecked).toBe(1);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

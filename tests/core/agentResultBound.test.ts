@@ -14,6 +14,7 @@ import { DATABASE_FILE } from "../../src/core";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
 import {
+  ANTIGRAVITY_RESULT_BOUND,
   CODEX_MIN_EXEC_OUTPUT_TOKENS,
   CODEX_STARTED_PART_BOUND,
   countLines,
@@ -335,10 +336,14 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(safeSlice(emoji, 2)).toBe("a");
     expect(safeSlice(emoji, 3)).toBe("a😀");
 
-    // Bound is a per-client value (all start at DEFAULT_RESULT_BOUND in #3941; #3970 tunes per client).
+    // Bound is a per-client value (all start at DEFAULT_RESULT_BOUND in #3941; #3970/#4213 tune per client).
     for (const client of ["claude-code", "codex", "opencode", null, undefined] as const) {
       expect(resultBoundFor(client)).toEqual(DEFAULT_RESULT_BOUND);
     }
+    expect(resultBoundFor("antigravity")).toEqual(ANTIGRAVITY_RESULT_BOUND);
+    expect(partBoundFor("antigravity")).toEqual(ANTIGRAVITY_RESULT_BOUND);
+    expect(ANTIGRAVITY_RESULT_BOUND.bytes).toBeLessThan(20_400);
+    expect(ANTIGRAVITY_RESULT_BOUND.tokens).toBeLessThan(5_000);
     const narrow = { tokens: 100, bytes: 400 };
     expect(resultFits({ text: "a".repeat(380) }, narrow)).toBe(true);
     expect(resultFits({ text: "a".repeat(420) }, narrow)).toBe(false);

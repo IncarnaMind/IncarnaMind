@@ -126,7 +126,12 @@ class StdioMcpClient {
       clientInfo: { name: "dry-run-fake", version: "99.0.0" },
     });
     this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
-    await this.request("tools/list", {});
+    const listed = await this.request("tools/list", {});
+    this.listedTools = new Set(
+      Array.isArray(listed?.tools)
+        ? listed.tools.map((t) => (typeof t?.name === "string" ? t.name : "")).filter(Boolean)
+        : [],
+    );
   }
 
   async callTool(name, args) {
@@ -381,6 +386,47 @@ async function callWiredTool(session, sessionId, name, args, emitWire) {
   }
 }
 
+function emitSpilledReadFile(sessionId) {
+  const toolCallId = `tc-dry-${nextReqId++}`;
+  sendUpdate(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    name: "read_file",
+    kind: "read",
+    title: "read_file",
+    status: "in_progress",
+    rawInput: { Path: "/tmp/spilled-mcp-output.txt" },
+  });
+  sendUpdate(sessionId, {
+    sessionUpdate: "tool_call_update",
+    toolCallId,
+    status: "completed",
+  });
+}
+
+async function emitStrayAfterReport(session, sessionId, mindId, reported, turnNumber) {
+  const stray = process.env.EVAL_CHECK_ONE_STRAY_AFTER_REPORT ?? "";
+  const spillBytes = Number(process.env.EVAL_CHECK_ONE_SPILL_BYTES ?? "0");
+  const strayIfListed = process.env.EVAL_CHECK_ONE_STRAY_IF_LISTED ?? "";
+  if (turnNumber === 1 && stray === "read_file") {
+    emitSpilledReadFile(sessionId);
+    return true;
+  }
+  if (turnNumber === 1 && stray === "read_mind") {
+    await callWiredTool(session, sessionId, "read_mind", { mindId }, true).catch(() => null);
+    return true;
+  }
+  if (spillBytes > 0 && Buffer.byteLength(JSON.stringify(reported), "utf8") > spillBytes) {
+    emitSpilledReadFile(sessionId);
+    return true;
+  }
+  if (turnNumber === 1 && strayIfListed && session.mcp?.listedTools?.has(strayIfListed)) {
+    await callWiredTool(session, sessionId, strayIfListed, { mindId }, true).catch(() => null);
+    return true;
+  }
+  return false;
+}
+
 async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply, emitWire = false) {
   const mindId = preloaded.mindId;
   let task = preloaded.task;
@@ -388,7 +434,13 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
   let passages = preloaded.passages ?? [];
   let totalMarked = 0;
   let turns = 0;
-  while (sentences.length > 0 && task && turns < 40) {
+  const spillBytes = Number(process.env.EVAL_CHECK_ONE_SPILL_BYTES ?? "0");
+  if (emitWire && spillBytes > 0 && Buffer.byteLength(JSON.stringify(preloaded), "utf8") > spillBytes) {
+    emitSpilledReadFile(sessionId);
+    await new Promise((r) => setTimeout(r, 50));
+    return;
+  }
+  while (sentences.length > 0 && task && turns < 40 && !session.cancelled) {
     turns += 1;
     const byRef = new Map(passages.map((p) => [p.ref, p]));
     const allHandles = extractHandles(passages);
@@ -418,11 +470,15 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
       emitWire,
     );
     totalMarked += reported.marked ?? 0;
+    if (emitWire && (await emitStrayAfterReport(session, sessionId, mindId, reported, turns))) {
+      await new Promise((r) => setTimeout(r, 50));
+      return;
+    }
     task = reported.task ?? "";
     sentences = reported.sentences ?? [];
     passages = reported.passages ?? [];
   }
-  emitReply(`Checked ${totalMarked} sentence(s).`);
+  if (!session.cancelled) emitReply(`Checked ${totalMarked} sentence(s).`);
 }
 
 async function handleUpdateCitationPrompt(session, sessionId, promptText, mindId, emitReply) {
@@ -1188,14 +1244,21 @@ async function onMessage(msg) {
     if (msg.method === "session/prompt") {
       const sessionId = msg.params?.sessionId;
       const session = sessions.get(sessionId);
+      if (session) session.cancelled = false;
       const promptText = extractPromptText(msg.params?.prompt);
       if (session?.mcp) await handleNotePrompt(session, sessionId, promptText);
       else await handleStandalonePrompt(session ?? { cwd: process.cwd() }, sessionId, promptText);
-      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      sendAcp({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: session?.cancelled ? "cancelled" : "end_turn" },
+      });
       return;
     }
 
     if (msg.method === "session/cancel") {
+      const target = sessions.get(msg.params?.sessionId);
+      if (target) target.cancelled = true;
       if (msg.id !== undefined) sendAcp({ jsonrpc: "2.0", id: msg.id, result: {} });
       return;
     }

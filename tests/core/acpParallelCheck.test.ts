@@ -3,6 +3,17 @@ import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { AgentCheckSentence } from "../../src/core/agents/access";
 import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
+import {
+  isAcpCheckClient,
+  isSealedCheckClient,
+  NOTE_CONVERSATION_CLIENTS,
+  type NoteConversationClientId,
+} from "../../src/core/agents/clientDefinitions";
+import {
+  ANTIGRAVITY_RESULT_BOUND,
+  resultBoundFor,
+  resultFits,
+} from "../../src/core/agents/resultBound";
 import type { AgentLaunch, NoteTurnEvent, OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -79,7 +90,8 @@ async function runCheckWorker(agent: Agent, mindId: string, seenN: number[]): Pr
 async function setupCheckNote(
   sentenceCount: number,
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
-  client: "antigravity" | "claude-code" = "antigravity",
+  client: NoteConversationClientId = "antigravity",
+  options: { verbosePassages?: boolean } = {},
 ) {
   const runs: RunRequest[] = [];
   let callbackError: unknown = null;
@@ -115,12 +127,16 @@ async function setupCheckNote(
   );
 
   const sourceDir = await createSourceFolder();
+  const detailTail = options.verbosePassages
+    ? ` Detailed operational log covering terminal crane utilization, berth scheduling, customs turnaround, fuel efficiency, and cold-chain temperature compliance across Seattle, Rotterdam, and Singapore terminals for quarterly audit verification.`
+    : "";
   const docLines = [
     "# Harbour Crossings",
     "",
     ...Array.from(
       { length: sentenceCount },
-      (_, i) => `Harbour crossing ${i + 1} carried ${1000 + i} passengers in 2026.`,
+      (_, i) =>
+        `Harbour crossing ${i + 1} carried ${1000 + i} passengers in 2026.${detailTail}${options.verbosePassages ? "\n" : ""}`,
     ),
   ].join("\n");
   const filePath = await writeSourceFile(sourceDir, "Harbour-Crossings.md", docLines);
@@ -361,4 +377,125 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
     view.client.doc.destroy();
     expect(view.health.supported).toBe(30);
   });
+
+  // protects=every program's sealed Check grant exposes exact CHECK_RUN_TOOLS on MCP tools/list so non-check tools like read_mind and propose_changes are never advertised (#4213); fails_when=any program's check grant omits allowedTools or advertises extra tools
+  it("exposes exact CHECK_RUN_TOOLS on MCP tools/list for a check grant on every program", async () => {
+    const checkClients = NOTE_CONVERSATION_CLIENTS.filter(
+      (c) => isSealedCheckClient(c) || isAcpCheckClient(c),
+    );
+    expect(checkClients.length).toBeGreaterThanOrEqual(8);
+    const expectedTools = [...CHECK_RUN_TOOLS].sort();
+
+    for (const client of checkClients) {
+      let listedNames: string[] = [];
+      const setup = await setupCheckNote(
+        2,
+        async (agent) => {
+          const listed = await agent.listTools();
+          listedNames = listed.tools.map((t) => t.name).sort();
+          return runCheckWorker(agent, setup.mindId, []);
+        },
+        client,
+      );
+      try {
+        const start = await setup.core.checkItem({ item: { kind: "note", mindId: setup.mindId } });
+        expect(start, client).toMatchObject({ kind: "own-ai", start: { kind: "started" } });
+        await expect.poll(() => setup.checkEnds.length, { timeout: 15_000 }).toBe(1);
+        setup.throwIfCallbackFailed();
+        expect(setup.checkEnds[0]?.outcome, client).toBe("landed");
+        expect(listedNames, `${client} tools/list`).toEqual(expectedTools);
+        expect(listedNames, `${client} must not list read_mind`).not.toContain("read_mind");
+        expect(listedNames, `${client} must not list propose_changes`).not.toContain(
+          "propose_changes",
+        );
+      } finally {
+        setup.mindClient.doc.destroy();
+        setup.core.close();
+      }
+    }
+  }, 60_000);
+
+  // protects=every check_mind_yourself and report_check result in a sealed Antigravity Check stays within ANTIGRAVITY_RESULT_BOUND (under Antigravity's ~23.8 kB spill threshold) while still finishing all 30 sentences (#4213); fails_when=any sealed Check response exceeds resultBoundFor("antigravity") or sentences are dropped
+  it("keeps every sealed Check response within ANTIGRAVITY_RESULT_BOUND on antigravity", async () => {
+    const bound = resultBoundFor("antigravity");
+    expect(bound).toEqual(ANTIGRAVITY_RESULT_BOUND);
+    const seenSizes: { tool: string; jsonBytes: number; wireBytes: number; fits: boolean }[] = [];
+
+    const setup = await setupCheckNote(
+      30,
+      async (agent) => {
+        const firstRaw = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: setup.mindId },
+        });
+        const first = structured<{
+          task?: string;
+          sentences?: AgentCheckSentence[];
+          passages?: { text?: string }[];
+        }>(firstRaw);
+        seenSizes.push({
+          tool: "check_mind_yourself",
+          jsonBytes: Buffer.byteLength(JSON.stringify(first), "utf8"),
+          wireBytes: Buffer.byteLength(JSON.stringify(firstRaw), "utf8"),
+          fits: resultFits(first, bound),
+        });
+        let task = first.task ?? "";
+        let sentences = first.sentences ?? [];
+        let handle = extractFirstHandle(first.passages);
+        while (sentences.length > 0 && task) {
+          const reportedRaw = await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: setup.mindId,
+              task,
+              results: sentences.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: handle ? [handle] : [],
+              })),
+            },
+          });
+          const reported = structured<{
+            task?: string;
+            sentences?: AgentCheckSentence[];
+            passages?: { text?: string }[];
+          }>(reportedRaw);
+          seenSizes.push({
+            tool: "report_check",
+            jsonBytes: Buffer.byteLength(JSON.stringify(reported), "utf8"),
+            wireBytes: Buffer.byteLength(JSON.stringify(reportedRaw), "utf8"),
+            fits: resultFits(reported, bound),
+          });
+          task = reported.task ?? "";
+          sentences = reported.sentences ?? [];
+          const nextHandle = extractFirstHandle(reported.passages);
+          if (nextHandle) handle = nextHandle;
+        }
+        return { kind: "finished", reply: "Checked." };
+      },
+      "antigravity",
+      { verbosePassages: true },
+    );
+
+    try {
+      const start = await setup.core.checkItem({ item: { kind: "note", mindId: setup.mindId } });
+      expect(start).toMatchObject({ kind: "own-ai", start: { kind: "started" } });
+      await expect.poll(() => setup.checkEnds.length, { timeout: 20_000 }).toBe(1);
+      setup.throwIfCallbackFailed();
+      expect(setup.checkEnds[0]?.outcome).toBe("landed");
+      expect(seenSizes.length).toBeGreaterThanOrEqual(4);
+      for (const entry of seenSizes) {
+        expect(entry.fits, `${entry.tool} jsonBytes=${entry.jsonBytes}`).toBe(true);
+        expect(entry.jsonBytes, `${entry.tool} jsonBytes`).toBeLessThanOrEqual(bound.bytes);
+        expect(entry.wireBytes, `${entry.tool} wireBytes`).toBeLessThan(41_500);
+      }
+      await setup.mindClient.settled();
+      const view = await noteCheckView(setup.core, setup.mindId);
+      view.client.doc.destroy();
+      expect(view.health.supported).toBe(30);
+    } finally {
+      setup.mindClient.doc.destroy();
+      setup.core.close();
+    }
+  }, 60_000);
 });
