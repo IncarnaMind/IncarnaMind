@@ -116,6 +116,7 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
       );
 
       expect(stdout).toContain("One-sentence Check Profile — Antigravity CLI");
+      const markdown = await readFile(outMd, "utf8");
       const report = JSON.parse(await readFile(outJson, "utf8")) as CheckOneReport;
       expect(report.program).toBe("antigravity");
       expect(report.mode).toBe("acts");
@@ -131,9 +132,28 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
         expect(step.errors, `${step.id} errors`).toEqual([]);
         expect(step.aiRequests, `${step.id} aiRequests`).toBeGreaterThanOrEqual(1);
         expect(step.mark, `${step.id} mark`).not.toBe("unmarked");
+        expect(step.profile, `${step.id} profile`).toBeDefined();
+        const profile = step.profile;
+        if (profile) {
+          expect(profile.stretches.length, `${step.id} stretches`).toBeGreaterThan(0);
+          expect(profile.accountedPct, `${step.id} accountedPct`).toBeGreaterThanOrEqual(99);
+          expect(profile.accountedPct, `${step.id} accountedPct`).toBeLessThanOrEqual(101);
+          expect(profile.totals.modelTurns, `${step.id} modelTurns`).toBeGreaterThanOrEqual(1);
+          expect(profile.totals.tools, `${step.id} tools`).toBeGreaterThanOrEqual(1);
+          expect(
+            profile.stretches.some((s) => s.meta?.toolName === "report_check"),
+            `${step.id} report_check stretch`,
+          ).toBe(true);
+          expect(profile.resultOnScreenMs, `${step.id} resultOnScreenMs`).not.toBeNull();
+        }
       }
       const byId = Object.fromEntries(report.steps.map((step) => [step.id, step]));
       expect(byId["whole-note"]?.markDetails.total).toBe(30);
+      expect(byId["whole-note"]?.profile?.checkCounts?.total).toBe(30);
+      expect(markdown).toContain("## Per-stretch summary");
+      expect(markdown).toContain("## Per-request stretch tables");
+      expect(markdown).toContain("report_check");
+      expect(markdown.match(/\| \| \*\*TOTAL\*\* \|/g)).toHaveLength(5);
       expect(byId["check-now"]?.markDetails.state).toBe("supported");
       expect(byId["search-all"]?.markDetails.state).toBe("supported");
       expect(byId["search-all"]?.markDetails.widened).toBe(true);

@@ -30,7 +30,7 @@ import {
   PICTURE_NODE,
 } from "../../src/core/api";
 import type { NodeJSON } from "../../src/shared/blockJson";
-import type { LiveProgramId } from "./fixtures";
+import { type LiveProgramId, PROGRAM_SPECS } from "./fixtures";
 import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
@@ -38,6 +38,14 @@ import {
   toNoteMode,
 } from "./hostTypes";
 import { buildAcceptProposalsUpdate } from "./noteInspect";
+import {
+  buildRequestProfile,
+  type RequestProfile,
+  renderPerRequestStretchTablesMarkdown,
+  renderPerStretchSummaryMarkdown,
+  type TraceEvent,
+  type WireEvent,
+} from "./stretches";
 
 const SEEDED_TRANSCRIPT_ME: readonly string[] = [
   "We finished the Rotterdam warehouse cold-storage retrofit on Tuesday and cut refrigeration power draw by 18 percent.",
@@ -108,6 +116,7 @@ export interface MeetingTemplateRunResult {
   wallSec: number;
   aiRequests: number;
   promptSent: string | null;
+  profile?: RequestProfile;
   refill?: RefillCheckResult;
   existingUserBlocks?: ExistingUserBlocksCheckResult;
   errors: string[];
@@ -573,9 +582,14 @@ async function readTraceDetails(
   runDataDir: string,
   conversationId: string | null,
   turnId: string | null,
-): Promise<{ promptSent: string | null; proposeCalls: number; refusedProposeCalls: number }> {
+): Promise<{
+  promptSent: string | null;
+  proposeCalls: number;
+  refusedProposeCalls: number;
+  traceEvents: TraceEvent[];
+}> {
   if (!conversationId || !turnId) {
-    return { promptSent: null, proposeCalls: 0, refusedProposeCalls: 0 };
+    return { promptSent: null, proposeCalls: 0, refusedProposeCalls: 0, traceEvents: [] };
   }
   const tracePath = join(runDataDir, "request-traces", conversationId, `${turnId}.jsonl`);
   let events: Record<string, unknown>[] = [];
@@ -607,7 +621,12 @@ async function readTraceDetails(
     }
   }
   const succeeded = proposeEnds > 0 ? proposeEnds : refusedProposeCalls > 0 ? 0 : proposeStarts;
-  return { promptSent, proposeCalls: succeeded, refusedProposeCalls };
+  return {
+    promptSent,
+    proposeCalls: succeeded,
+    refusedProposeCalls,
+    traceEvents: events as unknown as TraceEvent[],
+  };
 }
 
 export async function runMeetingTemplates(options: {
@@ -785,6 +804,8 @@ export async function runMeetingTemplates(options: {
 
     const wireStartIdx = (await readJsonl<RawWireEntry>(wireOut)).length;
     const t0 = Date.now();
+    let firstWordsMs: number | null = null;
+    let landedResultMs: number | null = null;
     const errors: string[] = [];
     const answeredIds = new Set<string>();
     let activeTurnId: string | null = null;
@@ -793,7 +814,7 @@ export async function runMeetingTemplates(options: {
     const donePromise = new Promise<NoteTurnEvent>((resolve) => {
       resolveDone = resolve;
     });
-    const buffered: NoteTurnEvent[] = [];
+    const buffered: { ev: NoteTurnEvent; atMs: number }[] = [];
 
     const answerQuestions = (ev: NoteTurnEvent) => {
       for (const q of ev.questions) {
@@ -804,20 +825,27 @@ export async function runMeetingTemplates(options: {
         });
       }
     };
-    const processEvent = (ev: NoteTurnEvent) => {
+    const processEvent = (ev: NoteTurnEvent, atMs: number) => {
       if (ev.turnId !== activeTurnId) return;
+      if (firstWordsMs === null && ev.reply.trim().length > 0) {
+        firstWordsMs = Math.max(0, atMs - t0);
+      }
+      if (landedResultMs === null && ev.doing?.kind === "landed" && ev.doing.what === "written") {
+        landedResultMs = Math.max(0, atMs - t0);
+      }
       answerQuestions(ev);
       if (ev.state !== "working") resolveDone(ev);
     };
     const unsub = await host.onNoteTurn((ev) => {
+      const now = Date.now();
       if (!activeTurnId) {
         if (!activeConversationId || ev.conversationId === activeConversationId) {
           answerQuestions(ev);
         }
-        buffered.push(ev);
+        buffered.push({ ev, atMs: now });
         return;
       }
-      processEvent(ev);
+      processEvent(ev, now);
     });
 
     try {
@@ -834,10 +862,10 @@ export async function runMeetingTemplates(options: {
       } else {
         activeConversationId = start.conversationId;
         activeTurnId = start.turnId;
-        for (const ev of buffered) processEvent(ev);
+        for (const item of buffered) processEvent(item.ev, item.atMs);
         buffered.length = 0;
         const nowEv = await host.noteTurnNow(start.conversationId);
-        if (nowEv) processEvent(nowEv);
+        if (nowEv) processEvent(nowEv, Date.now());
         let timerId: ReturnType<typeof setTimeout> | undefined;
         const result = await Promise.race([
           donePromise.then((value) => ({ status: "resolved" as const, value })),
@@ -865,14 +893,18 @@ export async function runMeetingTemplates(options: {
       unsub();
     }
 
-    const wallSec = Math.round(((Date.now() - t0) / 1000) * 100) / 100;
+    const finishedAtMs = Date.now();
+    const wallSec = Math.round(((finishedAtMs - t0) / 1000) * 100) / 100;
     let snapshot = await host.readMindSnapshot(seeded.mindId);
     let hadPendingProposal = false;
+    let noteAcceptMs: number | undefined;
     if (snapshot) {
       const accept = buildAcceptProposalsUpdate(snapshot);
       if (accept) {
         hadPendingProposal = true;
+        const a0 = Date.now();
         await host.applyMindUpdate(seeded.mindId, accept);
+        noteAcceptMs = Date.now() - a0;
         snapshot = await host.readMindSnapshot(seeded.mindId);
       }
     }
@@ -992,6 +1024,30 @@ export async function runMeetingTemplates(options: {
       );
     }
 
+    const isAcp = programId === "custom-acp" || PROGRAM_SPECS[programId].acpArgs.length > 0;
+    const turnWire = (allWire.slice(wireStartIdx) as unknown as WireEvent[]).filter(
+      (ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50,
+    );
+    const profile = isAcp
+      ? buildRequestProfile({
+          repeat: 1,
+          mode: "note",
+          lang: "en",
+          shape: "meeting-templates",
+          label: spec.label,
+          startedAtMs: t0,
+          finishedAtMs,
+          firstWordsMs,
+          landedResultMs,
+          wireEvents: turnWire,
+          traceEvents: traceDetails.traceEvents,
+          ...(noteAcceptMs !== undefined && { noteAcceptMs }),
+          noteSummary: inspected.citations > 0 ? "yes" : "no",
+          checkCounts: null,
+          errors,
+        })
+      : undefined;
+
     runs.push({
       id: spec.id,
       label: spec.label,
@@ -1005,6 +1061,7 @@ export async function runMeetingTemplates(options: {
       wallSec,
       aiRequests: Math.max(wireSummary.aiRequests, errors.length === 0 ? 1 : 0),
       promptSent: traceDetails.promptSent ?? wireSummary.promptSent,
+      ...(profile && { profile }),
       ...(refill && { refill }),
       ...(existingUserBlocks && { existingUserBlocks }),
       errors,
@@ -1086,6 +1143,16 @@ export function renderMeetingTemplatesMarkdown(report: MeetingTemplatesReport): 
         `| ${run.label} | ${yn(c.userTableKept)} | ${yn(c.userTypedLineKept)} | ${yn(run.refusedAndCorrected)} (${run.refusedProposeCalls}) | ${run.citationCount} | ${run.proposalCount} | ${run.wallSec.toFixed(2)}s |`,
       );
     }
+  }
+
+  const stretchProfiles = report.runs
+    .map((run) => run.profile)
+    .filter((p): p is RequestProfile => p !== undefined);
+  if (stretchProfiles.length > 0) {
+    lines.push(
+      ...renderPerStretchSummaryMarkdown(stretchProfiles),
+      ...renderPerRequestStretchTablesMarkdown(stretchProfiles, { showModePrefix: false }),
+    );
   }
 
   lines.push("", "## Prompts sent", "");
