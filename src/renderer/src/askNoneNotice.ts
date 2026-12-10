@@ -81,17 +81,18 @@ export type NoneNoticeDecision =
   | { kind: "cant-read"; wording: ErrorWording }
   | {
       kind: "paused";
-      reason: "local-mode" | "off" | "consent" | "unavailable";
+      reason: "local-mode" | "off" | "consent" | "unavailable" | "unreachable";
       wording: ErrorWording;
       settings: "ai" | "privacy";
+      actionLabel: MessageKey;
     };
 
 /**
- * Decides what notice to show when asking finds no AI that can read the target (#4275):
+ * Decides what notice to show when asking finds no AI that can read the target (#4275, #4292):
  * 1. Any active AI (hosted or outside) exists now, none reaches the target: the not-given line.
  * 2. No pairing at all: the connect-AI line.
- * 3. Every connected AI is paused or unavailable: one distinct line naming what is paused and
- *    pointing to Settings › Privacy or Settings › AI, never asking to connect an AI.
+ * 3. Every connected AI is paused, unreachable (local listener failed to open), or not found on
+ *    this computer: one distinct line naming what is wrong and pointing to Privacy or Settings › AI.
  */
 export function decideNoneNotice(
   {
@@ -102,6 +103,7 @@ export function decideNoneNotice(
     paused = null,
     tickedOnly = [],
     consentTakenBack = [],
+    listenerUnavailable = false,
   }: {
     pairings: readonly AgentPairing[];
     askable: readonly AgentPairing[];
@@ -110,16 +112,17 @@ export function decideNoneNotice(
     paused?: "local-mode" | null;
     tickedOnly?: readonly string[];
     consentTakenBack?: readonly string[];
+    listenerUnavailable?: boolean;
   },
   target: { documentId?: string; scope?: SearchScope; walled?: boolean },
 ): NoneNoticeDecision {
   const externalUsable =
-    !enabled || paused !== null
+    !enabled || paused !== null || listenerUnavailable
       ? []
       : tickedOnly.length > 0
         ? askable.filter((each) => !tickedOnly.includes(each.id))
         : askable;
-  const hostedUsable = paused !== null ? [] : hosted;
+  const hostedUsable = paused !== null || listenerUnavailable ? [] : hosted;
   const seen = new Set(hostedUsable.map((each) => each.id));
   const usable = [...hostedUsable, ...externalUsable.filter((each) => !seen.has(each.id))];
   if (usable.length > 0) {
@@ -134,6 +137,7 @@ export function decideNoneNotice(
       reason: "local-mode",
       wording: { key: "noteAsk.paused.localMode" },
       settings: "privacy",
+      actionLabel: "noteAsk.settingsPrivacy",
     };
   }
   const takenBackSet = new Set(consentTakenBack);
@@ -146,6 +150,7 @@ export function decideNoneNotice(
       reason: "off",
       wording: { key: "noteAsk.paused.off" },
       settings: "ai",
+      actionLabel: "meetings.notesAgent.settings",
     };
   }
   if (consentTakenBack.length > 0) {
@@ -155,6 +160,20 @@ export function decideNoneNotice(
       reason: "consent",
       wording: namedPausedWording(revoked, "noteAsk.paused.consent.one", "noteAsk.paused.consent"),
       settings: "privacy",
+      actionLabel: "noteAsk.allowInPrivacy",
+    };
+  }
+  if (listenerUnavailable) {
+    return {
+      kind: "paused",
+      reason: "unreachable",
+      wording: namedPausedWording(
+        pairings,
+        "noteAsk.paused.unreachable.one",
+        "noteAsk.paused.unreachable",
+      ),
+      settings: "ai",
+      actionLabel: "meetings.notesAgent.settings",
     };
   }
   return {
@@ -166,5 +185,6 @@ export function decideNoneNotice(
       "noteAsk.paused.unavailable",
     ),
     settings: "ai",
+    actionLabel: "meetings.notesAgent.settings",
   };
 }

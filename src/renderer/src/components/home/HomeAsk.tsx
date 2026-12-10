@@ -25,6 +25,7 @@ import { useAppStore } from "../../store";
 import { AskScopeChips } from "../AskScopeChips";
 import { AskArrowIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
+import { NoAiLine } from "../NoAiLine";
 import { ProblemLine } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { buttonStyle } from "../ui";
@@ -246,31 +247,12 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
           <NewMenu place="home" />
         </span>
       </div>
-      {noAi && starting && <ConnectLine testId="home-ask" />}
+      {noAi && starting && <NoAiLine testId="home-ask" />}
     </section>
   );
 }
 
-/** "Asking needs your AI · Connect your AI", as a Note's foot says it (#3764). */
-function ConnectLine({ testId }: { testId: string }) {
-  const t = useT();
-  const openSettings = useAppStore((state) => state.openSettings);
-  return (
-    <ProblemLine
-      role="status"
-      testId={`${testId}-no-ai`}
-      action={{
-        label: t("agents.install.connectYourAi"),
-        testId: `${testId}-connect`,
-        onClick: () => openSettings("ai"),
-      }}
-    >
-      {t("noteAsk.noAi")}
-    </ProblemLine>
-  );
-}
-
-/** Home's foot once it has Notes, with no AI app connected and no model: the line to connect one. */
+/** Home's foot once it has Notes, with no AI app connected or paused: the line for its state. */
 export function HomeFootConnect() {
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
@@ -278,7 +260,7 @@ export function HomeFootConnect() {
   if (agents === null || agents.length > 0 || !ownAiOnly) return null;
   return (
     <div data-testid="home-foot-ask" className="note-foot-ask px-6">
-      <ConnectLine testId="home-foot" />
+      <NoAiLine testId="home-foot" />
     </div>
   );
 }

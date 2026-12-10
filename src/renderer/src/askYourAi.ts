@@ -259,10 +259,12 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
     read();
     const stop = core.on("agents.changed", read);
     const stopLibrary = core.on("library.changed", read);
+    const stopFlows = core.on("dataFlows.changed", read);
     return () => {
       current = false;
       stop();
       stopLibrary();
+      stopFlows();
     };
   }, [mindId, folderId, documentId]);
 }

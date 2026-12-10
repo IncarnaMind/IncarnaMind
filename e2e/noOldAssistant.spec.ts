@@ -697,8 +697,8 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
     }, tickedId);
     await runFourAsks((entry) =>
       expectNotice(
-        "Claude Code is paused: its permission was turned off in Privacy.",
-        "Settings › Privacy",
+        "Claude Code is paused",
+        "Allow it in Privacy",
         "Asking needs your AI",
         entry === "folder" || entry === "web" ? "privacy" : null,
       ),

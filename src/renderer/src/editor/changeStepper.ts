@@ -5,11 +5,12 @@ import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { resolveProposalsIn } from "../editWithAi";
 import {
+  groupChangeCardsIn,
   setSelectedCardIds,
   setShortcutTargetIds,
   shortcutProposalIdsIn,
 } from "./changeCardDecorations";
-import { type ChangeCardGroup, groupChangeCards } from "./changeCards";
+import type { ChangeCardGroup } from "./changeCards";
 import { useChangeCardsLayout } from "./changeCardsLayout";
 import {
   type CardSnapshot,
@@ -17,7 +18,7 @@ import {
   nextCardAfterRemoved,
   resolveSteppedCard,
 } from "./changeStepperState";
-import { clearHovered, type PendingProposal, pendingIn } from "./proposalReview";
+import { clearHovered, type PendingProposal } from "./proposalReview";
 
 export { type CardSnapshot, nextCardAfterRemoved, resolveSteppedCard };
 
@@ -106,8 +107,7 @@ export function resolveCardsAndAdvance(
   outcome: "accept" | "reject",
 ): { resolved: boolean; nextCard: ChangeCardGroup | null } {
   if (editor.isDestroyed || ids.length === 0) return { resolved: false, nextCard: null };
-  const nonTheirsCards = () =>
-    groupChangeCards(editor.state.doc, pendingIn(editor.state)).filter((card) => !card.theirs);
+  const nonTheirsCards = () => groupChangeCardsIn(editor.state).filter((card) => !card.theirs);
   const beforeCards = nonTheirsCards();
   const targeted = beforeCards.filter((card) => cardHasAnyId(card, ids));
   resolveProposalsIn(editor, mindId, ids, outcome);

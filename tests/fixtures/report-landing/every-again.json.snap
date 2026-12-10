@@ -62,7 +62,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -144,7 +145,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -159,7 +161,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The harbour wall is 12 metres high.",
           "evidence": null,
           "says": null,
@@ -209,7 +212,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -284,7 +288,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -366,7 +371,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -381,7 +387,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The harbour wall is 12 metres high.",
           "evidence": null,
           "says": null,
@@ -431,7 +438,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -508,7 +516,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -590,7 +599,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -605,7 +615,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The harbour wall is 12 metres high.",
           "evidence": null,
           "says": null,
@@ -655,7 +666,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -670,7 +682,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Neap tides rise 1 metre at the harbour.",
           "evidence": {
             "pageFrom": 1,
@@ -752,7 +765,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -789,7 +803,7 @@
       "how": "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
       "checked": {
         "models": [
-          "Claude Code (Not recorded), 3 sentence checks"
+          "Claude Code, 3 sentence checks"
         ],
         "supported": 0,
         "needLook": 1,

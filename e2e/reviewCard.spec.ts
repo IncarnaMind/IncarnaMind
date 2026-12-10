@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import {
-  askInAssistant,
   boxBottom,
   boxesOverlap,
   boxOf,
@@ -16,11 +15,16 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A change's review card (#1358, #1826): beside the change in the page's right margin when about
@@ -77,74 +81,88 @@ test.afterEach(async () => {
 });
 
 test("a change's card sits in the margin beside it, or at the page's foot, never over the change or the next line, in English and Chinese at 900 and 1440", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await enterContent(window);
-  await window.keyboard.type(SHORT);
-  await window.keyboard.press("Enter");
-  await window.keyboard.type(LONG);
-  await expect(editor.locator(":scope > p")).toHaveText([SHORT, LONG]);
+  const scenarioDir = await createDataFolder();
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await enterContent(window);
+    await window.keyboard.type(SHORT);
+    await window.keyboard.press("Enter");
+    await window.keyboard.type(LONG);
+    await expect(editor.locator(":scope > p")).toHaveText([SHORT, LONG]);
 
-  await askInAssistant(window, "Rewrite the intro to be clearer");
-  const inserts = editor.locator("ins.proposal-insert");
-  await expect(inserts).toHaveCount(2);
-  await pointAndClick(window, editor.getByTestId("change-was").nth(1));
-  await expect(editor.locator("[data-original-shown]")).toHaveCount(1);
-  const card = window.getByTestId("change-bar");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [
+        { paragraph: "¶1", text: "High water comes twice daily." },
+        { paragraph: "¶2", text: "Sailings follow the lunar cycle." },
+      ],
+    });
+    await askNoteOwnAi(window, "Rewrite the intro to be clearer");
+    const inserts = editor.locator("ins.proposal-insert");
+    await expect(inserts).toHaveCount(2);
+    await pointAndClick(window, editor.getByTestId("change-was").nth(1));
+    await expect(editor.locator("[data-original-shown]")).toHaveCount(1);
+    const card = window.getByTestId("change-bar");
 
-  for (const [width, language] of [
-    [1440, "en"],
-    [900, "en"],
-    [1440, "zh-CN"],
-    [900, "zh-CN"],
-  ] as const) {
-    await setWindowSize(app, window, width, 900);
-    await setLanguage(window, language);
-    const page = await boxOf(window.locator(".mind-tab-page:visible"));
+    for (const [width, language] of [
+      [1440, "en"],
+      [900, "en"],
+      [1440, "zh-CN"],
+      [900, "zh-CN"],
+    ] as const) {
+      await setWindowSize(app, window, width, 900);
+      await setLanguage(window, language);
+      const page = await boxOf(window.locator(".mind-tab-page:visible"));
 
-    await inserts.nth(0).hover();
-    await expect(card).toHaveAccessibleName(
-      language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
-    );
-    const beside = await changeOnScreen(editor, inserts.nth(0));
-    const atFirst = await boxOf(card);
-    expect(boxesOverlap(atFirst, beside.change)).toBe(false);
-    expect(atFirst.x).toBeGreaterThanOrEqual(page.x);
-    expect(boxRight(atFirst)).toBeLessThanOrEqual(boxRight(page) + 1);
-    expect(boxBottom(atFirst)).toBeLessThanOrEqual(boxBottom(page) + 1);
-    await screenshot(window, `review-card-margin-${language}-${width}`);
+      await inserts.nth(0).hover();
+      await expect(card).toHaveAccessibleName(
+        language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
+      );
+      const beside = await changeOnScreen(editor, inserts.nth(0));
+      const atFirst = await boxOf(card);
+      expect(boxesOverlap(atFirst, beside.change)).toBe(false);
+      expect(atFirst.x).toBeGreaterThanOrEqual(page.x);
+      expect(boxRight(atFirst)).toBeLessThanOrEqual(boxRight(page) + 1);
+      expect(boxBottom(atFirst)).toBeLessThanOrEqual(boxBottom(page) + 1);
+      await screenshot(window, `review-card-margin-${language}-${width}`);
 
-    // Move away from change 1 so a narrow card anchored under it closes before hovering change 2.
-    await window.mouse.move(page.x + 8, page.y + 8);
-    await expect(card).not.toHaveAccessibleName(
-      language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
-    );
+      // Move away from change 1 so a narrow card anchored under it closes before hovering change 2.
+      await window.mouse.move(page.x + 8, page.y + 8);
+      await expect(card).not.toHaveAccessibleName(
+        language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
+      );
 
-    await inserts.nth(1).hover();
-    await expect(card).toHaveAccessibleName(
-      language === "en" ? "Change 2 of 2" : "第 2 处修订，共 2 处",
-    );
-    const wide = await changeOnScreen(editor, inserts.nth(1));
-    const atSecond = await boxOf(card);
-    expect(boxesOverlap(atSecond, wide.change)).toBe(false);
-    expect(atSecond.x).toBeGreaterThanOrEqual(page.x);
-    expect(boxRight(atSecond)).toBeLessThanOrEqual(boxRight(page) + 1);
-    expect(boxBottom(atSecond)).toBeLessThanOrEqual(boxBottom(page) + 1);
-    await screenshot(window, `review-card-dock-${language}-${width}`);
+      await inserts.nth(1).hover();
+      await expect(card).toHaveAccessibleName(
+        language === "en" ? "Change 2 of 2" : "第 2 处修订，共 2 处",
+      );
+      const wide = await changeOnScreen(editor, inserts.nth(1));
+      const atSecond = await boxOf(card);
+      expect(boxesOverlap(atSecond, wide.change)).toBe(false);
+      expect(atSecond.x).toBeGreaterThanOrEqual(page.x);
+      expect(boxRight(atSecond)).toBeLessThanOrEqual(boxRight(page) + 1);
+      expect(boxBottom(atSecond)).toBeLessThanOrEqual(boxBottom(page) + 1);
+      await screenshot(window, `review-card-dock-${language}-${width}`);
+    }
+  } finally {
+    await app.close();
+    await removeDataFolder(scenarioDir);
   }
 });
 
 test("a docked card scrolls its change above it only while the cursor is in the change", async () => {
   const files = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { home: files, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { home: files });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
-    // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await assertNoBuiltInChatModel(window);
     await importWordFile(app, window, files, "Long redline.docx", longRedline());
     const editor = window.getByTestId("mind-editor");
     const change = editor.locator("ins.proposal-theirs", { hasText: "ten working days" });
@@ -152,12 +170,12 @@ test("a docked card scrolls its change above it only while the cursor is in the 
 
     // The change at the page's foot: its card has nowhere to go but the foot, over it.
     await change.scrollIntoViewIfNeeded();
-    const page = await boxOf(window.locator(".mind-tab-page:visible"));
-    const below = boxBottom(page) - 30 - boxBottom(await boxOf(change));
-    await window.mouse.move(page.x + page.width / 2, page.y + page.height / 2);
+    const scroller = await boxOf(window.getByTestId("mind-scroller"));
+    const below = boxBottom(scroller) - 30 - boxBottom(await boxOf(change));
+    await window.mouse.move(scroller.x + scroller.width / 2, scroller.y + scroller.height / 2);
     await window.mouse.wheel(0, -below);
     await expect
-      .poll(async () => boxBottom(page) - boxBottom(await boxOf(change)))
+      .poll(async () => boxBottom(scroller) - boxBottom(await boxOf(change)))
       .toBeLessThanOrEqual(60);
 
     // Only pointed at, nothing scrolls under the pointer.
@@ -178,9 +196,10 @@ test("a docked card scrolls its change above it only while the cursor is in the 
 test("the card keeps its change while the pointer crosses another change to reach it", async () => {
   const files = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { home: files, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { home: files });
     await setWindowSize(app, window, 900, 900);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await importWordFile(app, window, files, "Long redline.docx", longRedline());
     const editor = window.getByTestId("mind-editor");
     const wide = editor.locator("ins.proposal-theirs", { hasText: "ten working days" });

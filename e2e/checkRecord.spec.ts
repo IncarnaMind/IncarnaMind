@@ -151,8 +151,15 @@ for (const language of ["en", "zh-CN"] as const) {
     // The supported sentence names the Document version it rests on: the file's own fingerprint.
     const sha = createHash("sha256").update(TIDES).digest("hex");
     expect(items[0]?.[column("SHA-256")]).toBe(sha);
-    expect(items[0]?.[column(text.model)]).toBe("Claude Code");
-    expect(items[0]?.[column(text.service)]).toBe(translate(language, "checkRecord.notRecorded"));
+    expect(items[0]?.[column(text.model)]).toBe("Claude Sonnet 5.5");
+    expect(items[0]?.[column(text.service)]).toBe("Claude Code");
+    expect(csv).toContain(
+      translate(language, "checkRecord.modelAt", {
+        name: "Claude Sonnet 5.5",
+        place: "Claude Code",
+      }),
+    );
+    expect(csv).not.toContain(translate(language, "checkRecord.notRecorded"));
     expect(items[0]?.[column(text.checked)]).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
     expect(items[1]?.[column("SHA-256")]).toBe("");
     const receipt = items[2];

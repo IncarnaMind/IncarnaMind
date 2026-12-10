@@ -11,6 +11,14 @@ import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
 import type {
+  ClaimPartJudgmentKey,
+  FigureScheduleModel,
+  FigureScheduleReason,
+} from "./chatModelNames";
+
+export type { FigureScheduleModel, FigureScheduleReason };
+
+import type {
   DeckProposal,
   DeckProposalAccepted,
   DeckProposalFitChoice,
@@ -548,8 +556,11 @@ export interface CreateMindInput {
  *   attributes and would strip alignment and row heights on write, so it opens these Notes
  *   read-only. Older content is version 67 content as it is: tables without `align` align left and
  *   rows without `height` size automatically.
+ * - 69: `claimCheck` marks may carry `agent` (the connected AI program's name, #4303). An older
+ *   editor's mark schema doesn't know `agent` and would strip it on write, so it opens these Notes
+ *   read-only. Older content is version 68 content as it is: marks without `agent` read as before.
  */
-export const CONTENT_SCHEMA_VERSION = 68;
+export const CONTENT_SCHEMA_VERSION = 69;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -946,6 +957,8 @@ export interface OutsideAgentRequest {
   source: "outside-agent";
   agent: string;
   pairingId: string;
+  /** Model id reported by the program when proposing, if known (#4303). */
+  modelId?: string;
   /** ISO 8601, UTC. */
   createdAt: string;
   /**
@@ -8357,7 +8370,7 @@ export interface ClaimFirstReading {
 /** A part keeps the model and time that judged it: checking another part again changes neither (#1667). */
 export interface ClaimCheckPart
   extends ClaimPartPlan,
-    Partial<Pick<ClaimCheckBasis, "checkedAt" | "providerId" | "modelId">> {
+    Partial<Pick<ClaimCheckBasis, "checkedAt" | "providerId" | "modelId" | "agent">> {
   verdict: ClaimVerdict | "not-checked" | "checking" | null;
   kept?: true;
   /**
@@ -8436,12 +8449,7 @@ export type ClaimPartJudgment = (
       kept?: true;
     }
 ) &
-  Partial<
-    Pick<
-      ClaimCheckBasis,
-      "id" | "request" | "action" | "text" | "scope" | "checkedAt" | "providerId" | "modelId"
-    >
-  >;
+  Partial<Pick<ClaimCheckBasis, ClaimPartJudgmentKey>>;
 
 export type ClaimPartFigure = FigureFinding & { result: ClaimPartJudgment };
 
@@ -8637,18 +8645,6 @@ export interface FigureSourceFooting {
   agrees: boolean | null;
 }
 
-export type FigureScheduleReason =
-  | "contradicted"
-  | "unsupported"
-  | "not-found"
-  | "quote-not-found"
-  | "needs-recheck"
-  | "doesnt-add-up"
-  | "differs-from-analysis"
-  | "units-may-differ"
-  | "overstated"
-  | "partly-supported";
-
 export interface FigureScheduleRow extends FigureFinding {
   number: number;
   /**
@@ -8662,7 +8658,7 @@ export interface FigureScheduleRow extends FigureFinding {
   sourceValue: number | null;
   sourceShown: string | null;
   checkedAt: string | null;
-  model: ChatModelChoice | null;
+  model: FigureScheduleModel | null;
   /** A Citation already follows the figure in the note, so Add as Citation has nothing to add. */
   cited: boolean;
   /** The User's own check of it (#1933), apart from IncarnaMind's. */
@@ -8692,7 +8688,7 @@ export interface FigureSchedule {
     ownViews: number;
   };
   checkedAt: string | null;
-  model: ChatModelChoice | null;
+  model: FigureScheduleModel | null;
   progress: { done: number; total: number } | null;
 }
 
@@ -8798,6 +8794,8 @@ export interface ClaimCheckScope {
   folderId: string | null;
   widened: boolean;
   chosen?: SearchScope;
+  /** Subset actually searched when an outside AI checked an unfiled, unscoped Note within its reach (#4292). */
+  searched?: SearchScope;
 }
 
 /**
@@ -8822,6 +8820,8 @@ export interface ClaimCheckBasis {
   /** The model that checked it; null on a mark made before it was kept. */
   providerId: string | null;
   modelId: string | null;
+  /** The User's own AI program that checked it (e.g. "Claude Code"); absent on older marks (#4303). */
+  agent?: string | null;
   /** The sentence as checked; part ranges index this exact text. */
   text: string;
   /** "supported" and "contradicted": the Passage that decides it, as a Citation found. */
@@ -11060,6 +11060,12 @@ export const aiUseKinds = [
   "sentence-checked",
   /** A sentence of the Mind's whose check a model replied to, left Not checked (#2897). */
   "sentence-asked",
+  /** A reply written by the User's own AI in a Note without changing the Note (#4303). */
+  "answer",
+  /** A Document search completed by the User's own AI for this Note (#4303). */
+  "search-documents",
+  /** A web search completed by the User's own AI for this Note (#4303). */
+  "search-web",
 ] as const;
 export type AiUseKind = (typeof aiUseKinds)[number];
 
@@ -11085,6 +11091,8 @@ export interface AiUseEntry {
   modelId: string | null;
   /** The outside agent that wrote it, by its name then (#352); null for IncarnaMind's own AI. */
   agent: string | null;
+  /** Check run request id matching `claimCheck.request` for sentence checks (#4303). */
+  checkRequest?: string | null;
   /** How much the AI wrote, in characters. */
   characters: number;
   /** The Blocks it made, by their stable ids; none for a rejected proposal, a suggestion or a check. */
@@ -11100,6 +11108,8 @@ export interface RecordAiUseInput {
   modelId?: string | null;
   /** The outside agent that wrote it (`AiUseEntry.agent`). */
   agent?: string | null;
+  /** Check run request id matching `claimCheck.request` for sentence checks (#4303). */
+  checkRequest?: string | null;
   characters: number;
   /**
    * The Blocks the insertion made, already in the Mind (send the Mind's update
@@ -14102,6 +14112,8 @@ export interface NoteTurn {
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;
+  /** The model id the program reported for this turn, or null if unreported / pre-#4303. */
+  model?: string | null;
   limit?: NoteTurnLimit;
   versions?: { found: string; lowest: string };
   /** Explicit purpose recorded when the request was sent (#4267). */

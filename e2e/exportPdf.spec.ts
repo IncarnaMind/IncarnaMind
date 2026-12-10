@@ -476,16 +476,19 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
   await openOptions(window, "Export options");
   await expect(format).toHaveValue("docx");
 
-  // PDF, with the Questions, saved: Export and ⇧⌘E make a PDF now, and the sheet remembers.
+  // PDF, with Sources list chosen and Include questions hidden (the Note holds no Question blocks),
+  // saved: Export and ⇧⌘E make a PDF now, and the sheet remembers.
   await format.selectOption("pdf");
-  const questions = sheet.getByTestId("export-include-questions");
-  await questions.check();
+  await expect(sheet.getByTestId("export-include-questions")).toHaveCount(0);
+  const place = sheet.getByTestId("export-citation-place");
+  await pointAndClick(window, sheet.getByTestId("export-citation-place-list").locator(".."));
   await sheet.getByTestId("export-save").click();
   await expect(sheet).toBeHidden();
   await expect(exportButton).toHaveAttribute("data-format", "pdf");
   await openOptions(window, "Export options");
   await expect(format).toHaveValue("pdf");
-  await expect(questions).toBeChecked();
+  await expect(place).toHaveAttribute("data-answer", "list");
+  await expect(sheet.getByTestId("export-include-questions")).toHaveCount(0);
   await window.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 

@@ -32,6 +32,7 @@ import type {
   OwnAiStatus,
 } from "../adapters";
 import type { AiOutputs } from "../aiOutputs";
+import { recordOwnAiTurnUses } from "../aiUseStatement/ownAiTurns";
 import {
   type CheckNumbering,
   type CheckShare,
@@ -80,6 +81,7 @@ import {
   type NoteTurnProblem,
   type NoteTurnReading,
   type NoteUnseenTurn,
+  type RecordAiUseInput,
   type RestoreDiscardedResult,
   type SearchScope,
 } from "../api";
@@ -136,8 +138,9 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
 import type { OwnAiNoteCheck } from "./ownRun";
-import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
+import { parseTurnSteps } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
   createRunReadTracker,
@@ -277,6 +280,7 @@ interface ConversationTurnGrant {
   toolsAlive?(): boolean;
   setProgramVersion?(version: string | null): void;
   programVersion?(): string | null;
+  setModel?(model: string | null): void;
   setPartDelivery?(verified: boolean): void;
   prepareCheckTask?(): Promise<string | null>;
   deliverPreloadedCheckTask?(record?: boolean): string | null;
@@ -289,6 +293,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode. */
   traceAllPrograms?: boolean;
   db: Database;
+  /** Writes durable `ai_use` rows when a turn ends (#4303). */
+  recordAiUse?(inputs: RecordAiUseInput[]): void;
   /** The agents the User can ask about this Note now (or about any Note when null), newest first. */
   askable(mindId: string | null): AgentPairing[];
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
@@ -494,6 +500,7 @@ interface TurnRow {
   seen_at: string | null;
   mode: string | null;
   purpose: string | null;
+  model: string | null;
   changed_count: number;
   note_changes: string;
   ended_at_ask: number;
@@ -1361,7 +1368,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return;
     }
     const preflight = preflighting.get(conversationId);
-    if (preflight) {
+    if (preflight && !preflight.stop.signal.aborted) {
       if (!options.lifetime.aborted) {
         try {
           options.turned(preflightEvent(preflight));
@@ -1537,58 +1544,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return earlierReadingFrom(versionsByTurn);
   };
 
-  const finishTurn = (
-    turnId: string,
-    outcome: NoteTurn["outcome"],
-    problem: NoteTurnProblem | null,
-    reply: string,
-    replyCitations: readonly NoteCitation[],
-    mode: string | null,
-    changedCount: number,
-    noteChanges: readonly NoteTurnChange[],
-    endedAtAsk = false,
-    runRecord?: TurnRunRecord,
-    problemDetail: StoredProblemDetail | null = null,
-    resultMeta: StoredResultMeta | null = null,
-    seenAt: string | null = null,
-  ) => {
-    const kept = runRecord ? persistedStepsOf(runRecord.steps, outcome === "stopped") : [];
-    const stepsJson = JSON.stringify(kept);
-    const workedMs = runRecord ? Math.max(0, Math.round(runRecord.workedMs)) : null;
-    const readingJson =
-      runRecord && runRecord.reading !== null ? JSON.stringify(runRecord.reading) : null;
-    const versionsJson = runRecord ? JSON.stringify(runRecord.readVersions) : "[]";
-    const compacted = runRecord?.compacted ? 1 : 0;
-    db.run(
-      `UPDATE own_ai_turns
-       SET outcome = ?, problem = ?, problem_detail = ?, result_meta = ?,
-           seen_at = COALESCE(seen_at, ?), reply = ?, reply_citations = ?, mode = ?,
-           changed_count = ?, note_changes = ?, ended_at_ask = ?, steps = ?, worked_ms = ?,
-           reading = ?, read_versions = ?, compacted = ?, updated_at = ?
-       WHERE id = ?`,
-      [
-        outcome,
-        problem,
-        serializeProblemDetail(problemDetail),
-        serializeResultMeta(resultMeta),
-        seenAt,
-        reply,
-        JSON.stringify(replyCitations),
-        mode,
-        changedCount,
-        JSON.stringify(noteChanges),
-        endedAtAsk ? 1 : 0,
-        stepsJson,
-        workedMs,
-        readingJson,
-        versionsJson,
-        compacted,
-        options.now(),
-        turnId,
-      ],
-    );
-  };
-
   /**
    * Ends a turn: its record, and every window told. Not while IncarnaMind quits, when the database
    * may be closing: its next start settles the turn.
@@ -1608,6 +1563,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     waitingRequests?: ReadonlySet<string>,
     recordLastEnded = true,
     meetingWrite?: noteAskPurpose.MeetingWriteAccumulator,
+    checkedThisNote = false,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
     const persisted =
@@ -1668,20 +1624,41 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? options.now()
         : null;
     try {
-      finishTurn(
-        turn.turnId,
-        outcome.state === "failed" ? "failed" : outcome.state === "stopped" ? "stopped" : "landed",
-        outcome.problem,
+      const turnModel = rest.model ?? null;
+      const outcomeKind =
+        outcome.state === "failed" ? "failed" : outcome.state === "stopped" ? "stopped" : "landed";
+      persistFinishedTurn(db, {
+        turnId: turn.turnId,
+        outcome: outcomeKind,
+        problem: outcome.problem,
+        problemDetailJson: serializeProblemDetail(problemDetail),
+        resultMetaJson: serializeResultMeta(resultMeta),
+        seenAt: autoSeen,
         reply,
-        storedCitations,
-        rest.mode ?? null,
+        replyCitations: storedCitations,
+        mode: rest.mode ?? null,
+        turnModel,
         changedCount,
         noteChanges,
-        rest.endedAtAsk === true,
-        runRecord,
-        problemDetail,
-        resultMeta,
-        autoSeen,
+        endedAtAsk: rest.endedAtAsk === true,
+        ...(runRecord && { runRecord }),
+        now: options.now(),
+      });
+      recordOwnAiTurnUses(
+        options.recordAiUse,
+        turn.mindId,
+        options.agentName(turn.pairingId),
+        turnModel,
+        outcomeKind,
+        reply,
+        rest,
+        changedCount,
+        noteChanges,
+        (error) =>
+          options.log.warn("agents.ownAiConversation.aiUseFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        checkedThisNote,
       );
       noteAskPurpose.notifyMeetingNotesTurnEnd(
         db,
@@ -1692,7 +1669,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         meetingWrite,
       );
       if (options.outputs) {
-        const turnModel = rest.model ?? ranOn.get(turn.conversationId) ?? null;
         options.outputs.setTurnModel(turn.turnId, turnModel);
         const agent = options.agentName(turn.pairingId);
         for (const entry of noteChanges) {
@@ -3589,6 +3565,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         of.waitingRequests,
         true,
         of.meetingWrite,
+        of.landedOnNote === "checked",
       );
       if (of.checks.size > 0 && sendUsage && !options.lifetime.aborted) {
         const endedAt = Date.parse(options.now());
@@ -3752,6 +3729,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words, each);
     };
+    let activeGrant: ConversationTurnGrant | null = null;
     const progress = (step: OwnAiProgress) => {
       if (step.kind === "said" && step.text.trim()) trace?.current()?.firstText();
       if (step.kind === "tool" && !step.done) trace?.current()?.firstTool();
@@ -3875,6 +3853,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (step.kind === "model") {
         answeredOn = step.model;
         ranOn.set(conversation.id, step.model);
+        recordTurnModel(db, current?.turnId ?? turn.turnId, step.model);
+        activeGrant?.setModel?.(step.model);
         tellWorking();
         return;
       }
@@ -4433,7 +4413,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           title: call.summary,
           pairingId: pairing.id,
           agent: pairing.name,
-          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          model: answeredOn ?? turn.model ?? null,
           conversationId: conversation.id,
           turnId: of.turnId,
         });
@@ -4450,7 +4430,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           title: call.handed?.title ?? call.summary,
           pairingId: pairing.id,
           agent: pairing.name,
-          model: answeredOn ?? turn.model ?? ranOn.get(conversation.id) ?? null,
+          model: answeredOn ?? turn.model ?? null,
           conversationId: conversation.id,
           turnId: of.turnId,
           savedPath: call.saved?.path ?? null,
@@ -4756,6 +4736,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...warmEntry.lease.beginTurn(front, hears),
         }
       : options.conversationGrant(pairing.id, front, hears);
+    activeGrant = grant;
+    grant.setModel?.(answeredOn ?? null);
     // Unbind warm MCP authority the moment Stop fires, not only after the graceful stop window ends.
     const onStopUnbind = () => {
       void grant.end().catch(() => undefined);
@@ -5396,6 +5378,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(pairingId && { pairingId }),
         ...(client && { client }),
         ...(agent && { agent }),
+        ...(row.model !== null && { model: row.model }),
         ...(detail.limit && { limit: detail.limit }),
         ...(detail.versions && { versions: detail.versions }),
         ...(storedPurpose && { purpose: storedPurpose }),
@@ -5767,10 +5750,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const conversation = conversationById(conversationId);
       if (!conversation) return [];
       const rows = db.all<TurnRow>(
-        `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply,
-                reply_citations, check_doc, outcome, problem, problem_detail, result_meta,
-                seen_at, mode, purpose, changed_count, note_changes, ended_at_ask, steps, worked_ms,
-                reading, created_at, updated_at
+        `SELECT id, conversation_id, mind_id, mind_title, request, selection, reply, reply_citations, check_doc, outcome, problem, problem_detail, result_meta, seen_at, mode, purpose, model, changed_count, note_changes, ended_at_ask, steps, worked_ms, reading, created_at, updated_at
          FROM own_ai_turns WHERE conversation_id = ? AND deleted_at IS NULL
          ORDER BY created_at, rowid`,
         [conversation.id],
@@ -5781,11 +5761,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     /** All turns asked from `mindId` across live conversations, oldest first (#3731). */
     turnsForMind(mindId: string): NoteTurn[] {
       const rows = db.all<TurnRow & { pairing_id: string }>(
-        `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply,
-                t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail,
-                t.result_meta, t.seen_at, t.mode, t.purpose, t.changed_count, t.note_changes,
-                t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at, t.updated_at,
-                c.pairing_id
+        `SELECT t.id, t.conversation_id, t.mind_id, t.mind_title, t.request, t.selection, t.reply, t.reply_citations, t.check_doc, t.outcome, t.problem, t.problem_detail, t.result_meta, t.seen_at, t.mode, t.purpose, t.model, t.changed_count, t.note_changes, t.ended_at_ask, t.steps, t.worked_ms, t.reading, t.created_at, t.updated_at, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.mind_id = ? AND t.deleted_at IS NULL

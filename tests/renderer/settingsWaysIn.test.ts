@@ -144,9 +144,10 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/ExampleLine.tsx",
       // A meeting's Fill-in line with no AI connected: Connect your AI.
       "components/MeetingFillLine.tsx",
+      // A Note's foot or Home's foot with no AI connected or AI paused: Connect your AI / Settings › AI (#3764, #4292).
+      "components/NoAiLine.tsx",
       // A Note's foot or check card with no AI of theirs that reads it: Move to… / Settings › AI (#3536) or Connect your AI (#3764).
       "components/assistant/NoteCantReadLine.tsx",
-      "components/assistant/NoteFootAsk.tsx",
       // Home's input with no AI app connected, or none that reads a new note: Connect, Settings › AI (#3791).
       "components/home/HomeAsk.tsx",
       // A meeting's notes and its summary, when the agent can't read what they need.
@@ -157,6 +158,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/meetings/MeetingNotesAgentSetting.tsx",
       "components/meetings/MeetingSummaryProblem.tsx",
       "components/meetings/MeetingSummarySetting.tsx",
+      // Quiet out-of-reach Search scope line in a Note's ask box: Settings › AI (#4292).
+      "components/noteAsk/NoteAskInput.tsx",
       // A Note conversation hit its AI plan or API key limit: Change in Settings › AI.
       "components/noteAsk/NoteAskPill.tsx",
       // A reply's Check button with no connected AI reachable: Settings › AI (#3889).
