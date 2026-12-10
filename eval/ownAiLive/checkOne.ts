@@ -277,14 +277,14 @@ interface RawWireEntry {
   error?: unknown;
 }
 
-const CANCEL_GRACE_MS = 15_000;
+export const CANCEL_GRACE_MS = 15_000;
 
-function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
+export function chooseAllowOnce(question: NoteQuestion): NoteAnswer {
   if (question.answers.includes("once")) return "once";
   return question.answers[0] ?? "once";
 }
 
-function waitWithTimeout<T>(
+export function waitWithTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
 ): Promise<{ status: "resolved"; value: T } | { status: "timeout" }> {
@@ -299,7 +299,7 @@ function waitWithTimeout<T>(
   });
 }
 
-function snapshotTurn(ev: NoteTurnEvent): CheckOneTurnSnapshot {
+export function snapshotTurn(ev: NoteTurnEvent): CheckOneTurnSnapshot {
   const doing = ev.doing
     ? `${ev.doing.kind}${ev.doing.kind === "call" ? `:${ev.doing.tool}` : ""}`
     : null;
@@ -318,7 +318,7 @@ function snapshotTurn(ev: NoteTurnEvent): CheckOneTurnSnapshot {
   };
 }
 
-function formatWireLog(entries: readonly RawWireEntry[], t0: number): string[] {
+export function formatWireLog(entries: readonly RawWireEntry[], t0: number): string[] {
   return entries.slice(-60).map((entry) => {
     const dt =
       typeof entry.tsMs === "number" ? `+${((entry.tsMs - t0) / 1000).toFixed(2)}s` : "+?s";
@@ -334,9 +334,9 @@ function formatWireLog(entries: readonly RawWireEntry[], t0: number): string[] {
   });
 }
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function readWireLines(filePath: string): Promise<RawWireEntry[]> {
+export async function readWireLines(filePath: string): Promise<RawWireEntry[]> {
   let raw: string;
   try {
     raw = await readFile(filePath, "utf8");
@@ -361,7 +361,7 @@ function isCheckRunSpawn(entry: RawWireEntry): boolean {
   return !entry.args.includes("--version") && !entry.args.includes("auth");
 }
 
-function sumTokensFromWire(entries: readonly RawWireEntry[]): {
+export function sumTokensFromWire(entries: readonly RawWireEntry[]): {
   aiRequests: number;
   tokensIn: number | null;
   tokensOut: number | null;
@@ -472,7 +472,7 @@ async function collectJsonlFiles(dir: string): Promise<string[]> {
   return out;
 }
 
-async function readLatestCheckTracePrompt(
+export async function readLatestCheckTracePrompt(
   runDataDir: string,
   sinceIso: string,
 ): Promise<{
@@ -598,7 +598,10 @@ function readSentenceMark(
   }
 }
 
-function buildUpdate(snapshot: MindContentSnapshot, mutate: (doc: Y.Doc) => void): Uint8Array {
+export function buildUpdate(
+  snapshot: MindContentSnapshot,
+  mutate: (doc: Y.Doc) => void,
+): Uint8Array {
   const doc = new Y.Doc();
   try {
     const bytes =
@@ -689,7 +692,7 @@ function ensureOpinionRecorded(doc: Y.Doc, blockId: string, text: string): strin
   return opinionId;
 }
 
-async function waitForDocumentsReady(
+export async function waitForDocumentsReady(
   host: LiveCoreHost,
   expectedCount: number,
 ): Promise<Document[]> {
