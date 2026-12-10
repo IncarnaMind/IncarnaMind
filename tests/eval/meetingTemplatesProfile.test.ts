@@ -154,10 +154,12 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
     expect(markdown).toContain("# Meeting Templates Profile");
     expect(markdown).toContain("## Refill checks (Cases 4–5)");
     expect(markdown).toContain("## First Write notes over existing User blocks (Case 6)");
+    expect(noTemplate?.profile).toBeUndefined();
+    expect(markdown).not.toContain("## Per-stretch summary");
   }, 120_000);
 
   test("runs all 6 cases for an ACP program (antigravity) with no network", async () => {
-    const { status, stdout, stderr, report } = await runDryProfile("antigravity");
+    const { status, stdout, stderr, report, markdown } = await runDryProfile("antigravity");
     expect(status, `stdout:\n${stdout}\nstderr:\n${stderr}`).toBe(0);
     expect(report.runs).toHaveLength(6);
     for (const run of report.runs) {
@@ -165,7 +167,22 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       expect(run.citationCount).toBeGreaterThan(0);
       expect(run.proposalCount).toBe(1);
       expect(run.promptSent).toBeTruthy();
+      expect(run.profile, `${run.id} profile`).toBeDefined();
+      const profile = run.profile;
+      if (profile) {
+        expect(profile.stretches.length, `${run.id} stretches`).toBeGreaterThan(0);
+        expect(profile.accountedPct, `${run.id} accountedPct`).toBeGreaterThanOrEqual(99);
+        expect(profile.accountedPct, `${run.id} accountedPct`).toBeLessThanOrEqual(101);
+        expect(profile.totals.writes, `${run.id} writes`).toBeGreaterThanOrEqual(1);
+        expect(profile.totals.modelTurns, `${run.id} modelTurns`).toBeGreaterThanOrEqual(1);
+        expect(profile.stretches.some((s) => s.kind === "write")).toBe(true);
+        expect(profile.resultOnScreenMs, `${run.id} resultOnScreenMs`).not.toBeNull();
+      }
     }
+    expect(markdown).toContain("## Per-stretch summary");
+    expect(markdown).toContain("## Per-request stretch tables");
+    expect(markdown).toContain("write into Note (propose_changes)");
+    expect(markdown.match(/\| \| \*\*TOTAL\*\* \|/g)).toHaveLength(6);
     expect(report.runs[3]?.refill).toEqual({
       userHeadingKept: true,
       userHeadingLineKept: true,

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { applyVerifiedNoteMode } from "../../eval/ownAiLive/hostTypes";
 import {
   buildRequestProfile,
+  renderPerRequestStretchTablesMarkdown,
+  renderPerStretchSummaryMarkdown,
   renderProfileMarkdown,
   type TraceEvent,
   type WireEvent,
@@ -460,5 +462,110 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     await expect(
       applyVerifiedNoteMode(restrictedHost, "mind-1", "custom-acp", "acts", "auto"),
     ).rejects.toThrow("--mode acts is not supported by custom-acp");
+  });
+
+  it("renders per-stretch summary and tables for meeting-templates and check-one, marking refused tool calls", () => {
+    const t0 = 1_700_000_000_000;
+    const wire: WireEvent[] = [
+      { tsMs: t0 + 100, direction: "client->agent", kind: "request:session/prompt", id: 1 },
+      {
+        tsMs: t0 + 2100,
+        direction: "agent->client",
+        kind: "tool_call",
+        toolCallId: "tc-refused",
+        name: "mcp_incarnamind_note_propose_changes",
+        status: "in_progress",
+      },
+      {
+        tsMs: t0 + 2150,
+        direction: "agent->client",
+        kind: "tool_call_update",
+        toolCallId: "tc-refused",
+        status: "completed",
+      },
+      {
+        tsMs: t0 + 4150,
+        direction: "agent->client",
+        kind: "tool_call",
+        toolCallId: "tc-ok",
+        name: "mcp_incarnamind_note_propose_changes",
+        status: "in_progress",
+      },
+      {
+        tsMs: t0 + 4220,
+        direction: "agent->client",
+        kind: "tool_call_update",
+        toolCallId: "tc-ok",
+        status: "completed",
+      },
+      { tsMs: t0 + 5200, direction: "agent->client", kind: "agent_message_chunk", chars: 20 },
+      {
+        tsMs: t0 + 5250,
+        direction: "agent->client",
+        kind: "response:session/prompt",
+        id: 1,
+        stopReason: "end_turn",
+      },
+    ];
+    const trace: TraceEvent[] = [
+      {
+        at: new Date(t0 + 2110).toISOString(),
+        elapsedMs: 2110,
+        event: "tool.start",
+        data: { id: 1, name: "propose_changes" },
+      },
+      {
+        at: new Date(t0 + 2140).toISOString(),
+        elapsedMs: 2140,
+        event: "tool.end",
+        data: { id: 1, name: "propose_changes", ok: false, durationMs: 30, resultBytes: 180 },
+      },
+      {
+        at: new Date(t0 + 4160).toISOString(),
+        elapsedMs: 4160,
+        event: "tool.start",
+        data: { id: 2, name: "propose_changes" },
+      },
+      {
+        at: new Date(t0 + 4210).toISOString(),
+        elapsedMs: 4210,
+        event: "tool.end",
+        data: { id: 2, name: "propose_changes", ok: true, durationMs: 50, resultBytes: 220 },
+      },
+    ];
+
+    const meetingProfile = buildRequestProfile({
+      repeat: 1,
+      mode: "note",
+      lang: "en",
+      shape: "meeting-templates",
+      label: "4. Refill with Team sync",
+      startedAtMs: t0,
+      finishedAtMs: t0 + 5300,
+      firstWordsMs: 5200,
+      landedResultMs: 4230,
+      wireEvents: wire,
+      traceEvents: trace,
+      noteSummary: "yes",
+      checkCounts: null,
+      errors: [],
+    });
+
+    expect(meetingProfile.resultOnScreenMs).toBe(4230);
+    expect(meetingProfile.totals.writes).toBe(2);
+    expect(meetingProfile.totals.modelTurns).toBe(3);
+    expect(meetingProfile.accountedPct).toBe(100);
+    const writeStretches = meetingProfile.stretches.filter((s) => s.kind === "write");
+    expect(writeStretches[0]?.detail).toContain(", refused");
+    expect(writeStretches[1]?.detail).not.toContain("refused");
+
+    const summaryMd = renderPerStretchSummaryMarkdown([meetingProfile]).join("\n");
+    const tablesMd = renderPerRequestStretchTablesMarkdown([meetingProfile], {
+      showModePrefix: false,
+    }).join("\n");
+    expect(summaryMd).toContain("## Per-stretch summary");
+    expect(summaryMd).toContain("| 4. Refill with Team sync | 4.23 | 5.30 |");
+    expect(tablesMd).toContain("### 4. Refill with Team sync (on screen 4.23s, total 5.30s");
+    expect(tablesMd).toContain(", refused");
   });
 });

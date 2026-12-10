@@ -434,12 +434,13 @@ export function buildRequestProfile(input: {
       const resultBackMs = Math.max(0, effectiveEnd - matchedTrace.endMs);
       const wireIn =
         wt.inputBytesSeries.length > 0 ? `, wireIn=${wt.inputBytesSeries.join("->")}B` : "";
+      const refusedNote = matchedTrace.ok ? "" : ", refused";
       rawSpans.push({
         kind: isWrite ? "write" : "tool",
         startMs: effectiveStart,
         endMs: effectiveEnd,
         label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
-        detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms${wireIn}`,
+        detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms${wireIn}${refusedNote}`,
         toolCallId: wt.toolCallId,
         meta: {
           toolName: displayTool,
@@ -480,7 +481,7 @@ export function buildRequestProfile(input: {
       startMs: sMs,
       endMs: eMs,
       label: isWrite ? `write into Note (${t.name})` : `tool #${toolSeq}: ${t.name}`,
-      detail: `ours=${t.durationMs}ms (${t.resultBytes}B, trace-only)`,
+      detail: `ours=${t.durationMs}ms (${t.resultBytes}B, trace-only${t.ok ? "" : ", refused"})`,
       meta: {
         toolName: t.name,
         callToServerMs: 0,
@@ -712,9 +713,31 @@ export function buildRequestProfile(input: {
     }
   }
 
+  const isWriteResultShape = input.shape === "summary" || input.shape === "meeting-templates";
+  const isCheckResultShape = input.shape === "check" || input.shape === "check-one";
+  let fallbackLandedMs: number | null = null;
+  if (input.mode === "note" && input.landedResultMs == null) {
+    if (isWriteResultShape) {
+      for (const s of stretches) {
+        if (s.kind === "write" && !s.detail.includes(", refused")) {
+          fallbackLandedMs = s.endOffsetMs;
+        }
+      }
+    } else if (isCheckResultShape) {
+      for (const s of stretches) {
+        if (
+          s.kind === "tool" &&
+          s.meta?.toolName === "report_check" &&
+          !s.detail.includes(", refused")
+        ) {
+          fallbackLandedMs = s.endOffsetMs;
+        }
+      }
+    }
+  }
   const resultOnScreenMs: number | null =
-    input.mode === "note" && (input.shape === "summary" || input.shape === "check")
-      ? (input.landedResultMs ?? null)
+    input.mode === "note" && (isWriteResultShape || isCheckResultShape)
+      ? (input.landedResultMs ?? fallbackLandedMs)
       : input.firstWordsMs;
 
   return {
@@ -768,6 +791,61 @@ function median(values: number[]): number | null {
   const lo = sorted[mid - 1];
   const hi = sorted[mid];
   return lo !== undefined && hi !== undefined ? (lo + hi) / 2 : null;
+}
+
+/** One-row-per-request summary of stretch totals (used by meeting-templates and check-one). */
+export function renderPerStretchSummaryMarkdown(
+  profiles: readonly RequestProfile[],
+  heading = "## Per-stretch summary",
+): string[] {
+  if (profiles.length === 0) return [];
+  const esc = (value: string) => value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  const lines: string[] = [
+    "",
+    heading,
+    "",
+    "| Run | On screen (s) | Total (s) | 1st words (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Accounted |",
+    "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: |",
+  ];
+  for (const p of profiles) {
+    const t = p.totals;
+    lines.push(
+      `| ${esc(p.label)} | ${fmtSec(p.resultOnScreenMs)} | ${fmtSec(p.totalMs)} | ${fmtSec(p.firstWordsMs)} | ${fmtSec(t.startupMs)} | ${t.modelTurns}t / ${fmtSec(t.modelMs)} | ${t.tools} (${fmtSec(t.toolMs)}s, ${t.ourHandlingMs}ms) | ${t.asks} (${fmtSec(t.askMs)}) | ${t.writes} (${fmtSec(t.writeMs)}) | ${t.textChunks}ch / ${fmtSec(t.textMs)}s (${t.textStyle}) | ${fmtSec(t.endMs)} | ${p.accountedPct.toFixed(1)}% |`,
+    );
+  }
+  return lines;
+}
+
+/** Detailed per-request stretch breakdown tables where each request's rows sum to wall-clock time. */
+export function renderPerRequestStretchTablesMarkdown(
+  profiles: readonly RequestProfile[],
+  options: { showModePrefix?: boolean } = {},
+): string[] {
+  if (profiles.length === 0) return [];
+  const showModePrefix = options.showModePrefix ?? true;
+  const lines: string[] = ["", "## Per-request stretch tables", ""];
+  for (const p of profiles) {
+    const titlePrefix = showModePrefix
+      ? `[R${p.repeat}] ${p.mode === "note" ? "Note" : "Alone"} — ${p.lang.toUpperCase()} ${p.label}`
+      : p.label;
+    lines.push(
+      `### ${titlePrefix} (on screen ${fmtSec(p.resultOnScreenMs)}s, total ${fmtSec(p.totalMs)}s, first words ${fmtSec(p.firstWordsMs)}s, accounted ${p.accountedPct}%)`,
+      "",
+      "| # | Stretch | Start (s) | End (s) | Duration (s) | % | Detail |",
+      "|---:|---|---:|---:|---:|---:|---|",
+    );
+    p.stretches.forEach((s, idx) => {
+      const pct = p.totalMs > 0 ? ((s.durationMs / p.totalMs) * 100).toFixed(1) : "0.0";
+      lines.push(
+        `| ${idx + 1} | ${s.label} | ${fmtSec(s.startOffsetMs)} | ${fmtSec(s.endOffsetMs)} | ${fmtSec(s.durationMs)} | ${pct}% | ${s.detail.replace(/\|/g, "\\|")} |`,
+      );
+    });
+    lines.push(
+      `| | **TOTAL** | **0.00** | **${fmtSec(p.totalMs)}** | **${fmtSec(p.sumMs)}** | **${p.accountedPct.toFixed(1)}%** | errors: ${p.errors.length > 0 ? p.errors.join("; ") : "none"} |`,
+      "",
+    );
+  }
+  return lines;
 }
 
 export function renderProfileMarkdown(meta: {
@@ -940,24 +1018,6 @@ export function renderProfileMarkdown(meta: {
     }
   }
 
-  lines.push("", "## Per-request stretch tables", "");
-  for (const p of meta.profiles) {
-    lines.push(
-      `### [R${p.repeat}] ${p.mode === "note" ? "Note" : "Alone"} — ${p.lang.toUpperCase()} ${p.label} (on screen ${fmtSec(p.resultOnScreenMs)}s, total ${fmtSec(p.totalMs)}s, first words ${fmtSec(p.firstWordsMs)}s, accounted ${p.accountedPct}%)`,
-      "",
-      "| # | Stretch | Start (s) | End (s) | Duration (s) | % | Detail |",
-      "|---:|---|---:|---:|---:|---:|---|",
-    );
-    p.stretches.forEach((s, idx) => {
-      const pct = p.totalMs > 0 ? ((s.durationMs / p.totalMs) * 100).toFixed(1) : "0.0";
-      lines.push(
-        `| ${idx + 1} | ${s.label} | ${fmtSec(s.startOffsetMs)} | ${fmtSec(s.endOffsetMs)} | ${fmtSec(s.durationMs)} | ${pct}% | ${s.detail.replace(/\|/g, "\\|")} |`,
-      );
-    });
-    lines.push(
-      `| | **TOTAL** | **0.00** | **${fmtSec(p.totalMs)}** | **${fmtSec(p.sumMs)}** | **${p.accountedPct.toFixed(1)}%** | errors: ${p.errors.length > 0 ? p.errors.join("; ") : "none"} |`,
-      "",
-    );
-  }
+  lines.push(...renderPerRequestStretchTablesMarkdown(meta.profiles));
   return `${lines.join("\n")}\n`;
 }
