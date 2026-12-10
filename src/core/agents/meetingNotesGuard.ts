@@ -22,10 +22,11 @@ import type { NamedChange, NamedNote, NamedOptions, NamedParagraph } from "./pro
 
 type Attributes = Record<string, unknown>;
 
+// Atom whole blocks whose stored Note schema carries no authorship mark (`codeBlock` carries
+// `GENERATED_MARK` on its text runs and is classified by `tallyTextBlock` instead, #4319).
 const PROTECTED_WHOLE_BLOCKS: ReadonlySet<string> = new Set([
   PICTURE_NODE,
   CHART_NODE,
-  "codeBlock",
   "blockMath",
   "horizontalRule",
 ]);
@@ -71,33 +72,49 @@ function tallyTextBlock(element: Y.XmlElement): {
   return { ai, user, hasUserInline };
 }
 
-function hasProtectedDescendant(parent: Y.XmlElement): boolean {
-  for (const child of parent.toArray()) {
-    if (!(child instanceof Y.XmlElement) || isInsertedProposal(child)) continue;
-    if (PROTECTED_WHOLE_BLOCKS.has(child.nodeName)) return true;
-    if (hasProtectedDescendant(child)) return true;
+function tallyTableBlocks(parent: Y.XmlElement): { ai: number; user: number; hasUser: boolean } {
+  let ai = 0;
+  let user = 0;
+  let hasUser = false;
+  for (const { element: cell } of textBlocksOf(parent)) {
+    if (isInsertedProposal(cell)) continue;
+    const counts = tallyTextBlock(cell);
+    ai += counts.ai;
+    user += counts.user;
+    if (counts.hasUserInline) hasUser = true;
   }
-  return false;
+  const visit = (node: Y.XmlElement) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement) || isInsertedProposal(child)) continue;
+      if (PROTECTED_WHOLE_BLOCKS.has(child.nodeName)) {
+        hasUser = true;
+        continue;
+      }
+      if (child.nodeName === "codeBlock") {
+        const counts = tallyTextBlock(child);
+        ai += counts.ai;
+        user += counts.user;
+        if (counts.hasUserInline || (counts.ai === 0 && counts.user === 0)) hasUser = true;
+        continue;
+      }
+      visit(child);
+    }
+  };
+  visit(parent);
+  return { ai, user, hasUser };
 }
 
 /**
- * Ownership of a Block in a meeting Note (#4270): null only when the Block is wholly AI-written
- * and unchanged by the User. Tables, pictures, charts, code blocks, display formulas, horizontal
- * rules, and paragraphs holding emoji, punctuation, symbols or User inline code are all marked.
+ * Ownership of a Block in a meeting Note (#4270, #4319): null only when the Block is wholly
+ * AI-written and unchanged by the User. Code blocks are told apart by `GENERATED_MARK` on their
+ * text runs; atom blocks with no authorship mark in the stored Note (pictures, charts, display
+ * formulas, horizontal rules, inline formulas) and paragraphs with User text or comment marks stay
+ * protected.
  */
 export function classifyMeetingBlock(element: Y.XmlElement): "wrote" | "changed" | null {
   if (PROTECTED_WHOLE_BLOCKS.has(element.nodeName)) return "wrote";
   if (element.nodeName === "table") {
-    let ai = 0;
-    let user = 0;
-    let hasUser = hasProtectedDescendant(element);
-    for (const { element: cell } of textBlocksOf(element)) {
-      if (isInsertedProposal(cell)) continue;
-      const counts = tallyTextBlock(cell);
-      ai += counts.ai;
-      user += counts.user;
-      if (counts.hasUserInline) hasUser = true;
-    }
+    const { ai, user, hasUser } = tallyTableBlocks(element);
     if (user > 0 || hasUser) return ai > 0 ? "changed" : "wrote";
     return ai > 0 ? null : "wrote";
   }
@@ -147,11 +164,11 @@ export function meetingProtectedError(
   names: readonly string[],
 ): InvalidNoteWrite {
   if (names.length === 1) {
-    return invalidNoteWrite(t, "preserve-text", "agents.propose.meetingKeepUser.one", {
+    return invalidNoteWrite(t, "keep-yours", "agents.propose.meetingKeepUser.one", {
       name: names[0] ?? "",
     });
   }
-  return invalidNoteWrite(t, "preserve-text", "agents.propose.meetingKeepUser.other", {
+  return invalidNoteWrite(t, "keep-yours", "agents.propose.meetingKeepUser.other", {
     names: names.join(t("agents.propose.namesJoin")),
   });
 }
@@ -237,10 +254,14 @@ export function reportMeetingWrite(
     rewrittenBefore?: Record<string, string>;
   },
   writtenBlockIds: ReadonlySet<string>,
+  request?: string,
+  applied?: boolean,
 ): void {
   if (!meetingNotes || !hears?.meetingWrite || written.kinds.length === 0) return;
   hears.meetingWrite({
     addedBlockIds: [...writtenBlockIds].filter((id) => !written.beforeIds.has(id)),
     ...(written.rewrittenBefore && { rewrittenBefore: written.rewrittenBefore }),
+    ...(request !== undefined && { request }),
+    ...(applied !== undefined && { applied }),
   });
 }

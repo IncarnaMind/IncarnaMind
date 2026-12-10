@@ -1396,6 +1396,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
   // A request left working when IncarnaMind last quit ended then, what it asked didn't run, and
   // one sent meanwhile that its AI hadn't taken never reached it.
+  noteAskPurpose.notifySweptMeetingNotesTurns(db, options.onMeetingNotesTurnEnd);
   db.transaction(() => {
     db.run(
       "UPDATE own_ai_turns SET outcome = 'stopped', problem = COALESCE(problem, 'app-closed'), updated_at = ? WHERE outcome = 'working'",
@@ -3476,7 +3477,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
           ? { state: "failed", problem: "read-only" }
-          : { state: "landed", problem: null };
+          : of.keptYours && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
+            ? { state: "failed", problem: "kept-yours" }
+            : { state: "landed", problem: null };
     /**
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
@@ -4317,6 +4320,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (call.outcome === "refused" && call.problem === "read-only") of.readOnly = true;
+      if (call.outcome === "refused" && call.writeProblem === "keep-yours") of.keptYours = true;
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
         of.wrote = true;
       if (call.outcome === "done" && call.tool === "create_mind") {
@@ -4699,7 +4703,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           clearDraft: (targetMindId, callId) => {
             drafts.clearForCall(conversation.id, targetMindId, callId);
           },
-          meetingWrite: (info) => noteAskPurpose.appendMeetingWrite(of.meetingWrite, info),
+          meetingWrite: (info) => {
+            noteAskPurpose.appendMeetingWrite(of.meetingWrite, info);
+            noteAskPurpose.notifyMeetingNotesHeld(
+              db,
+              options.onMeetingNotesTurnEnd,
+              { mindId: turn.mindId, turnId: of.turnId },
+              of.meetingWrite,
+            );
+          },
           coverageStatus: () => coverageStatusOf(of),
           called: (call) => heardCall(of, call, started),
           ended: () => {
@@ -6488,6 +6500,7 @@ interface Taken extends NoteChangesState {
   waitingRequests: Set<string>;
   made: { mindId: string; title: string }[];
   readOnly: boolean;
+  keptYours: boolean;
   /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
   wrote: boolean;
   steps: NoteStep[];
@@ -6555,6 +6568,7 @@ const taking = (
   noteChanges: new Map(),
   made: [],
   readOnly: false,
+  keptYours: false,
   wrote: false,
   steps: [],
   found: new Set(),
@@ -6571,7 +6585,7 @@ const taking = (
   wroteCitations: false,
   landedOnNote: null,
   checks: new Map(),
-  meetingWrite: { addedIds: [], rewrittenBefore: {} },
+  meetingWrite: { addedIds: [], rewrittenBefore: {}, requests: [] },
 });
 
 /**

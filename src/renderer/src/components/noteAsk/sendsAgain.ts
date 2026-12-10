@@ -17,6 +17,7 @@ const RETRIED: ReadonlySet<NoteTurnProblem> = new Set<NoteTurnProblem>([
   "folder",
   "unmoved",
   "app-closed",
+  "kept-yours",
 ]);
 
 /** Whether a request that stopped with `problem` offers Try again (none is read as "failed"). */

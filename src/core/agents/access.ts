@@ -13904,6 +13904,8 @@ export function createAgentAccess(
           hears,
           written,
           writtenInfo.blockIds,
+          request,
+          appliedNow,
         );
         const blockIds = [
           ...new Set([

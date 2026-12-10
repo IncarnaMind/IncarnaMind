@@ -692,3 +692,254 @@ test("ordinary quit mid-run keeps the old template on the control and shows the 
     await removeDataFolder(scenarioDir);
   }
 });
+
+for (const { language, initialHeading, secondHeading } of [
+  { language: "en" as const, initialHeading: "Meeting notes", secondHeading: "Open commitments" },
+  { language: "zh-CN" as const, initialHeading: "会议笔记", secondHeading: "未完承诺" },
+]) {
+  test(`quit after AI proposed its rewrite, then Accept on reopen moves the template control (${language}) (#4319)`, async () => {
+    const dir = await createDataFolder();
+    const binDir = await createDataFolder();
+    const scenarioDir = await createDataFolder();
+    const shim = await installShimWithEnv(binDir, {
+      INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir,
+    });
+    let secondId = "";
+    let mindId = "";
+    const firstRun = await launchApp(dir, { ownAi: shim });
+    try {
+      const { app, window } = firstRun;
+      await setWindowSize(app, window, 1440, 850);
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await setLanguage(window, language);
+      const bridge = await coreOf(window);
+      secondId = await bridge.evaluate(async (core, section) => {
+        const created = await core.createSkill({
+          name: "fixture-second",
+          description: "Second fixture template.",
+          steps: `## Sections\n\n- ${section}`,
+          meetingTemplate: true,
+        });
+        if (!created.ok) throw new Error("Couldn't create fixture-second.");
+        return created.skill.id;
+      }, secondHeading);
+      await recordMeeting(window);
+      await firstTranscriptLine(window);
+      await stopMeeting(window);
+      mindId =
+        (await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.mindId)) ?? "";
+      await pointAndClick(window, window.getByTestId("meeting-write-notes"));
+      const editor = window.getByTestId("mind-editor");
+      await expect(editor.locator("h2")).toHaveText([initialHeading], { timeout: 30_000 });
+
+      // Propose the fixture-second rewrite, then gate right after propose_changes and quit.
+      await writeFile(
+        join(scenarioDir, "scenario.json"),
+        JSON.stringify({
+          key: "quit-after-propose",
+          mode: "meeting-fill",
+          gateAfterPropose: true,
+        }),
+      );
+      await writeFile(join(scenarioDir, "step.quit-after-propose"), "0");
+      const sheet = await openMeetingSheet(window);
+      await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+      await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-second"));
+      await expect
+        .poll(
+          async () => {
+            try {
+              return (await readFile(join(scenarioDir, "stage.quit-after-propose"), "utf8")).trim();
+            } catch {
+              return "";
+            }
+          },
+          { timeout: 30_000 },
+        )
+        .toBe("after-propose");
+      await app.close();
+    } catch (error) {
+      await firstRun.app.close().catch(() => undefined);
+      throw error;
+    }
+
+    // Reopen on the same data folder: pending card is left, control is still Default until Accept.
+    await writeFile(
+      join(scenarioDir, "scenario.json"),
+      JSON.stringify({ key: "normal", mode: "meeting-fill" }),
+    );
+    const reopened = await launchApp(dir, { ownAi: shim });
+    try {
+      const { app, window } = reopened;
+      await setWindowSize(app, window, 1440, 850);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const bridge = await coreOf(window);
+      await window.evaluate((id) => {
+        const link = document.querySelector<HTMLElement>(`[data-mind-id="${id}"]`);
+        link?.click();
+      }, mindId);
+
+      // Control stays on Default while the proposed rewrite waits for Accept.
+      expect(
+        await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+      ).toBeUndefined();
+
+      // Accept the pending review card left behind after the quit.
+      const acceptButton = window
+        .getByTestId("change-bar")
+        .getByRole("button", { name: language === "en" ? "Accept" : "接受" });
+      await expect(acceptButton).toBeVisible({ timeout: 15_000 });
+      await pointAndClick(window, acceptButton);
+
+      const editor = window.getByTestId("mind-editor");
+      await expect(editor.locator("h2")).toHaveText([secondHeading], { timeout: 15_000 });
+      await expect
+        .poll(() =>
+          bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+        )
+        .toBe(secondId);
+    } finally {
+      await reopened.app.close();
+      await removeDataFolder(dir);
+      await removeDataFolder(binDir);
+      await removeDataFolder(scenarioDir);
+    }
+  });
+
+  test(`uncorrected refused rewrite shows Note line and rewrite step wording, and refill replaces AI codeBlock while keeping User codeBlock (${language}) (#4319)`, async () => {
+    const dir = await createDataFolder();
+    const binDir = await createDataFolder();
+    const scenarioDir = await createDataFolder();
+    const shim = await installShimWithEnv(binDir, {
+      INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir,
+    });
+    const { app, window } = await launchApp(dir, { ownAi: shim });
+    try {
+      await setWindowSize(app, window, 1440, 850);
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await setLanguage(window, language);
+      const bridge = await coreOf(window);
+      const secondId = await bridge.evaluate(async (core, section) => {
+        const created = await core.createSkill({
+          name: "fixture-second",
+          description: "Second fixture template.",
+          steps: `## Sections\n\n- ${section}`,
+          meetingTemplate: true,
+        });
+        if (!created.ok) throw new Error("Couldn't create fixture-second.");
+        return created.skill.id;
+      }, secondHeading);
+
+      // 1. Write initial notes including an AI-written code block.
+      await writeFile(
+        join(scenarioDir, "scenario.json"),
+        JSON.stringify({ key: "initial", mode: "meeting-fill", includeAiCodeBlock: true }),
+      );
+      await recordMeeting(window);
+      await firstTranscriptLine(window);
+      await stopMeeting(window);
+      const mindId =
+        (await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.mindId)) ?? "";
+      await pointAndClick(window, window.getByTestId("meeting-write-notes"));
+      const editor = window.getByTestId("mind-editor");
+      await expect(editor.locator("h2")).toHaveText([initialHeading], { timeout: 30_000 });
+      await expect(editor.locator("pre")).toContainText("const aiSnippet = 1;");
+
+      // Add a User-written code block beside the AI-written code block.
+      const stateArr = await bridge.evaluate(async (core, id) => {
+        const [snap] = await core.readMindContents([id]);
+        if (!snap) throw new Error("Expected meeting Mind snapshot.");
+        return [...snap.state];
+      }, mindId);
+      const userDoc = new Y.Doc();
+      Y.applyUpdate(userDoc, Uint8Array.from(stateArr));
+      const beforeVec = Y.encodeStateVector(userDoc);
+      userDoc.transact(() => {
+        userDoc.getXmlFragment(MIND_CONTENT_FIELD).push([
+          createElement({
+            type: "codeBlock",
+            attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "ts" },
+            content: [{ type: "text", text: "const keepUserCode = 2;" }],
+          }),
+        ]);
+      });
+      const userUpdate = Y.encodeStateAsUpdate(userDoc, beforeVec);
+      userDoc.destroy();
+      await bridge.evaluate(
+        async (core, { id, bytes }) => {
+          await core.applyMindUpdate(id, Uint8Array.from(bytes));
+        },
+        { id: mindId, bytes: [...userUpdate] },
+      );
+      await expect(editor).toContainText("const keepUserCode = 2;");
+
+      // 2. Refill with fault="drop-user": AI tries removing User block and never corrects itself.
+      await writeFile(
+        join(scenarioDir, "scenario.json"),
+        JSON.stringify({ key: "refuse-only", mode: "meeting-fill", fault: "drop-user" }),
+      );
+      const sheet = await openMeetingSheet(window);
+      await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+      await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-second"));
+      await expect(sheet).toBeHidden();
+
+      const problemLine = window.getByTestId("note-ask-problem");
+      await expect(problemLine).toBeVisible({ timeout: 30_000 });
+      await expect(problemLine).toContainText(
+        language === "en"
+          ? /weren’t rewritten.*tried to remove something you added; your additions were kept/
+          : /试图删掉你在笔记中添加的内容，你的内容已保留，笔记未重写。/,
+      );
+      // Earlier notes and User code block remain untouched, control stays on Default.
+      await expect(editor.locator("h2")).toHaveText([initialHeading]);
+      await expect(editor).toContainText("const keepUserCode = 2;");
+      expect(
+        await bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+      ).toBeUndefined();
+
+      // Open the conversation and expand steps to check the rewrite-specific step wording.
+      const toggle = window.getByTestId("note-ask-handle-toggle");
+      if (await toggle.isVisible().catch(() => false)) {
+        await pointAndClick(window, toggle);
+      }
+      const stepsToggle = window.getByTestId("note-column-steps-toggle").last();
+      await expect(stepsToggle).toBeVisible({ timeout: 15_000 });
+      await pointAndClick(window, stepsToggle);
+      await expect(window.getByTestId("note-conversation-body")).toContainText(
+        language === "en"
+          ? /The rewrite tried to remove something you added to the note/
+          : /这次重写试图删掉你在笔记中添加的内容，已拦截以保留你的内容。/,
+      );
+
+      // 3. Switch back to normal refill and retry: AI codeBlock is replaced, User codeBlock stays.
+      await writeFile(
+        join(scenarioDir, "scenario.json"),
+        JSON.stringify({ key: "refill-clean", mode: "meeting-fill" }),
+      );
+      const tryAgain = window.getByTestId("note-ask-try-again");
+      if (await tryAgain.isVisible().catch(() => false)) {
+        await pointAndClick(window, tryAgain);
+      } else {
+        const retrySheet = await openMeetingSheet(window);
+        await pointAndClick(window, retrySheet.getByTestId("meeting-sheet-more"));
+        await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-second"));
+      }
+      await expect(editor.locator("h2")).toHaveText([secondHeading], { timeout: 30_000 });
+      await expect(editor).not.toContainText("const aiSnippet = 1;");
+      await expect(editor).toContainText("const keepUserCode = 2;");
+      await expect
+        .poll(() =>
+          bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
+        )
+        .toBe(secondId);
+    } finally {
+      await app.close();
+      await removeDataFolder(dir);
+      await removeDataFolder(binDir);
+      await removeDataFolder(scenarioDir);
+    }
+  });
+}

@@ -186,6 +186,8 @@ export const messages = {
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
+  "noteAsk.problem.kept-yours":
+    "The notes weren’t rewritten because {agent} tried to remove something you added; your additions were kept.",
   "noteAsk.problem.local-mode": "{agent} stopped: “Keep everything on this computer” is on.",
   "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
   "noteAsk.problem.no-answer":

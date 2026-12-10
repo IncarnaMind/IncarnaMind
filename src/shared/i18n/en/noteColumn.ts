@@ -161,6 +161,8 @@ export const messages = {
     "The AI put a Citation inside a formula. Ask it to move the Citation next to the formula.",
   "noteColumn.writeProblem.invalid":
     "The AI sent a change the note couldn’t use. Ask for a specific edit to the affected text.",
+  "noteColumn.writeProblem.keep-yours":
+    "The rewrite tried to remove something you added to the note, so it was stopped to keep your additions.",
   "noteColumn.writeProblem.markup":
     "The AI included tool instructions in the draft. Ask it to send just the text for the note.",
   "noteColumn.writeProblem.paragraph":
