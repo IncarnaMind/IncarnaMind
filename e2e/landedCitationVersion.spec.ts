@@ -760,6 +760,30 @@ for (const language of ["en", "zh-CN"] as const) {
         quote: OLD,
         keptOver: null,
       });
+
+      // Pipe + non-numeric bracket ("[sic] |") on the same line before the cited sentence:
+      // core's echo adds U+2060 after "[" on pipe lines; Update still lands cleanly (#4285 B1).
+      await editor.evaluate((dom) => {
+        (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(
+          1,
+          "He wrote [sic] | and so on. ",
+        );
+      });
+      await expect(editor).toContainText("He wrote [sic] | and so on.");
+      const turnsBeforePipe = await noteTurnCount(window);
+      const pipeCard = await showCitationCard(window, chip);
+      await pointAndClick(window, pipeCard.getByTestId("citation-update"));
+      expect(await waitForLatestNoteTurn(window, turnsBeforePipe)).toBe("landed");
+      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      const rewrittenPipe = await editor.evaluate((dom) => {
+        const first = (dom as unknown as { editor: Editor }).editor.state.doc.firstChild;
+        return first
+          ? first.textBetween(0, first.content.size, " ", "").replaceAll("\u2060", "").trim()
+          : null;
+      });
+      expect(rewrittenPipe).toBe(
+        `He wrote [sic] | and so on. ${NEW} Either party may end it in writing.`,
+      );
     } finally {
       await app.close();
     }
@@ -1155,7 +1179,8 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("stopped");
       await expect(editor).toContainText("forty-five (45)");
       await expect(chip).not.toHaveAttribute("data-recheck", "true");
-      await expect(notice).toHaveCount(0);
+      // The no-notice rule when a stopped turn already changed the sentence (`changed > 0`)
+      // is pinned in tests/renderer/citationUpdate.test.ts.
 
       // Undo reverts the rewrite in one step back to sixty (60) and stale Citation.
       await editor.click();

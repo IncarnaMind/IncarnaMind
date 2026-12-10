@@ -1,7 +1,9 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { prosemirrorToYXmlFragment, yXmlFragmentToProsemirrorJSON } from "@tiptap/y-tiptap";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
+import { AgentRefusedError } from "../../src/core/agents/access";
+import { CONVERSATION_TOOLS, type ConversationRun } from "../../src/core/agents/askedChecks";
 import type { UpdateCitationTarget } from "../../src/core/agents/noteAskPurpose";
 import {
   ChangeRefused,
@@ -14,6 +16,7 @@ import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationG
 import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const schema = getSchema(noteExtensions());
 
@@ -880,8 +883,8 @@ describe("Update the sentence core guard (#4285)", () => {
       expect(res.ok).toBe(true);
     }
 
-    // Adding U+2060 outside the cited sentence (or not after "[" before digits) is refused,
-    // and a joiner-only edit inside the cited sentence is still refused as unchanged words.
+    // Adding U+2060 outside the cited sentence (not after "[") is refused, and a joiner-only
+    // edit inside the cited sentence is still refused as unchanged words.
     for (const text of [
       "Gov\u2060erning law is England and Wales [kept:1]. Notice period is forty-five days[cite:v2tok].",
       "Governing law is England and Wales [kept:1]. Notice period is six\u2060ty days[cite:v2tok].",
@@ -890,15 +893,92 @@ describe("Update the sentence core guard (#4285)", () => {
       const res = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], twoSentenceTarget);
       expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
     }
-    // Also refused when U+2060 is added in a non-empty suffix or after "[" before non-digits.
-    for (const [prefix, suffix, badPrefix, badSuffix] of [
-      ["", " See para [12] below.", "", " See para [12] be\u2060low."],
-      ["Quote [sic] here. ", "", "Quote [\u2060sic] here. ", ""],
-    ] as const) {
+    // Mid-word U+2060 in a non-empty suffix is refused; core's own "[\u2060" bracket joiner is accepted.
+    {
       const { doc, blocks } = makeNote([
         {
           type: "paragraph",
           attrs: { id: "p-bad-joiner" },
+          content: [
+            { type: "text", text: "Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: ". See para [12] below." },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-bad-joiner",
+        before: "",
+        sentence: "Notice period is sixty days.",
+        after: " See para [12] below.",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      expect(
+        runPropose(
+          doc,
+          blocks,
+          [
+            {
+              kind: "rewrite",
+              at: 0,
+              text: "Notice period is forty-five days[cite:v2tok]. See para [12] be\u2060low.",
+            },
+          ],
+          target,
+        ),
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+    }
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-bracket-joiner" },
+          content: [
+            { type: "text", text: "Quote [sic] here. Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: "." },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-bracket-joiner",
+        before: "Quote [sic] here. ",
+        sentence: "Notice period is sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      expect(
+        runPropose(
+          doc,
+          blocks,
+          [
+            {
+              kind: "rewrite",
+              at: 0,
+              text: "Quote [\u2060sic] here. Notice period is forty-five days[cite:v2tok].",
+            },
+          ],
+          target,
+        ).ok,
+      ).toBe(true);
+    }
+  });
+
+  test("accepts honest rewrites when a line holds a table pipe and non-numeric brackets (#4285 B1)", () => {
+    // 1. Pipe before, 2. Pipe after, 3. Full-width pipe
+    for (const [id, prefix, suffix] of [
+      ["p-pipe-before", "He wrote [sic] | and so on. ", ""],
+      ["p-pipe-after", "", " See [sic] | below."],
+      ["p-full-pipe", "He wrote [sic] ｜ and so on. ", ""],
+    ] as const) {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id },
           content: [
             ...(prefix ? [{ type: "text", text: prefix }] : []),
             { type: "text", text: "Notice period is sixty days" },
@@ -908,7 +988,7 @@ describe("Update the sentence core guard (#4285)", () => {
         },
       ]);
       const target: UpdateCitationTarget = {
-        blockId: "p-bad-joiner",
+        blockId: id,
         before: prefix,
         sentence: "Notice period is sixty days.",
         after: suffix,
@@ -923,12 +1003,139 @@ describe("Update the sentence core guard (#4285)", () => {
           {
             kind: "rewrite",
             at: 0,
-            text: `${badPrefix}Notice period is forty-five days[cite:v2tok].${badSuffix}`,
+            text: `${prefix}Notice period is forty-five days[cite:v2tok].${suffix}`,
           },
         ],
         target,
       );
-      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationNoDelete" });
+      expect(res.ok, id).toBe(true);
+    }
+
+    // 4. Another hard-break line holding a pipe and non-numeric bracket
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-hb-pipe" },
+          content: [
+            { type: "text", text: "He wrote [sic] | top line" },
+            { type: "hardBreak" },
+            { type: "text", text: "Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: "." },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-hb-pipe",
+        before: "He wrote [sic] | top line\n",
+        sentence: "Notice period is sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "He wrote [sic] | top line\nNotice period is forty-five days[cite:v2tok].",
+          },
+        ],
+        target,
+      );
+      expect(res.ok, "p-hb-pipe").toBe(true);
+    }
+
+    // 5. A table cell holding non-numeric brackets (table markdown carries pipes on the cell's line)
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "table",
+          attrs: { id: "tbl-pipe" },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "th-1" },
+                      content: [{ type: "text", text: "Clause" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableHeader",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "th-2" },
+                      content: [{ type: "text", text: "Terms" }],
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "tc-1" },
+                      content: [{ type: "text", text: "Notice" }],
+                    },
+                  ],
+                },
+                {
+                  type: "tableCell",
+                  content: [
+                    {
+                      type: "paragraph",
+                      attrs: { id: "tc-2" },
+                      content: [
+                        { type: "text", text: "Ref [sic] | note. Notice period is sixty days" },
+                        citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+                        { type: "text", text: "." },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "tc-2",
+        before: "Ref [sic] | note. ",
+        sentence: "Notice period is sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "| Clause | Terms |\n| --- | --- |\n| Notice | Ref [sic] \\| note. Notice period is forty-five days[cite:v2tok]. |",
+          },
+        ],
+        target,
+      );
+      expect(res.ok, "tbl-pipe").toBe(true);
     }
   });
 
@@ -1039,5 +1246,134 @@ describe("Update the sentence core guard (#4285)", () => {
         t,
       ),
     ).not.toThrow();
+  });
+});
+
+describe("call()-site update-citation scope enforcement through createAgentAccess (#4285)", () => {
+  const grantWith = (purpose?: ConversationRun["front"]["purpose"]): ConversationRun => ({
+    kind: "conversation",
+    tools: CONVERSATION_TOOLS,
+    front: {
+      mindId: "note-front",
+      selection: null,
+      words: "Update the cited sentence.",
+      folder: "/tmp/conv-folder",
+      ...(purpose && { purpose }),
+    },
+  });
+
+  const makeScopedAccess = (purpose?: ConversationRun["front"]["purpose"]) => {
+    const spies = {
+      createMind: vi.fn(),
+      sortingSubmit: vi.fn(),
+      saveWordFile: vi.fn(),
+      handOver: vi.fn(),
+      publishCanvas: vi.fn(),
+      search: vi.fn(async () => []),
+    };
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        createMind: spies.createMind as never,
+        sorting: { list: vi.fn(), submit: spies.sortingSubmit as never },
+        saveWordFile: spies.saveWordFile as never,
+        wordFile: spies.saveWordFile as never,
+        handOver: spies.handOver as never,
+        canvases: {
+          list: () => [],
+          get: () => null,
+          version: vi.fn() as never,
+          publish: spies.publishCanvas as never,
+          update: spies.publishCanvas as never,
+        },
+        search: spies.search,
+      },
+      grantWith(purpose),
+    );
+    return { access, spies };
+  };
+
+  test("refuses create_mind at call() under update-citation purpose", async () => {
+    const { access, spies } = makeScopedAccess({ kind: "update-citation" });
+    await expect(
+      access.createMind({ title: "Side note", markdown: "Hello.", folderId: "coast" }),
+    ).rejects.toMatchObject({
+      name: AgentRefusedError.name,
+      problem: "invalid",
+      message: /can’t delete the sentence/,
+    });
+    expect(spies.createMind).not.toHaveBeenCalled();
+  });
+
+  test("refuses propose_sorting at call() under update-citation purpose", async () => {
+    const { access, spies } = makeScopedAccess({ kind: "update-citation" });
+    await expect(
+      access.proposeSorting([{ documentId: "tides", folderId: "coast", version: "v1" }]),
+    ).rejects.toMatchObject({
+      name: AgentRefusedError.name,
+      problem: "invalid",
+      message: /can’t delete the sentence/,
+    });
+    expect(spies.sortingSubmit).not.toHaveBeenCalled();
+  });
+
+  test("refuses save_as_word at call() under update-citation purpose", async () => {
+    const { access, spies } = makeScopedAccess({ kind: "update-citation" });
+    await expect(access.saveAsWord({ title: "Brief", markdown: "Summary." })).rejects.toMatchObject(
+      {
+        name: AgentRefusedError.name,
+        problem: "invalid",
+        message: /can’t delete the sentence/,
+      },
+    );
+    expect(spies.saveWordFile).not.toHaveBeenCalled();
+  });
+
+  test("refuses hand_over_file at call() under update-citation purpose", async () => {
+    const { access, spies } = makeScopedAccess({ kind: "update-citation" });
+    await expect(
+      access.handOverFile({ path: "/tmp/conv-folder/out.xlsx", folderId: "coast" }),
+    ).rejects.toMatchObject({
+      name: AgentRefusedError.name,
+      problem: "invalid",
+      message: /can’t delete the sentence/,
+    });
+    expect(spies.handOver).not.toHaveBeenCalled();
+  });
+
+  test("refuses publish_canvas at call() under update-citation purpose", async () => {
+    const { access, spies } = makeScopedAccess({ kind: "update-citation" });
+    await expect(
+      access.publishCanvas({
+        title: "Diagram",
+        kind: "html",
+        source: "<p>Hi</p>",
+        folderId: "coast",
+      } as never),
+    ).rejects.toMatchObject({
+      name: AgentRefusedError.name,
+      problem: "invalid",
+      message: /can’t delete the sentence/,
+    });
+    expect(spies.publishCanvas).not.toHaveBeenCalled();
+  });
+
+  test("leaves reads open under update-citation and leaves non-update purposes unaffected", async () => {
+    const { access, spies } = makeScopedAccess({ kind: "update-citation" });
+    await expect(access.search({ query: "notice" })).resolves.toMatchObject({ passages: [] });
+    expect(spies.search).toHaveBeenCalledOnce();
+
+    // Another purpose ("meeting-notes") reaches sorting.submit without being blocked by update-citation scope.
+    const { access: meetingAccess, spies: meetingSpies } = makeScopedAccess({
+      kind: "meeting-notes",
+    });
+    meetingSpies.sortingSubmit.mockReturnValue({
+      taken: { waiting: 1, skipped: [] },
+      documentIds: ["tides"],
+    });
+    await expect(
+      meetingAccess.proposeSorting([{ documentId: "tides", folderId: "coast", version: "v1" }]),
+    ).resolves.toMatchObject({ waiting: 1 });
+    expect(meetingSpies.sortingSubmit).toHaveBeenCalledOnce();
   });
 });

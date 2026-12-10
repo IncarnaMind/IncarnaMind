@@ -34,10 +34,10 @@ interface DeltaRun {
 }
 
 // Core's proposal echo inserts U+2060 after "[" before digits (inertBeforeNumbers, proposals.ts)
-// so literal "[2019]" or "[12]" isn't parsed as a marker; strip only that joiner in prefix/suffix
-// and inline comparisons so an AI cannot sneak arbitrary joiners into untouched text.
+// and after every "[" on lines holding a table pipe ("|" or "｜", inertBrackets); strip that
+// bracket joiner in prefix/suffix and inline comparisons while keeping mid-word joiners checked.
 export function stripBracketJoiners(text: string): string {
-  return text.replace(/\[\u2060(?=\\*[\^=]?\\*\d)/g, "[");
+  return text.replaceAll("[\u2060", "[");
 }
 
 function stringAttr(element: Y.XmlElement, key: string): string | null {

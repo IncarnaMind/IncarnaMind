@@ -162,7 +162,7 @@ export function patchEndedTurn<E>(
 
 /** Patches `useNoteAsks` when a held/unsent turn is discarded (or restored via Undo). */
 export function patchDiscardedTurn<
-  T extends { held: readonly string[] },
+  T extends { held: readonly string[]; turnId?: string | null },
   E extends { state: string; changed: number },
 >(
   state: { byConversation: Record<string, T>; endedByTurn: Record<string, E> },
@@ -176,6 +176,7 @@ export function patchDiscardedTurn<
     return { endedByTurn };
   }
   const running = state.byConversation[conversationId];
+  if (running?.turnId === turnId) return state;
   return {
     endedByTurn: { ...state.endedByTurn, [turnId]: { state: "stopped", changed: 0 } as E },
     ...(running?.held.includes(turnId) && {

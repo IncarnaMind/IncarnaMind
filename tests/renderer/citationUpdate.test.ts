@@ -58,6 +58,9 @@ const {
   };
 });
 
+vi.mock("../../src/renderer/src/core", () => ({
+  core: {},
+}));
 vi.mock("../../src/renderer/src/editWithAi", () => ({
   requestEdit,
   noteBusy,
@@ -88,6 +91,7 @@ vi.mock("../../src/renderer/src/openCited", () => ({
 vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   askInNote,
   backgroundAgentNow,
+  isGoing: (ask?: { state?: string }) => ask?.state === "working",
   noteAskShownNow,
   setColumnOpen,
   useNoteAsks: {
@@ -122,6 +126,10 @@ const { finishCitationUpdate, startCitationUpdate } = await import(
 const { goneCitationPositions, showLook } = await import(
   "../../src/renderer/src/editor/citationLooks"
 );
+const { deriveCardFollowUpState } = await import(
+  "../../src/renderer/src/editor/changeCardFollowUp"
+);
+const { patchDiscardedTurn } = await import("../../src/renderer/src/ownAiTurnApply");
 
 const textBetweenMock = vi.fn(() => "The closing period is sixty (60) days from signing.");
 const editor = {
@@ -553,5 +561,87 @@ describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
       stop();
     }
     expect([...goneCitationPositions(fakeView)]).toEqual([]);
+  });
+});
+
+describe("patchDiscardedTurn & promote-instant discard race (#4285 B2)", () => {
+  test("removes a held turn and records stopped, and clears the record on restore", () => {
+    const initial = {
+      byConversation: {
+        "conv-1": { turnId: "turn-a", state: "working" as const, held: ["turn-b"], queued: [] },
+      },
+      endedByTurn: {} as Record<string, EndedNoteTurn>,
+    };
+    const afterDiscard = patchDiscardedTurn(initial, "conv-1", "turn-b");
+    expect(afterDiscard.endedByTurn["turn-b"]).toEqual({ state: "stopped", changed: 0 });
+    expect(afterDiscard.byConversation?.["conv-1"]?.held).toEqual([]);
+
+    const merged = {
+      byConversation: afterDiscard.byConversation ?? initial.byConversation,
+      endedByTurn: afterDiscard.endedByTurn,
+    };
+    const afterRestore = patchDiscardedTurn(merged, "conv-1", "turn-b", true);
+    expect(afterRestore.endedByTurn["turn-b"]).toBeUndefined();
+  });
+
+  test("does not record endedByTurn or re-enable Change Card Accept when Discard lands at the promote instant", () => {
+    // Core just promoted the Change Card follow-up turn from held to running ("working"), so
+    // core.discardInNote is a no-op; a late Discard press must leave state untouched and keep
+    // Change Card Accept/Reject disabled (phase === "working", clear === false).
+    const ask = {
+      conversationId: "conv-1",
+      mindId: "mind",
+      turnId: "turn-followup",
+      pairingId: "p1",
+      agent: "Claude Code",
+      state: "working" as const,
+      doing: null,
+      startedAt: "2026-12-10T00:00:00.000Z",
+      problem: null,
+      versions: null,
+      reply: "",
+      citations: [],
+      checkDoc: null,
+      changed: 0,
+      waiting: [],
+      made: [],
+      fresh: false,
+      quiet: false,
+      documentsFound: 0,
+      questions: [],
+      mode: null,
+      queued: [],
+      held: [],
+      asked: { words: "Make shorter", quote: "", selection: null },
+    };
+    const state = {
+      byConversation: { "conv-1": ask },
+      endedByTurn: {} as Record<string, EndedNoteTurn>,
+    };
+    const patched = patchDiscardedTurn(state, "conv-1", "turn-followup");
+    expect(patched).toBe(state);
+    expect(patched.endedByTurn["turn-followup"]).toBeUndefined();
+
+    const followUp = deriveCardFollowUpState(
+      {
+        mindId: "mind",
+        cardId: "card-1",
+        ids: ["prop-1"],
+        request: "req-1",
+        words: "Make shorter",
+        conversationId: "conv-1",
+        turnId: "turn-followup",
+        agent: "Claude Code",
+        phase: "waiting",
+        problem: null,
+      },
+      (patched.byConversation ?? state.byConversation)["conv-1"],
+      patched.endedByTurn["turn-followup"],
+      undefined,
+    );
+    expect(followUp).toEqual({
+      view: { phase: "working", agent: "Claude Code", problem: null },
+      clear: false,
+    });
   });
 });
