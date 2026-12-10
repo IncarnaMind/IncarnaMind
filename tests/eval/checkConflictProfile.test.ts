@@ -19,6 +19,7 @@ import {
   type ConflictMarkSummary,
   type ConflictSentenceSeed,
   gradeCase,
+  NEIGHBOUR_MAIN_LOOKUP_BOUNDS,
 } from "../../eval/ownAiLive/checkConflict";
 
 const execFileAsync = promisify(execFile);
@@ -256,22 +257,44 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       expected: "supported",
       text: "The West Quay grain silo holds 18,500 tonnes and runs twin automated intake belts.",
     };
-    const neighbourWithExtraSearch = gradeCase(
-      "one-sentence",
-      neighbourSeed,
-      {
-        state: "supported",
-        unsupportedWord: null,
-        otherwiseCount: 0,
-        evidenceDocs: ["West-Quay-Silo-Specification.md"],
-        agreeingDocs: ["West-Quay-Silo-Specification.md"],
-        otherwiseDocs: [],
-        hasChange: false,
-        says: "Supported.",
-      },
-      { wallSec: 1.2, aiRequests: 4, searchCalls: 1, readPassagesCalls: 0 },
-    );
+    const neighbourMark: ConflictMarkSummary = {
+      state: "supported",
+      unsupportedWord: null,
+      otherwiseCount: 0,
+      evidenceDocs: ["West-Quay-Silo-Specification.md"],
+      agreeingDocs: ["West-Quay-Silo-Specification.md"],
+      otherwiseDocs: [],
+      hasChange: false,
+      says: "Supported.",
+    };
+    const neighbourWithExtraSearch = gradeCase("one-sentence", neighbourSeed, neighbourMark, {
+      wallSec: 1.2,
+      aiRequests: 4,
+      searchCalls: 1,
+      readPassagesCalls: 0,
+    });
     expect(neighbourWithExtraSearch.passed).toBe(false);
     expect(neighbourWithExtraSearch.failureReason).toContain("needed extra lookup");
+
+    const antigravityBound = NEIGHBOUR_MAIN_LOOKUP_BOUNDS.antigravity;
+    expect(antigravityBound).toEqual({ search: 2, readPassages: 1 });
+    expect(
+      gradeCase(
+        "one-sentence",
+        neighbourSeed,
+        neighbourMark,
+        { wallSec: 12, aiRequests: 1, searchCalls: 2, readPassagesCalls: 1 },
+        antigravityBound,
+      ).passed,
+    ).toBe(true);
+    const exceededMain = gradeCase(
+      "one-sentence",
+      neighbourSeed,
+      neighbourMark,
+      { wallSec: 12, aiRequests: 1, searchCalls: 3, readPassagesCalls: 1 },
+      antigravityBound,
+    );
+    expect(exceededMain.passed).toBe(false);
+    expect(exceededMain.failureReason).toContain("exceeded main lookup bound");
   });
 });

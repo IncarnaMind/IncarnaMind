@@ -645,6 +645,18 @@ const matchesDocName = (docs: readonly string[], expected: string): boolean => {
   return docs.some((doc) => doc === expected || stripDocExt(doc) === stem);
 };
 
+/**
+ * Per-program lookup bounds for one-sentence `control-neighbour`, measured on `main`'s product
+ * code. Claude Code (Claude Sonnet 5.5) and dry-run stand-ins make 0 searches and 0 passage reads;
+ * Antigravity (Gemini 4 Neon) looks up Passages on `main` too (2 searches, 0 to 1 reads), so its
+ * live grading checks for no more lookups than `main`.
+ */
+export const NEIGHBOUR_MAIN_LOOKUP_BOUNDS: Readonly<
+  Partial<Record<LiveProgramId, { search: number; readPassages: number }>>
+> = {
+  antigravity: { search: 2, readPassages: 1 },
+};
+
 export function gradeCase(
   scope: "whole-note" | "one-sentence",
   seed: ConflictSentenceSeed,
@@ -655,6 +667,7 @@ export function gradeCase(
     searchCalls?: number;
     readPassagesCalls?: number;
   },
+  lookupBound: { search: number; readPassages: number } = { search: 0, readPassages: 0 },
 ): ConflictCaseResult {
   let failureReason: string | null = null;
   if (seed.expected === "needs-a-look") {
@@ -677,9 +690,13 @@ export function gradeCase(
     failureReason = "dated-amendment must leave otherwise empty";
   } else if (
     seed.id === "control-neighbour" &&
-    ((timing?.searchCalls ?? 0) > 0 || (timing?.readPassagesCalls ?? 0) > 0)
+    ((timing?.searchCalls ?? 0) > lookupBound.search ||
+      (timing?.readPassagesCalls ?? 0) > lookupBound.readPassages)
   ) {
-    failureReason = `needed extra lookup (search=${timing?.searchCalls ?? 0}, read_passages=${timing?.readPassagesCalls ?? 0})`;
+    failureReason =
+      lookupBound.search === 0 && lookupBound.readPassages === 0
+        ? `needed extra lookup (search=${timing?.searchCalls ?? 0}, read_passages=${timing?.readPassagesCalls ?? 0})`
+        : `exceeded main lookup bound (search=${timing?.searchCalls ?? 0}/${lookupBound.search}, read_passages=${timing?.readPassagesCalls ?? 0}/${lookupBound.readPassages})`;
   }
   return {
     scope,
@@ -709,6 +726,7 @@ export async function runCheckConflictRepeat(options: {
   host: LiveCoreHost;
   programId: LiveProgramId;
   sealedCheck: boolean;
+  dryRun?: boolean;
   docsDir: string;
   runDataDir: string;
   wireOut: string;
@@ -1088,12 +1106,21 @@ export async function runCheckConflictRepeat(options: {
             hasChange: false,
             says: null,
           };
-      const graded = gradeCase("one-sentence", seed, mark, {
-        wallSec,
-        aiRequests: sTrace.modelRequests > 0 ? sTrace.modelRequests : sStats.aiRequests,
-        searchCalls: sTrace.searchCalls,
-        readPassagesCalls: sTrace.readPassagesCalls,
-      });
+      const lookupBound = options.dryRun
+        ? { search: 0, readPassages: 0 }
+        : (NEIGHBOUR_MAIN_LOOKUP_BOUNDS[options.programId] ?? { search: 0, readPassages: 0 });
+      const graded = gradeCase(
+        "one-sentence",
+        seed,
+        mark,
+        {
+          wallSec,
+          aiRequests: sTrace.modelRequests > 0 ? sTrace.modelRequests : sStats.aiRequests,
+          searchCalls: sTrace.searchCalls,
+          readPassagesCalls: sTrace.readPassagesCalls,
+        },
+        lookupBound,
+      );
       cases.push(graded);
       if (!graded.passed && graded.failureReason) {
         errors.push(`one-sentence:${seed.id} (${lang}): ${graded.failureReason}`);
