@@ -1,3 +1,23 @@
+import { PASSAGE_PARAMETERS } from "../documents/passages";
+import type { SearchToolParameters } from "../documents/searchTool";
+
+/** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
+export const CHECK_SEARCHED_PASSAGES = 3;
+const CHECK_SEARCHED_WINDOWS_PER_DOCUMENT = 2;
+
+/**
+ * Search parameters for preloading Check Passages: room for every matching Document's full
+ * windows so one multi-Passage Document does not fill the cap before a second Document is reached
+ * (#4322).
+ */
+export const CHECK_PASSAGE_SEARCH_PARAMETERS: Partial<SearchToolParameters> = {
+  maxPassages:
+    CHECK_SEARCHED_PASSAGES * CHECK_SEARCHED_WINDOWS_PER_DOCUMENT * PASSAGE_PARAMETERS.windowSize,
+  maxDocuments: CHECK_SEARCHED_PASSAGES,
+  maxWindowsPerDocument: CHECK_SEARCHED_WINDOWS_PER_DOCUMENT,
+  candidates: 30,
+};
+
 /**
  * Selects up to `limit` searched Passages: the best-ranked Passage from each of the top two
  * matching Documents, then the best Document's next-ranked Passage (or the second Document's when
@@ -38,3 +58,12 @@ export function pickDiversePassages<P extends { documentId: string; rank?: numbe
   for (const passage of sorted) take(passage);
   return picked;
 }
+
+export const selectSearchedCheckPassages = <P extends { documentId: string; rank?: number }>(
+  passages: readonly P[] | undefined,
+  inScope: ReadonlySet<string>,
+): P[] =>
+  pickDiversePassages(
+    (passages ?? []).filter((passage) => inScope.has(passage.documentId)),
+    CHECK_SEARCHED_PASSAGES,
+  );
