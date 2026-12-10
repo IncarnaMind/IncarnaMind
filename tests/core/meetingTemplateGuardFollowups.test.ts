@@ -13,6 +13,12 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import { classifyMeetingBlock } from "../../src/core/agents/meetingNotesGuard";
+import {
+  appendMeetingWrite,
+  type MeetingNotesTurnEndInfo,
+  type MeetingWriteAccumulator,
+  notifyMeetingNotesHeld,
+} from "../../src/core/agents/noteAskPurpose";
 import { createElement } from "../../src/core/answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -210,6 +216,129 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
     }
   });
 
+  // protects=an interrupted template turn that wrote nothing never steals an older pending outside-agent Proposal on reopen (#4319); fails_when=startup sweep binds unrelated pending Proposals to the interrupted turn's template
+  test("item 3 (no steal): quitting a template turn before it writes leaves an older pending Proposal unattributed", async () => {
+    let phase: "ordinary" | "interrupted-template" = "ordinary";
+    let templateStarted!: () => void;
+    const waitTemplateStarted = new Promise<void>((resolve) => {
+      templateStarted = resolve;
+    });
+    let releaseQuit!: () => void;
+    const holdUntilQuit = new Promise<void>((resolve) => {
+      releaseQuit = resolve;
+    });
+
+    const runner = ownAi(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      if (phase === "ordinary") {
+        const readRes = await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId, named: true },
+        });
+        const read = readRes.structuredContent as { markdown: string; version: string };
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: "¶0+", text: "Older unrelated pending note." }],
+          },
+        });
+        expect(res.isError ?? false, res.content?.[0]?.text).toBe(false);
+        return { kind: "finished", reply: "Proposed unrelated note." } as const;
+      }
+      templateStarted();
+      await holdUntilQuit;
+      return { kind: "failed", reason: "other" } as const;
+    });
+
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["We will ship Friday."],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    const dir = started.dir;
+    tempDirs.push(dir);
+    const created = await started.core.createSkill({
+      name: "fixture-unused-template",
+      description: "Unused template.",
+      steps: "## Sections\n\n- Unused section",
+      meetingTemplate: true,
+    });
+    if (!created.ok) throw new Error("Failed to create fixture-unused-template.");
+    const templateId = created.skill.id;
+    const mindId = started.meeting.mindId;
+    const meetingId = started.meeting.id;
+
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(4500);
+      await until(started.core, meetingId, (state) => state.lines >= 1);
+      await started.core.stopMeeting(meetingId);
+      await until(
+        started.core,
+        meetingId,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      await vi.waitFor(async () => {
+        expect((await started.core.listMeetings())[0]?.fill?.state).toBe("own-ai");
+      });
+
+      const { ended: firstEnded } = turnsOf(started.core);
+      await started.core.askInNote({ mindId, words: "Add a quick reminder" });
+      await firstEnded();
+
+      // Start a template turn and quit before it calls propose_changes.
+      phase = "interrupted-template";
+      await started.core.askInNote({
+        mindId,
+        words: "Write notes using Unused",
+        purpose: { kind: "meeting-notes", templateId },
+      });
+      await waitTemplateStarted;
+      started.core.close();
+      releaseQuit();
+    } catch (error) {
+      releaseQuit();
+      started.core.close();
+      throw error;
+    }
+
+    const reopened = startCore(dir, {
+      ownAi: ownAi(async () => ({ kind: "finished", reply: "" })).adapter,
+    });
+    try {
+      const [snap] = await reopened.readMindContents([mindId]);
+      if (!snap) throw new Error("Expected Mind snapshot after reopen.");
+      await reopened.applyMindUpdate(mindId, acceptAllProposals(snap.state));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect((await reopened.listMeetings())[0]?.writeupTemplateId).toBeUndefined();
+    } finally {
+      reopened.close();
+    }
+  });
+
+  // protects=notifyMeetingNotesHeld tracks applied vs held requests per request id (#4319); fails_when=an earlier applied write hides a later held request as waitingCount 0
+  test("item 3 (accumulator): reports held requests even after an applied write in the same turn", () => {
+    const db = {
+      get: <T>() =>
+        ({ purpose: JSON.stringify({ kind: "meeting-notes", templateId: "tpl-1" }) }) as T,
+    };
+    const events: MeetingNotesTurnEndInfo[] = [];
+    const acc: MeetingWriteAccumulator = { addedIds: [], rewrittenBefore: {}, requests: [] };
+    appendMeetingWrite(acc, { addedBlockIds: ["b1"], request: "req-1", applied: true });
+    notifyMeetingNotesHeld(db, (info) => events.push(info), { mindId: "m1", turnId: "t1" }, acc);
+    expect(events.at(-1)?.waitingCount).toBe(0);
+    expect(events.at(-1)?.changedCount).toBeGreaterThan(0);
+
+    appendMeetingWrite(acc, { addedBlockIds: ["b2"], request: "req-2", applied: false });
+    notifyMeetingNotesHeld(db, (info) => events.push(info), { mindId: "m1", turnId: "t1" }, acc);
+    expect(events.at(-1)?.waitingCount).toBe(1);
+    expect(events.at(-1)?.changedCount).toBeGreaterThan(0);
+  });
+
   // protects=when AI never corrects itself after a refused meeting rewrite, the turn fails with problem kept-yours and step writeProblem keep-yours in en and zh-CN; correcting in the same turn still lands (#4319 item 4); fails_when=uncorrected refusal ends as landed or reuses one-paragraph preserve-text wording
   test.each(["en", "zh-CN"] as const)(
     "item 4 (%s): uncorrected refused rewrite ends failed with kept-yours and keep-yours step wording",
@@ -372,6 +501,14 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
         { type: "text", text: "const userEdit = 3;" },
       ],
     });
+    const indentedAiCode = createElement({
+      type: "codeBlock",
+      attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "ts" },
+      content: [
+        { type: "text", text: "  " },
+        { type: "text", text: "const fromAi = 1;", marks: [{ type: GENERATED_MARK }] },
+      ],
+    });
     const emptyCode = createElement({
       type: "codeBlock",
       attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "ts" },
@@ -445,6 +582,7 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
       aiCode,
       userCode,
       editedAiCode,
+      indentedAiCode,
       emptyCode,
       inlineMathPara,
       rule,
@@ -456,6 +594,7 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
     expect(classifyMeetingBlock(aiCode)).toBeNull();
     expect(classifyMeetingBlock(userCode)).toBe("wrote");
     expect(classifyMeetingBlock(editedAiCode)).toBe("changed");
+    expect(classifyMeetingBlock(indentedAiCode)).toBe("changed");
     expect(classifyMeetingBlock(emptyCode)).toBe("wrote");
     expect(classifyMeetingBlock(inlineMathPara)).toBe("changed");
     expect(classifyMeetingBlock(rule)).toBe("wrote");
@@ -503,18 +642,46 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
             /^¶([1-9]\d*)\s+\(the User wrote this\)\s+```(?:ts|typescript)/.exec(line.trim())?.[1],
         )
         .find((n): n is string => n !== undefined);
+      const userTablePara = read.markdown
+        .split("\n")
+        .map(
+          (line) =>
+            /^¶([1-9]\d*)\s+\(the User (?:wrote|changed) this\)\s+\(table/.exec(line.trim())?.[1],
+        )
+        .find((n): n is string => n !== undefined);
+      const indentedCodePara = read.markdown
+        .split("\n")
+        .map(
+          (line) =>
+            /^¶([1-9]\d*)\s+\(the User changed this\)\s+```(?:ts|typescript)/.exec(
+              line.trim(),
+            )?.[1],
+        )
+        .find((n): n is string => n !== undefined);
+      const inlineMathParaNum = read.markdown
+        .split("\n")
+        .map(
+          (line) =>
+            /^¶([1-9]\d*)\s+\(the User (?:wrote|changed) this\)\s+.*Rate is/.exec(line.trim())?.[1],
+        )
+        .find((n): n is string => n !== undefined);
       expect(aiCodePara).toBeDefined();
       expect(userCodePara).toBeDefined();
-      // Removing User's codeBlock must be refused.
-      const refused = await agent.callTool({
-        name: "propose_changes",
-        arguments: {
-          mindId,
-          version: read.version,
-          changes: [{ paragraph: `¶${userCodePara}`, remove: true }],
-        },
-      });
-      expect(refused.isError).toBe(true);
+      expect(indentedCodePara).toBeDefined();
+      expect(userTablePara).toBeDefined();
+      expect(inlineMathParaNum).toBeDefined();
+      // Removing User's codeBlock, an indented AI codeBlock, a table containing User code, or an inlineMath paragraph must be refused.
+      for (const target of [userCodePara, indentedCodePara, userTablePara, inlineMathParaNum]) {
+        const refused = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: `¶${target}`, remove: true }],
+          },
+        });
+        expect(refused.isError, `Expected refusal for ¶${target}`).toBe(true);
+      }
       // Replacing AI's heading and removing AI's codeBlock succeeds cleanly.
       const replaced = await agent.callTool({
         name: "propose_changes",
@@ -573,6 +740,51 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
             attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "ts" },
             content: [{ type: "text", text: "const userKeptCode = 2;" }],
           }),
+          createElement({
+            type: "codeBlock",
+            attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "ts" },
+            content: [
+              { type: "text", text: "  " },
+              {
+                type: "text",
+                text: "const userIndentedAi = 3;",
+                marks: [{ type: GENERATED_MARK }],
+              },
+            ],
+          }),
+          createElement({
+            type: "table",
+            attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [
+                      {
+                        type: "paragraph",
+                        content: [{ type: "text", text: "Col", marks: [{ type: GENERATED_MARK }] }],
+                      },
+                      {
+                        type: "codeBlock",
+                        attrs: { language: "ts" },
+                        content: [{ type: "text", text: "const userTableCode = 9;" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          createElement({
+            type: "paragraph",
+            attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+            content: [
+              { type: "text", text: "Rate is ", marks: [{ type: GENERATED_MARK }] },
+              { type: "inlineMath", attrs: { latex: "x^2" } },
+            ],
+          }),
         ]);
       });
       await started.core.applyMindUpdate(
@@ -611,6 +823,9 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
       finalDoc.destroy();
       expect(xml).not.toContain("const aiGeneratedCode = 1;");
       expect(xml).toContain("const userKeptCode = 2;");
+      expect(xml).toContain("const userIndentedAi = 3;");
+      expect(xml).toContain("const userTableCode = 9;");
+      expect(xml).toContain("x^2");
       expect(xml).toContain("Fresh item.");
     } finally {
       started.core.close();

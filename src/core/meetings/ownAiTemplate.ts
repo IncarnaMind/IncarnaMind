@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { pendingProposals, proposalRequestOf, readProposalAttribute } from "../../shared/proposals";
+import { pendingProposals, readProposalAttribute } from "../../shared/proposals";
 import { BLOCK_ID_ATTRIBUTE, type Meeting, PROPOSAL_ATTRIBUTE } from "../api";
 import type { MindContent } from "../mindContent";
 import { type FillVersion, fillFingerprint, type Refill } from "./refill";
@@ -76,38 +76,6 @@ function activeTemplateOf(
   return first ? first.previousTemplateId : fallback;
 }
 
-function collectPendingInsertedIds(
-  parent: Y.XmlFragment | Y.XmlElement,
-  requests: ReadonlySet<string>,
-  out: string[],
-): void {
-  for (const child of parent.toArray()) {
-    if (!(child instanceof Y.XmlElement)) continue;
-    const prop = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
-    const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (prop?.kind === "insert" && requests.has(prop.request) && typeof id === "string" && id) {
-      out.push(id);
-    }
-    collectPendingInsertedIds(child, requests, out);
-  }
-}
-
-function pendingOutsideAgentProposals(blocks: Y.XmlFragment): {
-  requests: string[];
-  addedIds: string[];
-} {
-  const doc = blocks.doc;
-  const requests = new Set<string>();
-  for (const ref of pendingProposals(blocks)) {
-    const made = doc ? proposalRequestOf(doc, ref.request) : null;
-    if (!made || made.source === "outside-agent") requests.add(ref.request);
-  }
-  if (requests.size === 0) return { requests: [], addedIds: [] };
-  const addedIds: string[] = [];
-  collectPendingInsertedIds(blocks, requests, addedIds);
-  return { requests: [...requests], addedIds: [...new Set(addedIds)] };
-}
-
 /**
  * Records a finished own-AI `meeting-notes` turn that either landed changes (`changedCount > 0`)
  * or left held changes waiting (`waitingCount > 0`). Returns the updated fill and template id.
@@ -124,17 +92,10 @@ export function recordOwnAiTemplateTurn(
     addedIds: readonly string[];
     rewrittenBefore?: Readonly<Record<string, string>>;
     requests: readonly string[];
-    swept?: true;
   },
 ): { fill: StoredMeetingFill; templateId?: string | null } | null {
   if (turn.changedCount <= 0 && turn.waitingCount <= 0) return null;
-  if (turn.swept && stored?.ownAiTemplates?.some((each) => each.turnId === turn.turnId)) {
-    return null;
-  }
-  const recovered = turn.swept ? pendingOutsideAgentProposals(blocks) : null;
-  if (turn.swept && (!recovered || recovered.requests.length === 0)) return null;
-  const addedIds = recovered ? recovered.addedIds : turn.addedIds;
-  const requests = recovered ? recovered.requests : turn.requests;
+  const { addedIds, requests } = turn;
   const base: StoredMeetingFill = stored ?? {
     state: "own-ai",
     mode: null,
@@ -263,7 +224,6 @@ export function createOwnAiTemplateTracker(
       addedIds: readonly string[];
       rewrittenBefore?: Readonly<Record<string, string>>;
       requests: readonly string[];
-      swept?: true;
     }): void {
       const meeting = stoppedMeetingOf(turn.mindId);
       if (!meeting) return;

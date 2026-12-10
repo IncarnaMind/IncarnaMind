@@ -1398,7 +1398,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
   // A request left working when IncarnaMind last quit ended then, what it asked didn't run, and
   // one sent meanwhile that its AI hadn't taken never reached it.
-  noteAskPurpose.notifySweptMeetingNotesTurns(db, options.onMeetingNotesTurnEnd);
   db.transaction(() => {
     db.run(
       "UPDATE own_ai_turns SET outcome = 'stopped', problem = COALESCE(problem, 'app-closed'), updated_at = ? WHERE outcome = 'working'",

@@ -911,7 +911,7 @@ for (const { language, initialHeading, secondHeading } of [
       await expect(window.getByTestId("note-conversation-body")).toContainText(
         language === "en"
           ? /The rewrite tried to remove your additions, so it was stopped to keep them\./
-          : /这次重写试图删掉你在笔记中添加的内容，已拦截以保留你的内容。/,
+          : /这次重写试图删掉你添加的内容，已拦截以保留你的内容。/,
       );
 
       // 3. Switch back to normal refill and retry: AI codeBlock is replaced, User codeBlock stays.

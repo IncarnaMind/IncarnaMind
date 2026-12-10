@@ -128,15 +128,14 @@ export interface MeetingNotesTurnEndInfo {
   addedIds: readonly string[];
   rewrittenBefore: Readonly<Record<string, string>>;
   requests: readonly string[];
-  /** True when recovered during startup quit sweep for a turn closed as `app-closed` (#4319). */
-  swept?: true;
 }
 
 export interface MeetingWriteAccumulator {
   addedIds: string[];
   rewrittenBefore: Record<string, string>;
   requests: string[];
-  applied?: boolean;
+  appliedRequests?: string[];
+  heldRequests?: string[];
 }
 
 export function appendMeetingWrite(
@@ -149,8 +148,20 @@ export function appendMeetingWrite(
   },
 ): void {
   acc.addedIds.push(...info.addedBlockIds);
-  if (info.request && !acc.requests.includes(info.request)) acc.requests.push(info.request);
-  if (info.applied) acc.applied = true;
+  if (info.request) {
+    if (!acc.requests.includes(info.request)) acc.requests.push(info.request);
+    acc.appliedRequests ??= [];
+    acc.heldRequests ??= [];
+    if (info.applied) {
+      if (!acc.appliedRequests.includes(info.request)) acc.appliedRequests.push(info.request);
+      acc.heldRequests = acc.heldRequests.filter((id) => id !== info.request);
+    } else if (
+      !acc.appliedRequests.includes(info.request) &&
+      !acc.heldRequests.includes(info.request)
+    ) {
+      acc.heldRequests.push(info.request);
+    }
+  }
   if (!info.rewrittenBefore) return;
   for (const [blockId, fp] of Object.entries(info.rewrittenBefore)) {
     if (!(blockId in acc.rewrittenBefore)) acc.rewrittenBefore[blockId] = fp;
@@ -176,43 +187,20 @@ export function notifyMeetingNotesHeld(
   ]);
   const purpose = parseStoredNoteRequestPurpose(row?.purpose ?? null);
   if (!isMeetingNotesPurpose(purpose)) return;
-  const landedNow = meetingWrite.applied === true;
+  const appliedCount = meetingWrite.appliedRequests?.length ?? 0;
+  const heldCount = meetingWrite.heldRequests?.length ?? 0;
+  const waitingCount =
+    heldCount > 0 ? heldCount : appliedCount > 0 ? 0 : Math.max(1, meetingWrite.requests.length);
   onMeetingNotesTurnEnd({
     mindId: turn.mindId,
     turnId: turn.turnId,
     templateId: purpose.templateId ?? null,
-    changedCount: landedNow ? Math.max(1, meetingWrite.addedIds.length) : 0,
-    waitingCount: landedNow ? 0 : Math.max(1, meetingWrite.requests.length),
+    changedCount: appliedCount > 0 ? Math.max(1, meetingWrite.addedIds.length) : 0,
+    waitingCount,
     addedIds: meetingWrite.addedIds,
     rewrittenBefore: meetingWrite.rewrittenBefore,
     requests: meetingWrite.requests,
   });
-}
-
-export function notifySweptMeetingNotesTurns(
-  db: { all<T>(sql: string, params?: readonly unknown[]): T[] },
-  onMeetingNotesTurnEnd: ((info: MeetingNotesTurnEndInfo) => void) | undefined,
-): void {
-  if (!onMeetingNotesTurnEnd) return;
-  const rows = db.all<{ id: string; mind_id: string; purpose: string | null }>(
-    `SELECT id, mind_id, purpose FROM own_ai_turns
-     WHERE outcome = 'working' AND purpose IS NOT NULL AND deleted_at IS NULL`,
-  );
-  for (const row of rows) {
-    const purpose = parseStoredNoteRequestPurpose(row.purpose);
-    if (!isMeetingNotesPurpose(purpose)) continue;
-    onMeetingNotesTurnEnd({
-      mindId: row.mind_id,
-      turnId: row.id,
-      templateId: purpose.templateId ?? null,
-      changedCount: 0,
-      waitingCount: 1,
-      addedIds: [],
-      rewrittenBefore: {},
-      requests: [],
-      swept: true,
-    });
-  }
 }
 
 export function notifyMeetingNotesTurnEnd(

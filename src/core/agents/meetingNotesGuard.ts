@@ -49,6 +49,7 @@ function tallyTextBlock(element: Y.XmlElement): {
   let ai = 0;
   let user = 0;
   let hasUserInline = false;
+  const isCode = element.nodeName === "codeBlock";
   for (const { node } of layout(element)) {
     if (node instanceof Y.XmlText) {
       for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
@@ -56,10 +57,11 @@ function tallyTextBlock(element: Y.XmlElement): {
         const attrs = run.attributes ?? {};
         if (hasMarkIn(PROPOSAL_INSERT_MARK, attrs)) continue;
         if (countingMarksOf(COMMENT_MARK, attrs).length > 0) hasUserInline = true;
-        const count = run.insert.replace(/\s+/g, "").length;
-        if (count === 0) continue;
-        if (attrs[GENERATED_MARK] != null) ai += count;
-        else user += count;
+        if (attrs[GENERATED_MARK] != null) {
+          ai += run.insert.replace(/\s+/g, "").length;
+        } else {
+          user += isCode ? run.insert.length : run.insert.replace(/\s+/g, "").length;
+        }
       }
       continue;
     }
