@@ -136,10 +136,13 @@ function conflictingEntryFor(matchText, best, entries, sentNumbers, zh) {
   return null;
 }
 
+const detectConflicts = () => process.env.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS === "1";
+
 function bestMatchFor(sentenceText, entries) {
   const words = checkWords(sentenceText);
   const sentNums = numbersOf(sentenceText);
   const sentHan = hanBigrams(sentenceText);
+  const preferExactNumbers = detectConflicts();
   let best = null;
 
   for (const entry of entries) {
@@ -152,13 +155,16 @@ function bestMatchFor(sentenceText, entries) {
     }
     const score = Math.max(sharedWords, sharedHan);
     const entryNums = numbersOf(entry.line);
-    const numTie =
-      sentNums.length > 0 && sentNums.every((num) => entryNums.includes(num))
+    const numTie = preferExactNumbers
+      ? sentNums.length > 0 && sentNums.every((num) => entryNums.includes(num))
         ? 2
         : sentNums.some((num) => entryNums.includes(num))
           ? 1
-          : 0;
-    const rank = score + numTie * 2;
+          : 0
+      : sentNums.some((num) => entryNums.includes(num))
+        ? 1
+        : 0;
+    const rank = preferExactNumbers ? score + numTie * 2 : score;
     if (score > 0 && (!best || rank > best.rank || (rank === best.rank && numTie > best.numTie))) {
       best = { ...entry, score, rank, sharedWords, sharedHan, numTie };
     }
@@ -248,7 +254,9 @@ function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText
       change: { replace: from, with: to },
     };
   }
-  const conflict = conflictingEntryFor(matchText, best, entries, sentNumbers, zh);
+  const conflict = detectConflicts()
+    ? conflictingEntryFor(matchText, best, entries, sentNumbers, zh)
+    : null;
   if (conflict) {
     const override = process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE ?? "";
     if (override === "supported-plain") {

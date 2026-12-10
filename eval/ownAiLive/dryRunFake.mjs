@@ -574,7 +574,7 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
 
   const checked = await session.mcp.callTool("check_mind_yourself", { mindId });
   if (Array.isArray(checked.passages) && checked.passages.length > 0) {
-    await handlePreloadedCheckPrompt(session, sessionId, { ...checked, mindId });
+    await handlePreloadedCheckPrompt(session, sessionId, { ...checked, mindId }, emitReply);
     return;
   }
   let task = checked.task;

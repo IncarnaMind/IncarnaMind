@@ -1630,6 +1630,9 @@ async function main() {
       } else {
         prefixArgs = [DRY_RUN_FAKE];
       }
+      if (isCheckConflict) {
+        envOverrides.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS = "1";
+      }
       if (process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE) {
         envOverrides.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE =
           process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE;
