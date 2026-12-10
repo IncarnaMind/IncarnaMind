@@ -1652,7 +1652,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         turn.mindId,
         options.agentName(turn.pairingId),
         turnModel,
-        outcomeKind,
+        { outcome: outcomeKind, problem: outcome.problem },
         reply,
         rest,
         changedCount,
@@ -3469,7 +3469,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
           ? { state: "failed", problem: "read-only" }
-          : of.keptYours && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
+          : of.keptYours && !landedIn(of)
             ? { state: "failed", problem: "kept-yours" }
             : { state: "landed", problem: null };
     /**

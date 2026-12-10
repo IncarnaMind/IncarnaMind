@@ -82,6 +82,8 @@ export const messages = {
     "未写入任何内容：{name} 是用户自己的内容，整理会议笔记时不能删除或替换。请保留 {name} 原样，只修改或替换此前由 AI 写的会议笔记，或新增内容。",
   "agents.propose.meetingKeepUser.other":
     "未写入任何内容：{names} 是用户自己的内容，整理会议笔记时不能删除或替换。请保留这些段落原样，只修改或替换此前由 AI 写的会议笔记，或新增内容。",
+  "agents.propose.meetingKeepUserTable":
+    "未写入任何内容：删除 {names} 会清空表格 {table} 的一部分并将其删除，连同其中用户自己的内容，整理会议笔记时不能删除这些内容。请保留 {names}，或只在原处改写文字，然后重新发送。",
   "agents.propose.misnamed": "{name} 的文字没有说清替换哪一段，因此没有写入任何修改。",
   "agents.propose.missingNumber":
     "{name} 的文字漏掉了[缺少数字]，它表示一个未能计算的数字，因此没有写入任何修改。请按原样保留[缺少数字]。",

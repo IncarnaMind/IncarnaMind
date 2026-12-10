@@ -1021,3 +1021,519 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
     }
   });
 });
+
+const yoursParagraph = () =>
+  createElement({
+    type: "paragraph",
+    attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+    content: [{ type: "text", text: "Keep my addition intact." }],
+  });
+
+/** A saved meeting on the User's own AI whose Note holds `blocks`: by default, a paragraph of the User's. */
+async function meetingWithYours(adapter: OwnAiRunner, blocks = () => [yoursParagraph()]) {
+  const started = await startLiveAgentMeeting(
+    vi.fn<Summarize>(),
+    false,
+    ["Launch moved to Friday."],
+    "claude-code",
+    { ownAi: adapter },
+  );
+  tempDirs.push(started.dir);
+  await started.core.updateAgent(started.pairing.id, { propose: true });
+  started.push(4500);
+  await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+  await started.core.stopMeeting(started.meeting.id);
+  await until(
+    started.core,
+    started.meeting.id,
+    (state) => state.state === "saved" && !!state.documentId,
+  );
+  await vi.waitFor(async () => {
+    expect((await started.core.listMeetings())[0]?.fill?.state).toBe("own-ai");
+  });
+  const [before] = await started.core.readMindContents([started.meeting.mindId]);
+  if (!before) throw new Error("Expected meeting Mind snapshot.");
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, before.state);
+  const vector = Y.encodeStateVector(doc);
+  doc.transact(() => {
+    doc.getXmlFragment(MIND_CONTENT_FIELD).push(blocks());
+  });
+  await started.core.applyMindUpdate(started.meeting.mindId, Y.encodeStateAsUpdate(doc, vector));
+  doc.destroy();
+  return started;
+}
+
+/** Its rewrite of the User's paragraph is refused, then `after` runs and its reply ends the run. */
+function refusedThen(after: (agent: Agent, mindId: string) => Promise<string>) {
+  return ownAi(async (agent, request) => {
+    const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+    const read = (await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }))
+      .structuredContent as { markdown: string; version: string };
+    const yours = read.markdown
+      .split("\n")
+      .map((line) => /^(¶[1-9]\d*)\s+.*Keep my addition/.exec(line.trim())?.[1])
+      .find((name): name is string => name !== undefined);
+    const refused = await agent.callTool({
+      name: "propose_changes",
+      arguments: { mindId, version: read.version, changes: [{ paragraph: yours, remove: true }] },
+    });
+    expect(refused.isError).toBe(true);
+    return { kind: "finished", reply: await after(agent, mindId) } as const;
+  });
+}
+
+async function writeNotes(started: Awaited<ReturnType<typeof meetingWithYours>>) {
+  const { ended } = turnsOf(started.core);
+  await started.core.askInNote({
+    mindId: started.meeting.mindId,
+    words: "Write notes",
+    purpose: { kind: "meeting-notes", templateId: null },
+  });
+  return ended();
+}
+
+const answersOf = async (started: Awaited<ReturnType<typeof meetingWithYours>>) =>
+  (await started.core.listAiUse(started.meeting.mindId)).filter((each) => each.kind === "answer");
+
+describe("A refused meeting rewrite ends on what the turn did after it (#4319)", () => {
+  // protects=a refused rewrite followed by a Word file saved from the Note ends landed, so Try again never saves the file twice (#4319); fails_when=the kept-yours end ignores writes outside the Note
+  test("saving the Note as a Word file after the refusal ends landed", async () => {
+    let saved = false;
+    const started = await meetingWithYours(
+      refusedThen(async (agent, mindId) => {
+        const result = await agent.callTool({ name: "save_as_word", arguments: { mindId } });
+        expect(result.isError ?? false, result.content?.[0]?.text).toBe(false);
+        saved = true;
+        return "Saved the notes as a Word file and kept your addition.";
+      }).adapter,
+    );
+    try {
+      const end = await writeNotes(started);
+      expect(saved).toBe(true);
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBeNull();
+      expect((await started.core.noteTurnsForMind(started.meeting.mindId)).at(-1)?.outcome).toBe(
+        "landed",
+      );
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=a refused rewrite followed by a change that waits in another Note ends landed (#4319); fails_when=the kept-yours end ignores waiting changes
+  test("a change waiting for the User in another Note after the refusal ends landed", async () => {
+    let otherId = "";
+    const started = await meetingWithYours(
+      refusedThen(async (agent) => {
+        const read = (
+          await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } })
+        ).structuredContent as { version: string };
+        const result = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: otherId,
+            version: read.version,
+            changes: [{ paragraph: "¶0+", text: "Launch moved to Friday." }],
+          },
+        });
+        expect(result.isError ?? false, result.content?.[0]?.text).toBe(false);
+        return "Put the launch date in your plan.";
+      }).adapter,
+    );
+    try {
+      const folder = (await started.core.getLibrary()).groups.find(
+        (each) => each.name === "Launch",
+      );
+      otherId = (await started.core.createMind({ title: "Plan", folderId: folder?.id })).id;
+      const end = await writeNotes(started);
+      expect(end.waiting.map((each) => each.mindId)).toEqual([otherId]);
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBeNull();
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=a refused rewrite followed by a new Note ends landed (#4319); fails_when=the kept-yours end ignores Notes made
+  test("a new Note made after the refusal ends landed", async () => {
+    const started = await meetingWithYours(
+      refusedThen(async (agent) => {
+        const result = await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Launch notes", markdown: "Launch moved to Friday." },
+        });
+        expect(result.isError ?? false, result.content?.[0]?.text).toBe(false);
+        return "Wrote the notes in a new Note and kept your addition.";
+      }).adapter,
+    );
+    try {
+      const end = await writeNotes(started);
+      expect(end.made.map((each) => each.title)).toEqual(["Launch notes"]);
+      expect(end.state).toBe("landed");
+      expect(end.problem).toBeNull();
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=a kept-yours turn the AI answered in words counts once in the record of AI use, as an answer (#4319); fails_when=the failed end drops the answer row the same turn wrote on main
+  test("a kept-yours turn answered in words records one answer", async () => {
+    const started = await meetingWithYours(
+      refusedThen(async () => "Your addition stays; I left the notes as they are.").adapter,
+    );
+    try {
+      const before = (await answersOf(started)).length;
+      const end = await writeNotes(started);
+      expect(end.state).toBe("failed");
+      expect(end.problem).toBe("kept-yours");
+      expect((await answersOf(started)).length).toBe(before + 1);
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=a kept-yours turn with no words records no answer, as a failed turn with no reply does (#4319); fails_when=an empty reply is counted as an answer
+  test("a kept-yours turn with an empty reply records no answer", async () => {
+    const started = await meetingWithYours(refusedThen(async () => "").adapter);
+    try {
+      const before = await started.core.listAiUse(started.meeting.mindId);
+      const end = await writeNotes(started);
+      expect(end.state).toBe("failed");
+      expect(end.problem).toBe("kept-yours");
+      expect(await started.core.listAiUse(started.meeting.mindId)).toEqual(before);
+    } finally {
+      started.core.close();
+    }
+  });
+});
+
+type Content = Parameters<typeof createElement>[0];
+const aiWords = (text: string): Content => ({
+  type: "paragraph",
+  attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+  content: [{ type: "text", text, marks: [{ type: GENERATED_MARK }] }],
+});
+const yourCode: Content = {
+  type: "codeBlock",
+  attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), language: "ts" },
+  content: [{ type: "text", text: "const mine = 2;" }],
+};
+const yourPicture: Content = {
+  type: PICTURE_NODE,
+  attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), src: PNG_1X1, alt: "Whiteboard" },
+};
+const yourFormula: Content = {
+  type: "blockMath",
+  attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID(), latex: "x^2" },
+};
+const cell = (...content: Content[]): Content => ({ type: "tableCell", content });
+const row = (...cells: Content[]): Content => ({ type: "tableRow", content: cells });
+const table = (...rows: Content[]): Content => ({
+  type: "table",
+  attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+  content: rows,
+});
+const quoted = (content: Content): Content => ({ type: "blockquote", content: [content] });
+
+function textOf(state: Uint8Array): string {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    return doc.getXmlFragment(MIND_CONTENT_FIELD).toString();
+  } finally {
+    doc.destroy();
+  }
+}
+
+describe("A meeting write that takes table parts out keeps the User's writing in them (#4319)", () => {
+  // protects=a removal that empties a table, a row or a column is judged on everything that part holds (#4319); fails_when=the removed cell paragraph is judged alone and the User's code block, picture or formula in the same part is taken out with it
+  test.each([
+    {
+      holds: "only AI text, the only named paragraph",
+      blocks: [table(row(cell(aiWords("Owner: Dana"))))],
+      remove: ["Owner: Dana"],
+      refused: false,
+      stays: [],
+    },
+    {
+      holds: "AI text and the User's code block in one cell",
+      blocks: [table(row(cell(aiWords("Owner: Dana"), yourCode)))],
+      remove: ["Owner: Dana"],
+      refused: true,
+      stays: ["const mine = 2;"],
+    },
+    {
+      holds: "the User's code block in the row taken out",
+      blocks: [
+        table(
+          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
+          row(cell(aiWords("Dana")), cell(yourCode)),
+        ),
+      ],
+      remove: ["Dana"],
+      refused: true,
+      stays: ["const mine = 2;"],
+    },
+    {
+      holds: "the User's code block in another row",
+      blocks: [
+        table(
+          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
+          row(cell(aiWords("Dana")), cell(yourCode)),
+          row(cell(aiWords("Lee")), cell(aiWords("Ship"))),
+        ),
+      ],
+      remove: ["Lee", "Ship"],
+      refused: false,
+      stays: ["const mine = 2;"],
+    },
+    {
+      holds: "the User's picture in the column taken out",
+      blocks: [
+        table(
+          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
+          row(cell(aiWords("Dana")), cell(aiWords("Ship"), yourPicture)),
+        ),
+      ],
+      remove: ["Task", "Ship"],
+      refused: true,
+      stays: ["Whiteboard"],
+    },
+    {
+      holds: "the User's display formula, the table in a quote",
+      blocks: [quoted(table(row(cell(aiWords("Owner: Dana"), yourFormula))))],
+      remove: ["Owner: Dana"],
+      refused: true,
+      stays: ["x^2"],
+    },
+    {
+      holds: "the User's words in another cell",
+      blocks: [
+        table(
+          row(cell(aiWords("Owner")), cell(aiWords("Task"))),
+          row(
+            cell(aiWords("Dana")),
+            cell({
+              type: "paragraph",
+              attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+              content: [{ type: "text", text: "My own task" }],
+            }),
+          ),
+        ),
+      ],
+      remove: ["Dana"],
+      refused: false,
+      stays: ["My own task"],
+    },
+  ])("$holds: refused $refused", async ({ blocks, remove, refused, stays }) => {
+    const told: { isError: boolean; text: string }[] = [];
+    const runner = ownAi(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      const read = (await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }))
+        .structuredContent as { markdown: string; version: string };
+      const names = remove.map(
+        (words) => new RegExp(`(¶\\d+) ${words}(?: \\||$)`, "m").exec(read.markdown)?.[1],
+      );
+      expect(names, read.markdown).not.toContain(undefined);
+      const result = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: names.map((paragraph) => ({ paragraph, remove: true })),
+        },
+      });
+      told.push({ isError: result.isError ?? false, text: result.content?.[0]?.text ?? "" });
+      return { kind: "finished", reply: "Tidied the table." } as const;
+    });
+    const started = await meetingWithYours(runner.adapter, () =>
+      blocks.map((block) => createElement(block)),
+    );
+    try {
+      const end = await writeNotes(started);
+      expect(told).toHaveLength(1);
+      expect(told[0]?.isError, told[0]?.text).toBe(refused);
+      expect(end.state).toBe(refused ? "failed" : "landed");
+      if (refused) {
+        expect(end.problem).toBe("kept-yours");
+        expect(told[0]?.text).toContain("the User’s writing it also holds");
+      }
+      const [after] = await started.core.readMindContents([started.meeting.mindId]);
+      if (!after) throw new Error("Expected meeting Mind snapshot.");
+      for (const words of stays) expect(textOf(after.state)).toContain(words);
+    } finally {
+      started.core.close();
+    }
+  });
+});
+
+/** Accepts the waiting changes of `requests` only, as the User's Accept on their cards does. */
+function acceptRequests(state: Uint8Array, requests: ReadonlySet<string>): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    const before = Y.encodeStateVector(doc);
+    resolveProposals(
+      doc.getXmlFragment(MIND_CONTENT_FIELD),
+      (ref) => requests.has(ref.request),
+      "accept",
+    );
+    return Y.encodeStateAsUpdate(doc, before);
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** Takes the Blocks holding `words` out, as Undo of the changes that wrote them does. */
+function takeOut(state: Uint8Array, words: readonly string[]): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    const before = Y.encodeStateVector(doc);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    doc.transact(() => {
+      for (let at = blocks.length - 1; at >= 0; at -= 1) {
+        const block = blocks.get(at);
+        if (
+          block instanceof Y.XmlElement &&
+          words.some((each) => block.toString().includes(each))
+        ) {
+          blocks.delete(at, 1);
+        }
+      }
+    });
+    return Y.encodeStateAsUpdate(doc, before);
+  } finally {
+    doc.destroy();
+  }
+}
+
+describe("The template control while a template turn's changes wait (#4319)", () => {
+  /** A template turn that writes two changes in two calls, then waits until `finish` before it ends. */
+  async function twoWaitingChanges() {
+    let proposed!: () => void;
+    const bothProposed = new Promise<void>((resolve) => {
+      proposed = resolve;
+    });
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const runner = ownAi(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      for (const text of ["## Open commitments\n\n- Ship Friday.", "## Risks\n\n- QA may slip."]) {
+        const read = (
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } })
+        ).structuredContent as { version: string };
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId, version: read.version, changes: [{ paragraph: "¶end+", text }] },
+        });
+        expect(res.isError ?? false, res.content?.[0]?.text).toBe(false);
+      }
+      proposed();
+      await finished;
+      return { kind: "finished", reply: "Wrote the notes." } as const;
+    });
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["We will ship Friday."],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    tempDirs.push(started.dir);
+    const created = await started.core.createSkill({
+      name: "fixture-two-waiting",
+      description: "Commitments and risks.",
+      steps: "## Sections\n\n- Open commitments\n- Risks",
+      meetingTemplate: true,
+    });
+    if (!created.ok) throw new Error("Failed to create fixture-two-waiting.");
+    await started.core.updateAgent(started.pairing.id, { propose: true });
+    started.push(4500);
+    await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+    await started.core.stopMeeting(started.meeting.id);
+    await until(
+      started.core,
+      started.meeting.id,
+      (state) => state.state === "saved" && !!state.documentId,
+    );
+    await vi.waitFor(async () => {
+      expect((await started.core.listMeetings())[0]?.fill?.state).toBe("own-ai");
+    });
+    const { ended } = turnsOf(started.core);
+    await started.core.askInNote({
+      mindId: started.meeting.mindId,
+      words: "Write notes using Commitments and risks",
+      purpose: { kind: "meeting-notes", templateId: created.skill.id },
+    });
+    await bothProposed;
+    const state = async () => {
+      const [snap] = await started.core.readMindContents([started.meeting.mindId]);
+      if (!snap) throw new Error("Expected meeting Mind snapshot.");
+      return snap.state;
+    };
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, await state());
+    const requests = [
+      ...new Set(
+        pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).map((ref) => ref.request),
+      ),
+    ];
+    doc.destroy();
+    const template = async () => (await started.core.listMeetings())[0]?.writeupTemplateId;
+    const finishTurn = async () => {
+      finish();
+      return ended();
+    };
+    return { started, templateId: created.skill.id, requests, state, template, finishTurn, finish };
+  }
+
+  // protects=accepting one of two waiting changes of a template turn leaves the control on the template from before until the last is resolved (#4319); fails_when=a held entry turns applied on its first accepted Block while another of its changes still waits
+  test("the control moves only once the last waiting change is accepted", async () => {
+    const run = await twoWaitingChanges();
+    try {
+      expect(run.requests).toHaveLength(2);
+      const [first, second] = run.requests;
+      expect(await run.template()).toBeUndefined();
+      await run.started.core.applyMindUpdate(
+        run.started.meeting.mindId,
+        acceptRequests(await run.state(), new Set([first ?? ""])),
+      );
+      expect(await run.template()).toBeUndefined();
+      await run.started.core.applyMindUpdate(
+        run.started.meeting.mindId,
+        acceptRequests(await run.state(), new Set([second ?? ""])),
+      );
+      expect(await run.template()).toBe(run.templateId);
+      expect((await run.finishTurn()).state).toBe("landed");
+    } finally {
+      run.finish();
+      run.started.core.close();
+    }
+  });
+
+  // protects=a turn whose changes were accepted while it ran keeps the template from before it, so undoing them returns the control there (#4319); fails_when=the entry the turn's end replaces takes the control's new template as the one before it
+  test("undoing changes accepted while the turn ran returns the control to the template before it", async () => {
+    const run = await twoWaitingChanges();
+    try {
+      await run.started.core.applyMindUpdate(
+        run.started.meeting.mindId,
+        acceptRequests(await run.state(), new Set(run.requests)),
+      );
+      expect(await run.template()).toBe(run.templateId);
+      expect((await run.finishTurn()).state).toBe("landed");
+      expect(await run.template()).toBe(run.templateId);
+      await run.started.core.applyMindUpdate(
+        run.started.meeting.mindId,
+        takeOut(await run.state(), ["Open commitments", "Ship Friday", "Risks", "QA may slip"]),
+      );
+      expect(await run.template()).toBeUndefined();
+    } finally {
+      run.finish();
+      run.started.core.close();
+    }
+  });
+});

@@ -4,7 +4,6 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { countingMarksOf, hasMarkIn } from "../../shared/markKeys";
 import { readProposalAttribute } from "../../shared/proposals";
 import {
-  BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
   COMMENT_MARK,
   DOCUMENT_CHIP_NODE,
@@ -17,6 +16,7 @@ import {
 import { fillFingerprint } from "../meetings/refill";
 import { layout, textBlocksOf } from "../proposals/write";
 import type { CallHears } from "./askedChecks";
+import { findElementById, tablePartsTakenOut } from "./meetingTableParts";
 import { type InvalidNoteWrite, invalidNoteWrite } from "./noteWriteRefusal";
 import type { NamedChange, NamedNote, NamedOptions, NamedParagraph } from "./proposals";
 
@@ -125,14 +125,15 @@ export function classifyMeetingBlock(element: Y.XmlElement): "wrote" | "changed"
   return ai > 0 ? null : "wrote";
 }
 
-function findElementById(parent: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElement | null {
-  for (const child of parent.toArray()) {
-    if (!(child instanceof Y.XmlElement)) continue;
-    if (child.getAttribute(BLOCK_ID_ATTRIBUTE) === id) return child;
-    const nested = findElementById(child, id);
-    if (nested) return nested;
+/** Whether a table's parts a call takes out hold anything of the User's, or nothing at all. */
+function holdsYours(parts: readonly Y.XmlElement[]): boolean {
+  let ai = 0;
+  for (const part of parts) {
+    const { ai: written, user, hasUser } = tallyTableBlocks(part);
+    if (user > 0 || hasUser) return true;
+    ai += written;
   }
-  return null;
+  return ai === 0;
 }
 
 /**
@@ -243,6 +244,13 @@ export function prepareMeetingWrite(
   if (!meetingNotes) return undefined;
   const blocked = protectedMeetingBlocks(blocks, note, placed);
   if (blocked.length > 0) throw meetingProtectedError(t, blocked);
+  const taken = tablePartsTakenOut(blocks, note, placed).find((each) => holdsYours(each.parts));
+  if (taken) {
+    throw invalidNoteWrite(t, "keep-yours", "agents.propose.meetingKeepUserTable", {
+      names: taken.names.join(t("agents.propose.namesJoin")),
+      table: taken.table,
+    });
+  }
   return rewrittenBlockFingerprints(meetingNotes, blocks, note, placed);
 }
 

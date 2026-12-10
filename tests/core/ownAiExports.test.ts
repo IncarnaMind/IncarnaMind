@@ -1201,7 +1201,7 @@ describe("Exports with the User's own AI (#4303)", () => {
         "deleted-mind",
         "Claude Code",
         "claude-sonnet-5-5",
-        "stopped",
+        { outcome: "stopped", problem: null },
         "",
         { steps: [{ kind: "call", tool: "search", summary: "q", done: true }] },
         0,

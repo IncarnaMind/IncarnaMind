@@ -103,7 +103,12 @@ export function recordOwnAiTemplateTurn(
     problem: null,
     blocks: [],
   };
-  const existing = (base.ownAiTemplates ?? []).filter((each) => each.turnId !== turn.turnId);
+  const entries = base.ownAiTemplates ?? [];
+  // A change Accepted while its turn still ran moved the control already: the turn's template
+  // replaced the one from before it, not the one it set itself.
+  const same = entries.find((each) => each.turnId === turn.turnId);
+  const previousTemplateId = same ? same.previousTemplateId : currentTemplateId;
+  const existing = entries.filter((each) => each.turnId !== turn.turnId);
   // Drop only the redo tail after the latest active entry (keeping earlier superseded entries).
   let activeHistory = existing;
   if (turn.changedCount > 0) {
@@ -123,7 +128,7 @@ export function recordOwnAiTemplateTurn(
       : undefined;
   const draft: OwnAiTemplateEntry = {
     turnId: turn.turnId,
-    previousTemplateId: currentTemplateId,
+    previousTemplateId,
     templateId: turn.templateId,
     addedIds: [...new Set(addedIds)],
     ...(rewritten && { rewrittenBefore: rewritten }),

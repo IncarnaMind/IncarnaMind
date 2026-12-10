@@ -88,6 +88,8 @@ export const messages = {
     "Nothing was written: {name} is the User’s and can’t be removed or replaced when writing meeting notes. Keep {name} intact and resend only changes to earlier AI-written notes or additions.",
   "agents.propose.meetingKeepUser.other":
     "Nothing was written: {names} are the User’s and can’t be removed or replaced when writing meeting notes. Keep them intact and resend only changes to earlier AI-written notes or additions.",
+  "agents.propose.meetingKeepUserTable":
+    "Nothing was written: taking out {names} would empty part of the table {table} and take it out, with the User’s writing it also holds, which can’t be removed when writing meeting notes. Keep {names}, or rewrite the words in place, and resend.",
   "agents.propose.misnamed":
     "The text for {name} doesn’t say clearly which paragraph it replaces, so nothing was written.",
   "agents.propose.missingNumber":
