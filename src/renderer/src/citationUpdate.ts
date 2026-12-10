@@ -21,7 +21,7 @@ import {
   useCitationUpdating,
   waitForNoteTurn,
 } from "./citationUpdateState";
-import { sentenceAround } from "./editor/citationSentence";
+import { sentenceForUpdate } from "./editor/citationSentence";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { noteBusy, requestEdit, useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
@@ -265,7 +265,7 @@ export function updateCitedSentence(input: {
   updateAttributes: (attrs: Partial<CitationAttributes>) => void;
 }): void {
   const { editor, mindId, pos, attributes, newVersion, documentId, documentName, lookedAt } = input;
-  const sentence = pos === undefined ? null : sentenceAround(editor.state.doc, pos);
+  const sentence = pos === undefined ? null : sentenceForUpdate(editor.state.doc, pos);
   const openNewVersion = () => openUpdatedCitationTarget(input);
   followNewVersion({
     editor,

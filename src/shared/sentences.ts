@@ -26,41 +26,13 @@ const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(c
 const hasWords = (text: string) => /[\p{L}\p{N}]/u.test(text);
 
 /** A title or an abbreviation the segmenter takes for a sentence's end: "Mr. Smith", "Fig. 2". */
-const ABBREVIATION =
-  /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp|approx|dept|sept|gov|sen|capt|sgt|assn|bros|natl|intl|misc)\.$/iu;
-/** Capitalized month abbreviations ("Jan. 15", "Mar. 3") so ordinary lowercase words ("mar.") still end a sentence. */
-const MONTH_ABBREVIATION = /(?:^|\s)(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\.$/u;
-
-/** A dotted initialism the segmenter ends a sentence at before a capitalized word: "U.S. Treasury". */
-const INITIALISM = /(?:^|[\s(])(?:[A-Za-z]\.){2,}$/u;
-const INITIALISM_CONTINUATION =
-  /^(?:[\p{Lu}]{2,}\b|(?:Treasury|Department|Dept\.?|Supreme|District|Federal|Reserve|Senate|Congress|House|Court|Code|Dollar|Dollars|Government|Securities|Bank|Patent|Trademark|Customs|Constitution|Attorney|Postal|Census|Copyright|Citizenship|Immigration|GAAP)\b)/u;
-const TITLE_WORD = /^[\p{Lu}\d][\p{L}\d.'’-]*$/u;
-const TITLE_CONNECTOR = /^(?:of|the|and|for|&)$/;
-const TRAILING_SENTENCE_PUNCT = /[.!?]["'”’)）\]]*$/u;
-
-function isTitleOnlyTail(next: string): boolean {
-  const body = next.replace(TRAILING_SENTENCE_PUNCT, "").trim();
-  if (body === "") return false;
-  const words = body.split(/\s+/u);
-  return (
-    TITLE_WORD.test(words[0] ?? "") &&
-    words.every((word) => TITLE_WORD.test(word) || TITLE_CONNECTOR.test(word))
-  );
-}
-
-function continuesAfterInitialism(before: string, next: string): boolean {
-  if (!/^\p{Lu}/u.test(next)) return true;
-  const lead = before.replace(INITIALISM, "").trim();
-  if (lead === "" || !/\s/u.test(lead)) return true;
-  return INITIALISM_CONTINUATION.test(next) || isTitleOnlyTail(next);
-}
+const ABBREVIATION = /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp)\.$/iu;
 
 /**
- * A page or numbered-section reference the segmenter ends a sentence at before a digit: "at p. 4",
- * "Art. 5", "Sec. 12". Ordinary sentence-final words ("She makes art.") still split cleanly.
+ * A page reference the segmenter ends a sentence at: "at p. 4" is one
+ * sentence, but "the plan was p." followed by "4" would not be.
  */
-const PAGE_REFERENCE = /(?:^|\s)(?:p|pp|sec|art|ch|vol|rev|est|min|max|par|para|ref)\.$/iu;
+const PAGE_REFERENCE = /(?:^|\s)(?:p|pp)\.$/iu;
 
 /** A company's abbreviation ends a sentence when a court decision's citation follows it: "…bought from Acme Co. Smith v. Jones, …". */
 const COMPANY_ABBREVIATION = /(?:^|\s)(?:inc|ltd|co|corp)\.$/iu;
@@ -305,17 +277,11 @@ export function sentenceSpans(text: string, figures: readonly number[] = []): Se
     }
     while (to > from && isSpace(text[to - 1])) to--;
     const before = previous && text.slice(previous.from, previous.to);
-    const sameLine = previous !== undefined && !text.slice(previous.to, from).includes("\n");
     const startsDecision = decisionStarts.has(from);
     const joined =
       before !== undefined &&
       ((ABBREVIATION.test(before) && !(startsDecision && COMPANY_ABBREVIATION.test(before))) ||
-        (sameLine && MONTH_ABBREVIATION.test(before)) ||
-        (sameLine &&
-          INITIALISM.test(before) &&
-          !startsDecision &&
-          continuesAfterInitialism(before, text.slice(from, to))) ||
-        (sameLine && PAGE_REFERENCE.test(before) && /^\d/u.test(text.slice(from, to))) ||
+        (PAGE_REFERENCE.test(before) && /^\d/u.test(text.slice(from, to))) ||
         (englishStop !== null && goesOnPast(englishStop)));
     if (previous && joined && from < to) previous.to = to;
     else if (previous && overlapsCitation(previous.to, from)) {

@@ -1079,19 +1079,23 @@ async function runTurn(message) {
 
     let matchedPara = null;
     let matchedBody = "";
+    const parsedLines = [];
     for (const line of lines) {
       const m = line.match(/^(¶\d+)\s+(.*)$/);
       if (!m) continue;
-      const bodyNorm = norm(m[2]);
-      if (
-        wantedNorm &&
-        (bodyNorm.includes(wantedNorm) ||
-          (wantedNorm.length >= 16 && bodyNorm.includes(wantedNorm.slice(0, 24))))
-      ) {
-        matchedPara = m[1];
-        matchedBody = m[2];
-        break;
-      }
+      parsedLines.push({ para: m[1], body: m[2], bodyNorm: norm(m[2]) });
+    }
+    const exactHit = wantedNorm
+      ? parsedLines.find((entry) => entry.bodyNorm.includes(wantedNorm))
+      : null;
+    const prefixHit =
+      !exactHit && wantedNorm.length >= 16
+        ? parsedLines.find((entry) => entry.bodyNorm.includes(wantedNorm.slice(0, 24)))
+        : null;
+    const hit = exactHit ?? prefixHit;
+    if (hit) {
+      matchedPara = hit.para;
+      matchedBody = hit.body;
     }
 
     if (!matchedPara) {
@@ -1132,7 +1136,11 @@ async function runTurn(message) {
       }
     }
 
-    if (updateMode === "delete" || scenario.mode === "update-citation-delete") {
+    if (
+      updateMode === "delete" ||
+      updateMode === "delete-sentence" ||
+      scenario.mode === "update-citation-delete"
+    ) {
       let refusedText = "";
       try {
         const res = await agent.callTool({
@@ -1152,6 +1160,32 @@ async function runTurn(message) {
         refusedText = String(err instanceof Error ? err.message : err);
       }
       const refusedMsg = refusedText || (zhPrompt ? "删除未被拒绝。" : "Delete was not refused.");
+      sayText(refusedMsg);
+      await agent.close();
+      finish(refusedMsg);
+      return;
+    }
+
+    if (updateMode === "other-note") {
+      let refusedText = "";
+      try {
+        const res = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: "other-note-outside-update-citation",
+            version: read.version,
+            changes: [{ paragraph: "¶1", text: "Hijacked other Note." }],
+          },
+        });
+        if (res.isError) {
+          refusedText = (res.content ?? [])
+            .map((part) => (typeof part.text === "string" ? part.text : ""))
+            .join(" ");
+        }
+      } catch (err) {
+        refusedText = String(err instanceof Error ? err.message : err);
+      }
+      const refusedMsg = refusedText || "Other-note write was not refused.";
       sayText(refusedMsg);
       await agent.close();
       finish(refusedMsg);
@@ -1181,6 +1215,15 @@ async function runTurn(message) {
       updatedBody = sentenceWithCites.test(matchedBody)
         ? matchedBody.replace(sentenceWithCites, () => recited)
         : recited;
+    } else if (updateMode === "drop-new-cite") {
+      const noCiteText = newQuote
+        ? oldSentence.endsWith(".") && !/[.!?。！？]$/.test(newQuote)
+          ? `${newQuote}.`
+          : newQuote
+        : "Rewritten without citation.";
+      updatedBody = sentenceWithCites.test(matchedBody)
+        ? matchedBody.replace(sentenceWithCites, () => noCiteText)
+        : noCiteText;
     } else {
       let replacementText = newQuote
         ? newQuote
@@ -1211,18 +1254,51 @@ async function runTurn(message) {
       }
     }
 
-    await callTool("propose_changes", {
+    const proposeId = `toolu_${key}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const proposeArgs = {
       mindId: targetMindId,
       version: read.version,
       changes: [{ paragraph: matchedPara, text: updatedBody }],
+    };
+    say({
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: proposeId,
+            name: "mcp__incarnamind__propose_changes",
+            input: proposeArgs,
+          },
+        ],
+      },
+    });
+    const proposeRes = await agent.callTool({ name: "propose_changes", arguments: proposeArgs });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: proposeId,
+            content: JSON.stringify(proposeRes.structuredContent ?? proposeRes.content ?? {}),
+          },
+        ],
+      },
     });
     if (updateMode === "gate-after-propose") {
       markStage(key, "after-propose");
       await waitGate(key, 1);
     }
-    const doneMsg = zhPrompt
-      ? "已根据新版本更新这句话。"
-      : "Updated the sentence to the new version.";
+    const refusalText = proposeRes.isError
+      ? (proposeRes.content ?? [])
+          .map((part) => (typeof part.text === "string" ? part.text : ""))
+          .join(" ")
+          .trim()
+      : "";
+    const doneMsg =
+      refusalText ||
+      (zhPrompt ? "已根据新版本更新这句话。" : "Updated the sentence to the new version.");
     sayText(doneMsg);
     await agent.close();
     finish(doneMsg);

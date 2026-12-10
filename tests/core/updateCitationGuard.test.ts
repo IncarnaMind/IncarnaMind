@@ -20,12 +20,14 @@ import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import {
   citationSentenceSpan,
   sentenceAround,
+  sentenceForUpdate,
 } from "../../src/renderer/src/editor/citationSentence";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { updateCitationRequestWords } from "../../src/shared/fixRequest";
 import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
+import { sentenceSpans } from "../../src/shared/sentences";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const schema = getSchema(noteExtensions());
@@ -1450,6 +1452,11 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
         "The Director approved the forty-five-day notice[cite:v2tok].",
         "p-abbr-4",
       ],
+      [
+        "See Art. 5 on the sixty-day notice",
+        "See Art. 5 on the forty-five-day notice[cite:v2tok].",
+        "p-abbr-5",
+      ],
     ];
     for (const [text, rewritten, id] of cases) {
       const content: JSONContent[] = [
@@ -1473,6 +1480,7 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
         sentence: `${text}.`,
         after: " Outro stays fixed.",
       });
+      expect(sentenceForUpdate(pmDoc, pos)?.text.replaceAll("\ufffc", ""), id).toBe(`${text}.`);
       if (!span) throw new Error(`Expected span for ${id}`);
       const { doc, blocks } = makeNote(content);
       const res = runPropose(
@@ -1488,6 +1496,133 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       );
       expect(res.ok, id).toBe(true);
     }
+
+    // Shared splitter (`src/shared/sentences.ts`) and `sentenceAround` stay untouched for Checks.
+    const approxText = "The notice is approx. Sixty days after receipt.";
+    expect(sentenceSpans(approxText).map((s) => approxText.slice(s.from, s.to))).toEqual([
+      "The notice is approx.",
+      "Sixty days after receipt.",
+    ]);
+    const approxDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          attrs: { id: "p-approx-shared" },
+          content: [
+            { type: "text", text: "The notice is approx. Sixty days after receipt" },
+            citeNode("c-shared", "docA", V1, "Sixty days."),
+            { type: "text", text: "." },
+          ],
+        },
+      ],
+    });
+    const sharedPos = findCitationPos(approxDoc, "c-shared");
+    expect(sentenceAround(approxDoc, sharedPos)?.text.replaceAll("\ufffc", "")).toBe(
+      "Sixty days after receipt.",
+    );
+    expect(sentenceForUpdate(approxDoc, sharedPos)?.text.replaceAll("\ufffc", "")).toBe(
+      "The notice is approx. Sixty days after receipt.",
+    );
+
+    // Non-merging boundaries stay split so Update does not pull in neighboring sentences.
+    const splitCases: [JSONContent[], string, string, string][] = [
+      [
+        [
+          {
+            type: "paragraph",
+            attrs: { id: "p-us-end" },
+            content: [
+              { type: "text", text: "We operate in the U.S" },
+              citeNode("c-us", "docA", V1, "We operate in the U.S."),
+              { type: "text", text: ". Next sentence is unchanged." },
+            ],
+          },
+        ],
+        "c-us",
+        "We operate in the U.S.",
+        " Next sentence is unchanged.",
+      ],
+      [
+        [
+          {
+            type: "paragraph",
+            attrs: { id: "p-art-word" },
+            content: [
+              { type: "text", text: "She makes art. Notice is sixty days" },
+              citeNode("c-art", "docA", V1, "Notice is sixty days."),
+              { type: "text", text: "." },
+            ],
+          },
+        ],
+        "c-art",
+        "Notice is sixty days.",
+        "",
+      ],
+      [
+        [
+          {
+            type: "paragraph",
+            attrs: { id: "p-us-case" },
+            content: [
+              { type: "text", text: "The case arose in the U.S" },
+              citeNode("c-case", "docA", V1, "The case arose in the U.S."),
+              {
+                type: "text",
+                text: ". Brown v. Board of Education, 347 U.S. 483 (1954), decided it.",
+              },
+            ],
+          },
+        ],
+        "c-case",
+        "The case arose in the U.S.",
+        " Brown v. Board of Education, 347 U.S. 483 (1954), decided it.",
+      ],
+      [
+        [
+          {
+            type: "paragraph",
+            attrs: { id: "p-us-hb" },
+            content: [
+              { type: "text", text: "We operate in the U.S" },
+              citeNode("c-hb", "docA", V1, "We operate in the U.S."),
+              { type: "text", text: "." },
+              { type: "hardBreak" },
+              { type: "text", text: "Treasury officials responded." },
+            ],
+          },
+        ],
+        "c-hb",
+        "We operate in the U.S.",
+        "\nTreasury officials responded.",
+      ],
+    ];
+    for (const [content, citeId, expectedSentence, expectedAfter] of splitCases) {
+      const pmDoc = schema.nodeFromJSON({ type: "doc", content });
+      const span = citationSentenceSpan(pmDoc, findCitationPos(pmDoc, citeId));
+      expect(span?.sentence, citeId).toBe(expectedSentence);
+      expect(span?.after, citeId).toBe(expectedAfter);
+    }
+
+    // Linear-time title-tail check on repeated title-cased tokens after an initialism.
+    const started = performance.now();
+    const repeatedDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          attrs: { id: "p-perf" },
+          content: [
+            { type: "text", text: `We operate in the U.S. ${"Notice ".repeat(15)}now` },
+            citeNode("c-perf", "docA", V1, "Notice."),
+            { type: "text", text: "." },
+          ],
+        },
+      ],
+    });
+    const perfSpan = citationSentenceSpan(repeatedDoc, findCitationPos(repeatedDoc, "c-perf"));
+    expect(perfSpan?.sentence).toBe(`${"Notice ".repeat(15)}now.`);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 
   test("leading Citation in a paragraph, heading, list item, or hard-break line names its own sentence and accepts honest rewrites", () => {
@@ -1928,6 +2063,34 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       );
       expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
     }
+  });
+
+  test("normal-length Update-the-sentence request text is byte-identical to main in en and zh-CN", () => {
+    const sentence = "For the Supplier, the notice period is sixty (60) days.";
+    const newQuote = "The Supplier must give forty-five (45) days written notice.";
+    expect(
+      updateCitationRequestWords({ sentence, documentName: "Agreement.pdf", newQuote }, "en"),
+    ).toBe(
+      `The Document cited by this sentence in my note changed. Update only this sentence to match what the new version of “Agreement.pdf” says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n“${sentence}”\n\nThe new version says: “${newQuote}”`,
+    );
+    expect(
+      updateCitationRequestWords({ sentence, documentName: "Agreement.pdf", newQuote: null }, "en"),
+    ).toBe(
+      `The Document cited by this sentence in my note changed. Check the new version of “Agreement.pdf”, update only this sentence so it matches what the new version says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n“${sentence}”`,
+    );
+    expect(
+      updateCitationRequestWords({ sentence, documentName: "Agreement.pdf", newQuote }, "zh-CN"),
+    ).toBe(
+      `我笔记里这句话引用的文档已更新。请只修改这句话，使它与新版“Agreement.pdf”一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n“${sentence}”\n\n新版本写的是：“${newQuote}”`,
+    );
+    expect(
+      updateCitationRequestWords(
+        { sentence, documentName: "Agreement.pdf", newQuote: null },
+        "zh-CN",
+      ),
+    ).toBe(
+      `我笔记里这句话引用的文档已更新。请查看新版“Agreement.pdf”，只修改这句话，使它与新版本一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n“${sentence}”`,
+    );
   });
 
   test("translates all six distinct Update-the-sentence refusal messages in en and zh-CN", () => {

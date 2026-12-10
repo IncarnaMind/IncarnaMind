@@ -146,51 +146,6 @@ describe("The sentences of a paragraph", () => {
     ]);
   });
 
-  test("common abbreviations and initialisms do not split the cited sentence (#4292)", () => {
-    expect(sentences("The notice is approx. Sixty days after receipt.")).toEqual([
-      "The notice is approx. Sixty days after receipt.",
-    ]);
-    expect(sentences("Rules follow the U.S. Treasury schedule.")).toEqual([
-      "Rules follow the U.S. Treasury schedule.",
-    ]);
-    expect(sentences("The funds come from the U.S. Treasury.")).toEqual([
-      "The funds come from the U.S. Treasury.",
-    ]);
-    expect(sentences("The U.S. Treasury pays quarterly.")).toEqual([
-      "The U.S. Treasury pays quarterly.",
-    ]);
-    expect(sentences("We operate in the U.S. Next sentence is unchanged.")).toEqual([
-      "We operate in the U.S.",
-      "Next sentence is unchanged.",
-    ]);
-    expect(sentences("The agency moved to Washington, D.C. Last year it hired ten staff.")).toEqual(
-      ["The agency moved to Washington, D.C.", "Last year it hired ten staff."],
-    );
-    expect(sentences("Delivery begins Jan. Fifteenth for the port.")).toEqual([
-      "Delivery begins Jan. Fifteenth for the port.",
-    ]);
-    expect(sentences("The Dept. Head approved the fee.")).toEqual([
-      "The Dept. Head approved the fee.",
-    ]);
-    // Ordinary sentence-final words ("art.") still split while numbered references ("Art. 5") join.
-    expect(sentences("She makes art. Notice is sixty days.")).toEqual([
-      "She makes art.",
-      "Notice is sixty days.",
-    ]);
-    expect(sentences("See Art. 5 for notice periods.")).toEqual(["See Art. 5 for notice periods."]);
-    // Initialism join stays on the same hard-break line and never backtracks on repeated uppercase words.
-    expect(sentences("We operate in the U.S.\nTreasury officials responded.")).toEqual([
-      "We operate in the U.S.",
-      "Treasury officials responded.",
-    ]);
-    const started = performance.now();
-    expect(sentences(`We operate in the U.S. Local ${"NOTICE ".repeat(15)}expired.`)).toEqual([
-      "We operate in the U.S.",
-      `Local ${"NOTICE ".repeat(15)}expired.`,
-    ]);
-    expect(performance.now() - started).toBeLessThan(100);
-  });
-
   test("a quotation never closed in a Chinese line ends at the line break (#3009)", () => {
     expect(sentences('他说“这句没有结束\nHe said "Stop." Then he left.')).toEqual([
       "他说“这句没有结束",
