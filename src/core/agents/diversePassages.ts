@@ -39,31 +39,31 @@ function matchesSearchTerms(text: string, terms: readonly string[]): boolean {
 }
 
 /** The part of `second` that `first`, the Passage just before or after it, shows of their overlap. */
-function shownByFirst(
-  first: DiversePassageCandidate,
-  second: DiversePassageCandidate,
-  window: Span,
+function shownByFirst<P extends DiversePassageCandidate>(
+  first: P,
+  second: P,
+  shownWindow?: ShownWindow<P>,
 ): Span {
-  if (first.text === undefined || second.text === undefined) return { start: 0, end: 0 };
   const step =
     first.position === undefined || second.position === undefined
       ? 0
       : second.position - first.position;
+  if (first.text === undefined || second.text === undefined || Math.abs(step) !== 1) {
+    return { start: 0, end: 0 };
+  }
+  const window = shownWindow ? shownWindow(first) : { start: 0, end: first.text.length };
   if (step === 1) {
     const overlap = repeatedStart(first.text, second.text);
     const overlapStartInFirst = first.text.length - overlap;
     const start = Math.max(0, window.start - overlapStartInFirst);
     return { start, end: Math.max(start, Math.min(overlap, window.end - overlapStartInFirst)) };
   }
-  if (step === -1) {
-    const overlap = repeatedStart(second.text, first.text);
-    const overlapStartInSecond = second.text.length - overlap;
-    return {
-      start: overlapStartInSecond + Math.min(overlap, window.start),
-      end: overlapStartInSecond + Math.min(overlap, Math.max(window.start, window.end)),
-    };
-  }
-  return { start: 0, end: 0 };
+  const overlap = repeatedStart(second.text, first.text);
+  const overlapStartInSecond = second.text.length - overlap;
+  return {
+    start: overlapStartInSecond + Math.min(overlap, window.start),
+    end: overlapStartInSecond + Math.min(overlap, Math.max(window.start, window.end)),
+  };
 }
 
 /**
@@ -76,11 +76,9 @@ function addsNothingShown<P extends DiversePassageCandidate>(
   terms: readonly string[],
   shownWindow?: ShownWindow<P>,
 ): boolean {
-  if (first.text === undefined || second.text === undefined) return false;
-  if (!matchesSearchTerms(second.text, terms)) return false;
-  const window = shownWindow ? shownWindow(first) : { start: 0, end: first.text.length };
+  if (second.text === undefined || !matchesSearchTerms(second.text, terms)) return false;
   const seen = shownWindow ? shownWindow(second) : { start: 0, end: second.text.length };
-  const shared = shownByFirst(first, second, window);
+  const shared = shownByFirst(first, second, shownWindow);
   const cut = (at: number) => Math.min(seen.end, Math.max(seen.start, at));
   return (
     !matchesSearchTerms(second.text.slice(seen.start, cut(shared.start)), terms) &&
@@ -138,7 +136,7 @@ export function pickDiversePassages<P extends DiversePassageCandidate>(
   take(queues[1]?.[0]);
   if (queues.length >= 2) {
     take(secondPassageOf(queues[0], searchTerms, shownWindow));
-    take(secondPassageOf(queues[1], searchTerms, shownWindow));
+    if (picked.length < limit) take(secondPassageOf(queues[1], searchTerms, shownWindow));
   } else {
     take(queues[0]?.[1]);
   }
