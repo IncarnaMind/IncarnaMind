@@ -4695,15 +4695,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           clearDraft: (targetMindId, callId) => {
             drafts.clearForCall(conversation.id, targetMindId, callId);
           },
-          meetingWrite: (info) => {
-            noteAskPurpose.appendMeetingWrite(of.meetingWrite, info);
-            noteAskPurpose.notifyMeetingNotesHeld(
-              db,
-              options.onMeetingNotesTurnEnd,
-              { mindId: turn.mindId, turnId: of.turnId },
-              of.meetingWrite,
-            );
-          },
+          meetingWrite: (info) =>
+            noteAskPurpose.recordMeetingWrite(db, options.onMeetingNotesTurnEnd, turn, of, info),
           coverageStatus: () => coverageStatusOf(of),
           called: (call) => heardCall(of, call, started),
           ended: () => {

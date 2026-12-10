@@ -203,6 +203,22 @@ export function notifyMeetingNotesHeld(
   });
 }
 
+export function recordMeetingWrite(
+  db: { get<T>(sql: string, params?: readonly unknown[]): T | undefined },
+  onMeetingNotesTurnEnd: ((info: MeetingNotesTurnEndInfo) => void) | undefined,
+  turn: { mindId: string },
+  of: { turnId: string; meetingWrite: MeetingWriteAccumulator },
+  info: Parameters<typeof appendMeetingWrite>[1],
+): void {
+  appendMeetingWrite(of.meetingWrite, info);
+  notifyMeetingNotesHeld(
+    db,
+    onMeetingNotesTurnEnd,
+    { mindId: turn.mindId, turnId: of.turnId },
+    of.meetingWrite,
+  );
+}
+
 export function notifyMeetingNotesTurnEnd(
   db: { get<T>(sql: string, params?: readonly unknown[]): T | undefined },
   onMeetingNotesTurnEnd: ((info: MeetingNotesTurnEndInfo) => void) | undefined,

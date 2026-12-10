@@ -831,4 +831,193 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
       started.core.close();
     }
   });
+
+  // protects=preloaded meeting Transcript (#4333) combines cleanly with #4319 items 3 and 4: an uncorrected refused rewrite on a preloaded Write notes turn ends with kept-yours, and quitting after proposing with a preloaded Citation handle then accepting on reopen moves writeupTemplateId; fails_when=preloaded Transcript delivery interferes with kept-yours turn outcome or held template tracking across quit
+  test("combined (#4333 + #4319): preloaded Transcript Write notes keeps kept-yours on uncorrected refusal and moves template control on Accept after quit", async () => {
+    let phase: "refuse" | "propose-and-quit" = "refuse";
+    let proposed!: () => void;
+    const waitProposed = new Promise<void>((resolve) => {
+      proposed = resolve;
+    });
+    let releaseQuit!: () => void;
+    const holdUntilQuit = new Promise<void>((resolve) => {
+      releaseQuit = resolve;
+    });
+    const deliveredPreloads: string[] = [];
+
+    const runner = ownAi(async (agent, request) => {
+      const delivered = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+      const match = delivered.match(
+        /<preloaded-transcript-data>\n([\s\S]*?)\n<\/preloaded-transcript-data>/,
+      );
+      expect(
+        match?.[1],
+        "Expected preloaded Transcript in delivered Write notes prompt",
+      ).toBeTruthy();
+      const preloaded = JSON.parse(match?.[1] ?? "{}") as { passages?: { text: string }[] };
+      const handle =
+        preloaded.passages
+          ?.map((passage) => /\[:[^\]]+\]/.exec(passage.text)?.[0])
+          .find((found): found is string => found !== undefined) ?? "";
+      expect(handle).toMatch(/^\[:[^\]]+\]$/);
+      deliveredPreloads.push(handle);
+
+      const mindId = delivered.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
+      const readRes = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      });
+      const read = readRes.structuredContent as { markdown: string; version: string };
+      if (phase === "refuse") {
+        const userPara = read.markdown
+          .split("\n")
+          .map((line) => /^¶([1-9]\d*)\s+.*Keep my preloaded addition/.exec(line.trim())?.[1])
+          .find((n): n is string => n !== undefined);
+        expect(userPara).toBeDefined();
+        const refused = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: `¶${userPara}`, remove: true }],
+          },
+        });
+        expect(refused.isError).toBe(true);
+        return { kind: "finished", reply: "Stopped without rewriting." } as const;
+      }
+
+      // Propose using the preloaded Transcript's Citation handle (zero read_passages calls), then quit.
+      const res = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: [
+            { paragraph: "¶0+", text: `## Preloaded commitments\n\n- Ship Friday ${handle}` },
+          ],
+        },
+      });
+      expect(res.isError ?? false, res.content?.[0]?.text).toBe(false);
+      proposed();
+      await holdUntilQuit;
+      return { kind: "failed", reason: "other" } as const;
+    });
+
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["We will ship Friday after QA sign-off."],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    const dir = started.dir;
+    tempDirs.push(dir);
+    const mindId = started.meeting.mindId;
+    const meetingId = started.meeting.id;
+    const created = await started.core.createSkill({
+      name: "fixture-preloaded-quit",
+      description: "Preloaded quit template.",
+      steps: "## Sections\n\n- Preloaded commitments",
+      meetingTemplate: true,
+    });
+    if (!created.ok) throw new Error("Failed to create fixture-preloaded-quit.");
+    const templateId = created.skill.id;
+
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(4500);
+      await until(started.core, meetingId, (state) => state.lines >= 1);
+      await started.core.stopMeeting(meetingId);
+      const savedDocId = await until(
+        started.core,
+        meetingId,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      await vi.waitFor(async () => {
+        const meeting = (await started.core.listMeetings()).find((each) => each.id === meetingId);
+        expect(meeting?.fill?.state).toBe("own-ai");
+        const doc = (await started.core.listDocuments()).find(
+          (each) => each.id === savedDocId.documentId,
+        );
+        expect(doc?.status).toBe("ready");
+      });
+
+      // Add a User-written paragraph to trigger the meeting-notes guard on the preloaded turn.
+      const [snap] = await started.core.readMindContents([mindId]);
+      if (!snap) throw new Error("Expected Mind snapshot.");
+      const userDoc = new Y.Doc();
+      Y.applyUpdate(userDoc, snap.state);
+      const beforeVec = Y.encodeStateVector(userDoc);
+      userDoc.transact(() => {
+        userDoc.getXmlFragment(MIND_CONTENT_FIELD).push([
+          createElement({
+            type: "paragraph",
+            attrs: { [BLOCK_ID_ATTRIBUTE]: randomUUID() },
+            content: [{ type: "text", text: "Keep my preloaded addition." }],
+          }),
+        ]);
+      });
+      await started.core.applyMindUpdate(mindId, Y.encodeStateAsUpdate(userDoc, beforeVec));
+      userDoc.destroy();
+
+      // Part 1: preloaded Transcript turn whose refused rewrite is never corrected -> kept-yours.
+      const { ended: firstEnded } = turnsOf(started.core);
+      await started.core.askInNote({
+        mindId,
+        words: "Write notes",
+        purpose: { kind: "meeting-notes", templateId: null },
+      });
+      const firstEnd = await firstEnded();
+      expect(firstEnd.state).toBe("failed");
+      expect(firstEnd.problem).toBe("kept-yours");
+      const firstTurns = await started.core.noteTurnsForMind(mindId);
+      expect(firstTurns.at(-1)?.problem).toBe("kept-yours");
+      expect(
+        firstTurns
+          .at(-1)
+          ?.steps?.some(
+            (step) =>
+              step.kind === "call" &&
+              step.tool === "propose_changes" &&
+              step.writeProblem === "keep-yours",
+          ),
+      ).toBe(true);
+
+      // Part 2: preloaded Transcript turn with a template proposes a cited change, then quits before ending.
+      phase = "propose-and-quit";
+      await started.core.askInNote({
+        mindId,
+        words: "Write notes using Preloaded",
+        purpose: { kind: "meeting-notes", templateId },
+      });
+      await waitProposed;
+      expect(deliveredPreloads).toHaveLength(2);
+      expect((await started.core.listMeetings())[0]?.writeupTemplateId).toBeUndefined();
+      started.core.close();
+      releaseQuit();
+    } catch (error) {
+      releaseQuit();
+      started.core.close();
+      throw error;
+    }
+
+    // Reopen on the same data folder: Accept on the pending card moves writeupTemplateId to templateId.
+    const reopened = startCore(dir, {
+      ownAi: ownAi(async () => ({ kind: "finished", reply: "" })).adapter,
+    });
+    try {
+      expect((await reopened.listMeetings())[0]?.writeupTemplateId).toBeUndefined();
+      const turns = await reopened.noteTurnsForMind(mindId);
+      expect(turns.at(-1)?.outcome).toBe("stopped");
+      expect(turns.at(-1)?.problem).toBe("app-closed");
+      const [snap] = await reopened.readMindContents([mindId]);
+      if (!snap) throw new Error("Expected Mind snapshot after reopen.");
+      await reopened.applyMindUpdate(mindId, acceptAllProposals(snap.state));
+      await vi.waitFor(async () => {
+        expect((await reopened.listMeetings())[0]?.writeupTemplateId).toBe(templateId);
+      });
+    } finally {
+      reopened.close();
+    }
+  });
 });
