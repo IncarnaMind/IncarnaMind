@@ -18,6 +18,7 @@ import {
   forceQuit,
   frontMindName,
   launchApp,
+  motionSettled,
   openDocumentAt,
   openMeetingDetails,
   openMeetingSheet,
@@ -474,6 +475,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   await expect(speakers.first()).toHaveText("Me");
   await expect(speakers.filter({ hasText: /^Them$/ }).first()).toBeVisible({ timeout: 20_000 });
   // As the board draws a turn: the time in a column of its own, the label above the words, in a grey that isn't a colour.
+  await motionSettled(window);
   const row = transcript.getByTestId("transcript-turn").first();
   const [timeBox, labelBox, wordsBox] = await Promise.all([
     row.locator(".transcript-time").boundingBox(),
@@ -559,6 +561,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   await transcriptTab.click();
   await expect(transcript).toBeVisible();
   // At the narrowest, a label fits its turn.
+  await motionSettled(window);
   const firstTurn = transcript.getByTestId("transcript-turn").first();
   const [narrowLine, narrowLabel] = await Promise.all([
     firstTurn.boundingBox(),

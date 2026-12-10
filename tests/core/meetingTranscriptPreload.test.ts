@@ -4,13 +4,24 @@
  * recorded strictly at `deliverPrompt`, reach loss / speaker rename / oversized fallback, tag
  * escaping, and warm lease parity.
  */
+import { randomUUID } from "node:crypto";
+import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
-import type { AgentProposed, AgentReadResult } from "../../src/core/agents/access";
+import type { AgentCheckTask, AgentProposed, AgentReadResult } from "../../src/core/agents/access";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import { citationOf } from "../helpers/citations";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForDocuments,
+  writeSourceFile,
+} from "../helpers/documents";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
+import { connectToMind } from "../helpers/mindClient";
+import { writeMind } from "../helpers/minds";
 import { until } from "../helpers/transcription";
 
 type Summarize = NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>;
@@ -41,6 +52,18 @@ function parsePreloadedTranscript(prompt: string): AgentReadResult | null {
   if (!match?.[1]) return null;
   return JSON.parse(match[1]) as AgentReadResult;
 }
+
+function parsePreloadedCheck(prompt: string): AgentCheckTask | null {
+  const match = prompt.match(/<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/);
+  if (!match?.[1]) return null;
+  return JSON.parse(match[1]) as AgentCheckTask;
+}
+
+const citedParagraph = (text: string, citations: JSONContent[]): JSONContent => ({
+  type: "paragraph",
+  attrs: { id: randomUUID() },
+  content: [{ type: "text", text: `${text} ` }, ...citations],
+});
 
 function firstHandleFromPassages(passages: AgentReadResult["passages"]): string | null {
   for (const passage of passages) {
@@ -572,6 +595,315 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
       await stoppedTurns.ended(plainAsk.kind === "started" ? plainAsk.turnId : undefined);
       expect(runner.runs[1]?.prompt).not.toContain("<preloaded-transcript-data>");
     } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=when a stopped meeting Note request both offers a preloaded Check and carries the preloaded Transcript, deliverPrompt delivers both payloads cleanly, records both Activity rows, and lets propose_changes and report_check land without read_passages or check_mind_yourself (#4213, #4253); fails_when=either preload suppresses the other or misses its Activity row
+  test("delivers both preloaded Transcript and preloaded Check offer in one meeting-notes request", async () => {
+    const docText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
+    const seen: { transcript: AgentReadResult | null; check: AgentCheckTask | null } = {
+      transcript: null,
+      check: null,
+    };
+    let proposedStatus = "";
+    let reportCounts: Record<string, number> | undefined;
+    const runner = ownAi(async (agent, request) => {
+      seen.transcript = parsePreloadedTranscript(request.prompt);
+      seen.check = parsePreloadedCheck(request.prompt);
+      expect(seen.transcript).not.toBeNull();
+      expect(seen.check).not.toBeNull();
+      const transcriptHandle = firstHandleFromPassages(seen.transcript?.passages ?? []);
+      expect(transcriptHandle).toBeTruthy();
+      const noteRead = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: started.meeting.mindId, named: true },
+        }),
+      );
+      const proposed = structured<AgentProposed>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: started.meeting.mindId,
+            version: noteRead.version,
+            changes: [{ paragraph: "¶1+", text: `- Launch moves to Friday ${transcriptHandle}.` }],
+          },
+        }),
+      );
+      proposedStatus = proposed.status;
+      const sentence = seen.check?.sentences[0];
+      const passage = seen.check?.passages?.[0];
+      const passageHandle = passage ? /\[:[^\]]+\]/.exec(passage.text)?.[0] : null;
+      expect(sentence).toBeDefined();
+      expect(passageHandle).toBeTruthy();
+      const reported = structured<{ counts?: Record<string, number> }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: started.meeting.mindId,
+            task: seen.check?.task,
+            results: [
+              {
+                n: sentence?.n,
+                verdict: "supported",
+                cites: [passageHandle],
+                explanation: "Matches Northwind Q3.",
+              },
+            ],
+          },
+        }),
+      );
+      reportCounts = reported.counts;
+      return { kind: "finished", reply: "Updated notes and checked the claim." };
+    });
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["The launch moves from Monday to Friday after QA sign-off."],
+      "antigravity",
+      { ownAi: runner.adapter },
+    );
+    const sources = await createSourceFolder();
+    let mindClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(3000);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      const transcriptId = await waitTranscriptReady(
+        started.core,
+        started.meeting.id,
+        saved.documentId,
+      );
+      const filePath = await writeSourceFile(sources, "Northwind-Q3.md", docText);
+      const [doc] = await addAndProcess(started.core, [filePath]);
+      if (!doc) throw new Error("Expected processed document");
+      const [folderId] = started.pairing.folderIds;
+      if (folderId) await started.core.assignDocumentGroup(doc.id, folderId);
+
+      mindClient = await connectToMind(started.core, started.meeting.mindId);
+      writeMind(mindClient, [
+        citedParagraph("Northwind reported Q3 revenue of $48.2 million.", [
+          await citationOf(started.core, doc, "Northwind reported Q3 revenue of $48.2 million."),
+        ]),
+      ]);
+      await mindClient.settled();
+
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Check this note against the documents.",
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      const turnEnd = await ended();
+      runner.rethrowIfFailed();
+      expect(turnEnd.state).toBe("landed");
+      expect(proposedStatus).toBe("applied");
+      expect(reportCounts).toMatchObject({ supported: 1 });
+      expect(seen.transcript?.documentId).toBe(transcriptId);
+      expect(seen.check?.passages?.some((each) => each.documentId === doc.id)).toBe(true);
+
+      const activity = await started.core.listAgentActivity(started.pairing.id);
+      expect(
+        activity.filter(
+          (row) => row.tool === "read_passages" && row.documentIds.includes(transcriptId),
+        ),
+      ).toHaveLength(1);
+      expect(
+        activity.filter(
+          (row) => row.tool === "check_mind_yourself" && row.documentIds.includes(doc.id),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      mindClient?.doc.destroy();
+      started.core.close();
+    }
+  });
+
+  // protects=when access is refused between draw and deliverPrompt on a meeting Note carrying both preloads, deliverPrompt sends neither preload, never throws, and records zero Activity rows (#4213, #4253); fails_when=either refused preload leaks into the prompt or writes an Activity row
+  test("drops both preloads cleanly with zero Activity rows when delivery is refused before deliverPrompt", async () => {
+    const docText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
+    let preDeliveryPrompt = "";
+    let deliveredPrompt = "";
+    const runner = ownAi(
+      async (_agent, request) => {
+        preDeliveryPrompt = request.prompt;
+        expect(request.deliverPrompt).toBeTypeOf("function");
+        await started.core.setLocalOnly(true);
+        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Delivered without preloads." };
+      },
+      { autoDeliver: false },
+    );
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["Confidential acquisition price is 42 million."],
+      "antigravity",
+      { ownAi: runner.adapter },
+    );
+    const sources = await createSourceFolder();
+    let mindClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(3000);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      await waitTranscriptReady(started.core, started.meeting.id, saved.documentId);
+      const filePath = await writeSourceFile(sources, "Northwind-Q3.md", docText);
+      const [doc] = await addAndProcess(started.core, [filePath]);
+      if (!doc) throw new Error("Expected processed document");
+      const [folderId] = started.pairing.folderIds;
+      if (folderId) await started.core.assignDocumentGroup(doc.id, folderId);
+
+      mindClient = await connectToMind(started.core, started.meeting.mindId);
+      writeMind(mindClient, [
+        citedParagraph("Northwind reported Q3 revenue of $48.2 million.", [
+          await citationOf(started.core, doc, "Northwind reported Q3 revenue of $48.2 million."),
+        ]),
+      ]);
+      await mindClient.settled();
+
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Check this note against the documents.",
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      await ended();
+      runner.rethrowIfFailed();
+
+      expect(preDeliveryPrompt).toContain("<preloaded-transcript-data>");
+      expect(preDeliveryPrompt).toContain("<preloaded-check-data>");
+      expect(deliveredPrompt).toContain("Check this note against the documents.");
+      expect(deliveredPrompt).not.toContain("<preloaded-transcript-data>");
+      expect(deliveredPrompt).not.toContain("42 million");
+      expect(deliveredPrompt).toContain(
+        "Read it with read_passages (cited: true) before writing notes.",
+      );
+      expect(deliveredPrompt).not.toContain("<preloaded-check-data>");
+      expect(deliveredPrompt).not.toContain("Northwind-Q3.md");
+      expect(deliveredPrompt).not.toContain("$48.2 million");
+
+      const activity = await started.core.listAgentActivity(started.pairing.id);
+      expect(activity.filter((row) => row.tool === "read_passages")).toHaveLength(0);
+      expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
+    } finally {
+      mindClient?.doc.destroy();
+      started.core.close();
+    }
+  });
+
+  // protects=when the cited Document and the meeting Transcript change between draw and deliverPrompt on a combined request, stale Transcript text is omitted and stale Check Passages fall back to the plain offer with zero Activity rows (#4213, #4253); fails_when=stale Document or Transcript text is delivered or writes Activity
+  test("drops stale Transcript and Check Passages when Documents change before deliverPrompt", async () => {
+    const docText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
+    let sourcesDir = "";
+    let docId = "";
+    let transcriptId = "";
+    let deliveredPrompt = "";
+    const runner = ownAi(
+      async (_agent, request) => {
+        expect(request.deliverPrompt).toBeTypeOf("function");
+        const beforeHash = (await started.core.listDocuments()).find(
+          (each) => each.id === docId,
+        )?.contentHash;
+        await writeSourceFile(
+          sourcesDir,
+          "Northwind-Q3.md",
+          "# Northwind Q3\n\nNorthwind reported Q3 revenue of $99.9 million after restatement.\n",
+        );
+        await started.core.reconcileDocuments();
+        await waitForDocuments(started.core, (current) => {
+          const updated = current.find((each) => each.id === docId);
+          expect(updated?.status).toBe("ready");
+          expect(updated?.contentHash).not.toBe(beforeHash);
+        });
+        await started.core.setTranscriptSpeakers({
+          documentId: transcriptId,
+          speakers: { labels: { Them: "Dr. Chen" }, lines: {} },
+        });
+        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Delivered after edits." };
+      },
+      { autoDeliver: false },
+    );
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["We confirm the September release."],
+      "antigravity",
+      { ownAi: runner.adapter },
+    );
+    const sources = await createSourceFolder();
+    sourcesDir = sources;
+    let mindClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(3000, "system");
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      transcriptId = await waitTranscriptReady(started.core, started.meeting.id, saved.documentId);
+      const filePath = await writeSourceFile(sources, "Northwind-Q3.md", docText);
+      const [doc] = await addAndProcess(started.core, [filePath]);
+      if (!doc) throw new Error("Expected processed document");
+      docId = doc.id;
+      const [folderId] = started.pairing.folderIds;
+      if (folderId) await started.core.assignDocumentGroup(doc.id, folderId);
+
+      mindClient = await connectToMind(started.core, started.meeting.mindId);
+      writeMind(mindClient, [
+        citedParagraph("Northwind reported Q3 revenue of $48.2 million.", [
+          await citationOf(started.core, doc, "Northwind reported Q3 revenue of $48.2 million."),
+        ]),
+      ]);
+      await mindClient.settled();
+
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Check this note against the documents.",
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      await ended();
+      runner.rethrowIfFailed();
+
+      expect(deliveredPrompt).not.toContain("<preloaded-transcript-data>");
+      expect(deliveredPrompt).not.toContain("September release");
+      expect(deliveredPrompt).toContain(
+        "Read it with read_passages (cited: true) before writing notes.",
+      );
+      const offer = parsePreloadedCheck(deliveredPrompt);
+      expect(offer).not.toBeNull();
+      expect(offer?.passages).toBeUndefined();
+      expect(offer?.sentences).toHaveLength(1);
+      expect(offer?.sentences[0]?.passages).toBeUndefined();
+      expect(offer?.how).toContain("For each sentence: search the Documents with `search`");
+      expect(deliveredPrompt).not.toContain("Northwind-Q3.md");
+
+      const activity = await started.core.listAgentActivity(started.pairing.id);
+      expect(activity.filter((row) => row.tool === "read_passages")).toHaveLength(0);
+      expect(activity.filter((row) => row.tool === "check_mind_yourself")).toHaveLength(0);
+    } finally {
+      mindClient?.doc.destroy();
       started.core.close();
     }
   });

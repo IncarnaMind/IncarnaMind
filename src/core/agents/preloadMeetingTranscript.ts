@@ -1,6 +1,6 @@
 import type { Logger } from "../adapters";
 import type { Effect } from "../api";
-import type { AgentCheckTask, AgentReadResult } from "./access";
+import { type AgentCheckTask, type AgentReadResult, AgentRefusedError } from "./access";
 import type { ConversationHears } from "./askedChecks";
 import type { OwnAiLiveMeeting } from "./noteRequestPrompt";
 import { prepareCheckTaskOn } from "./preloadCheckTask";
@@ -101,7 +101,8 @@ export function createPreloadTranscriptState(deps: {
         if (!deps.liveReach().has(current.documentId)) return null;
         const liveHash = deps.currentContentHash(current.documentId);
         if (liveHash === null || liveHash !== current.contentHash) return null;
-      } catch {
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) deps.reportError(error);
         return null;
       }
       if (!record || current.delivered) {
@@ -249,6 +250,8 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
   readWhole: (documentId: string) => Promise<{ result: AgentReadResult; read: RunCallRead }>;
   passagesBetween: (documentId: string, from: number, to: number) => readonly P[];
   passageReading: (passage: P) => { timedText?: string };
+  documentsNamed: (documentIds: readonly string[]) => { id: string; contentHash?: string }[];
+  passage: (passageId: string) => { contentHash?: string } | null;
   recordDisclosure: (
     tool: "check_mind_yourself" | "read_passages",
     docIds: readonly string[],
@@ -262,6 +265,8 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
     readDocumentsEffect: deps.readDocumentsEffect,
     clipSummary: deps.clipSummary,
     liveReach: deps.checkReach,
+    documentsNamed: deps.documentsNamed,
+    passage: deps.passage,
     recordDisclosure: (docIds) => deps.recordDisclosure("check_mind_yourself", docIds),
     recordActivity: deps.recordActivity,
     reportError: deps.reportError,
@@ -273,11 +278,14 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
     canReadPassages: deps.canReadPassages,
     readWhole: deps.readWhole,
     liveReach: deps.readReach,
-    currentContentHash: (id) =>
-      transcriptFingerprint(
+    currentContentHash: (id) => {
+      const fp = transcriptFingerprint(
         deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
         (each) => deps.passageReading(each).timedText,
-      ),
+      );
+      if (fp === null) return null;
+      return `${deps.documentsNamed([id])[0]?.contentHash ?? ""}\u0002${fp}`;
+    },
     recordDisclosure: (documentId) => deps.recordDisclosure("read_passages", [documentId]),
     recordActivity: deps.recordActivity,
     reportError: deps.reportError,

@@ -1008,18 +1008,19 @@ test("too-old or broken own AI shows its line and Ask hand-off inside the senten
     await expect(card.getByTestId("claim-ask-agent")).toBeVisible();
     await window.keyboard.press("Escape");
 
-    // 3. Present binary unable to run (versionFail) -> check-unsupported line + Ask Claude Code in claim-card; check-card closed.
+    // 3. Present binary unable to run (versionFail) -> unreachable line + Check again in claim-card; check-card closed (#4260).
     await writeOwnAiControl(scenarioDir, { versionFail: true });
     await pointAndClick(window, mark);
     await pointAndClick(window, card.getByTestId("claim-check-now"));
     await expect(card.getByTestId("claim-own-ai-problem")).toBeVisible({ timeout: 15_000 });
     await expect(card.getByTestId("claim-own-ai-problem")).toContainText(
-      "This version of Claude Code can’t run background checks.",
+      "Claude Code can’t be reached right now.",
     );
+    await expect(card.getByTestId("claim-own-ai-problem")).not.toContainText("isn’t installed");
     await expect(window.getByTestId("check-card")).toHaveCount(0);
     await expectCardShowsAllContent(window, card, [
       card.getByTestId("claim-own-ai-problem"),
-      card.getByTestId("claim-ask-agent"),
+      card.getByTestId("claim-own-ai-retry"),
     ]);
   } finally {
     await app.close();

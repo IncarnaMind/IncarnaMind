@@ -1,6 +1,7 @@
 import { autoUpdate } from "@floating-ui/dom";
 import { type Editor, isMacOS } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -23,6 +24,7 @@ import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEdit
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
 import {
+  changeCardMarksKey,
   groupChangeCardsIn,
   setSelectedCardIds,
   setShortcutTargetIds,
@@ -40,6 +42,7 @@ import {
   resolveSteppedCard,
 } from "./changeStepper";
 import { undoStackOf } from "./editorUndo";
+import { pendingDomSelection } from "./heldSelection";
 
 export { focusProposal };
 
@@ -414,6 +417,7 @@ function WaitingChangesFootBar({
   const prevCards = useRef<readonly CardSnapshot[]>([]);
   const seenIds = useRef<Set<string>>(new Set());
   const undoPopped = useRef(false);
+  const userSelectionAfterDoc = useRef(false);
   const beside = useChangeCardsLayout((state) => state.byMind[mindId]?.beside ?? false);
   const appliedRecord = useAppliedChangeRecord(doc);
 
@@ -421,8 +425,29 @@ function WaitingChangesFootBar({
     prevCards.current = [];
     seenIds.current = new Set();
     undoPopped.current = false;
+    userSelectionAfterDoc.current = false;
+    const onTransaction = ({ transaction }: { transaction: Editor["state"]["tr"] }) => {
+      if (transaction.docChanged) {
+        userSelectionAfterDoc.current = false;
+        return;
+      }
+      const syncMeta = transaction.getMeta(ySyncPluginKey) as
+        | { isChangeOrigin?: boolean }
+        | undefined;
+      if (
+        transaction.selectionSet &&
+        !transaction.getMeta(changeCardMarksKey) &&
+        !syncMeta?.isChangeOrigin
+      ) {
+        userSelectionAfterDoc.current = true;
+      }
+    };
+    editor.on("transaction", onTransaction);
     const stack = undoStackOf(editor);
-    if (!stack) return;
+    if (!stack)
+      return () => {
+        editor.off("transaction", onTransaction);
+      };
     const onPopped = (event: { type: "undo" | "redo" }) => {
       if (event.type === "undo") {
         undoPopped.current = true;
@@ -432,7 +457,10 @@ function WaitingChangesFootBar({
       }
     };
     stack.on("stack-item-popped", onPopped);
-    return () => stack.off("stack-item-popped", onPopped);
+    return () => {
+      editor.off("transaction", onTransaction);
+      stack.off("stack-item-popped", onPopped);
+    };
   }, [editor]);
 
   const state = useEditorState({
@@ -472,11 +500,7 @@ function WaitingChangesFootBar({
     },
   });
 
-  const {
-    currentId: resolvedCurrentId,
-    activeIndex,
-    restoredCard,
-  } = resolveSteppedCard({
+  const stepped = resolveSteppedCard({
     cards: state.cards,
     prevCards: prevCards.current,
     seenIds: seenIds.current,
@@ -486,13 +510,21 @@ function WaitingChangesFootBar({
     undoPopped: undoPopped.current,
     advancedId: resolvedAdvanceTargetOf(editor),
   });
+  const clickedIndex =
+    stepped.restoredCard && userSelectionAfterDoc.current && state.activeId !== null
+      ? state.cards.findIndex((card) => card.id === state.activeId)
+      : -1;
+  const resolvedCurrentId =
+    clickedIndex >= 0 ? (state.cards[clickedIndex]?.id ?? stepped.currentId) : stepped.currentId;
+  const activeIndex = clickedIndex >= 0 ? clickedIndex : stepped.activeIndex;
+  const restoredCard = clickedIndex >= 0 ? null : stepped.restoredCard;
 
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
   // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
   const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
   const narrow = !beside;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     prevSelectedId.current = state.activeId;
     prevCards.current = state.cards.map((card) => ({ id: card.id, ids: card.ids }));
     for (const card of state.cards) {
@@ -501,7 +533,16 @@ function WaitingChangesFootBar({
     undoPopped.current = false;
     clearResolvedAdvanceTarget(editor);
     if (resolvedCurrentId !== steppedId) setSteppedId(resolvedCurrentId);
-    if (restoredCard && !editor.isDestroyed) {
+    const pendingSel = editor.isDestroyed ? null : pendingDomSelection(editor);
+    if (pendingSel) {
+      editor.view.dispatch(editor.state.tr.setSelection(pendingSel).setMeta("addToHistory", false));
+    }
+    const keepUserSelection =
+      userSelectionAfterDoc.current ||
+      pendingSel !== null ||
+      (!editor.isDestroyed && !editor.state.selection.empty);
+    userSelectionAfterDoc.current = false;
+    if (restoredCard && !editor.isDestroyed && !keepUserSelection) {
       clearHovered(editor);
       focusProposal(editor, restoredCard);
       setShortcutTargetIds(editor, restoredCard.ids);
@@ -509,7 +550,7 @@ function WaitingChangesFootBar({
     }
   }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
   const steppedIdsKey = visible ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
     return () => setSteppedCardIds(editor, []);
   }, [editor, steppedIdsKey]);

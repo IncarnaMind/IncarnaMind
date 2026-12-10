@@ -3606,6 +3606,8 @@ export function createAgentAccess(
     },
     passagesBetween: deps.passagesBetween,
     passageReading: (each) => passageReading(each),
+    documentsNamed: deps.documentsNamed,
+    passage: deps.passage,
     recordDisclosure: (tool, documentIds) =>
       recordToolDisclosure(
         tool,
