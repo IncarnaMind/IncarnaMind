@@ -8447,8 +8447,6 @@ export function createCore(adapters: CoreAdapters): Core {
     ...createNoteScopeCallbacks({
       db,
       readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-      chosenDocuments: wall.chosenDocuments,
-      resolveScope,
       agents,
       library,
       tags: () => tags.list(),

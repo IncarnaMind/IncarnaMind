@@ -1424,10 +1424,10 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
     }
   });
 
-  it("tells the AI with one reason-free sentence only when a meeting Note's search is narrower than its chosen scope, and skips Transcript reads when unscoped (#4292 item 8)", async () => {
+  it("tells the AI with one reason-free sentence when a meeting Note's chosen scope has nothing searched, byte-equal across all six reaches (#4292 item 8)", async () => {
     const NARROWED_LINE = "Part of this note's Search scope wasn't searched here; tell the User.";
     const run = scriptedRunner(async () => ({ kind: "finished", reply: "Noted." }));
-    const { core, recordMeeting } = await startMeetingAgentsCore(
+    const { core, dataDir, recordMeeting } = await startMeetingAgentsCore(
       {
         mine: ["The quartzite dredging schedule begins on Tuesday morning."],
         theirs: ["Confirmed for berth three."],
@@ -1442,9 +1442,18 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         name: "Empty Unshared",
         description: "Empty.",
       });
+      const deletedFolder = await core.createLibraryGroup({
+        name: "Gone Folder",
+        description: "Will be deleted.",
+      });
       const vault = await core.createLibraryGroup({
         name: "Vault",
         description: "Walled.",
+        keepInside: true,
+      });
+      const emptyVault = await core.createLibraryGroup({
+        name: "Empty Vault",
+        description: "Empty walled.",
         keepInside: true,
       });
       const [harborDoc, desertDoc, vaultDoc, deletedDoc] = await addAndProcess(core, [
@@ -1476,22 +1485,32 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       const recorded = await recordMeeting(harbor.id, "Dredging sync");
       const walledMeeting = await recordMeeting(vault.id, "Vault sync");
       await core.setOwnAiProgram("claude-code", true);
-      const pairing = (await core.getAgents()).pairings.find(
+      const tickedPairing = (await core.getAgents()).pairings.find(
         (each) => each.client === "claude-code",
       );
-      if (!pairing) throw new Error("Claude Code pairing missing.");
-      await core.updateAgent(pairing.id, { folderIds: [harbor.id] });
+      if (!tickedPairing) throw new Error("Claude Code pairing missing.");
+      await core.updateAgent(tickedPairing.id, { folderIds: [harbor.id] });
+      const outside = await core.connectAgent({
+        name: "Outside Claude",
+        client: "claude-code",
+        folderIds: [harbor.id],
+      });
+      await core.updateAgent(outside.pairing.id, { propose: true });
 
       const turns: NoteTurnEvent[] = [];
       core.on("agents.noteTurn", (event) => {
         if (event.state !== "working") turns.push(event);
       });
-      const askAndGetPrompt = async (mindId: string, words: string) => {
+      const askAndGetPrompt = async (
+        mindId: string,
+        words: string,
+        pairingId = tickedPairing.id,
+      ) => {
         const before = turns.length;
         const start = await core.askInNote({
           mindId,
           words,
-          pairingId: pairing.id,
+          pairingId,
           conversationId: null,
         });
         expect(start.kind).toBe("started");
@@ -1514,59 +1533,115 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       expect(p1).not.toContain("aren't shared with you");
       expect(p1).not.toContain("only its Transcript is searched here");
 
-      // 2. Non-meeting Note with the same unshared scope -> no narrowed sentence.
+      // 2. Tag with readable Document while tag-name sharing is actually OFF -> search covers it -> no sentence.
+      const harborTag = await core.createTag({ name: "Harbor Tag" });
+      await core.addDocumentTag(harborDoc.id, harborTag.id);
+      const mixedTag = await core.createTag({ name: "Mixed Tag" });
+      await core.addDocumentTag(harborDoc.id, mixedTag.id);
+      await core.addDocumentTag(desertDoc.id, mixedTag.id);
+      const setShareTagNames = (pairingId: string, on: boolean) => {
+        const db = openDatabase(join(dataDir, "incarnamind.db"));
+        try {
+          db.run("UPDATE agent_pairings SET share_tag_names = ? WHERE id = ?", [
+            on ? 1 : 0,
+            pairingId,
+          ]);
+        } finally {
+          db.close();
+        }
+      };
+      setShareTagNames(tickedPairing.id, false);
+      setMindScope(client.doc, { folderIds: [], tagIds: [harborTag.id], documentIds: [] });
+      await client.settled();
+      const pTagReadable = await askAndGetPrompt(recorded.mindId, "Check the harbor tag.");
+      expect(pTagReadable).not.toContain("Harbor Tag");
+      expect(pTagReadable).not.toContain(NARROWED_LINE);
+
+      // Partly-searched Tag with sharing OFF (1 readable + 1 unshared) -> carries nothing new.
+      setMindScope(client.doc, { folderIds: [], tagIds: [mixedTag.id], documentIds: [] });
+      await client.settled();
+      const pTagPartly = await askAndGetPrompt(recorded.mindId, "Check the mixed tag.");
+      expect(pTagPartly).not.toContain("Mixed Tag");
+      expect(pTagPartly).not.toContain(NARROWED_LINE);
+      setShareTagNames(tickedPairing.id, true);
+
+      // 3. Partly-searched Document scope ([harborDoc, deletedDoc] / [harborDoc, vaultDoc]) -> no line.
+      const emptyTag = await core.createTag({ name: "Empty Tag" });
+      await core.deleteDocument(deletedDoc.id);
+      await core.deleteLibraryGroup(deletedFolder.id);
+
+      for (const partial of [
+        { folderIds: [], tagIds: [], documentIds: [harborDoc.id, deletedDoc.id] },
+        { folderIds: [], tagIds: [], documentIds: [harborDoc.id, vaultDoc.id] },
+      ]) {
+        setMindScope(client.doc, partial);
+        await client.settled();
+        const prompt = await askAndGetPrompt(recorded.mindId, "Check partial scope.");
+        expect(prompt).not.toContain(NARROWED_LINE);
+      }
+
+      // 4. Plain Note never carries the line for any of the six unsearched scopes.
       const plain = await core.createMind({
         title: "Plain harbor note",
         folderId: harbor.id,
-        scope: { folderIds: [desert.id], tagIds: [], documentIds: [] },
       });
-      const p2 = await askAndGetPrompt(plain.id, "What is in scope?");
-      expect(p2).not.toContain(NARROWED_LINE);
+      const plainClient = await connectToMind(core, plain.id);
+      const sixUnsearched = (allReach: boolean) => [
+        { folderIds: [], tagIds: [], documentIds: [deletedDoc.id] },
+        { folderIds: [], tagIds: [], documentIds: [vaultDoc.id] },
+        { folderIds: [vault.id], tagIds: [], documentIds: [] },
+        { folderIds: [deletedFolder.id], tagIds: [], documentIds: [] },
+        { folderIds: [allReach ? emptyVault.id : emptyUnshared.id], tagIds: [], documentIds: [] },
+        { folderIds: [], tagIds: [emptyTag.id], documentIds: [] },
+      ];
+      for (const scope of sixUnsearched(false)) {
+        setMindScope(plainClient.doc, scope);
+        await plainClient.settled();
+        const prompt = await askAndGetPrompt(plain.id, "Check plain note.");
+        expect(prompt).not.toContain(NARROWED_LINE);
+      }
 
-      // 3. Tag with readable Document (tag-name sharing OFF) -> search covers it -> no sentence.
-      const harborTag = await core.createTag({ name: "Harbor Tag" });
-      await core.addDocumentTag(harborDoc.id, harborTag.id);
-      setMindScope(client.doc, { folderIds: [], tagIds: [harborTag.id], documentIds: [] });
-      await client.settled();
-      const p3 = await askAndGetPrompt(recorded.mindId, "Check the harbor tag.");
-      expect(p3).not.toContain(NARROWED_LINE);
+      // 5. Across all six reaches (ticked and outside × Harbor, Harbor+Unfiled, All), all six
+      // unsearched scopes ([deleted], [walled], walled Folder, deleted Folder, empty Folder,
+      // empty Tag) produce byte-equal request text on the meeting Note, all carrying NARROWED_LINE.
+      const reaches: readonly {
+        pairingId: string;
+        folderIds: string[];
+        allReach: boolean;
+      }[] = [
+        { pairingId: tickedPairing.id, folderIds: [harbor.id], allReach: false },
+        {
+          pairingId: tickedPairing.id,
+          folderIds: [harbor.id, NOT_IN_A_FOLDER_ID],
+          allReach: false,
+        },
+        { pairingId: tickedPairing.id, folderIds: [ALL_SHARED_ID], allReach: true },
+        { pairingId: outside.pairing.id, folderIds: [harbor.id], allReach: false },
+        {
+          pairingId: outside.pairing.id,
+          folderIds: [harbor.id, NOT_IN_A_FOLDER_ID],
+          allReach: false,
+        },
+        { pairingId: outside.pairing.id, folderIds: [ALL_SHARED_ID], allReach: true },
+      ];
+      for (const reach of reaches) {
+        await core.updateAgent(reach.pairingId, { folderIds: reach.folderIds });
+        const prompts: string[] = [];
+        for (const scope of sixUnsearched(reach.allReach)) {
+          setMindScope(client.doc, scope);
+          await client.settled();
+          const prompt = await askAndGetPrompt(recorded.mindId, "Same question.", reach.pairingId);
+          expect(prompt).toContain(NARROWED_LINE);
+          expect(prompt).not.toContain("Vault");
+          expect(prompt).not.toContain("Gone");
+          expect(prompt).not.toContain("Empty");
+          prompts.push(prompt);
+        }
+        expect(new Set(prompts).size).toBe(1);
+      }
 
-      // 4. Empty Tag -> 0 live Documents in chosen scope -> NOT narrower -> no sentence.
-      const emptyTag = await core.createTag({ name: "Empty Tag" });
-      setMindScope(client.doc, { folderIds: [], tagIds: [emptyTag.id], documentIds: [] });
-      await client.settled();
-      const p4 = await askAndGetPrompt(recorded.mindId, "Check the empty tag.");
-      expect(p4).not.toContain(NARROWED_LINE);
-
-      // 5. All-deleted Tag -> 0 live Documents in chosen scope -> NOT narrower -> no sentence.
-      const deletedTag = await core.createTag({ name: "Deleted Tag" });
-      await core.addDocumentTag(deletedDoc.id, deletedTag.id);
-      await core.deleteDocument(deletedDoc.id);
-      setMindScope(client.doc, { folderIds: [], tagIds: [deletedTag.id], documentIds: [] });
-      await client.settled();
-      const p5 = await askAndGetPrompt(recorded.mindId, "Check the deleted tag.");
-      expect(p5).not.toContain(NARROWED_LINE);
-
-      // 6. Empty Folder not given -> 0 live Documents in chosen scope -> NOT narrower -> no sentence.
-      setMindScope(client.doc, { folderIds: [emptyUnshared.id], tagIds: [], documentIds: [] });
-      await client.settled();
-      const p6 = await askAndGetPrompt(recorded.mindId, "Check the empty folder.");
-      expect(p6).not.toContain(NARROWED_LINE);
-
-      // 7. Walled Document on an unwalled meeting Note under an AI given ALL_SHARED_ID ->
-      // narrowed sentence with no false "aren't shared with you" reason.
-      await core.updateAgent(pairing.id, { folderIds: [ALL_SHARED_ID] });
-      setMindScope(client.doc, { folderIds: [], tagIds: [], documentIds: [vaultDoc.id] });
-      await client.settled();
-      const p7 = await askAndGetPrompt(recorded.mindId, "Check the walled doc.");
-      expect(p7).toContain(NARROWED_LINE);
-      expect(p7).not.toContain("aren't shared with you");
-      expect(p7).not.toContain("Vault");
-
-      // 8. Meeting Note inside a wall asked by an AI given that wall:
-      // outside Folder with a live doc gets the reason-free sentence (never "only its Transcript is searched here");
-      // empty outside Folder gets no sentence.
-      await core.updateAgent(pairing.id, { folderIds: [vault.id] });
+      // 6. Meeting Note inside a wall asked by an AI given that wall: outside Folder gets the line.
+      await core.updateAgent(tickedPairing.id, { folderIds: [vault.id] });
       const walledClient = await connectToMind(core, walledMeeting.mindId);
       setMindScope(walledClient.doc, { folderIds: [desert.id], tagIds: [], documentIds: [] });
       await walledClient.settled();
@@ -1574,15 +1649,6 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       expect(p8).toContain(NARROWED_LINE);
       expect(p8).not.toContain("only its Transcript is searched here");
       expect(p8).not.toContain("Desert");
-
-      setMindScope(walledClient.doc, {
-        folderIds: [emptyUnshared.id],
-        tagIds: [],
-        documentIds: [],
-      });
-      await walledClient.settled();
-      const p9 = await askAndGetPrompt(walledMeeting.mindId, "Check empty outside from wall.");
-      expect(p9).not.toContain(NARROWED_LINE);
     } finally {
       await core.close();
     }
@@ -1590,7 +1656,6 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
 
   it("does not query Transcripts when a Note has no Search scope or already has reachable scope items (#4292)", () => {
     const hasTranscript = vi.fn(() => true);
-    const chosenDocuments = vi.fn(() => ["doc-1"]);
     const reads = vi.fn(() => ({ folderIds: [], documentIds: [], tagIds: [] }));
     expect(
       resolveNoteSearchScope({
@@ -1599,13 +1664,11 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         folders: () => [],
         tags: () => [],
         documents: () => [],
-        chosenDocuments,
         folderParts: () => null,
         hasTranscript,
       }),
     ).toBeNull();
     expect(hasTranscript).not.toHaveBeenCalled();
-    expect(chosenDocuments).not.toHaveBeenCalled();
     expect(reads).not.toHaveBeenCalled();
 
     // Scoped Note with reachable items also skips the lazy Transcript check.
@@ -1615,7 +1678,6 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       folders: () => [],
       tags: () => [],
       documents: () => [{ id: "doc-1", name: "Report.md" }],
-      chosenDocuments,
       folderParts: () => null,
       hasTranscript,
     });
@@ -1631,8 +1693,6 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
     const callbacks = createNoteScopeCallbacks({
       db: { all: dbAll, get: dbGet } as unknown as ReturnType<typeof openDatabase>,
       readMindScope: () => null,
-      chosenDocuments: () => [],
-      resolveScope: () => null,
       agents: {
         reads: () => ({ folderIds: [], documentIds: [], tagIds: [] }),
         settings: () => ({ pairings: [] }),

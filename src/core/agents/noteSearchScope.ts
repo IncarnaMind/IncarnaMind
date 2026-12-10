@@ -51,8 +51,7 @@ export interface ResolveNoteSearchScopeDeps {
   folders(): readonly { id: string; name: string }[];
   tags(): readonly { id: string; name: string }[];
   documents(ids: readonly string[]): readonly { id: string; name: string }[];
-  chosenDocuments?(scope: SearchScope): readonly string[];
-  resolveScope?(scope: SearchScope): readonly string[] | null;
+  tagDocuments?(tagIds: readonly string[]): readonly string[];
   folderParts(folderId: string): AgentNoteFolderParts | null;
   hasTranscript?(): boolean;
 }
@@ -90,14 +89,10 @@ export function resolveNoteSearchScope(
   if (folders.length === 0 && tags.length === 0 && documents.length === 0) {
     let narrowed = false;
     if (deps.hasTranscript?.()) {
-      const chosenDocs = deps.chosenDocuments?.(chosen) ?? [];
-      if (chosenDocs.length > 0) {
-        const resolved = deps.resolveScope ? new Set(deps.resolveScope(chosen) ?? []) : null;
-        const inWall = resolved ? chosenDocs.filter((id) => resolved.has(id)) : chosenDocs;
-        const readable =
-          inWall.length > 0 ? deps.reads({ folderIds: [], documentIds: inWall }).documentIds : [];
-        narrowed = chosenDocs.length > readable.length;
-      }
+      const tagDocs = chosen.tagIds.length > 0 ? (deps.tagDocuments?.(chosen.tagIds) ?? []) : [];
+      const readable =
+        tagDocs.length > 0 ? deps.reads({ folderIds: [], documentIds: tagDocs }).documentIds : [];
+      narrowed = readable.length === 0;
     }
     return { folders: [], documents: [], ...(narrowed && { narrowed: true as const }) };
   }
@@ -155,8 +150,6 @@ export function resolvePromptScope(
 export function createNoteScopeCallbacks(deps: {
   db: Database;
   readMindScope(mindId: string): SearchScope | null;
-  chosenDocuments(scope: SearchScope): readonly string[];
-  resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
   agents: {
     reads(
       pairingId: string,
@@ -213,8 +206,7 @@ export function createNoteScopeCallbacks(deps: {
         folders: () => deps.library.folders(),
         tags: deps.tags,
         documents: deps.documents,
-        chosenDocuments: deps.chosenDocuments,
-        resolveScope: (scope) => deps.resolveScope(scope, mindId),
+        tagDocuments: (tagIds) => liveDocumentsWithTags(deps.db, tagIds),
         folderParts: (folderId) =>
           deps.agents.folderParts(pairingId, folderId, startedVersion, deliveryVerified),
         hasTranscript: () => noteHasTranscript(deps.db, mindId),
