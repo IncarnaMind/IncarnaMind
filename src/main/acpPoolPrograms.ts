@@ -5,12 +5,30 @@
 import type { OwnAiClient, OwnAiEnd } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch } from "../core/api";
-import type { AcpConversationRun, AcpProgram } from "./acpAdapter";
+import type { AcpConversationRun, AcpProgram, AcpSealedCheckRun } from "./acpAdapter";
 import { normalizeAcpConversationMode } from "./acpPermissionMode";
-import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityConversation } from "./antigravityAcp";
-import { KIMI_ACP_PROGRAM } from "./kimiAcp";
+import {
+  ANTIGRAVITY_ACP_PROGRAM,
+  runAntigravityCheck,
+  runAntigravityConversation,
+} from "./antigravityAcp";
+import { runGeminiCheck } from "./geminiAcp";
+import { runGooseCheck } from "./gooseAcp";
+import { KIMI_ACP_PROGRAM, runKimiCheck } from "./kimiAcp";
 import { OPENCODE_ACP_PROGRAM } from "./opencodeAcp";
 import { QWEN_ACP_PROGRAM } from "./qwenAcp";
+
+export const NOTE_ONLY_ACP_CHECKS: Partial<
+  Record<
+    "qwen-code" | "kimi-code" | "antigravity" | "gemini-cli" | "goose",
+    (run: AcpSealedCheckRun) => Promise<OwnAiEnd>
+  >
+> = {
+  "kimi-code": runKimiCheck,
+  antigravity: runAntigravityCheck,
+  "gemini-cli": runGeminiCheck,
+  goose: runGooseCheck,
+};
 
 export type AcpPoolClient = "opencode" | "qwen-code" | "kimi-code" | "antigravity";
 

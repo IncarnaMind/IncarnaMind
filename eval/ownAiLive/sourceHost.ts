@@ -10,6 +10,7 @@ import {
   type NoteTurnEvent,
 } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
+import type { NoteConversationClientId } from "../../src/core/agents/clientDefinitions";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { scriptedLocalServers } from "../../src/core/providers/localServers";
@@ -77,6 +78,7 @@ export interface SourceHostOptions {
   tapCommand: string;
   timeoutMs: number;
   enableSeededMeetings?: boolean;
+  verifiedAcpCheckClients?: readonly NoteConversationClientId[];
 }
 
 export async function openSourceHost(options: SourceHostOptions): Promise<LiveCoreHost> {
@@ -104,6 +106,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     runMs: timeoutMs,
     stallMs: timeoutMs,
     acpScratchRoot: tempDir,
+    ...(options.verifiedAcpCheckClients && {
+      verifiedAcpCheckClients: options.verifiedAcpCheckClients,
+    }),
   };
   if (spec.ownAiOptionKey) {
     ownAiOptions[spec.ownAiOptionKey] = tapCommand;

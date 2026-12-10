@@ -289,6 +289,8 @@ interface ConversationTurnGrant {
 
 export interface OwnAiConversationsOptions extends NoteScopeReaders {
   runner: OwnAiRunner | undefined;
+  /** Override for `VERIFIED_ACP_CHECK_CLIENTS` (#4335); defaults to `runner?.verifiedAcpCheckClients`. */
+  verifiedAcpCheckClients?: readonly OwnAiClient[];
   requestTraces?: RequestTraceStore;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode. */
   traceAllPrograms?: boolean;
@@ -821,6 +823,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const everWarm = new Set<OwnAiClient>();
   /** Programs seen installed in this session (e.g. when a Note opened), so removal reports missing. */
   const everInstalled = options.everInstalled ?? new Set<OwnAiClient>();
+  const verifiedAcp = options.verifiedAcpCheckClients ?? options.runner?.verifiedAcpCheckClients;
   const modelsChecked = new Set<OwnAiClient>();
   // The model each conversation's last run named: the User's own setting may name another than the
   // list's first, which is the agent's general default.
@@ -3003,7 +3006,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         null,
         options.noteEmpty?.(mindId) ?? false,
-        usesBackgroundCheck(client, options.toJudge?.(mindId)),
+        usesBackgroundCheck(client, options.toJudge?.(mindId), undefined, verifiedAcp),
         undefined,
         s.searchScope,
       );
@@ -4815,7 +4818,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         s.folderParts,
         options.noteEmpty?.(mindId) ?? false,
-        usesBackgroundCheck(client, options.toJudge?.(mindId), turn.narrow),
+        usesBackgroundCheck(client, options.toJudge?.(mindId), turn.narrow, verifiedAcp),
         preloadedCheckTask &&
           (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
         s.searchScope,
@@ -4835,7 +4838,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (
         !checkPreloadAttempted &&
-        !usesBackgroundCheck(client, options.toJudge?.(mindId), turn.narrow) &&
+        !usesBackgroundCheck(client, options.toJudge?.(mindId), turn.narrow, verifiedAcp) &&
         turn.quote === "" &&
         !turn.reviseProposal &&
         !(options.noteEmpty?.(mindId) ?? false) &&

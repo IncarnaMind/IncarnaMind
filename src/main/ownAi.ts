@@ -30,6 +30,7 @@ import type {
   OwnAiRunner,
   OwnAiStatus,
 } from "../core/adapters";
+import { VERIFIED_ACP_CHECK_CLIENTS } from "../core/agents/clientDefinitions";
 import {
   createOwnAiPreflightCache,
   shouldRecheckOwnAiPreflight,
@@ -37,7 +38,11 @@ import {
 import { traceError } from "../core/agents/requestTrace";
 import { NOTE_MODES, type OwnAiDraftChangeDelta } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
-import { antigravityConversationRunner, isPooledOwnAiClient } from "./acpPoolPrograms";
+import {
+  antigravityConversationRunner,
+  isPooledOwnAiClient,
+  NOTE_ONLY_ACP_CHECKS,
+} from "./acpPoolPrograms";
 import { createAcpSharedServerPool } from "./acpSharedServerPool";
 import {
   endLeftRuns,
@@ -49,7 +54,7 @@ import {
   short,
 } from "./agentCommand";
 import { antigravityStatus, antigravityVersion, findAntigravity } from "./antigravity";
-import { ANTIGRAVITY_ACP_PROGRAM, runAntigravityCheck } from "./antigravityAcp";
+import { ANTIGRAVITY_ACP_PROGRAM } from "./antigravityAcp";
 import { createClaudeStreamedThinking } from "./claude-streamed-thinking";
 import { resolveCommandInFolders, resolveCommandOnPath } from "./claudeBinary";
 import {
@@ -92,12 +97,12 @@ import {
   SESSION_RECORD_DIRS,
 } from "./conversationsFolder";
 import { findGemini, geminiStatus, geminiVersion } from "./gemini";
-import { GEMINI_ACP_PROGRAM, runGeminiCheck, runGeminiConversation } from "./geminiAcp";
+import { GEMINI_ACP_PROGRAM, runGeminiConversation } from "./geminiAcp";
 import { findGoose, gooseStatus, gooseVersion } from "./goose";
-import { GOOSE_ACP_PROGRAM, runGooseCheck, runGooseConversation } from "./gooseAcp";
+import { GOOSE_ACP_PROGRAM, runGooseConversation } from "./gooseAcp";
 import { keptBytes, told } from "./keptBytes";
 import { findKimi, kimiStatus, kimiVersion } from "./kimi";
-import { KIMI_ACP_PROGRAM, runKimiCheck, runKimiConversation } from "./kimiAcp";
+import { KIMI_ACP_PROGRAM, runKimiConversation } from "./kimiAcp";
 import {
   findOpenCode,
   mergeOpenCodeConfig,
@@ -428,6 +433,7 @@ export function createOwnAi({
   extraSearchFolders,
   warmIdleMs,
   stopGraceMs,
+  verifiedAcpCheckClients = VERIFIED_ACP_CHECK_CLIENTS,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -468,6 +474,8 @@ export function createOwnAi({
   extraSearchFolders?: () => Promise<readonly string[]>;
   /** Idle duration before warm conversation processes and pooled servers close; defaults to 60 s. */
   warmIdleMs?: number;
+  /** Override for `VERIFIED_ACP_CHECK_CLIENTS` (#4335); unlisted ACP programs never dispatch `runCheck`. */
+  verifiedAcpCheckClients?: readonly OwnAiClient[];
   /** Bounded grace window for protocol-native Stop before forcing process-tree termination. */
   stopGraceMs?: number;
 } = {}): OwnAiRunner {
@@ -1216,35 +1224,20 @@ export function createOwnAi({
     client: "qwen-code" | "kimi-code" | "antigravity" | "gemini-cli" | "goose",
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> => {
+    const agyConv = antigravityConversationRunner(
+      acpPool,
+      request.leaseKey,
+      request.conversation?.key,
+    );
     const specs = {
-      "qwen-code": ["Qwen Code", QWEN_SESSIONS, qwen, qwenVersion, runQwenConversation, undefined],
-      "kimi-code": [
-        "Kimi Code",
-        KIMI_SESSIONS,
-        kimi,
-        kimiVersion,
-        runKimiConversation,
-        runKimiCheck,
-      ],
-      antigravity: [
-        "Antigravity",
-        ANTIGRAVITY_SESSIONS,
-        antigravity,
-        antigravityVersion,
-        antigravityConversationRunner(acpPool, request.leaseKey, request.conversation?.key),
-        runAntigravityCheck,
-      ],
-      "gemini-cli": [
-        "Gemini CLI",
-        GEMINI_SESSIONS,
-        gemini,
-        geminiVersion,
-        runGeminiConversation,
-        runGeminiCheck,
-      ],
-      goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation, runGooseCheck],
+      "qwen-code": ["Qwen Code", QWEN_SESSIONS, qwen, qwenVersion, runQwenConversation],
+      "kimi-code": ["Kimi Code", KIMI_SESSIONS, kimi, kimiVersion, runKimiConversation],
+      antigravity: ["Antigravity", ANTIGRAVITY_SESSIONS, antigravity, antigravityVersion, agyConv],
+      "gemini-cli": ["Gemini CLI", GEMINI_SESSIONS, gemini, geminiVersion, runGeminiConversation],
+      goose: ["Goose", GOOSE_SESSIONS, goose, gooseVersion, runGooseConversation],
     } as const;
-    const [agent, records, findPath, checkVersion, runConversation, runCheck] = specs[client];
+    const [agent, records, findPath, checkVersion, runConversation] = specs[client];
+    const runCheck = NOTE_ONLY_ACP_CHECKS[client];
     return executeNoteOnlyAcp(
       simpleAcpRuntime(),
       {
@@ -1253,9 +1246,10 @@ export function createOwnAi({
         records,
         findPath,
         checkVersion,
-        versionOf: (c) => preflight.versionOf(c),
-        rememberVersion: (c, v) => preflight.rememberVersion(c, v),
+        versionOf: preflight.versionOf,
+        rememberVersion: preflight.rememberVersion,
         runConversation,
+        verifiedAcpCheckClients,
         ...(runCheck && { runCheck }),
       },
       request,
@@ -2630,6 +2624,7 @@ export function createOwnAi({
 
   return {
     ...runner,
+    verifiedAcpCheckClients,
     async run(request) {
       let end: OwnAiEnd;
       try {

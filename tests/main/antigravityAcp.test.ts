@@ -686,7 +686,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     expect(await runner.installed("antigravity")).toBe(true);
     expect(await runner.status("antigravity")).toEqual({ kind: "ready" });
 
-    // Background whole-Note Check runs on check tools, while tools: "all" without conversation fails closed.
+    // Default VERIFIED_ACP_CHECK_CLIENTS is empty: background Checks fail closed as unsupported until verified.
     expect(
       await runner.run({
         client: "antigravity",
@@ -704,9 +704,57 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
         tools: CHECK_RUN_TOOLS,
         instructions: "Check.",
         prompt: "Check.",
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
+
+    // With antigravity explicitly in verifiedAcpCheckClients, background Check runs on CHECK_RUN_TOOLS,
+    // while tools: "all" and unlisted ACP clients still fail closed as unsupported.
+    const verifiedRunner = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      qwenCommand: null,
+      kimiCommand: cli,
+      antigravityCommand: cli,
+      geminiCommand: cli,
+      gooseCommand: cli,
+      conversations,
+      acpScratchRoot: dir,
+      verifiedAcpCheckClients: ["antigravity"],
+    });
+    expect(
+      await verifiedRunner.run({
+        client: "antigravity",
+        server: DUMMY_SERVER,
+        tools: "all",
+        instructions: "Check.",
+        prompt: "Check.",
+        signal: AbortSignal.timeout(5_000),
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(
+      await verifiedRunner.run({
+        client: "antigravity",
+        server: DUMMY_SERVER,
+        tools: CHECK_RUN_TOOLS,
+        instructions: "Check.",
+        prompt: "Check.",
         signal: AbortSignal.timeout(10_000),
       }),
     ).toEqual({ kind: "finished", reply: "OK" });
+    for (const unlisted of ["gemini-cli", "goose", "kimi-code"] as const) {
+      expect(
+        await verifiedRunner.run({
+          client: unlisted,
+          server: DUMMY_SERVER,
+          tools: CHECK_RUN_TOOLS,
+          instructions: "Check.",
+          prompt: "Check.",
+          signal: AbortSignal.timeout(5_000),
+        }),
+      ).toEqual({ kind: "failed", reason: "unsupported" });
+    }
 
     // Note conversation works and stores session in .antigravity-sessions, purged on delete.
     const convKey = "conv-agy-1";

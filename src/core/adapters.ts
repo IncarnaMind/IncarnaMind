@@ -1720,6 +1720,11 @@ export interface CoreAdapters {
    * Runs the User's own command-line AI for a check they pressed (ADR-0032, see `OwnAiRunner`).
    * Absent (a host that can't start programs, tests that aren't about it): a check asks by the link.
    */
+  /**
+   * Optional override for `VERIFIED_ACP_CHECK_CLIENTS` (#4213, #4335), passed by tests and live
+   * verification harnesses so unlisted ACP programs stay on the conversation path by default.
+   */
+  verifiedAcpCheckClients?: readonly NoteConversationClientId[];
   ownAi?: OwnAiRunner;
   requestTraces?: import("./agents/requestTrace").RequestTraceStore;
   /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
@@ -1949,6 +1954,8 @@ export const resolveOwnAiPrompt = (prompt: OwnAiPrompt): string =>
   typeof prompt === "function" ? prompt() : prompt;
 
 export interface OwnAiRunner {
+  /** Named ACP programs whose sealed-Check prevention has been verified for this runner (#4335). */
+  readonly verifiedAcpCheckClients?: readonly NoteConversationClientId[];
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
   /**

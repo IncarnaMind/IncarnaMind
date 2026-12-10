@@ -21,7 +21,12 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
-import { isAcpCheckClient, isSealedCheckClient } from "./clientDefinitions";
+import {
+  isAcpCheckClient,
+  isSealedCheckClient,
+  type NoteConversationClientId,
+  VERIFIED_ACP_CHECK_CLIENTS,
+} from "./clientDefinitions";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
@@ -136,8 +141,9 @@ export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
  */
 export const conversationToolsFor = (
   client: string | null | undefined,
+  verified: readonly NoteConversationClientId[] = VERIFIED_ACP_CHECK_CLIENTS,
 ): readonly AgentToolName[] =>
-  client && !isSealedCheckClient(client) && !isAcpCheckClient(client)
+  client && !isSealedCheckClient(client) && !isAcpCheckClient(client, verified)
     ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
     : CONVERSATION_TOOLS;
 
