@@ -1,10 +1,12 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import { decideOwnAiPreflight } from "../../src/core/agents/ownAiPreflight";
 import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { DATABASE_FILE } from "../../src/core/core";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
+import { translate } from "../../src/shared/i18n";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -413,37 +415,132 @@ describe("own-AI note conversation state lives in the core", () => {
     ]);
   });
 
-  // protects=a program seen installed whose status check then returns missing reports missing instead of handing off by link (#4243); fails_when=the status.kind === missing branch ignores everInstalled and returns kind link
-  it("reports missing when status returns missing for a previously installed program (status branch) while a never-installed program keeps link fallback", async () => {
-    // Branch :2631 — installed() reports present (cold, never warm, not ticked-only), then status() returns missing.
-    const disappearingRun = makeRunner(
+  // protects=Ask and Check share one preflight decision: a binary on disk whose status probe returns missing reports unreachable (can't be reached right now, never isn't installed), a seen-installed or ticked-only binary removed from disk reports missing on both Ask and Check instead of falling back to link, and a never-installed legacy pairing keeps link fallback (#4243, #4260); fails_when=status failure on an installed binary says isn't installed, or Check falls back to link for a seen-installed missing program
+  it("shares preflight decisions across Ask and Check: unreachable when on disk with failing status, missing when removed, link when never installed (#4260)", async () => {
+    // 1. Direct shared decision coverage across Ask and Check modes.
+    for (const mode of ["ask", "check"] as const) {
+      expect(
+        decideOwnAiPreflight({
+          installed: true,
+          stillInstalled: true,
+          wasPreviouslyKnown: true,
+          status: { kind: "missing" },
+          mode,
+        }),
+      ).toEqual({ kind: "problem", problem: "unreachable" });
+      expect(
+        decideOwnAiPreflight({
+          installed: true,
+          stillInstalled: false,
+          wasPreviouslyKnown: true,
+          status: { kind: "missing" },
+          mode,
+        }),
+      ).toEqual({ kind: "problem", problem: "missing" });
+      expect(decideOwnAiPreflight({ installed: false, wasPreviouslyKnown: true, mode })).toEqual({
+        kind: "problem",
+        problem: "missing",
+      });
+      expect(decideOwnAiPreflight({ installed: false, wasPreviouslyKnown: false, mode })).toEqual({
+        kind: "link",
+      });
+    }
+
+    // 2. Binary IS on disk (installed() stays true), status() returns missing (broken binary / --version failure):
+    //    both Ask and Check report "unreachable", never "missing" ("isn't installed").
+    const brokenRun = makeRunner(
       async () => ({ kind: "finished", reply: "Unused" }),
       async () => ({ kind: "missing" }),
     );
-    const seen = await setup({
-      ...disappearingRun.adapter,
+    const broken = await setup({
+      ...brokenRun.adapter,
       installed: async () => true,
     });
     expect(
-      (await seen.core.listNoteAgents(seen.noteA.id)).some((each) => each.id === seen.claude.id),
+      (await broken.core.listNoteAgents(broken.noteA.id)).some(
+        (each) => each.id === broken.claude.id,
+      ),
     ).toBe(true);
-    const statusMissing = await seen.core.askInNote({
-      mindId: seen.noteA.id,
-      pairingId: seen.claude.id,
+    const askBroken = await broken.core.askInNote({
+      mindId: broken.noteA.id,
+      pairingId: broken.claude.id,
       conversationId: null,
-      words: "Keep these words when status finds missing",
+      words: "Keep these words when version probe fails",
     });
-    expect(statusMissing).toMatchObject({
+    expect(askBroken).toMatchObject({
+      kind: "problem",
+      problem: "unreachable",
+      pairing: { id: broken.claude.id },
+    });
+    expect(broken.events.map((e) => [e.state, e.problem])).toEqual([
+      ["working", null],
+      ["failed", "unreachable"],
+    ]);
+    const checkBroken = await broken.core.checkWithOwnAi(broken.noteA.id, broken.claude.id);
+    expect(checkBroken).toMatchObject({
+      kind: "problem",
+      problem: "unreachable",
+      pairing: { id: broken.claude.id },
+    });
+
+    // Localized wording for unreachable never claims the program isn't installed (en & zh-CN).
+    expect(translate("en", "noteAsk.problem.unreachable", { agent: "Claude Code" })).toBe(
+      "Claude Code can’t be reached right now.",
+    );
+    expect(translate("zh-CN", "noteAsk.problem.unreachable", { agent: "Claude Code" })).toBe(
+      "暂时无法连接 Claude Code。",
+    );
+    expect(translate("en", "agents.ownCheck.problem.unreachable", { agent: "Claude Code" })).toBe(
+      "Claude Code can’t be reached right now.",
+    );
+    expect(
+      translate("zh-CN", "agents.ownCheck.problem.unreachable", { agent: "Claude Code" }),
+    ).toBe("暂时无法连接 Claude Code。");
+
+    // 3. Binary seen installed on open, then deleted off disk before Check (and mid-preflight before status):
+    //    both Ask and Check report "missing" (NOT link).
+    let onDisk = true;
+    const removedRun = makeRunner(
+      async () => ({ kind: "finished", reply: "Unused" }),
+      async () => {
+        onDisk = false;
+        return { kind: "missing" };
+      },
+    );
+    const removed = await setup({
+      ...removedRun.adapter,
+      installed: async () => onDisk,
+    });
+    expect(await removed.core.ownAiRunsHere()).toContain("claude-code");
+    const midPreflightAsk = await removed.core.askInNote({
+      mindId: removed.noteA.id,
+      pairingId: removed.claude.id,
+      conversationId: null,
+      words: "Binary vanished mid-preflight",
+    });
+    expect(midPreflightAsk).toMatchObject({
       kind: "problem",
       problem: "missing",
-      pairing: { id: seen.claude.id },
+      pairing: { id: removed.claude.id },
     });
-    expect(seen.events.map((e) => [e.state, e.problem])).toEqual([
-      ["working", null],
-      ["failed", "missing"],
-    ]);
+    // Now onDisk is false: Check must also report missing rather than falling back to link!
+    const checkAfterRemoval = await removed.core.checkWithOwnAi(removed.noteA.id);
+    expect(checkAfterRemoval).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+      pairing: { id: removed.codex.id },
+    });
+    const checkClaudeAfterRemoval = await removed.core.checkWithOwnAi(
+      removed.noteA.id,
+      removed.claude.id,
+    );
+    expect(checkClaudeAfterRemoval).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+      pairing: { id: removed.claude.id },
+    });
 
-    // Never-installed negative control — installed() is false from the start -> still falls back to link.
+    // 4. Never-installed negative control — installed() is false from the start -> both Ask and Check keep link fallback.
     const absentRun = makeRunner(
       async () => ({ kind: "finished", reply: "Unused" }),
       async () => ({ kind: "missing" }),
@@ -452,30 +549,63 @@ describe("own-AI note conversation state lives in the core", () => {
       ...absentRun.adapter,
       installed: async () => false,
     });
-    const linkResult = await absent.core.askInNote({
-      mindId: absent.noteA.id,
-      pairingId: absent.claude.id,
-      conversationId: null,
-      words: "Never installed program",
+    expect(
+      await absent.core.askInNote({
+        mindId: absent.noteA.id,
+        pairingId: absent.claude.id,
+        conversationId: null,
+        words: "Never installed program",
+      }),
+    ).toEqual({ kind: "link" });
+    expect(await absent.core.checkWithOwnAi(absent.noteA.id, absent.claude.id)).toEqual({
+      kind: "link",
     });
-    expect(linkResult).toEqual({ kind: "link" });
 
-    // Ticked-only pairing whose program is not installed (cold, never warm/installed) reports missing, not link.
-    const ticked = await absent.core.setOwnAiProgram("gemini-cli", true);
-    const geminiPairing = ticked.pairings.find((each) => each.client === "gemini-cli");
-    expect(geminiPairing).toBeDefined();
-    expect(ticked.tickedOnly).toContain(geminiPairing?.id);
-    const tickedMissing = await absent.core.askInNote({
-      mindId: absent.noteA.id,
-      pairingId: geminiPairing?.id ?? "",
-      conversationId: null,
-      words: "Ticked-only missing program",
-    });
-    expect(tickedMissing).toMatchObject({
+    // 5. Ticked-only pairing whose program is not installed reports missing on both Ask and Check.
+    const ticked = await absent.core.setOwnAiProgram("opencode", true);
+    const opencodePairing = ticked.pairings.find((each) => each.client === "opencode");
+    expect(opencodePairing).toBeDefined();
+    expect(ticked.tickedOnly).toContain(opencodePairing?.id);
+    expect(
+      await absent.core.askInNote({
+        mindId: absent.noteA.id,
+        pairingId: opencodePairing?.id ?? "",
+        conversationId: null,
+        words: "Ticked-only missing program",
+      }),
+    ).toMatchObject({
       kind: "problem",
       problem: "missing",
-      pairing: { id: geminiPairing?.id },
+      pairing: { id: opencodePairing?.id },
     });
+    expect(await absent.core.checkWithOwnAi(absent.noteA.id, opencodePairing?.id)).toMatchObject({
+      kind: "problem",
+      problem: "missing",
+      pairing: { id: opencodePairing?.id },
+    });
+
+    // 6. Multi-pairing Check: when a seen-installed first pairing disappears, Check falls through to a ready second pairing.
+    let claudeInstalled = true;
+    const dualRun = makeRunner(
+      async () => ({ kind: "finished", reply: "Checked." }),
+      async () => ({ kind: "ready" }),
+    );
+    const dual = await setup({
+      ...dualRun.adapter,
+      installed: async (client) =>
+        client === "claude-code" ? claudeInstalled : client === "codex",
+    });
+    await dual.core.setOwnAiProgram("codex", true);
+    expect(await dual.core.ownAiRunsHere()).toEqual(
+      expect.arrayContaining(["claude-code", "codex"]),
+    );
+    claudeInstalled = false;
+    const dualCheck = await dual.core.checkWithOwnAi(dual.noteA.id);
+    expect(dualCheck).toMatchObject({
+      kind: "started",
+      pairing: { client: "codex" },
+    });
+    dual.core.stopOwnAiCheck(dual.noteA.id);
   });
 
   it("sends a queued follow-up when Stop interrupts the first turn during status preflight", async () => {

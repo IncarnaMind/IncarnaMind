@@ -1,9 +1,10 @@
-import type { OwnAiClient, OwnAiFailure } from "../adapters";
+import type { OwnAiClient, OwnAiFailure, OwnAiRunner } from "../adapters";
 import type { OwnAiNarrowOutcome } from "../answers/checks/narrowCheck";
 import type { AgentPairing, OwnAiCheckEnd, OwnAiCheckStart } from "../api";
 import type { SingleSentenceCheckScope } from "./askedChecks";
-import { isSealedCheckClient } from "./clients";
+import { clientDefinition, isSealedCheckClient } from "./clients";
 import type { ProgressFloor } from "./noteCheckShares";
+import { decideOwnAiPreflight } from "./ownAiPreflight";
 
 export type CheckTarget =
   | {
@@ -142,4 +143,65 @@ export async function runNarrowedAttempt(
   } finally {
     signal.removeEventListener("abort", onAbort);
   }
+}
+
+export const targetHasLink = (target: CheckTarget, client: OwnAiClient): boolean =>
+  target.kind === "note" && clientDefinition(client)?.prompt !== undefined;
+
+export async function pickOwnAiCheckCandidate(input: {
+  runner: OwnAiRunner;
+  target: CheckTarget;
+  pairingId: string | undefined;
+  tried: ReadonlySet<string>;
+  askable: readonly AgentPairing[];
+  everInstalled: Set<OwnAiClient>;
+  isTickedOnly?: (pairing: AgentPairing) => boolean;
+  consented: (pairing: AgentPairing) => Promise<boolean>;
+}): Promise<{ pairing: AgentPairing; client: OwnAiClient } | OwnAiCheckStart> {
+  const { runner, target, pairingId, tried, askable, everInstalled, isTickedOnly, consented } =
+    input;
+  let rememberedMissing: AgentPairing | null = null;
+  for (const pairing of askable) {
+    if (pairingId !== undefined && pairing.id !== pairingId) continue;
+    if (tried.has(pairing.id)) continue;
+    const client = ownAiClientOf(pairing);
+    if (!client) continue;
+    const wasKnown = everInstalled.has(client) || isTickedOnly?.(pairing) === true;
+    const installed = await runner.installed(client);
+    if (installed) everInstalled.add(client);
+    const installDecision = decideOwnAiPreflight({
+      installed,
+      wasPreviouslyKnown: wasKnown,
+      mode: "check",
+    });
+    if (installDecision.kind !== "ready") {
+      if (installDecision.kind === "problem" && rememberedMissing === null) {
+        rememberedMissing = pairing;
+      }
+      continue;
+    }
+    if (!(await consented(pairing))) continue;
+    const status = await runner.status(client);
+    const stillInstalled = status.kind === "missing" ? await runner.installed(client) : true;
+    const decision = decideOwnAiPreflight({
+      installed: true,
+      stillInstalled,
+      wasPreviouslyKnown: true,
+      status,
+      mode: "check",
+      hasLink: targetHasLink(target, client),
+    });
+    if (decision.kind === "ready") return { pairing, client };
+    if (decision.kind === "link") continue;
+    return {
+      kind: "problem",
+      pairing,
+      problem: decision.problem,
+      ...(decision.versions && { versions: decision.versions }),
+    };
+  }
+  if (rememberedMissing !== null) {
+    return { kind: "problem", pairing: rememberedMissing, problem: "missing" };
+  }
+  return { kind: "link" };
 }

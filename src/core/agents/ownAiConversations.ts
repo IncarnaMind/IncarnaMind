@@ -135,7 +135,7 @@ import {
 import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
-import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
@@ -299,6 +299,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   isHostedTakenBack?(pairing: AgentPairing): boolean;
   /** Whether a pairing exists only from the Settings › AI tick (no external link setup). */
   isTickedOnly?(pairing: AgentPairing): boolean;
+  /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
+  everInstalled?: Set<OwnAiClient>;
   /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
   citationsOf(
     pairingId: string,
@@ -809,7 +811,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   /** Programs that were warmed at least once in this session, even if removed before the next ask. */
   const everWarm = new Set<OwnAiClient>();
   /** Programs seen installed in this session (e.g. when a Note opened), so removal reports missing. */
-  const everInstalled = new Set<OwnAiClient>();
+  const everInstalled = options.everInstalled ?? new Set<OwnAiClient>();
   const modelsChecked = new Set<OwnAiClient>();
   // The model each conversation's last run named: the User's own setting may name another than the
   // list's first, which is the agent's general default.
@@ -2568,15 +2570,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.lifetime.removeEventListener("abort", abortPrewarm);
       }
     };
-    const missingPreflight = (): NoteRequestStart => {
-      const hadQueued = failPreflight("missing");
+    const problemPreflight = (
+      problem: NoteTurnProblem,
+      versions?: { found: string; lowest: string },
+    ): NoteRequestStart => {
+      const hadQueued = failPreflight(problem, versions);
       return {
         kind: "problem",
         pairing,
-        problem: "missing",
+        problem,
         conversationId: conversation.id,
         turnId,
         ...(hadQueued && { hadQueued: true }),
+        ...(versions && { versions }),
       };
     };
     const wasPreviouslyKnown = () =>
@@ -2587,17 +2593,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     try {
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!preflightReady.has(client)) {
-        if (
-          verifiedInstalled === false ||
-          (verifiedInstalled === null && !(await runner.installed(client)))
-        ) {
-          if (stopped.signal.aborted) return stopPreflight();
-          if (wasPreviouslyKnown()) return missingPreflight();
+        const installed =
+          verifiedInstalled !== null ? verifiedInstalled : await runner.installed(client);
+        if (stopped.signal.aborted) return stopPreflight();
+        const installDecision = decideOwnAiPreflight({
+          installed,
+          wasPreviouslyKnown: wasPreviouslyKnown(),
+          mode: "ask",
+        });
+        if (installDecision.kind === "problem") {
+          return problemPreflight(installDecision.problem, installDecision.versions);
+        }
+        if (installDecision.kind === "link") {
           failPreflight(null);
           return { kind: "link" };
         }
         everInstalled.add(client);
-        if (stopped.signal.aborted) return stopPreflight();
         explicitModel = resolveExplicitModel(client, model);
         if (!(await options.consented(pairing))) {
           if (stopped.signal.aborted) return stopPreflight();
@@ -2620,7 +2631,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             const stillInstalled = await runner.installed(client);
             dropClientState(client, { replaced: stillInstalled });
             if (stopped.signal.aborted) return stopPreflight();
-            if (!stillInstalled) return missingPreflight();
+            const installDecision = decideOwnAiPreflight({
+              installed: stillInstalled,
+              wasPreviouslyKnown: true,
+              mode: "ask",
+            });
+            if (installDecision.kind === "problem") {
+              return problemPreflight(installDecision.problem, installDecision.versions);
+            }
             explicitModel = resolveExplicitModel(client, model);
             if (!(await options.consented(pairing))) {
               if (stopped.signal.aborted) return stopPreflight();
@@ -2659,54 +2677,26 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         await ensureSocket();
         if (stopped.signal.aborted) return stopPreflight();
       }
-      if (status.kind === "missing") {
-        if (wasPreviouslyKnown()) return missingPreflight();
-        failPreflight(null);
-        return { kind: "link" };
+      const stillInstalled = status.kind === "missing" ? await runner.installed(client) : true;
+      if (stopped.signal.aborted) return stopPreflight();
+      const statusDecision = decideOwnAiPreflight({
+        installed: true,
+        stillInstalled,
+        wasPreviouslyKnown: wasPreviouslyKnown(),
+        status,
+        mode: "ask",
+      });
+      if (statusDecision.kind === "problem") {
+        return problemPreflight(statusDecision.problem, statusDecision.versions);
       }
       if (
+        statusDecision.kind === "link" ||
         options.lifetime.aborted ||
-        status.kind === "unsupported" ||
         !reachable ||
         options.heldBack(pairing, mindId)
       ) {
         failPreflight(null);
         return { kind: "link" };
-      }
-      if (status.kind === "signed-out" || status.kind === "restricted-mode") {
-        const hadQueued = failPreflight(status.kind);
-        return {
-          kind: "problem",
-          pairing,
-          problem: status.kind,
-          conversationId: conversation.id,
-          turnId,
-          ...(hadQueued && { hadQueued: true }),
-        };
-      }
-      if (status.kind === "unknown") {
-        const hadQueued = failPreflight("no-answer");
-        return {
-          kind: "problem",
-          pairing,
-          problem: "no-answer",
-          conversationId: conversation.id,
-          turnId,
-          ...(hadQueued && { hadQueued: true }),
-        };
-      }
-      if (status.kind === "too-old") {
-        const versions = { found: status.found, lowest: status.lowest };
-        const hadQueued = failPreflight("too-old", versions);
-        return {
-          kind: "problem",
-          pairing,
-          problem: "too-old",
-          conversationId: conversation.id,
-          turnId,
-          ...(hadQueued && { hadQueued: true }),
-          versions,
-        };
       }
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       if (stopped.signal.aborted) return stopPreflight();

@@ -12,6 +12,12 @@ export interface NoteAskStopTarget {
   stopKey: string | null;
 }
 
+export interface NoteAskFootState extends NoteAskStopTarget {
+  footAsk: NoteAsk | undefined;
+  footConversationId: string | null;
+  otherRunningAsk: NoteAsk | null;
+}
+
 export function findThisNoteRunningAsk(
   state: {
     byConversation: Readonly<Record<string, NoteAsk>>;
@@ -59,4 +65,40 @@ export function resolveNoteAskStopTarget({
     canStop: true,
     stopKey: thisNoteRunningAsk.conversationId ?? (thisNoteRunningAsk.mindId || mindId),
   };
+}
+
+export function resolveNoteAskFootState({
+  inColumn,
+  mindId,
+  conversationId,
+  shownAsk,
+  thisNoteRunningAsk,
+}: {
+  inColumn: boolean;
+  mindId: string;
+  conversationId: string | null;
+  shownAsk: NoteAsk | undefined;
+  thisNoteRunningAsk: NoteAsk | undefined;
+}): NoteAskFootState {
+  const stop = resolveNoteAskStopTarget({
+    inColumn,
+    mindId,
+    conversationId,
+    shownAsk,
+    thisNoteRunningAsk,
+  });
+  const footTargetsThisNote = !inColumn && thisNoteRunningAsk !== undefined;
+  const footAsk = footTargetsThisNote ? thisNoteRunningAsk : shownAsk;
+  const footConversationId = footTargetsThisNote
+    ? (thisNoteRunningAsk.conversationId ?? conversationId)
+    : conversationId;
+  const otherRunningAsk =
+    footTargetsThisNote &&
+    shownAsk !== undefined &&
+    isGoing(shownAsk) &&
+    shownAsk.mindId !== "" &&
+    shownAsk.mindId !== mindId
+      ? shownAsk
+      : null;
+  return { ...stop, footAsk, footConversationId, otherRunningAsk };
 }

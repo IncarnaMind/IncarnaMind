@@ -23,6 +23,85 @@ const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "other",
 ]);
 
+export type OwnAiAskPreflightProblem =
+  | "missing"
+  | "unreachable"
+  | "signed-out"
+  | "restricted-mode"
+  | "no-answer"
+  | "too-old";
+
+export type OwnAiCheckPreflightProblem =
+  | "missing"
+  | "unreachable"
+  | "signed-out"
+  | "no-answer"
+  | "too-old"
+  | "check-unsupported"
+  | "failed";
+
+export type OwnAiPreflightDecision<TProblem extends string> =
+  | { kind: "ready" }
+  | { kind: "link" }
+  | {
+      kind: "problem";
+      problem: TProblem;
+      versions?: { found: string; lowest: string };
+    };
+
+interface PreflightInputBase {
+  installed: boolean;
+  wasPreviouslyKnown: boolean;
+  status?: OwnAiStatus;
+  stillInstalled?: boolean;
+}
+
+/**
+ * Shared preflight decision for both Note Ask and Note/Reply Check (#4260).
+ * A binary absent from disk reports `"missing"` when previously seen installed or ticked on, else
+ * `"link"`. A binary still on disk whose status probe returns `"missing"` reports `"unreachable"`,
+ * never `"missing"`.
+ */
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "ask" },
+): OwnAiPreflightDecision<OwnAiAskPreflightProblem>;
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "check"; hasLink?: boolean },
+): OwnAiPreflightDecision<OwnAiCheckPreflightProblem>;
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "ask" | "check"; hasLink?: boolean },
+): OwnAiPreflightDecision<OwnAiAskPreflightProblem | OwnAiCheckPreflightProblem>;
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "ask" | "check"; hasLink?: boolean },
+): OwnAiPreflightDecision<OwnAiAskPreflightProblem | OwnAiCheckPreflightProblem> {
+  const { installed, wasPreviouslyKnown, status, mode, hasLink = false } = input;
+  if (!installed) {
+    return wasPreviouslyKnown ? { kind: "problem", problem: "missing" } : { kind: "link" };
+  }
+  if (!status || status.kind === "ready") return { kind: "ready" };
+  if (status.kind === "missing") {
+    const stillOnDisk = input.stillInstalled ?? installed;
+    if (stillOnDisk) return { kind: "problem", problem: "unreachable" };
+    return wasPreviouslyKnown ? { kind: "problem", problem: "missing" } : { kind: "link" };
+  }
+  if (status.kind === "unsupported") {
+    if (mode === "check" && !hasLink) {
+      return { kind: "problem", problem: "check-unsupported" };
+    }
+    return { kind: "link" };
+  }
+  if (status.kind === "signed-out") return { kind: "problem", problem: "signed-out" };
+  if (status.kind === "restricted-mode") {
+    return { kind: "problem", problem: mode === "ask" ? "restricted-mode" : "failed" };
+  }
+  if (status.kind === "unknown") return { kind: "problem", problem: "no-answer" };
+  return {
+    kind: "problem",
+    problem: "too-old",
+    versions: { found: status.found, lowest: status.lowest },
+  };
+}
+
 /** Whether `end` indicates the program's sign-in or binary changed and preflight must recheck. */
 export function shouldRecheckOwnAiPreflight(end: OwnAiEnd): boolean {
   const reason = end.kind === "failed" ? end.reason : end.endedBy;

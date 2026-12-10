@@ -13701,6 +13701,8 @@ export type OwnAiCheckProblem =
   | "managed-settings"
   | "bad-config"
   | "missing"
+  /** The program is on disk, but its version or status probe failed (#4260). */
+  | "unreachable"
   | "failed";
 
 /**
