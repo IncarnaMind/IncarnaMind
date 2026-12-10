@@ -211,7 +211,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The survey began on the first of May.",
           "evidence": {
             "pageFrom": 1,
@@ -317,7 +318,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -332,7 +334,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The longest day had calm seas.",
           "evidence": {
             "pageFrom": 1,
@@ -438,7 +441,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -482,7 +486,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The survey began on the first of May.",
           "evidence": {
             "pageFrom": 1,
@@ -588,7 +593,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -603,7 +609,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The longest day had calm seas.",
           "evidence": {
             "pageFrom": 1,
@@ -709,7 +716,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -724,7 +732,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Buoy 7 went quiet.",
           "evidence": {
             "pageFrom": 1,
@@ -813,7 +822,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -828,7 +838,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The survey closed with the last buoy.",
           "evidence": {
             "pageFrom": 1,
@@ -934,7 +945,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -949,7 +961,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The survey found a wreck.",
           "evidence": {
             "pageFrom": 1,
@@ -1033,7 +1046,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }

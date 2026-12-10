@@ -983,6 +983,17 @@ export function createAgents(options: AgentsOptions) {
       scope,
     );
 
+  const checkGrantFor = (pairingId: string, run: Omit<CheckRun, "reportedModel">) => {
+    let model: string | null = null;
+    const issued = grantFor(pairingId, { ...run, reportedModel: () => model });
+    return {
+      ...issued,
+      setModel(reported: string | null) {
+        model = reported;
+      },
+    };
+  };
+
   /** Whether `token` is still the current stored token for `pairingId` (false after rotateKey or disconnect). */
   const isCurrentToken = (pairingId: string, token: string): boolean => {
     const current = tokens.get(pairingId);
@@ -1743,13 +1754,9 @@ export function createAgents(options: AgentsOptions) {
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
-    ): {
-      launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
-      end(): Promise<void>;
-    } {
+    ) {
       askedChecks.withdraw(mindId);
-      return grantFor(pairingId, {
+      return checkGrantFor(pairingId, {
         kind: "check",
         mindId,
         tools: CHECK_RUN_TOOLS,
@@ -1779,14 +1786,10 @@ export function createAgents(options: AgentsOptions) {
       runPrefix?: string,
       stoppedFor?: CheckRun["stoppedFor"],
       requestTrace?: CheckRun["requestTrace"],
-    ): {
-      launch: AgentLaunch;
-      waitForToolsListed(signal: AbortSignal, fresh?: boolean): Promise<void>;
-      end(): Promise<void>;
-    } {
+    ) {
       const targetId = replyTargetId(turnId);
       askedChecks.withdraw(targetId);
-      return grantFor(pairingId, {
+      return checkGrantFor(pairingId, {
         kind: "check",
         mindId: targetId,
         reply: { turnId, scopeMindId },
@@ -1816,17 +1819,20 @@ export function createAgents(options: AgentsOptions) {
       discoverOnlyUnlisted(): boolean;
       setProgramVersion(version: string | null): void;
       programVersion(): string | null;
+      setModel(model: string | null): void;
       setPartDelivery(verified: boolean): void;
       prepareCheckTask(): Promise<string | null>;
       deliverPreloadedCheckTask(record?: boolean): string | null;
       end(): Promise<void>;
     } {
       let version: string | null = null;
+      let model: string | null = null;
       let partDelivery = false;
       const runGrant: ConversationRun = {
         kind: "conversation",
         tools: conversationToolsFor(findPairing(pairingId)?.client),
         programVersion: () => version,
+        reportedModel: () => model,
         partDeliveryVerified: () => partDelivery,
         front,
         ...hears,
@@ -1839,6 +1845,9 @@ export function createAgents(options: AgentsOptions) {
           version = reported;
         },
         programVersion: () => version,
+        setModel: (reported) => {
+          model = reported;
+        },
         setPartDelivery: (verified) => {
           partDelivery = verified;
         },

@@ -261,7 +261,7 @@ import { createApprovals } from "./approvals";
 import { createBackgroundQueue } from "./backgroundQueue";
 import { createCalendars } from "./calendars";
 import { createCanvases } from "./canvases";
-import { describeModel } from "./chatModelNames";
+import { formatScheduleModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
 import {
@@ -5155,7 +5155,10 @@ export function createCore(adapters: CoreAdapters): Core {
       if (reopen) layouts.reopenClosed(canvasIds);
       else layouts.forgetClosed(canvasIds);
     },
-    forgotten: (ids) => layouts.forgetClosed(ids),
+    forgotten: (ids) => {
+      layouts.forgetClosed(ids);
+      aiUse.forget(ids);
+    },
     foldersRestored: (folderIds) => {
       const live = library.folders();
       const bound: string[] = [];
@@ -8354,6 +8357,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
     db,
+    recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
     isHostedEnabled: (pairing) =>
@@ -10662,8 +10666,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const book = figureScheduleBook(schedule, {
         language: settings.get().language,
         documents: documents.names(),
-        modelName: (model) =>
-          describeModel(providers, model.providerId, model.modelId)?.name ?? model.modelId,
+        modelName: (model) => formatScheduleModel(providers, model, settings.get().language),
         gate: createWallGate({
           documents: liveDocs,
           keptInside: (documentId) =>

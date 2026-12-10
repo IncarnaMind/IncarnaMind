@@ -77,6 +77,7 @@ import {
   CALCULATED_FIGURE_NODE,
   CITATION_NODE,
 } from "./api";
+import { scheduleModelOf } from "./chatModelNames";
 import { type Cell, headerRow } from "./documents/formats/grid";
 import type { Language } from "./language";
 import { plainText } from "./mindText";
@@ -1306,10 +1307,7 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
       sourceValue,
       sourceShown,
       checkedAt: check?.checkedAt || null,
-      model:
-        check?.providerId && check.modelId
-          ? { providerId: check.providerId, modelId: check.modelId }
-          : null,
+      model: scheduleModelOf(check),
       place: {
         heading: place?.heading ?? null,
         paragraph: place?.paragraph ?? 0,

@@ -32,6 +32,7 @@ import type {
 import { claimCheckActions } from "../core/api";
 import { citedInputs } from "./calculatedFigures";
 import { citationAttributesOf, parseQuotedWordsCheck } from "./citations";
+import { hasValidJudgeIdentity, inheritJudgeIdentity, readJudgeIdentity } from "./claimCheckJudges";
 import { CLAIM_CHECK_FAILURES } from "./claimFailures";
 import { aggregateFigureResults, readFigureFinding } from "./figureChecks";
 import { graphemeBoundary } from "./graphemes";
@@ -719,9 +720,7 @@ function judgmentOf(value: unknown): ClaimPartJudgment | null {
         (value.scope.folderId !== null && typeof value.scope.folderId !== "string") ||
         typeof value.scope.widened !== "boolean" ||
         (value.scope.chosen !== undefined && !storedSearchScope(value.scope.chosen)))) ||
-    ["providerId", "modelId"].some(
-      (key) => value[key] !== undefined && value[key] !== null && typeof value[key] !== "string",
-    )
+    !hasValidJudgeIdentity(value)
   )
     return null;
   const common = {
@@ -738,12 +737,7 @@ function judgmentOf(value: unknown): ClaimPartJudgment | null {
     ...(value.scope !== undefined && { scope: readClaimScope(value.scope) }),
     ...(typeof value.request === "string" && { request: value.request }),
     ...(typeof value.checkedAt === "string" && { checkedAt: value.checkedAt }),
-    ...((value.providerId === null || typeof value.providerId === "string") && {
-      providerId: value.providerId,
-    }),
-    ...((value.modelId === null || typeof value.modelId === "string") && {
-      modelId: value.modelId,
-    }),
+    ...readJudgeIdentity(value),
   };
   if (value.verdict === "checking") return { ...common, verdict: "checking" };
   if (value.verdict === "not-checked") {
@@ -848,6 +842,7 @@ const judgedBy = (part: ClaimCheckPart) => ({
   ...(part.checkedAt !== undefined && { checkedAt: part.checkedAt }),
   ...(part.providerId !== undefined && { providerId: part.providerId }),
   ...(part.modelId !== undefined && { modelId: part.modelId }),
+  ...(part.agent !== undefined && { agent: part.agent }),
   ...(part.firstReading && { firstReading: part.firstReading }),
 });
 
@@ -909,9 +904,7 @@ export function readClaimParts(
       return null;
     if (
       (each.checkedAt !== undefined && typeof each.checkedAt !== "string") ||
-      ["providerId", "modelId"].some(
-        (key) => each[key] !== undefined && each[key] !== null && typeof each[key] !== "string",
-      )
+      !hasValidJudgeIdentity(each)
     )
       return null;
     const unsupported = readUnsupportedReason(each.unsupported);
@@ -1003,12 +996,7 @@ export function readClaimParts(
       ...(each.figures !== undefined && { figures }),
       ...(remainder !== undefined && { remainder }),
       ...(typeof each.checkedAt === "string" && { checkedAt: each.checkedAt }),
-      ...((each.providerId === null || typeof each.providerId === "string") && {
-        providerId: each.providerId,
-      }),
-      ...((each.modelId === null || typeof each.modelId === "string") && {
-        modelId: each.modelId,
-      }),
+      ...readJudgeIdentity(each),
     });
   }
   return parts;
@@ -1618,6 +1606,7 @@ function judgmentMetadata(result: ClaimPartJudgment) {
     ...(result.checkedAt !== undefined && { checkedAt: result.checkedAt }),
     ...(result.providerId !== undefined && { providerId: result.providerId }),
     ...(result.modelId !== undefined && { modelId: result.modelId }),
+    ...(result.agent !== undefined && { agent: result.agent }),
   };
 }
 
@@ -1630,8 +1619,7 @@ function judgmentOn(result: ClaimPartJudgment, basis: ClaimCheckBasis): ClaimPar
     text: result.text === undefined ? basis.text : result.text,
     scope: result.scope === undefined ? basis.scope : result.scope,
     checkedAt: result.checkedAt === undefined ? basis.checkedAt : result.checkedAt,
-    providerId: result.providerId === undefined ? basis.providerId : result.providerId,
-    modelId: result.modelId === undefined ? basis.modelId : result.modelId,
+    ...inheritJudgeIdentity(result, basis),
   };
 }
 
@@ -1699,8 +1687,7 @@ export function checkWithParts(
     ...part,
     // A part with no model of its own was judged by the check that wrote this one.
     checkedAt: part.checkedAt ?? check.checkedAt,
-    providerId: part.providerId === undefined ? check.providerId : part.providerId,
-    modelId: part.modelId === undefined ? check.modelId : part.modelId,
+    ...inheritJudgeIdentity(part, check),
     ...(part.figures && {
       figures: part.figures.map((figure) => ({
         ...figure,

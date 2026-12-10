@@ -1930,6 +1930,7 @@ export interface AgentAccessDeps {
     runKey?: string,
     sessionReadIds?: readonly string[] | null,
     narrow?: SingleSentenceCheckScope,
+    reportedModel?: string | null,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -13663,6 +13664,7 @@ export function createAgentAccess(
                 : undefined,
               mode,
               fromFixAsk,
+              grant?.reportedModel?.() ?? null,
             ),
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
@@ -13671,16 +13673,14 @@ export function createAgentAccess(
             }),
           });
           const kinds = changeKinds(blocks, mine);
-          const summary: ProposalSummary | null =
-            mode === "core-accept" || mode === "editor-stage"
-              ? summarizeProposalChanges(blocks, mine)
-              : null;
-          const resolved =
-            mode === "core-accept"
-              ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
-              : [];
+          const isAccept = mode === "core-accept";
+          const isStage = mode === "editor-stage";
+          const summary = isAccept || isStage ? summarizeProposalChanges(blocks, mine) : null;
+          const resolved = isAccept
+            ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
+            : [];
           const aiUse =
-            mode === "core-accept" && blocks.doc && resolved.length > 0
+            isAccept && blocks.doc && resolved.length > 0
               ? aiUseOfAccepted(blocks.doc, mind.id, resolved, deps.now())
               : [];
           if (askedHere) {
@@ -13688,9 +13688,7 @@ export function createAgentAccess(
             requestOwn.add(request);
           }
           const stateVector =
-            mode === "editor-stage" && blocks.doc
-              ? Y.encodeStateVector(blocks.doc)
-              : new Uint8Array();
+            isStage && blocks.doc ? Y.encodeStateVector(blocks.doc) : new Uint8Array();
           // The line adds up what each change reports: this one reports what it moved the count of
           // the run's changes still waiting here by, read before and after it in this one write,
           // so one that rewrites or takes out its own is never counted twice, and one the window
@@ -15241,6 +15239,7 @@ export function createAgentAccess(
                   reportRunKey,
                   reportedReadIds,
                   narrowCheck.narrowOf(grant),
+                  grant?.reportedModel?.() ?? null,
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
