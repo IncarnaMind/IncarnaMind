@@ -432,6 +432,7 @@ export function createAgentServer(
         page: z.number().optional(),
         matched: z.object({ passages: z.number(), documents: z.number() }).optional(),
         unmatched: z.array(z.string()).optional(),
+        languages: z.string().optional(),
         note: z.string().optional(),
         phrases: z
           .array(z.object({ phrase: z.string(), documents: z.number(), without: z.number() }))

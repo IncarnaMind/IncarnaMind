@@ -15,6 +15,8 @@ export const messages = {
   "agents.search.moreWords": "其余 {count} 个词",
   "agents.search.noDocumentHoldsAll": "没有一篇文档同时包含{words}；以下结果仅匹配其中部分词语。",
   "agents.search.noWordsHeld": "所搜索的文档中都不包含{words}。",
+  "agents.search.otherLanguages":
+    "搜索范围内的文档包含 {languages}。搜索最适合使用文档本身的语言，请改用对应语言再搜一次。",
   "agents.search.pastEnd": "第 {page} 页已超出搜索结果的最后一页（第 {last} 页）。",
   "agents.search.someWordsMissing": "所搜索的文档中都不包含{words}；以下结果仅匹配其余词语。",
   "agents.search.phraseInPart":

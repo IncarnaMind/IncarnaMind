@@ -14,6 +14,8 @@ export interface SearchResultBuilderInput {
   readonly notShared: string | null;
   readonly partial: string | null;
   readonly unread: string | null;
+  readonly scopeLanguages?: string;
+  readonly languageNote?: string | null;
   readonly language: Parameters<typeof listOf>[1];
   readonly t: (key: MessageKey, params?: MessageParams) => string;
   readonly joinLeft: (...parts: (string | undefined)[]) => string | undefined;
@@ -36,6 +38,8 @@ export function createSearchResultBuilder(input: SearchResultBuilderInput) {
     notShared,
     partial,
     unread,
+    scopeLanguages,
+    languageNote,
     language,
     t,
     joinLeft,
@@ -67,7 +71,7 @@ export function createSearchResultBuilder(input: SearchResultBuilderInput) {
         : terms.length >= 2 && allTermsCount === 0 && matchedDocuments > 0
           ? t("agents.search.noDocumentHoldsAll", { words: listWords(terms) })
           : null;
-  const note = past ?? weakNote;
+  const note = past ?? joinLeft(weakNote ?? undefined, languageNote ?? undefined) ?? null;
   const hasMorePages = results > start + pageSize;
 
   return (
@@ -85,6 +89,7 @@ export function createSearchResultBuilder(input: SearchResultBuilderInput) {
       ...(nextFrom !== undefined && { nextFrom }),
       matched: { passages: matchedPassages, documents: matchedDocuments },
       ...(unmatched.length > 0 && { unmatched }),
+      ...(scopeLanguages !== undefined && { languages: scopeLanguages }),
       ...(notShared !== null && { notShared }),
       ...(partial !== null && { notRead: partial }),
       ...(unread !== null && { unread }),
