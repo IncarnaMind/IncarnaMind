@@ -4,6 +4,7 @@ import type {
   NoteTurn,
   NoteTurnChange,
   NoteTurnEvent,
+  NoteTurnProblem,
   RecordAiUseInput,
 } from "../api";
 import type { CheckedSentence, Use } from "./figures";
@@ -43,6 +44,7 @@ export interface OwnAiTurnUseInput {
   agent: string;
   modelId: string | null;
   outcome: NoteTurn["outcome"];
+  problem?: NoteTurnProblem | null;
   reply: string;
   steps: readonly NoteStep[];
   changedThisNote: boolean;
@@ -54,10 +56,11 @@ const OWN_NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
 /**
  * Durable `ai_use` rows for one finished own-AI turn (#4303): one request counts once —
  * a turn that changed or checked this Note counts under its change or check rows, a reply-only
- * turn counts as an answer, and completed Document or web searches count separately.
+ * turn counts as an answer, and completed Document or web searches count separately. A meeting
+ * rewrite refused to keep the User's writing ends failed, yet its reply is still an answer (#4319).
  */
 export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
-  const { mindId, agent, outcome, reply, steps, changedThisNote } = input;
+  const { mindId, agent, outcome, problem, reply, steps, changedThisNote } = input;
   if (outcome !== "landed" && outcome !== "stopped" && outcome !== "failed") return [];
   const cleanAgent = agent.trim();
   if (!cleanAgent) return [];
@@ -84,12 +87,8 @@ export function ownAiTurnUses(input: OwnAiTurnUseInput): RecordAiUseInput[] {
       blockIds: [],
     });
   };
-  if (
-    !changedThisNote &&
-    !checkedThisNote &&
-    (outcome === "landed" || outcome === "stopped") &&
-    reply.trim().length > 0
-  ) {
+  const answered = outcome === "landed" || outcome === "stopped" || problem === "kept-yours";
+  if (!changedThisNote && !checkedThisNote && answered && reply.trim().length > 0) {
     push("answer");
   }
   for (const step of steps) {
@@ -118,7 +117,7 @@ export function recordOwnAiTurnUses(
   mindId: string,
   agent: string,
   modelId: string | null,
-  outcome: NoteTurn["outcome"],
+  ended: { outcome: NoteTurn["outcome"]; problem: NoteTurnProblem | null },
   reply: string,
   rest: Partial<Omit<NoteTurnEvent, "state" | "problem">>,
   changedCount: number,
@@ -138,7 +137,7 @@ export function recordOwnAiTurnUses(
     mindId,
     agent,
     modelId,
-    outcome,
+    ...ended,
     reply,
     steps: rest.steps ?? [],
     changedThisNote,
