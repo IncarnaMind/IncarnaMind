@@ -4,7 +4,7 @@ import { translate } from "../../../../shared/i18n";
 import { core } from "../../core";
 import type { SlashItem } from "../../editor/slashItems";
 import { useT } from "../../i18n";
-import { setTemplateProblem } from "../../meetingNotesAsked";
+import { setPendingTemplate, setTemplateProblem } from "../../meetingNotesAsked";
 import { skillsInListOrder, skillTitle } from "../../skillText";
 import { useAppStore } from "../../store";
 import { meetingWriteNotesRequest, writeMeetingNotes } from "../../writeMeetingNotes";
@@ -30,6 +30,7 @@ export async function applyMeetingWriteupTemplate(
   templateId: string | null,
 ): Promise<boolean> {
   setTemplateProblem(meetingId, null);
+  setPendingTemplate(meetingId, undefined);
   try {
     const updated = await core.setMeetingWriteupTemplate(meetingId, templateId);
     if (
@@ -55,6 +56,7 @@ export async function applyMeetingWriteupTemplate(
           })
           .catch(useAppStore.getState().reportError);
       } else if (updated.fill?.state === "off" && updated.fill.problem) {
+        setPendingTemplate(meetingId, templateId);
         setTemplateProblem(meetingId, { kind: "fill-problem", problem: updated.fill.problem });
       }
     }

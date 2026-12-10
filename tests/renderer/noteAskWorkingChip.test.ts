@@ -198,55 +198,94 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
     stopped.length = 0;
   });
 
-  // protects=when this Note has its own running conversation and the selected conversation runs in another Note, the Working in chip still names the other Note while Stop targets this Note's run (ADR-0034); fails_when=thisNoteRunningAsk masks the selected run's workingMindId and hides the Working in chip
-  it("keeps the Working in chip naming the selected other Note while both Notes run", async () => {
-    useAppStore.setState({
-      minds: [NOTE_A, NOTE_B],
-      settings: {
-        ...(useAppStore.getState().settings ?? {}),
-        language: "en",
-      } as ReturnType<typeof useAppStore.getState>["settings"],
-      chatReadiness: { ready: false, reason: "no-provider" },
-    });
-    await preloadAgentsToAsk(NOTE_A.id);
+  // protects=when the conversation is folded and Note A runs its own request while the selected conversation runs in Note B, Note A's foot shows Note A's chip and pill beside Stop (which stops Note A) and names Note B apart with its own button to open Note B, in EN and ZH (#4260); fails_when=Note A's foot shows Working in Note B next to a Stop that stops Note A
+  for (const lang of ["en", "zh-CN"] as const) {
+    it(`aligns folded Note foot chip and Stop with this Note and names the other running Note apart (${lang})`, async () => {
+      const openedMinds: string[] = [];
+      const originalOpenMind = useAppStore.getState().openMind;
+      useAppStore.setState({
+        minds: [NOTE_A, NOTE_B],
+        openMind: (id: string) => {
+          openedMinds.push(id);
+        },
+        settings: {
+          ...(useAppStore.getState().settings ?? {}),
+          language: lang,
+        } as ReturnType<typeof useAppStore.getState>["settings"],
+        chatReadiness: { ready: false, reason: "no-provider" },
+      });
+      try {
+        await preloadAgentsToAsk(NOTE_A.id);
 
-    useNoteColumns.setState({
-      open: false,
-      place: "upward",
-      activeByPairing: { [CLAUDE.id]: "conv-b" },
-      seeded: { [CLAUDE.id]: true },
-      draftByMind: {},
-    });
-    useNoteAsks.setState({
-      byConversation: {
-        "conv-a": workingAsk("conv-a", NOTE_A.id),
-        "conv-b": workingAsk("conv-b", NOTE_B.id),
-      },
-      pendingByPairing: {},
-      lastByMind: {},
-      endedByTurn: {},
-    });
+        useNoteColumns.setState({
+          open: false,
+          place: "upward",
+          activeByPairing: { [CLAUDE.id]: "conv-b" },
+          seeded: { [CLAUDE.id]: true },
+          draftByMind: {},
+        });
+        useNoteAsks.setState({
+          byConversation: {
+            "conv-a": {
+              ...workingAsk("conv-a", NOTE_A.id),
+              doing: { kind: "call", tool: "read_passages", summary: "Tides", count: 1 },
+            },
+            "conv-b": {
+              ...workingAsk("conv-b", NOTE_B.id),
+              doing: { kind: "thinking" },
+            },
+          },
+          pendingByPairing: {},
+          lastByMind: {},
+          endedByTurn: {},
+        });
 
-    const mount = page.createElement("div", {});
-    host = mount;
-    page.body.append(mount);
-    root = createRoot(mount);
-    await act(async () => {
-      root?.render(createElement(NoteAsk, { mindId: NOTE_A.id, editor: stubEditor() }));
-    });
-    await act(async () => undefined);
+        const mount = page.createElement("div", {});
+        host = mount;
+        page.body.append(mount);
+        root = createRoot(mount);
+        await act(async () => {
+          root?.render(createElement(NoteAsk, { mindId: NOTE_A.id, editor: stubEditor() }));
+        });
+        await act(async () => undefined);
 
-    const chip = mount.querySelector('[data-testid="note-ask-working-note"]');
-    expect(chip).not.toBeNull();
-    expect(chip?.textContent).toContain("Harbour brief");
+        // No "Working in Harbour brief" chip beside Note A's Stop button.
+        expect(mount.querySelector('[data-testid="note-ask-working-note"]')).toBeNull();
 
-    const stopBtn = mount.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
-    expect(stopBtn).not.toBeNull();
-    await act(async () => {
-      stopBtn?.click();
+        // Chip beside Stop names Note A, and the pill above Stop reflects Note A's run (not Note B's).
+        const noteChip = mount.querySelector('[data-testid="note-ask-note-chip"]');
+        expect(noteChip?.textContent).toContain("Ferry log");
+        const pillText = mount.querySelector('[data-testid="note-ask-pill-text"]');
+        expect(pillText?.textContent).toContain("Tides");
+
+        // Note B's running conversation is named apart above Note A's foot, with its own Open button.
+        const apart = mount.querySelector('[data-testid="note-ask-other-note-running"]');
+        expect(apart).not.toBeNull();
+        expect(apart?.textContent).toContain("Harbour brief");
+        const openOtherBtn = mount.querySelector(
+          '[data-testid="note-ask-other-note-running-open"]',
+        ) as HTMLElement | null;
+        expect(openOtherBtn).not.toBeNull();
+        expect(openOtherBtn?.textContent).toBe(
+          lang === "en" ? "Open “Harbour brief”" : "打开“Harbour brief”",
+        );
+        await act(async () => {
+          openOtherBtn?.click();
+        });
+        expect(openedMinds).toEqual([NOTE_B.id]);
+
+        // Stop in Note A's foot stops Note A's run only.
+        const stopBtn = mount.querySelector('[data-testid="note-ask-stop"]') as HTMLElement | null;
+        expect(stopBtn).not.toBeNull();
+        await act(async () => {
+          stopBtn?.click();
+        });
+        expect(stopped).toEqual(["conv-a"]);
+      } finally {
+        useAppStore.setState({ openMind: originalOpenMind });
+      }
     });
-    expect(stopped).toEqual(["conv-a"]);
-  });
+  }
 
   // protects=with three concurrent runs going, Stop in the open conversation column stops only the conversation shown (showing its Working in chip when working in another Note), never stops a run that is not shown, and Stop in a Note's foot (including narrow fallback with slot=null) stops only that Note's run (#4243); fails_when=column Stop targets the wrong run or stops an unshown run, or narrow fallback with place=column stops another Note's run from the foot
   it("targets the shown conversation in the open column and only this Note in the foot across three concurrent runs (#4243)", async () => {
@@ -611,5 +650,44 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       words: "Tighten this paragraph",
       quote: "Selected sentence.",
     });
+  });
+
+  // protects=a pending Note A placeholder keeps footConversationId null instead of leaking selected Note B's conversationId, and an expanded upward conversation targets the shown conversation; fails_when=pending Note A submits into Note B or expanded upward diverges from the displayed turns
+  it("preserves null footConversationId for pending Note A and keeps expanded upward aligned with shown conversation", async () => {
+    const { cachedTurnsForFoot, resolveNoteAskFootState } = await import(
+      "../../src/renderer/src/components/noteAsk/noteAskStop"
+    );
+    const pendingNoteA = {
+      ...workingAsk("conv-pending-a", NOTE_A.id),
+      conversationId: null,
+    };
+    const runningNoteB = workingAsk("conv-b", NOTE_B.id);
+
+    const folded = resolveNoteAskFootState({
+      inColumn: false,
+      mindId: NOTE_A.id,
+      conversationId: "conv-b",
+      shownAsk: runningNoteB,
+      thisNoteRunningAsk: pendingNoteA,
+    });
+    expect(folded.footAsk).toBe(pendingNoteA);
+    expect(folded.footConversationId).toBeNull();
+    expect(folded.otherRunningAsk).toBe(runningNoteB);
+
+    const expandedUpward = resolveNoteAskFootState({
+      inColumn: true,
+      mindId: NOTE_A.id,
+      conversationId: "conv-b",
+      shownAsk: runningNoteB,
+      thisNoteRunningAsk: pendingNoteA,
+    });
+    expect(expandedUpward.footAsk).toBe(runningNoteB);
+    expect(expandedUpward.footConversationId).toBe("conv-b");
+    expect(expandedUpward.otherRunningAsk).toBeNull();
+
+    // cachedTurnsForFoot never returns Note B's allTurns when foot targets Note A.
+    const fakeTurnsB = [{ id: "t-b" }] as unknown as import("../../src/core/api").NoteTurn[];
+    expect(cachedTurnsForFoot("conv-a", "conv-b", fakeTurnsB, null)).toBeNull();
+    expect(cachedTurnsForFoot("conv-b", "conv-b", fakeTurnsB, null)).toBe(fakeTurnsB);
   });
 });

@@ -7,7 +7,7 @@
  * Adapted from Orca (https://github.com/stablyai/orca, commit 4ecbd2556f032f4e586e661282b3524c8814c915),
  * licensed under the MIT License (see NOTICE).
  */
-import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiStatus } from "../adapters";
+import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../adapters";
 
 /** Failure reasons that indicate the program's sign-in or binary may have changed. */
 const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
@@ -22,6 +22,98 @@ const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
   "missing",
   "other",
 ]);
+
+export type OwnAiAskPreflightProblem =
+  | "missing"
+  | "unreachable"
+  | "signed-out"
+  | "restricted-mode"
+  | "no-answer"
+  | "too-old";
+
+export type OwnAiCheckPreflightProblem =
+  | "missing"
+  | "unreachable"
+  | "signed-out"
+  | "no-answer"
+  | "too-old"
+  | "check-unsupported"
+  | "failed";
+
+export type OwnAiPreflightDecision<TProblem extends string> =
+  | { kind: "ready" }
+  | { kind: "link" }
+  | {
+      kind: "problem";
+      problem: TProblem;
+      versions?: { found: string; lowest: string };
+    };
+
+interface PreflightInputBase {
+  installed: boolean;
+  wasPreviouslyKnown: boolean;
+  status?: OwnAiStatus;
+  stillInstalled?: boolean;
+}
+
+/**
+ * Shared preflight decision for both Note Ask and Note/Reply Check (#4260).
+ * A binary absent from disk reports `"missing"` when previously seen installed or ticked on, else
+ * `"link"`. A binary still on disk whose status probe returns `"missing"` reports `"unreachable"`,
+ * never `"missing"`.
+ */
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "ask" },
+): OwnAiPreflightDecision<OwnAiAskPreflightProblem>;
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "check"; hasLink?: boolean },
+): OwnAiPreflightDecision<OwnAiCheckPreflightProblem>;
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "ask" | "check"; hasLink?: boolean },
+): OwnAiPreflightDecision<OwnAiAskPreflightProblem | OwnAiCheckPreflightProblem>;
+export function decideOwnAiPreflight(
+  input: PreflightInputBase & { mode: "ask" | "check"; hasLink?: boolean },
+): OwnAiPreflightDecision<OwnAiAskPreflightProblem | OwnAiCheckPreflightProblem> {
+  const { installed, wasPreviouslyKnown, status, mode, hasLink = false } = input;
+  if (!installed) {
+    return wasPreviouslyKnown ? { kind: "problem", problem: "missing" } : { kind: "link" };
+  }
+  if (!status || status.kind === "ready") return { kind: "ready" };
+  if (status.kind === "missing") {
+    const stillOnDisk = input.stillInstalled ?? installed;
+    if (stillOnDisk) return { kind: "problem", problem: "unreachable" };
+    return wasPreviouslyKnown ? { kind: "problem", problem: "missing" } : { kind: "link" };
+  }
+  if (status.kind === "unsupported") {
+    if (mode === "check" && !hasLink) {
+      return { kind: "problem", problem: "check-unsupported" };
+    }
+    return { kind: "link" };
+  }
+  if (status.kind === "signed-out") return { kind: "problem", problem: "signed-out" };
+  if (status.kind === "restricted-mode") {
+    return { kind: "problem", problem: mode === "ask" ? "restricted-mode" : "failed" };
+  }
+  if (status.kind === "unknown") return { kind: "problem", problem: "no-answer" };
+  return {
+    kind: "problem",
+    problem: "too-old",
+    versions: { found: status.found, lowest: status.lowest },
+  };
+}
+
+/** Returns which `clients` are currently installed and remembers each found client in `everInstalled`. */
+export async function probeOwnAiRunsHere<T extends OwnAiClient>(
+  runner: OwnAiRunner | undefined,
+  clients: readonly T[],
+  everInstalled: Set<OwnAiClient>,
+): Promise<T[]> {
+  if (!runner) return [];
+  const here = await Promise.all(clients.map((client) => runner.installed(client)));
+  const found = clients.filter((_, at) => here[at]);
+  for (const client of found) everInstalled.add(client);
+  return found;
+}
 
 /** Whether `end` indicates the program's sign-in or binary changed and preflight must recheck. */
 export function shouldRecheckOwnAiPreflight(end: OwnAiEnd): boolean {

@@ -37,6 +37,7 @@ import {
 } from "../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { parseSearchScope } from "../scope";
+import { buildDeckEditRequest } from "./askDeckEdit";
 import { frontLinkFor, promptLinkFor } from "./clients";
 import type { RequestFixQuote, RequestNamed } from "./requests";
 
@@ -52,7 +53,11 @@ export interface AgentAskOptions {
   /** A Note, or a file's check (`file:<id>`, #4170) named as one; undefined for none. */
   mind(mindId: string): Mind | undefined;
   meetingTranscript(meetingId: string, mindId: string): string | null;
-  meetingWriteup?(meetingId: string, mindId: string): Promise<string | null>;
+  meetingWriteup?(
+    meetingId: string,
+    mindId: string,
+    templateId?: string | null,
+  ): Promise<{ text: string } | { fallback: true } | null>;
   /** Keeps what the line doesn't say, for the pairing to read (`createAgents().keepRequest`). */
   keepRequest(
     request: Pick<AgentRequest, "pairingId" | "mindId" | "sentences"> & {
@@ -486,8 +491,19 @@ function parseAsk(value: unknown): AgentAsk {
   switch (value.kind) {
     case "organize":
       return { kind: "organize", target: organizeTarget(value.target) };
-    case "meeting":
-      return { kind: "meeting", meetingId: words(value.meetingId) };
+    case "meeting": {
+      const hasTemplate = "templateId" in value && value.templateId !== undefined;
+      const templateId = hasTemplate
+        ? value.templateId === null
+          ? null
+          : words(value.templateId)
+        : undefined;
+      return {
+        kind: "meeting",
+        meetingId: words(value.meetingId),
+        ...(templateId !== undefined && { templateId }),
+      };
+    }
     case "question":
       if (typeof value.text !== "string") {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -824,10 +840,12 @@ export function createAgentAsk(options: AgentAskOptions) {
       if (transcriptId && !meetingPairing) {
         throw new NotFoundError({ key: "error.agent.meetingUnavailable" });
       }
-      const writeup =
+      const writeupResult =
         ask.kind === "meeting" && note && transcriptId
-          ? await options.meetingWriteup?.(ask.meetingId, note.mindId)
+          ? await options.meetingWriteup?.(ask.meetingId, note.mindId, ask.templateId)
           : null;
+      const writeup = writeupResult && "text" in writeupResult ? writeupResult.text : null;
+      const templateFallback = writeupResult != null && "fallback" in writeupResult;
       if (ask.kind === "meeting" && note && transcriptId) {
         meetingPairing = canReadMeeting();
         if (
@@ -843,52 +861,6 @@ export function createAgentAsk(options: AgentAskOptions) {
           : undefined;
       if ((ask.kind === "organize" || documentId !== undefined) && mindId !== null)
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      const deckEditRequest = (edit: Extract<AgentAsk, { kind: "deck-edit" }>) => {
-        const name = options.nameOf("document", edit.documentId);
-        if (!name) throw new NotFoundError({ key: "error.document.notFound" });
-        const target = edit.shapeId
-          ? edit.shapeName
-            ? options.say("agents.ask.deckEdit.targetNamed", {
-                slide: edit.slide,
-                shapeId: edit.shapeId,
-                shape: edit.shapeName,
-              })
-            : options.say("agents.ask.deckEdit.targetShape", {
-                slide: edit.slide,
-                shapeId: edit.shapeId,
-              })
-          : options.say("agents.ask.deckEdit.targetSlide", { slide: edit.slide });
-        const line = options.say("agents.ask.line.deckEdit", {
-          title: quotedName(name),
-          slide: edit.slide,
-          instruction: edit.instruction,
-        });
-        const rules = [
-          options.say("agents.ask.deckEdit.deck", { name, id: edit.documentId }),
-          options.say("agents.ask.deckEdit.target", { target }),
-          options.say("agents.ask.deckEdit.rule"),
-        ].join("\n\n");
-        const instruction = options.say("agents.ask.deckEdit.request", {
-          instruction: edit.instruction,
-        });
-        const current = edit.text
-          ? options.say("agents.ask.deckEdit.currentText", { text: edit.text })
-          : "";
-        const withInstruction = `${rules}\n\n${instruction}`;
-        const fullText = current ? `${withInstruction}\n\n${current}` : withInstruction;
-        return {
-          line,
-          request: fullText,
-          named: {
-            open: [edit.documentId],
-            documents: [edit.documentId],
-            folders: [],
-            instructionStart: rules.length + 2,
-            ...(current !== "" && { selectionStart: withInstruction.length + 2 }),
-          } as RequestNamed,
-          sentences: [] as { sentence: string; checkId: string | null }[],
-        };
-      };
       const gatedAsk =
         ask.kind === "fix" && note !== null && options.allowFixQuote
           ? {
@@ -910,7 +882,7 @@ export function createAgentAsk(options: AgentAskOptions) {
           : gatedAsk.kind === "selection"
             ? selectionRequest(pairing, note, gatedAsk, looking)
             : gatedAsk.kind === "deck-edit"
-              ? deckEditRequest(gatedAsk)
+              ? buildDeckEditRequest(gatedAsk, options.nameOf, options.say)
               : agentRequest(
                   note,
                   gatedAsk,
@@ -939,13 +911,14 @@ export function createAgentAsk(options: AgentAskOptions) {
         });
       }
       if (ask.kind === "check" && note) options.askedToCheck(pairingId, note.mindId);
+      const fallback = templateFallback ? { templateFallback: true as const } : {};
       // For the chat the User has open: copied, never typed into a new chat (#3588).
-      if (openChat) return { kind: "copy", text: line };
+      if (openChat) return { kind: "copy", text: line, ...fallback };
       const link = promptLinkFor(pairing.client, line);
       if (link && options.openLink) {
         try {
           await options.openLink(link);
-          return { kind: "opened" };
+          return { kind: "opened", ...fallback };
         } catch (error) {
           // No app on this computer took the link, as before the agent's first session: copied.
           options.log.warn("agents.askLinkUnopened", {
@@ -954,7 +927,7 @@ export function createAgentAsk(options: AgentAskOptions) {
           });
         }
       }
-      return { kind: "copy", text: line };
+      return { kind: "copy", text: line, ...fallback };
     },
     /** See `CoreApi.frontAgent`. */
     async front(pairingId: unknown): Promise<boolean> {

@@ -386,12 +386,20 @@ export async function askAgent(
       .getState()
       .confirm(
         result.kind === "opened"
-          ? "agents.ask.opened"
+          ? result.templateFallback
+            ? "agents.ask.openedDefaultTemplate"
+            : "agents.ask.opened"
           : !openChat
-            ? "agents.ask.copied"
+            ? result.templateFallback
+              ? "agents.ask.copiedDefaultTemplate"
+              : "agents.ask.copied"
             : fronted
-              ? "agents.ask.continued"
-              : "agents.ask.continueCopied",
+              ? result.templateFallback
+                ? "agents.ask.continuedDefaultTemplate"
+                : "agents.ask.continued"
+              : result.templateFallback
+                ? "agents.ask.continueCopiedDefaultTemplate"
+                : "agents.ask.continueCopied",
         { agent: agent.name },
       );
     return true;
