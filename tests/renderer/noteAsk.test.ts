@@ -1191,4 +1191,105 @@ describe("a change made while the request runs (#3885)", () => {
       editor.destroy();
     }
   });
+
+  // protects=a request stopped during preflight (before core.askInNote resolves) with a held message behind it never resurrects as working in byConversation or blocks the held follow-up from landing, and a late working event or stale seedRunning never resurrects an already-stopped turn (#4313); fails_when=askInNote overwrites byConversation with the stopped turn in working state or heard() re-adds an ended turn
+  test("a request stopped before askInNote resolves does not stay working with a held follow-up or after Discard, and late working events cannot resurrect it (#4313)", async () => {
+    const originalAsk = bridge.askInNote;
+    try {
+      // Case 1: T1 stops during preflight while T2 is held behind it; T1's stopped event and T2's
+      // working event arrive before core.askInNote(T1) resolves with { kind: "started", turnId: T1 }.
+      let resolveT1!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveT1 = resolve;
+        });
+
+      const pendingT1 = askInNote("m1", { words: "First request", quote: "", selection: null });
+      tell(event({ conversationId: "c-stop-held", turnId: "t1-stop", state: "working" }));
+      tell(
+        event({
+          conversationId: "c-stop-held",
+          turnId: "t1-stop",
+          state: "working",
+          held: ["t2-held"],
+        }),
+      );
+      // Stop fires during preflight: core emits T1 stopped, then starts held T2.
+      tell(
+        event({
+          conversationId: "c-stop-held",
+          turnId: "t1-stop",
+          state: "stopped",
+          held: ["t2-held"],
+        }),
+      );
+      tell(
+        event({
+          conversationId: "c-stop-held",
+          turnId: "t2-held",
+          state: "working",
+          startedAt: "2026-11-22T10:00:01.000Z",
+        }),
+      );
+      resolveT1({
+        kind: "started",
+        pairing: claude,
+        conversationId: "c-stop-held",
+        turnId: "t1-stop",
+      });
+      await pendingT1;
+
+      expect(ask("c-stop-held")?.turnId).toBe("t2-held");
+      expect(ask("c-stop-held")?.state).toBe("working");
+
+      // Held T2 lands: byConversation must follow T2 to landed (never stuck on T1 working).
+      tell(
+        event({
+          conversationId: "c-stop-held",
+          turnId: "t2-held",
+          state: "landed",
+          startedAt: "2026-11-22T10:00:01.000Z",
+          reply: "Held reply landed.",
+        }),
+      );
+      expect(ask("c-stop-held")?.turnId).toBe("t2-held");
+      expect(ask("c-stop-held")?.state).toBe("landed");
+
+      // Case 2: T1 stops during preflight with no held follow-up (or held message discarded):
+      // byConversation stays cleared (not resurrected as T1 working).
+      let resolveT3!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveT3 = resolve;
+        });
+      const pendingT3 = askInNote(
+        "m1",
+        { words: "Stopped alone", quote: "", selection: null },
+        { conversationId: null },
+      );
+      tell(event({ conversationId: "c-stop-alone", turnId: "t3-stop", state: "working" }));
+      tell(event({ conversationId: "c-stop-alone", turnId: "t3-stop", state: "stopped" }));
+      resolveT3({
+        kind: "started",
+        pairing: claude,
+        conversationId: "c-stop-alone",
+        turnId: "t3-stop",
+      });
+      await pendingT3;
+
+      expect(ask("c-stop-alone")).toBeUndefined();
+
+      // Case 3: A late working event (or stale seedRunning response) for an already-stopped turn
+      // must never resurrect it in byConversation.
+      tell(event({ conversationId: "c-stop-alone", turnId: "t3-stop", state: "working" }));
+      expect(ask("c-stop-alone")).toBeUndefined();
+
+      bridge.now = event({ conversationId: "c-stop-alone", turnId: "t3-stop", state: "working" });
+      await seedRunning("c-stop-alone");
+      expect(ask("c-stop-alone")).toBeUndefined();
+    } finally {
+      bridge.askInNote = originalAsk;
+      bridge.now = null;
+    }
+  });
 });

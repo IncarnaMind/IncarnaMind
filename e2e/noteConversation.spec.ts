@@ -1099,6 +1099,145 @@ test("Stop with a message held stops the reply and sends that message at once, w
   }
 });
 
+test("Stop on a request that has not started never leaves it showing as working with one held message (20x), two held messages, or Stop then Discard (#4313)", async () => {
+  test.setTimeout(240_000);
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const folderId = await connected(window);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const input = group.getByTestId("note-ask-input");
+    const panel = group.getByTestId("note-ask-panel");
+    const send = async (words: string) => {
+      await pointAndClick(window, input);
+      await window.keyboard.type(words);
+      await window.keyboard.press("Enter");
+    };
+    const assertNotWorking = async (turnIndex: number) => {
+      const turn = panel.getByTestId("note-column-turn").nth(turnIndex);
+      await expect(turn).toContainText("Stopped");
+      await expect(turn.getByTestId("note-column-working")).toHaveCount(0);
+      await expect(turn.getByTestId("note-column-live")).toHaveCount(0);
+      await expect(group.getByTestId("note-ask-stop")).toHaveCount(0);
+      await expect(
+        group.locator('[data-testid="note-ask-pill"][data-state="working"]'),
+      ).toHaveCount(0);
+    };
+
+    // 1. 20 runs: press Stop on an unstarted request with one message held behind it.
+    for (let i = 0; i < 20; i++) {
+      // Alternate starting a new conversation so both blank-conversation preflight and
+      // continuing-conversation preflight are exercised.
+      if (i > 0 && i % 2 === 0) {
+        await fromConversationMenu(window, group, "conversation-new");
+      }
+      const mindId = await writeNote(
+        window,
+        `Early stop ${i}`,
+        [{ text: P1 }, { text: P2 }, { text: P3 }],
+        { folderId },
+      );
+      await open(window, mindId);
+      await stepTo(0);
+      await nextRun("long");
+      await send(`First ${i}`);
+      await send(`Held ${i}`);
+      await expect(panel.getByTestId("note-column-held")).toBeVisible({ timeout: 10_000 });
+      await pointAndClick(window, group.getByTestId("note-ask-stop"));
+      await nextRun("plan");
+      await stepTo(20);
+      await expect
+        .poll(() => outcomesOf(window, mindId), { timeout: 30_000 })
+        .toEqual(["stopped", "landed"]);
+      const turns = panel.getByTestId("note-column-turn");
+      const firstIndex = (await turns.count()) - 2;
+      await assertNotWorking(firstIndex);
+      await expect(turns.last().getByTestId("note-column-reply")).toBeVisible();
+      await expect(panel.getByTestId("note-column-held")).toHaveCount(0);
+    }
+
+    // 2. Two messages held behind an unstarted request, then Stop.
+    await fromConversationMenu(window, group, "conversation-new");
+    const twoHeldId = await writeNote(
+      window,
+      "Early stop two held",
+      [{ text: P1 }, { text: P2 }, { text: P3 }],
+      { folderId },
+    );
+    await open(window, twoHeldId);
+    await stepTo(0);
+    await nextRun("long");
+    await send("First with two held");
+    await send("Held one");
+    await send("Held two");
+    await expect(panel.getByTestId("note-column-held")).toHaveCount(2, { timeout: 10_000 });
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
+    await nextRun("plan");
+    await stepTo(20);
+    await expect
+      .poll(() => outcomesOf(window, twoHeldId), { timeout: 30_000 })
+      .toEqual(["stopped", "landed", "landed"]);
+    await assertNotWorking(0);
+    await expect(panel.getByTestId("note-column-held")).toHaveCount(0);
+
+    // 3. Stop on an unstarted request followed by Discard of a held message:
+    // (a) with two held messages, Stop starts the first held one while the second stays held and is Discarded.
+    await fromConversationMenu(window, group, "conversation-new");
+    const stopThenDiscardId = await writeNote(
+      window,
+      "Early stop then discard",
+      [{ text: P1 }, { text: P2 }, { text: P3 }],
+      { folderId },
+    );
+    await open(window, stopThenDiscardId);
+    await stepTo(0);
+    await nextRun("long");
+    await send("First before discard");
+    await send("Held runs");
+    await send("Held discarded");
+    await expect(panel.getByTestId("note-column-held")).toHaveCount(2, { timeout: 10_000 });
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
+    await expect(panel.getByTestId("note-column-turn").first()).toContainText("Stopped");
+    await expect(panel.getByTestId("note-column-held")).toHaveCount(1, { timeout: 10_000 });
+    await pointAndClick(
+      window,
+      panel.getByTestId("note-column-held").getByTestId("note-column-discard"),
+    );
+    await expect(panel.getByTestId("note-column-held")).toHaveCount(0);
+    await nextRun("plan");
+    await stepTo(20);
+    await expect
+      .poll(() => outcomesOf(window, stopThenDiscardId), { timeout: 30_000 })
+      .toEqual(["stopped", "landed"]);
+    await assertNotWorking(0);
+
+    // (b) with one held message discarded while the first is unstarted, then Stop -> only the stopped turn remains.
+    await fromConversationMenu(window, group, "conversation-new");
+    const discardThenStopId = await writeNote(
+      window,
+      "Early discard then stop",
+      [{ text: P1 }, { text: P2 }, { text: P3 }],
+      { folderId },
+    );
+    await open(window, discardThenStopId);
+    await stepTo(0);
+    await nextRun("long");
+    await send("First alone after discard");
+    await send("Only held");
+    const onlyHeld = panel.getByTestId("note-column-held");
+    await expect(onlyHeld).toBeVisible({ timeout: 10_000 });
+    await pointAndClick(window, onlyHeld.getByTestId("note-column-discard"));
+    await expect(onlyHeld).toHaveCount(0);
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
+    await expect
+      .poll(() => outcomesOf(window, discardThenStopId), { timeout: 30_000 })
+      .toEqual(["stopped"]);
+    await assertNotWorking(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test("Edit opens a held message in place with Cancel and Save, Save greyed until the words change; while it is open the message isn't sent, though the reply ends; Save then sends the new words, Cancel the old, in English and Chinese", async () => {
   const { app, window } = await launched();
   try {
