@@ -75,9 +75,12 @@ const preloadOf = (prompt: string): CheckPage | null => {
 };
 
 async function drawPage(agent: Agent, mindId: string): Promise<CheckPage> {
-  const { page: drawn } = await drawPastRuleParts(async () =>
+  const { page: drawn } = await drawPastRuleParts(async (task) =>
     structured<{ task?: string; sentences?: { n: number; text: string }[]; more?: string }>(
-      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId, ...(task && { task }) },
+      }),
     ),
   );
   return { task: drawn?.task ?? "", sentences: drawn?.sentences ?? [] };

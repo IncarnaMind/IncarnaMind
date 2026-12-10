@@ -35,6 +35,7 @@ import {
 import { RULES_GIVEN, rulesGivenLine, rulesText } from "../../src/core/agents/ownCheck";
 import { ensureResultFits, resultFits, resultSize } from "../../src/core/agents/resultBound";
 import { type AgentLaunch, ALL_SHARED_ID } from "../../src/core/api";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -417,24 +418,30 @@ describe("Antigravity host result bound (#4339)", () => {
     expect(namedRead.calls).toBeGreaterThan(1);
 
     // 5 & 6. check_mind_yourself + report_check: rules arrive in consecutive paragraph-split
-    // parts whose join equals rulesText byte-for-byte, no sentence arrives before the last part,
-    // every page <= ANTIGRAVITY_RESULT_BYTES, and a second Check in the same session reuses the
-    // rules without sending them again.
+    // parts whose join equals rulesText byte-for-byte, each part's call carrying the task of the
+    // one before, no sentence arrives before the last part, every page <= ANTIGRAVITY_RESULT_BYTES,
+    // and a second Check on the same connection gets the rules again.
     const ruleParts: string[] = [];
     const pullNextCheckBatch = async (label: string, again = false) => {
       let step = 0;
+      let task: string | undefined;
       for (;;) {
         step += 1;
         const batch = expectInsideAntigravityBound<AgentCheckTask>(
           await agy.callTool({
             name: "check_mind_yourself",
-            arguments: again ? { mindId: checkNoteId, again: true } : { mindId: checkNoteId },
+            arguments: {
+              mindId: checkNoteId,
+              ...(again && { again: true }),
+              ...(task !== undefined && { task }),
+            },
           }),
           `${label} (step ${step})`,
         );
         expect(batch.parsed.more ?? "").not.toContain("Shortened");
         if (batch.parsed.sentences.length === 0 && batch.parsed.more) {
           ruleParts.push(batch.parsed.how);
+          task = batch.parsed.task;
           expect(step).toBeLessThan(10);
           continue;
         }
@@ -495,14 +502,11 @@ describe("Antigravity host result bound (#4339)", () => {
     // Rules were sent only once across all pages of the first Check.
     expect(ruleParts.length).toBe(2);
 
-    // Second Check in the same session (again: true) does NOT send the rules again while they cover it.
-    const secondCheck = expectInsideAntigravityBound<AgentCheckTask>(
-      await agy.callTool({
-        name: "check_mind_yourself",
-        arguments: { mindId: checkNoteId, again: true },
-      }),
-      "second Check in same session",
-    );
+    // A second Check on the same connection (again: true) gets the rules again in parts: the first
+    // Check ended, and the model that asks may be in another chat.
+    const secondCheck = await pullNextCheckBatch("second Check on the same connection", true);
+    expect(ruleParts.length).toBe(4);
+    expect(ruleParts.slice(2).join("\n")).toBe(expectedDirectRules);
     expect(secondCheck.parsed.sentences.length).toBeGreaterThan(0);
     expect(secondCheck.parsed.how).toBe(rulesGivenLine(true));
 
@@ -533,7 +537,7 @@ describe("Antigravity host result bound (#4339)", () => {
     const resumedPart2 = expectInsideAntigravityBound<AgentCheckTask>(
       await resumed.callTool({
         name: "check_mind_yourself",
-        arguments: { mindId: checkNoteId, again: true },
+        arguments: { mindId: checkNoteId, again: true, task: resumedPart1.parsed.task },
       }),
       "resumed part 2",
     );
@@ -542,12 +546,221 @@ describe("Antigravity host result bound (#4339)", () => {
     const resumedSentences = expectInsideAntigravityBound<AgentCheckTask>(
       await resumed.callTool({
         name: "check_mind_yourself",
-        arguments: { mindId: checkNoteId, again: true },
+        arguments: { mindId: checkNoteId, again: true, task: resumedPart2.parsed.task },
       }),
       "resumed sentences",
     );
     expect(resumedSentences.parsed.sentences.length).toBeGreaterThan(0);
     await resumed.close();
+  }, 60_000);
+
+  // protects=on one open outside Antigravity connection the core says the rules were given (RULES_GIVEN) only on the page a call carrying the last part's task gets, or one a report hands on: a part never received, a second chat, a later Check, a stale part's task and the pointer's own call all get the rules again from Part 1, and a report on a part's task is refused (#4339); fails_when=a part sequence goes on without its task, rules given outlive the Check, or the pointer answers a call for the rules with itself
+  it("tells an outside Antigravity connection it has the rules only after this chain of calls handed every part", async () => {
+    const { core } = await startAgentsCore(replyingModel("ok"), {}, { modelSetUp: false });
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const sources = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Harbour Ledger.md",
+        `# Harbour Ledger\n\n${makeSentences(6, "Ledger").join("\n\n")}`,
+      ),
+    ]);
+    if (!doc) throw new Error("Expected the ledger.");
+    await core.assignDocumentGroup(doc.id, folder.id);
+    const agy = await connectAs(core, "antigravity", "Antigravity");
+    const { parsed: created } = parseToolResult<{ mindId: string }>(
+      await agy.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Thirty claims",
+          folderId: folder.id,
+          markdown: makeSentences(30, "Claim").join("\n\n"),
+        },
+      }),
+    );
+    const mindId = created.mindId;
+    let calls = 0;
+    const check = async (args: { task?: string; again?: boolean }) => {
+      calls += 1;
+      return expectInsideAntigravityBound<AgentCheckTask>(
+        await agy.callTool({ name: "check_mind_yourself", arguments: { mindId, ...args } }),
+        `check_mind_yourself ${calls}`,
+      ).parsed;
+    };
+    const expectPart = (page: AgentCheckTask, part: 1 | 2) => {
+      expect(page.sentences).toEqual([]);
+      expect(page.how).not.toBe(RULES_GIVEN);
+      expect(page.more).toContain(`Part ${part} of 2`);
+    };
+    const report = async (page: AgentCheckTask) =>
+      expectInsideAntigravityBound<AgentReported>(
+        await agy.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: page.task,
+            results: page.sentences.map((s) => ({ n: s.n, verdict: "not found", says: "None." })),
+          },
+        }),
+        "report_check",
+      ).parsed;
+
+    const appendSentences = async (after: string, sentences: readonly string[]) => {
+      const { parsed: read } = parseToolResult<{ version: string }>(
+        await agy.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const { parsed: added } = parseToolResult<{ status: string }>(
+        await agy.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: after, text: sentences.join(" ") }],
+          },
+        }),
+      );
+      expect(added.status).toBe("applied");
+    };
+    const expectNoPageOnStaleRules = async (page: AgentCheckTask) => {
+      const { parsed: stale } = parseToolResult<AgentReported>(
+        await agy.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: page.task,
+            results: page.sentences
+              .slice(0, 1)
+              .map((s) => ({ n: s.n, verdict: "not found", says: "None." })),
+          },
+        }),
+      );
+      expect(stale.sentences ?? []).toEqual([]);
+      expect(stale.next).toBe(
+        translate("en", "agents.check.nextOnCall", { call: "check_mind_yourself" }),
+      );
+    };
+
+    // Part 1 produced but never received: the next call carries no task and gets Part 1 again.
+    const lost = await check({});
+    expectPart(lost, 1);
+    expect(lost.more).toContain("with this task");
+    const part1 = await check({});
+    expectPart(part1, 1);
+    expect(part1.how).toBe(lost.how);
+    // A report on a part's task lands nothing: it gave no sentence.
+    const onPart = await agy.callTool({
+      name: "report_check",
+      arguments: {
+        mindId,
+        task: part1.task,
+        results: Array.from({ length: 30 }, (_, i) => ({ n: i + 1, verdict: "not found" })),
+      },
+    });
+    expect((onPart as { isError?: boolean }).isError).toBe(true);
+    expect(resultText(onPart)).toBe(
+      translate("en", "agents.check.rulesOnlyTask", {
+        task: part1.task,
+        call: "check_mind_yourself",
+      }),
+    );
+    const part2 = await check({ task: part1.task });
+    expectPart(part2, 2);
+    expect([part1.how, part2.how].join("\n")).toBe(
+      rulesText({
+        given: false,
+        folderId: folder.id,
+        framed: false,
+        sheets: false,
+        notRead: false,
+        rows: false,
+      }),
+    );
+    // Part 1's task once Part 2 followed it starts again; the chain it began goes on.
+    expectPart(await check({ task: part1.task }), 1);
+    const page = await check({ task: part2.task });
+    expect(page.sentences.length).toBeGreaterThan(0);
+    expect(page.how).toBe(RULES_GIVEN);
+    // The pointer's own call, and the last part's task used once already, get the rules again.
+    expectPart(await check({ task: page.task }), 1);
+    expectPart(await check({ task: part2.task }), 1);
+
+    // A second chat on the same connection mid-way through the parts: each chain goes on alone.
+    const chatA = await check({});
+    const chatB = await check({});
+    expectPart(chatA, 1);
+    expectPart(chatB, 1);
+    const chatA2 = await check({ task: chatA.task });
+    const chatB2 = await check({ task: chatB.task });
+    expectPart(chatA2, 2);
+    expectPart(chatB2, 2);
+    const pageB = await check({ task: chatB2.task });
+    expect(pageB.how).toBe(RULES_GIVEN);
+    expect(pageB.sentences.length).toBeGreaterThan(0);
+
+    // Every sentence reported ends the Check; nothing of the report on a part landed.
+    let next: AgentCheckTask | AgentReported = pageB;
+    let lastPage = pageB;
+    let marked = 0;
+    for (let round = 0; (next.sentences?.length ?? 0) > 0; round += 1) {
+      expect(round).toBeLessThan(10);
+      lastPage = next as AgentCheckTask;
+      const reported = await report(lastPage);
+      marked += reported.marked;
+      if ((reported.sentences?.length ?? 0) > 0) expect(reported.how).toBe(RULES_GIVEN);
+      next = reported;
+    }
+    expect(marked).toBe(30);
+
+    // The Note gains 5 sentences; a new chat on the same open connection gets the rules first.
+    await appendSentences("¶30+", makeSentences(5, "Late claim"));
+    // A report on the ended Check's last page hands on no page under the rules it gave.
+    await expectNoPageOnStaleRules(lastPage);
+    const later = await check({});
+    expectPart(later, 1);
+    const later2 = await check({ task: later.task });
+    expectPart(later2, 2);
+    const laterPage = await check({ task: later2.task });
+    expect(laterPage.how).toBe(RULES_GIVEN);
+    expect(laterPage.sentences.map((s) => s.text)).toEqual(makeSentences(5, "Late claim"));
+
+    // A Check that ends with nothing left, not on a report, counts its rules as given no more too:
+    // explanations in another language keep the report from ending it.
+    const explained = parseToolResult<AgentReported>(
+      await agy.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: laterPage.task,
+          results: laterPage.sentences.map((s) => ({
+            n: s.n,
+            verdict: "not found",
+            explanation: "共享文件里没有提到这一点。",
+          })),
+        },
+      }),
+    ).parsed;
+    expect(explained.sentences ?? []).toEqual([]);
+    const nothingLeft = await check({});
+    expect(nothingLeft.sentences).toEqual([]);
+    expect(nothingLeft.how).toContain("Nothing is left to check");
+    await appendSentences("¶31+", makeSentences(3, "Last claim"));
+    await expectNoPageOnStaleRules(laterPage);
+
+    // again: true without the part's task starts again; with it, the parts go on.
+    const again1 = await check({ again: true });
+    expectPart(again1, 1);
+    expect(again1.more).toContain("check_mind_yourself (again: true) with this task");
+    expectPart(await check({ again: true }), 1);
+    const againPart1 = await check({ again: true });
+    const againPart2 = await check({ again: true, task: againPart1.task });
+    expectPart(againPart2, 2);
+    const againPage = await check({ again: true, task: againPart2.task });
+    expect(againPage.how).toBe(rulesGivenLine(true));
+    expect(againPage.sentences.length).toBeGreaterThan(0);
+    expectPart(await check({ again: true, task: againPage.task }), 1);
+    await agy.close();
   }, 60_000);
 
   // protects=#4339: the three acceptance content rows (30-sentence Check in a conversation with no Passages in the request, 200-sentence Note read, five long Passages read) deliver identical content on Antigravity as on Claude Code / main, and Claude Code's requests and tool results are byte-identical; fails_when=any sentence/character/Passage is lost across Antigravity's extra pages or Claude Code's output changes
@@ -592,11 +805,12 @@ describe("Antigravity host result bound (#4339)", () => {
 
             const ruleParts: string[] = [];
             let first: { text: string; bytes: number; parsed: AgentCheckTask };
+            let partTask: string | undefined;
             for (;;) {
               checkCalls += 1;
               const raw = await agent.callTool({
                 name: "check_mind_yourself",
-                arguments: { mindId },
+                arguments: { mindId, ...(partTask !== undefined && { task: partTask }) },
               });
               const out =
                 client === "antigravity"
@@ -609,6 +823,7 @@ describe("Antigravity host result bound (#4339)", () => {
               if (out.parsed.sentences.length === 0 && out.parsed.more) {
                 expect(out.parsed.more).not.toContain("Shortened");
                 ruleParts.push(out.parsed.how);
+                partTask = out.parsed.task;
                 expect(checkCalls).toBeLessThan(10);
                 continue;
               }
@@ -981,7 +1196,12 @@ describe("Antigravity host result bound (#4339)", () => {
     // 1. Everyday whole-Note Check in Note conversation: whole rulesText in <preloaded-check-data>,
     // zero check_mind_yourself calls, report_check <= 10,000 B.
     const wholeMindId = await seedNoteSentences(core, "Whole Note Check", thirtySentences);
-    const checkToolCalls = 0;
+    // Each preloaded page writes one check_mind_yourself row of its own; a call of the model's
+    // would add another.
+    const checkRows = async () =>
+      (await core.listAgentActivity(pairingId)).filter((row) => row.tool === "check_mind_yourself")
+        .length;
+    let rowsBefore = await checkRows();
     let wholeOffer: AgentCheckTask | null = null;
     runHandler = async (request) => {
       const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
@@ -1031,11 +1251,13 @@ describe("Antigravity host result bound (#4339)", () => {
       expect(await waitTurn(start1.turnId)).toBe("landed");
     }
     expect(wholeOffer).not.toBeNull();
+    let checkToolCalls = (await checkRows()) - rowsBefore - 1;
     expect(checkToolCalls).toBe(0);
 
     // 2. Multi-page preloaded Note (>90 sentences): report_check hands page 2 directly with
     // RULES_GIVEN (never repeating 16 kB rules) and stays <= 10,000 B, zero check_mind_yourself calls.
     const longMindId = await seedNoteSentences(core, "Long Preload Note", makeSentences(95, "Row"));
+    rowsBefore = await checkRows();
     let page2How: string | undefined;
     let page2Count = 0;
     runHandler = async (request) => {
@@ -1086,6 +1308,8 @@ describe("Antigravity host result bound (#4339)", () => {
     }
     expect(page2How).toBe(RULES_GIVEN);
     expect(page2Count).toBeGreaterThan(0);
+    checkToolCalls = (await checkRows()) - rowsBefore - 1;
+    expect(checkToolCalls).toBe(0);
 
     // 3. One-sentence Check (acpNarrowCheck -> askNarrow): whole rulesText in <preloaded-check-data>,
     // zero check_mind_yourself calls, report_check <= 10,000 B.
@@ -1097,6 +1321,7 @@ describe("Antigravity host result bound (#4339)", () => {
     const firstBlockId = String(narrowBlocks[0]?.attrs?.id ?? "");
     expect(firstBlockId).toBeTruthy();
     let narrowOfferHow = "";
+    rowsBefore = await checkRows();
     runHandler = async (request) => {
       const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
       const offer = extractOffer(prompt);
@@ -1130,6 +1355,8 @@ describe("Antigravity host result bound (#4339)", () => {
       action: "check-against-documents",
     });
     expect(narrowResult).toMatchObject({ kind: "checked", checked: 1 });
+    checkToolCalls = (await checkRows()) - rowsBefore - 1;
+    expect(checkToolCalls).toBe(0);
     expect(narrowOfferHow).toContain(
       rulesText({
         given: true,
@@ -1140,6 +1367,30 @@ describe("Antigravity host result bound (#4339)", () => {
         rows: false,
       }),
     );
+
+    // A sentence too long for a 10,000-byte tool result still comes whole in
+    // <preloaded-check-data>: the preload goes in the prompt, not in a tool result.
+    const longSentence = `Harbour log: ${Array.from({ length: 1_300 }, (_, i) => `berth${i % 40}`).join(" ")}.`;
+    expect(Buffer.byteLength(longSentence)).toBeGreaterThan(ANTIGRAVITY_RESULT_BYTES);
+    const longClaimMindId = await seedNoteSentences(core, "Long Claim Note", [
+      "The northern depot shipped 4,812 cartons in the third quarter, up from 3,960 a year earlier.",
+      longSentence,
+    ]);
+    let longOffer: AgentCheckTask | null = null;
+    runHandler = async (request) => {
+      const prompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+      longOffer = extractOffer(prompt);
+      return { kind: "finished", reply: "Seen." };
+    };
+    const startLongClaim = await core.askInNote({
+      mindId: longClaimMindId,
+      pairingId,
+      words: "Check this note against my Documents.",
+    });
+    expect(startLongClaim.kind).toBe("started");
+    if (startLongClaim.kind === "started") await waitTurn(startLongClaim.turnId);
+    const offered = (longOffer as AgentCheckTask | null)?.sentences ?? [];
+    expect(offered.map((sentence) => sentence.text)).toContain(longSentence);
 
     // 4. Fallback when a Document changes between preload draw and delivery: plainFallbackJson
     // still carries whole rulesText({ given: false }) in <preloaded-check-data> with zero
@@ -1261,7 +1512,10 @@ describe("Antigravity host result bound (#4339)", () => {
         expect(p1.parsed.how).toBe(stopTurnPart1How);
 
         const p2 = expectInsideAntigravityBound<AgentCheckTask>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: stopMindId } }),
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: stopMindId, task: p1.parsed.task },
+          }),
           "after-stop part 2",
         );
         expect(p2.parsed.sentences).toEqual([]);
@@ -1269,7 +1523,10 @@ describe("Antigravity host result bound (#4339)", () => {
         restartedParts = [p1.parsed.how, p2.parsed.how];
 
         const batch = expectInsideAntigravityBound<AgentCheckTask>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: stopMindId } }),
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: stopMindId, task: p2.parsed.task },
+          }),
           "after-stop sentences",
         );
         expect(batch.parsed.how).toBe(RULES_GIVEN);

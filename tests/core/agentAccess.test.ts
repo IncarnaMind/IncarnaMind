@@ -3229,8 +3229,8 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(share.tasks.get("t2")?.givenBack).toBe(true);
   });
 
-  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and bounds sheets even when sentences is empty (already-checked workbook) (#3974); fails_when=invalid sheetsFrom is coerced to undefined or an already-checked workbook returns unbounded sheets past #3941
-  it("rejects invalid sheetsFrom and bounds sheets on already-checked workbooks (#3974)", async () => {
+  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and an already-checked workbook's result gives no sheets, so nothing points to a sheetsFrom that is refused (#3974, #4339); fails_when=invalid sheetsFrom is coerced to undefined, or a nothing-left result carries sheetsNext while sheetsFrom on its task is refused, a loop for a model that obeys both
+  it("rejects invalid sheetsFrom and gives no sheets on already-checked workbooks (#3974, #4339)", async () => {
     const hugeSheets = Array.from({ length: 15 }, (_, i) =>
       [
         `Sheet "Notes ${i + 1}":`,
@@ -3266,8 +3266,9 @@ describe("an example the User asks their AI in (#3791)", () => {
     const size = jsonResultSize(done);
     expect(size.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
     expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
-    expect(done.sheetsNext).toBeDefined();
-    expect(done.how).toContain("before judging");
+    expect(done.sheets).toBeUndefined();
+    expect(done.sheetsNext).toBeUndefined();
+    expect(done.how).toBe(translate("en", "agents.check.noSentences"));
 
     // Holding no active task for the Note (already checked, sentences = []) refuses sheetsFrom in plain words.
     await expect(access.checkMindYourself({ mindId: "note", sheetsFrom: 0 })).rejects.toMatchObject(

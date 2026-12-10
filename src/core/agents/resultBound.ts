@@ -196,8 +196,16 @@ const PROTECTED_KEYS = new Set([
   "left",
   "state",
   "more",
-  "how",
 ]);
+
+/**
+ * Keys `ensureResultFits` never shortens, not even to fit: a check's rules (`how`) are given whole
+ * or not at all (#4339).
+ */
+const WHOLE_KEYS = new Set(["how"]);
+
+const keeps = (key: string | null, clipProtected: boolean): boolean =>
+  key !== null && (WHOLE_KEYS.has(key) || (!clipProtected && PROTECTED_KEYS.has(key)));
 
 function mapValue(
   value: unknown,
@@ -210,7 +218,7 @@ function mapValue(
 ): unknown {
   if (typeof value === "string") {
     if (stringCap === null) return value;
-    if (!clipProtected && key !== null && PROTECTED_KEYS.has(key)) return value;
+    if (keeps(key, clipProtected)) return value;
     if (value.length <= stringCap) return value;
     cutFields.add(key ?? parentKey ?? "text");
     return stringCap === 0 ? "…" : `${safeSlice(value, stringCap)}…`;
@@ -239,7 +247,7 @@ function maxLengths(
   includeProtected = false,
 ): { str: number; arr: number } {
   if (typeof value === "string") {
-    if (!includeProtected && key !== null && PROTECTED_KEYS.has(key)) return { str: 0, arr: 0 };
+    if (keeps(key, includeProtected)) return { str: 0, arr: 0 };
     return { str: value.length, arr: 0 };
   }
   if (Array.isArray(value)) {
@@ -263,6 +271,17 @@ function maxLengths(
     return { str, arr };
   }
   return { str: 0, arr: 0 };
+}
+
+function wholeChars(value: unknown, key: string | null): number {
+  if (typeof value === "string") return key !== null && WHOLE_KEYS.has(key) ? value.length : 0;
+  if (Array.isArray(value)) {
+    return value.reduce((most, item) => Math.max(most, wholeChars(item, key)), 0);
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).reduce((most, [k, v]) => Math.max(most, wholeChars(v, k)), 0);
+  }
+  return 0;
 }
 
 /** Where the full value lives when `ensureResultFits` had to shorten a field (#3941). */
@@ -332,6 +351,7 @@ const ACK_KEYS = [
  * Note title, Folder name, or long list of Folders/Tags) exceeds the bound on its own (#3941).
  * Never shortens counts, cursors, `from`/`nextFrom`, IDs, or `requestId`; names every field it
  * shortens in the result along with where the whole lives, and touches nothing when `result` fits.
+ * Throws when a `how` can't fit whole, rather than send part of it.
  */
 export function ensureResultFits<R extends object>(
   result: R,
@@ -375,6 +395,12 @@ export function ensureResultFits<R extends object>(
       bound,
     );
     if (resultFits(byAllStrings.result, bound)) return byAllStrings.result;
+  }
+  const whole = wholeChars(result, null);
+  if (whole > 0) {
+    throw new Error(
+      `A result's how of ${whole} characters doesn't fit its bound of ${bound.bytes} bytes whole.`,
+    );
   }
   // Preserve resource identity and write status so committed writes are never retried (#3941).
   const rec = result as Record<string, unknown>;
