@@ -228,7 +228,6 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     linkedFolders: {
       settleMs: 30,
       retryMs: 300,
-      watch: () => ({ close() {} }),
     },
   });
 
@@ -239,7 +238,10 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       const result = await core.addDocuments(paths);
       return result.documents.map((doc) => doc.id);
     },
+    addLinkedFolder: (path) => core.addLinkedFolder(path),
     listDocuments: () => core.listDocuments(),
+    readDocumentText: (documentId) => core.readDocumentText(documentId),
+    recheckCitation: (input) => core.recheckCitation(input),
     async createFolder(name) {
       const folder = await core.createLibraryGroup({ name, description: "Northwind live eval" });
       return folder.id;

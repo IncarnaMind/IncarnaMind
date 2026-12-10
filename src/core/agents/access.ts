@@ -398,6 +398,7 @@ import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
+import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
 import {
@@ -3785,6 +3786,7 @@ export function createAgentAccess(
           ),
         );
       }
+      assertUpdateCitationScope(grant, effects, t);
       pairing = deps.admit(pairingId);
     } catch (error) {
       // A pairing that no longer exists has no activity list to keep this in.
@@ -13174,6 +13176,7 @@ export function createAgentAccess(
         }
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
+        assertUpdateCitationScope(grant, mind.id, t);
         const madeFor =
           grant?.kind === "conversation" && grant.front.mindId === mind.id
             ? { ...grant.front }
@@ -13554,6 +13557,14 @@ export function createAgentAccess(
           neutralSettled: settledOf(blocks, pairing.id, () => false).version,
           waitingInNote: waitingChanges(blocks, forUser),
         });
+        const proposeBase = {
+          request,
+          cited: (token: string) => tokens.get(token)?.cited ?? null,
+          notFound: t("agents.answer.notFound"),
+          visuals,
+          newId: deps.newId,
+          updateCitation: madeFor?.purpose,
+        };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
         if (immediate && resolvedAsked.some((each) => each.kind !== "add")) {
@@ -13566,7 +13577,7 @@ export function createAgentAccess(
                 Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
                 const copyBlocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
                 proposeNamed(copyBlocks, note, placed, {
-                  request,
+                  ...proposeBase,
                   made: {
                     source: "outside-agent",
                     agent: pairing.name,
@@ -13578,10 +13589,6 @@ export function createAgentAccess(
                         instruction: madeFor.words,
                       }),
                   },
-                  cited: (token) => tokens.get(token)?.cited ?? null,
-                  notFound: t("agents.answer.notFound"),
-                  visuals,
-                  newId: deps.newId,
                   allowEmptyTab: true,
                 });
                 return waitsForUser(copy, new Set([request]), mind.id);
@@ -13634,7 +13641,7 @@ export function createAgentAccess(
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const proposed = proposeNamed(blocks, note, placed, {
-            request,
+            ...proposeBase,
             made: revise.outsideAgentMade(
               pairing,
               deps.now(),
@@ -13644,10 +13651,6 @@ export function createAgentAccess(
               mode,
               fromFixAsk,
             ),
-            cited: (token) => tokens.get(token)?.cited ?? null,
-            notFound: t("agents.answer.notFound"),
-            visuals,
-            newId: deps.newId,
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(mode === "editor-stage" && { allowEmptyTab: true }),
             ...((askedHere || reviseTarget !== null) && {

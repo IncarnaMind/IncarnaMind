@@ -72,6 +72,8 @@ import {
   applyTurnChanges,
   finishTurnApplyTracking,
   isRequestAppliedEarly,
+  patchDiscardedTurn,
+  patchEndedTurn,
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
@@ -166,6 +168,7 @@ export interface NoteAsk {
 export interface EndedNoteTurn {
   state: Exclude<NoteTurnEvent["state"], "working">;
   changed: number;
+  waiting?: true;
 }
 
 export const useNoteAsks = create<{
@@ -672,13 +675,7 @@ function heard(event: NoteTurnEvent): void {
   drawHeard(event);
   const changedHere = changedInNote(event);
   if (event.state !== "working") {
-    const endedState = event.state;
-    useNoteAsks.setState((state) => ({
-      endedByTurn: {
-        ...state.endedByTurn,
-        [event.turnId]: { state: endedState, changed: changedHere },
-      },
-    }));
+    useNoteAsks.setState((state) => patchEndedTurn(state, event, changedHere));
   }
   const was = useNoteAsks.getState().byConversation[event.conversationId];
   // While a request works, the line is its own; the one its AI takes next, sent meanwhile, follows
@@ -1138,9 +1135,8 @@ const readAgain = () => useNoteColumns.setState((state) => ({ changed: state.cha
 export async function discardInNote(conversationId: string, turnId: string): Promise<void> {
   editingHere.delete(turnId);
   await core.discardInNote(conversationId, turnId);
-  sentHere.delete(turnId);
-  askedTab.delete(turnId);
-  askedHere.delete(turnId);
+  for (const map of [writingNow, sentHere, askedTab, askedHere]) map.delete(turnId);
+  useNoteAsks.setState((state) => patchDiscardedTurn(state, conversationId, turnId));
   readAgain();
 }
 
@@ -1170,6 +1166,7 @@ export async function discardUnsentInNote(
           throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
         }
         if (result === "gone") throw new UndoRefused((t) => t("noteColumn.discarded.gone"), null);
+        useNoteAsks.setState((state) => patchDiscardedTurn(state, conversationId, turn.id, true));
         if (activePairing && useNoteColumns.getState().activeByPairing[activePairing] === null) {
           selectConversation(activePairing, conversationId);
         }
