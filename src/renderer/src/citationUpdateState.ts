@@ -7,6 +7,22 @@ import { citationSentenceSpan } from "./editor/citationSentence";
 const MAX_UNCLIPPED_CONTEXT = 20_000;
 const CLIPPED_CONTEXT = 2_000;
 
+const tailWholeChars = (text: string, maxUnits: number): string => {
+  if (text.length <= maxUnits) return text;
+  let start = text.length - maxUnits;
+  const first = text.charCodeAt(start);
+  if (first >= 0xdc00 && first <= 0xdfff) start += 1;
+  return text.slice(start);
+};
+
+const headWholeChars = (text: string, maxUnits: number): string => {
+  if (text.length <= maxUnits) return text;
+  let end = maxUnits;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+};
+
 export interface OwnAiCitationUpdate {
   documentId: string;
   documentName: string;
@@ -79,9 +95,9 @@ export function ownAiUpdateOf(input: {
     span && lookedAt
       ? {
           blockId: span.blockId,
-          before: clipBefore ? span.before.slice(-CLIPPED_CONTEXT) : span.before,
+          before: clipBefore ? tailWholeChars(span.before, CLIPPED_CONTEXT) : span.before,
           sentence: span.sentence,
-          after: clipAfter ? span.after.slice(0, CLIPPED_CONTEXT) : span.after,
+          after: clipAfter ? headWholeChars(span.after, CLIPPED_CONTEXT) : span.after,
           ...(clipBefore && { beforeClipped: true as const }),
           ...(clipAfter && { afterClipped: true as const }),
           documentId,

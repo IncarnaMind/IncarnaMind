@@ -27,7 +27,6 @@ import type { NodeJSON } from "../../src/shared/blockJson";
 import { updateCitationRequestWords } from "../../src/shared/fixRequest";
 import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
-import { sentenceSpans } from "../../src/shared/sentences";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const schema = getSchema(noteExtensions());
@@ -968,21 +967,24 @@ describe("Update the sentence core guard (#4285)", () => {
         ),
       ).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
+    // Emphasised bracket numbers in the AI's new sentence trigger core's inertBrackets fallback
+    // (putting U+2060 after every "[" in the paragraph), and a Note that already holds "[\u2060sic]"
+    // must still accept an honest rewrite with plain "[sic]" (#4292).
     {
       const { doc, blocks } = makeNote([
         {
           type: "paragraph",
-          attrs: { id: "p-bracket-joiner" },
+          attrs: { id: "p-emph-bracket" },
           content: [
-            { type: "text", text: "Quote [sic] here. Notice period is sixty days" },
+            { type: "text", text: "He wrote [sic] here. Notice period is sixty days" },
             citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
             { type: "text", text: "." },
           ],
         },
       ]);
       const target: UpdateCitationTarget = {
-        blockId: "p-bracket-joiner",
-        before: "Quote [sic] here. ",
+        blockId: "p-emph-bracket",
+        before: "He wrote [sic] here. ",
         sentence: "Notice period is sixty days.",
         after: "",
         documentId: "docA",
@@ -997,12 +999,48 @@ describe("Update the sentence core guard (#4285)", () => {
             {
               kind: "rewrite",
               at: 0,
-              text: "Quote [\u2060sic] here. Notice period is forty-five days[cite:v2tok].",
+              text: "He wrote [sic] here. Notice period is forty-five days [**1**][cite:v2tok].",
             },
           ],
           target,
-        ),
-      ).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
+        ).ok,
+      ).toBe(true);
+    }
+    {
+      const { doc, blocks } = makeNote([
+        {
+          type: "paragraph",
+          attrs: { id: "p-existing-sic-joiner" },
+          content: [
+            { type: "text", text: "Quote [\u2060sic] here. Notice period is sixty days" },
+            citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+            { type: "text", text: "." },
+          ],
+        },
+      ]);
+      const target: UpdateCitationTarget = {
+        blockId: "p-existing-sic-joiner",
+        before: "Quote [\u2060sic] here. ",
+        sentence: "Notice period is sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: "c-stale",
+      };
+      expect(
+        runPropose(
+          doc,
+          blocks,
+          [
+            {
+              kind: "rewrite",
+              at: 0,
+              text: "Quote [sic] here. Notice period is forty-five days[cite:v2tok].",
+            },
+          ],
+          target,
+        ).ok,
+      ).toBe(true);
     }
   });
 
@@ -1430,44 +1468,47 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
     return found;
   };
 
-  test("abbreviation rewrites (approx., U.S., Jan., Dept.) keep one span and land cleanly", () => {
-    const cases: [string, string, string][] = [
+  test("abbreviations at a sentence end never swallow the neighbouring sentence into Update's span (#4292 B1)", () => {
+    const cases: [string, string, string, string, string][] = [
       [
-        "The notice is approx. Sixty days after receipt",
-        "The notice is forty-five days after receipt[cite:v2tok].",
-        "p-abbr-1",
+        "p-dec",
+        "Notice is due on 5 Dec. ",
+        "The fee is 5 per cent",
+        "Notice is due on 6 Dec. The fee is 7 per cent[cite:v2tok].",
+        "Notice is due on 5 Dec. The fee is 7 per cent[cite:v2tok].",
       ],
       [
-        "Payments follow the U.S. Treasury schedule",
-        "Payments follow the Treasury schedule[cite:v2tok].",
-        "p-abbr-2",
+        "p-dept",
+        "Contact the dept. ",
+        "Fees are 5 per cent",
+        "Contact the office. Fees are 7 per cent[cite:v2tok].",
+        "Contact the dept. Fees are 7 per cent[cite:v2tok].",
       ],
       [
-        "Delivery starts Jan. Fifteenth every year",
-        "Delivery starts January 30 every year[cite:v2tok].",
-        "p-abbr-3",
+        "p-us-gov",
+        "Our office is in the U.S. ",
+        "Government fees apply",
+        "Our office is in the U.K. State fees apply[cite:v2tok].",
+        "Our office is in the U.S. State fees apply[cite:v2tok].",
       ],
       [
-        "The Dept. Head approved the sixty-day notice",
-        "The Director approved the forty-five-day notice[cite:v2tok].",
-        "p-abbr-4",
-      ],
-      [
-        "See Art. 5 on the sixty-day notice",
-        "See Art. 5 on the forty-five-day notice[cite:v2tok].",
-        "p-abbr-5",
+        "p-us-zh",
+        "Terms apply in the U.S. ",
+        "费用为5%",
+        "Terms apply in the U.K. 费用为7%[cite:v2tok]。",
+        "Terms apply in the U.S. 费用为7%[cite:v2tok]。",
       ],
     ];
-    for (const [text, rewritten, id] of cases) {
+    for (const [id, before, sentenceBody, badRewrite, goodRewrite] of cases) {
+      const stop = sentenceBody.includes("费用") ? "。" : ".";
       const content: JSONContent[] = [
         {
           type: "paragraph",
           attrs: { id },
           content: [
-            { type: "text", text: "Intro stays fixed. " },
-            { type: "text", text },
-            citeNode("c-stale", "docA", V1, `${text}.`),
-            { type: "text", text: ". Outro stays fixed." },
+            { type: "text", text: `${before}${sentenceBody}` },
+            citeNode("c-stale", "docA", V1, `${sentenceBody}${stop}`),
+            { type: "text", text: stop },
           ],
         },
       ];
@@ -1476,153 +1517,39 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       const span = citationSentenceSpan(pmDoc, pos);
       expect(span, id).toEqual({
         blockId: id,
-        before: "Intro stays fixed. ",
-        sentence: `${text}.`,
-        after: " Outro stays fixed.",
+        before,
+        sentence: `${sentenceBody}${stop}`,
+        after: "",
       });
-      expect(sentenceForUpdate(pmDoc, pos)?.text.replaceAll("\ufffc", ""), id).toBe(`${text}.`);
+      expect(sentenceForUpdate(pmDoc, pos)?.text.replaceAll("\ufffc", ""), id).toBe(
+        `${sentenceBody}${stop}`,
+      );
+      expect(sentenceAround(pmDoc, pos)?.text.replaceAll("\ufffc", ""), id).toBe(
+        `${sentenceBody}${stop}`,
+      );
       if (!span) throw new Error(`Expected span for ${id}`);
-      const { doc, blocks } = makeNote(content);
-      const res = runPropose(
-        doc,
-        blocks,
-        [{ kind: "rewrite", at: 0, text: `Intro stays fixed. ${rewritten} Outro stays fixed.` }],
-        {
+      const bad = makeNote(content);
+      expect(
+        runPropose(bad.doc, bad.blocks, [{ kind: "rewrite", at: 0, text: badRewrite }], {
           ...span,
           documentId: "docA",
           newContentHash: V2,
           citationId: "c-stale",
-        },
-      );
-      expect(res.ok, id).toBe(true);
+        }),
+        `${id}-bad`,
+      ).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
+
+      const good = makeNote(content);
+      expect(
+        runPropose(good.doc, good.blocks, [{ kind: "rewrite", at: 0, text: goodRewrite }], {
+          ...span,
+          documentId: "docA",
+          newContentHash: V2,
+          citationId: "c-stale",
+        }).ok,
+        `${id}-good`,
+      ).toBe(true);
     }
-
-    // Shared splitter (`src/shared/sentences.ts`) and `sentenceAround` stay untouched for Checks.
-    const approxText = "The notice is approx. Sixty days after receipt.";
-    expect(sentenceSpans(approxText).map((s) => approxText.slice(s.from, s.to))).toEqual([
-      "The notice is approx.",
-      "Sixty days after receipt.",
-    ]);
-    const approxDoc = schema.nodeFromJSON({
-      type: "doc",
-      content: [
-        {
-          type: "paragraph",
-          attrs: { id: "p-approx-shared" },
-          content: [
-            { type: "text", text: "The notice is approx. Sixty days after receipt" },
-            citeNode("c-shared", "docA", V1, "Sixty days."),
-            { type: "text", text: "." },
-          ],
-        },
-      ],
-    });
-    const sharedPos = findCitationPos(approxDoc, "c-shared");
-    expect(sentenceAround(approxDoc, sharedPos)?.text.replaceAll("\ufffc", "")).toBe(
-      "Sixty days after receipt.",
-    );
-    expect(sentenceForUpdate(approxDoc, sharedPos)?.text.replaceAll("\ufffc", "")).toBe(
-      "The notice is approx. Sixty days after receipt.",
-    );
-
-    // Non-merging boundaries stay split so Update does not pull in neighboring sentences.
-    const splitCases: [JSONContent[], string, string, string][] = [
-      [
-        [
-          {
-            type: "paragraph",
-            attrs: { id: "p-us-end" },
-            content: [
-              { type: "text", text: "We operate in the U.S" },
-              citeNode("c-us", "docA", V1, "We operate in the U.S."),
-              { type: "text", text: ". Next sentence is unchanged." },
-            ],
-          },
-        ],
-        "c-us",
-        "We operate in the U.S.",
-        " Next sentence is unchanged.",
-      ],
-      [
-        [
-          {
-            type: "paragraph",
-            attrs: { id: "p-art-word" },
-            content: [
-              { type: "text", text: "She makes art. Notice is sixty days" },
-              citeNode("c-art", "docA", V1, "Notice is sixty days."),
-              { type: "text", text: "." },
-            ],
-          },
-        ],
-        "c-art",
-        "Notice is sixty days.",
-        "",
-      ],
-      [
-        [
-          {
-            type: "paragraph",
-            attrs: { id: "p-us-case" },
-            content: [
-              { type: "text", text: "The case arose in the U.S" },
-              citeNode("c-case", "docA", V1, "The case arose in the U.S."),
-              {
-                type: "text",
-                text: ". Brown v. Board of Education, 347 U.S. 483 (1954), decided it.",
-              },
-            ],
-          },
-        ],
-        "c-case",
-        "The case arose in the U.S.",
-        " Brown v. Board of Education, 347 U.S. 483 (1954), decided it.",
-      ],
-      [
-        [
-          {
-            type: "paragraph",
-            attrs: { id: "p-us-hb" },
-            content: [
-              { type: "text", text: "We operate in the U.S" },
-              citeNode("c-hb", "docA", V1, "We operate in the U.S."),
-              { type: "text", text: "." },
-              { type: "hardBreak" },
-              { type: "text", text: "Treasury officials responded." },
-            ],
-          },
-        ],
-        "c-hb",
-        "We operate in the U.S.",
-        "\nTreasury officials responded.",
-      ],
-    ];
-    for (const [content, citeId, expectedSentence, expectedAfter] of splitCases) {
-      const pmDoc = schema.nodeFromJSON({ type: "doc", content });
-      const span = citationSentenceSpan(pmDoc, findCitationPos(pmDoc, citeId));
-      expect(span?.sentence, citeId).toBe(expectedSentence);
-      expect(span?.after, citeId).toBe(expectedAfter);
-    }
-
-    // Linear-time title-tail check on repeated title-cased tokens after an initialism.
-    const started = performance.now();
-    const repeatedDoc = schema.nodeFromJSON({
-      type: "doc",
-      content: [
-        {
-          type: "paragraph",
-          attrs: { id: "p-perf" },
-          content: [
-            { type: "text", text: `We operate in the U.S. ${"Notice ".repeat(15)}now` },
-            citeNode("c-perf", "docA", V1, "Notice."),
-            { type: "text", text: "." },
-          ],
-        },
-      ],
-    });
-    const perfSpan = citationSentenceSpan(repeatedDoc, findCitationPos(repeatedDoc, "c-perf"));
-    expect(perfSpan?.sentence).toBe(`${"Notice ".repeat(15)}now.`);
-    expect(performance.now() - started).toBeLessThan(200);
   });
 
   test("leading Citation in a paragraph, heading, list item, or hard-break line names its own sentence and accepts honest rewrites", () => {
@@ -1638,7 +1565,9 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
     ];
     const pmPara = schema.nodeFromJSON({ type: "doc", content: leadingParagraph });
     const leadPos = findCitationPos(pmPara, "c-lead");
-    expect(sentenceAround(pmPara, leadPos)).not.toBeNull();
+    // sentenceAround stays identical to main for Checks/sign-off; only the Update path takes leading Citations.
+    expect(sentenceAround(pmPara, leadPos)).toBeNull();
+    expect(sentenceForUpdate(pmPara, leadPos)).not.toBeNull();
     const leadSpan = citationSentenceSpan(pmPara, leadPos);
     expect(leadSpan).toEqual({
       blockId: "p-lead",
@@ -1691,12 +1620,14 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       },
     ];
     const pmHL = schema.nodeFromJSON({ type: "doc", content: headingAndList });
-    expect(sentenceAround(pmHL, findCitationPos(pmHL, "c-head"))).not.toBeNull();
+    expect(sentenceAround(pmHL, findCitationPos(pmHL, "c-head"))).toBeNull();
+    expect(sentenceForUpdate(pmHL, findCitationPos(pmHL, "c-head"))).not.toBeNull();
     expect(citationSentenceSpan(pmHL, findCitationPos(pmHL, "c-head"))?.blockId).toBe("h-lead");
-    expect(sentenceAround(pmHL, findCitationPos(pmHL, "c-list"))).not.toBeNull();
+    expect(sentenceAround(pmHL, findCitationPos(pmHL, "c-list"))).toBeNull();
+    expect(sentenceForUpdate(pmHL, findCitationPos(pmHL, "c-list"))).not.toBeNull();
     expect(citationSentenceSpan(pmHL, findCitationPos(pmHL, "c-list"))?.blockId).toBe("li-lead");
 
-    // Hard-break line starting with a Citation names line 2 (not line 1) and preserves line 1's Citation.
+    // Hard-break line starting with a Citation names line 2 (not line 1) for Update while sentenceAround keeps main's behaviour.
     const hbDoc: JSONContent[] = [
       {
         type: "paragraph",
@@ -1713,6 +1644,10 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
     ];
     const pmHb = schema.nodeFromJSON({ type: "doc", content: hbDoc });
     const hbPos = findCitationPos(pmHb, "c-line2");
+    expect(sentenceAround(pmHb, hbPos)?.text.replaceAll("\ufffc", "")).toBe("Line one stays.\n");
+    expect(sentenceForUpdate(pmHb, hbPos)?.text.replaceAll("\ufffc", "")).toBe(
+      " Notice is sixty days.",
+    );
     const hbSpan = citationSentenceSpan(pmHb, hbPos);
     expect(hbSpan).toEqual({
       blockId: "p-hb-lead",
@@ -1764,6 +1699,89 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       );
       expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationOutside" });
     }
+
+    // Citation alone on its hard-break line falls back to the sentence on the line above (#4292 B2).
+    const loneAfterBreakCases: [string, JSONContent[], string, string, string, string][] = [
+      [
+        "p-hb-alone-end",
+        [
+          {
+            type: "paragraph",
+            attrs: { id: "p-hb-alone-end" },
+            content: [
+              { type: "text", text: "Notice is due on 5 Dec. The fee is 5 per cent." },
+              { type: "hardBreak" },
+              citeNode("c-hb-end", "docA", V1, "The fee is 5 per cent."),
+            ],
+          },
+        ],
+        "c-hb-end",
+        "Notice is due on 5 Dec. ",
+        "The fee is 5 per cent.\n",
+        "Notice is due on 5 Dec. The fee is 7 per cent[cite:v2tok].",
+      ],
+      [
+        "p-hb-alone-mid",
+        [
+          {
+            type: "paragraph",
+            attrs: { id: "p-hb-alone-mid" },
+            content: [
+              { type: "text", text: "The fee is 5 per cent." },
+              { type: "hardBreak" },
+              citeNode("c-hb-mid", "docA", V1, "The fee is 5 per cent."),
+              { type: "hardBreak" },
+              { type: "text", text: "Closing sentence." },
+            ],
+          },
+        ],
+        "c-hb-mid",
+        "",
+        "The fee is 5 per cent.\n",
+        "The fee is 7 per cent[cite:v2tok].\nClosing sentence.",
+      ],
+    ];
+    for (const [
+      id,
+      content,
+      citeId,
+      expectedBefore,
+      expectedSentence,
+      rewritten,
+    ] of loneAfterBreakCases) {
+      const pmDoc = schema.nodeFromJSON({ type: "doc", content });
+      const pos = findCitationPos(pmDoc, citeId);
+      expect(sentenceForUpdate(pmDoc, pos)?.text.replaceAll("\ufffc", ""), id).toBe(
+        expectedSentence,
+      );
+      const span = citationSentenceSpan(pmDoc, pos);
+      expect(span?.before, id).toBe(expectedBefore);
+      expect(span?.sentence, id).toBe(expectedSentence);
+      if (!span) throw new Error(`Expected span for ${id}`);
+      const { doc, blocks } = makeNote(content);
+      const res = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text: rewritten }], {
+        ...span,
+        documentId: "docA",
+        newContentHash: V2,
+        citationId: citeId,
+      });
+      expect(res.ok, id).toBe(true);
+    }
+
+    // A Citation in a truly textless Block has no sentence to update.
+    const textlessDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          attrs: { id: "p-textless" },
+          content: [citeNode("c-only", "docA", V1, "The fee is 5 per cent.")],
+        },
+      ],
+    });
+    const onlyPos = findCitationPos(textlessDoc, "c-only");
+    expect(sentenceForUpdate(textlessDoc, onlyPos)).toBeNull();
+    expect(citationSentenceSpan(textlessDoc, onlyPos)).toBeNull();
 
     // Adjacent sentence-1 Citation at offset === start stays protected when updating sentence 2.
     const zhAdjacentDoc: JSONContent[] = [
@@ -1902,6 +1920,55 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
           },
         ],
         duplicateTarget,
+      );
+      expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationTargetGone" });
+    }
+    // Two identical id-less stale-cited sentences in the same Block after typing before them:
+    // re-find matches both (matched.length === 2) and must refuse rather than picking the first (#4292).
+    {
+      const idlessCite = (quote: string): JSONContent => ({
+        type: "citation",
+        attrs: {
+          documentId: "docA",
+          documentName: "docA.md",
+          contentHash: V1,
+          quote,
+          check: "found",
+        },
+      });
+      const twoIdenticalDoc: JSONContent[] = [
+        {
+          type: "paragraph",
+          attrs: { id: "p-ambig" },
+          content: [
+            { type: "text", text: "Typed prefix. Notice is sixty days" },
+            idlessCite("Notice is sixty days."),
+            { type: "text", text: ". Middle. Notice is sixty days" },
+            idlessCite("Notice is sixty days."),
+            { type: "text", text: "." },
+          ],
+        },
+      ];
+      const ambigTarget: UpdateCitationTarget = {
+        blockId: "p-ambig",
+        before: "Notice is sixty days. Middle. ",
+        sentence: "Notice is sixty days.",
+        after: "",
+        documentId: "docA",
+        newContentHash: V2,
+      };
+      const { doc, blocks } = makeNote(twoIdenticalDoc);
+      const res = runPropose(
+        doc,
+        blocks,
+        [
+          {
+            kind: "rewrite",
+            at: 0,
+            text: "Typed prefix. Notice is forty-five days[cite:v2tok]. Middle. Notice is sixty days[kept:2].",
+          },
+        ],
+        ambigTarget,
       );
       expect(res).toEqual({ ok: false, key: "agents.propose.updateCitationTargetGone" });
     }
@@ -2062,6 +2129,34 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
         lang,
       );
       expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+    }
+
+    // Clipping surrogate-pair characters never leaves an unpaired UTF-16 surrogate (#4292).
+    const hasLoneSurrogate = (text: string): boolean => {
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = text.charCodeAt(i + 1);
+          if (next < 0xdc00 || next > 0xdfff) return true;
+          i += 1;
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const prefix of ["", "a"]) {
+      const emojiSentence = `${prefix}${"🚀".repeat(2_500)}`;
+      for (const lang of ["en", "zh-CN"] as const) {
+        for (const newQuote of [null, `${prefix}${"📄".repeat(2_500)}`]) {
+          const words = updateCitationRequestWords(
+            { sentence: emojiSentence, documentName: "Agreement.pdf", newQuote },
+            lang,
+          );
+          expect(words.length).toBeLessThanOrEqual(MAX_NOTE_ASK_CHARS);
+          expect(hasLoneSurrogate(words), `${lang}:${prefix}:${newQuote !== null}`).toBe(false);
+        }
+      }
     }
   });
 

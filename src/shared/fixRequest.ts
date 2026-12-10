@@ -23,8 +23,19 @@ export function fixRequestWords(sentences: readonly AskedSentence[], language: L
   });
 }
 
+const sliceWholeChars = (text: string, maxUnits: number): string => {
+  if (maxUnits <= 0) return "";
+  if (text.length <= maxUnits) return text;
+  let end = maxUnits;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+};
+
 const clipTo = (text: string, max: number): string =>
-  max <= 1 || text.length <= max ? text.slice(0, Math.max(0, max)) : `${text.slice(0, max - 1)}…`;
+  max <= 1 || text.length <= max
+    ? sliceWholeChars(text, max)
+    : `${sliceWholeChars(text, max - 1)}…`;
 
 /** What Update the sentence asks of the User's own AI when a cited Document changed (#4285). */
 export function updateCitationRequestWords(

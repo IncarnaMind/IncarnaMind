@@ -644,7 +644,13 @@ export function CitationView({
     },
   });
   const choices = {
-    update: recheckAsked && newVersion && !updatingCitation ? updateSentence : null,
+    update:
+      recheckAsked &&
+      newVersion &&
+      !updatingCitation &&
+      citationUpdate.canUpdateCitedSentence(editor, mindId, citationAt, wordsChanged)
+        ? updateSentence
+        : null,
     keepOld: recheckAsked && lookedAt ? keepOldVersion : null,
     pageChecked: pageCheck,
     useDocumentWording,

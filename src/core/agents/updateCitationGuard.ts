@@ -11,9 +11,9 @@ import {
   findBlockById,
   hasOtherRequestProposal,
   type InlineRef,
-  normalizeTargetFragments,
   normalizeWords,
   readBlock,
+  stripBracketJoiners,
 } from "./updateCitationBlockRead";
 
 const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
@@ -57,13 +57,10 @@ function citationBelongsToSpan(
 function resolveCurrentAffixes(
   beforeState: BlockRead,
   guard: UpdateCitationTarget,
-  inTable: boolean,
 ): { before: string; after: string } | null {
-  const {
-    before: expectedBefore,
-    sentence: expectedSentence,
-    after: expectedAfter,
-  } = normalizeTargetFragments(guard, inTable);
+  const expectedBefore = stripBracketJoiners(guard.before);
+  const expectedSentence = stripBracketJoiners(guard.sentence);
+  const expectedAfter = stripBracketJoiners(guard.after);
   if (
     !guard.beforeClipped &&
     !guard.afterClipped &&
@@ -177,7 +174,7 @@ export function checkUpdateCitation(
   if (guard === true) return checkLegacyWithoutTarget(afterBlocks, request);
   const found = findBlockById(afterBlocks, guard.blockId);
   if (!found) return "agents.propose.updateCitationTargetGone";
-  const { element: targetEl, parent, index, inTable } = found;
+  const { element: targetEl, parent, index } = found;
 
   const targetAttr = readProposalAttribute(targetEl.getAttribute(PROPOSAL_ATTRIBUTE));
   let afterEl: Y.XmlElement = targetEl;
@@ -206,14 +203,14 @@ export function checkUpdateCitation(
     return "agents.propose.updateCitationOutside";
   }
 
-  const beforeState = readBlock(targetEl, request, "before", inTable);
-  const afterState = readBlock(afterEl, request, "after", inTable);
+  const beforeState = readBlock(targetEl, request, "before");
+  const afterState = readBlock(afterEl, request, "after");
   if (afterEl === targetEl && !beforeState.hasRequestProposal && !afterState.hasRequestProposal) {
     return "agents.propose.updateCitationUnchanged";
   }
 
   // (b) Exact prefix and suffix byte-equality on the cited Block against its current text.
-  const affixes = resolveCurrentAffixes(beforeState, guard, inTable);
+  const affixes = resolveCurrentAffixes(beforeState, guard);
   if (!affixes) return "agents.propose.updateCitationTargetGone";
   const { before: actualBefore, after: actualAfter } = affixes;
   if (!hasAffixes(afterState.prose, actualBefore, actualAfter)) {

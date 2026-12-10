@@ -211,6 +211,18 @@ async function askOwnAiToUpdate({
  * state until the AI changes the sentence (or says plainly it was not updated if the request
  * fails, stops, or changes nothing). A quote that only moved switches directly with no AI.
  */
+/** Whether Update on a Citation's card may be offered; never offered for changed words with no sentence (#4292). */
+export function canUpdateCitedSentence(
+  editor: Editor,
+  mindId: string | null,
+  pos: number | undefined,
+  wordsChanged: boolean,
+): boolean {
+  if (!wordsChanged) return true;
+  if (mindId === null || pos === undefined) return false;
+  return sentenceForUpdate(editor.state.doc, pos) !== null;
+}
+
 export function followNewVersion({
   editor,
   mindId,
@@ -230,6 +242,7 @@ export function followNewVersion({
   openNewVersion?(): void;
   ownAi?: OwnAiCitationUpdate;
 }): boolean {
+  if (wordsChanged && (mindId === null || range === null)) return false;
   const asks = wordsChanged && mindId !== null && range !== null;
   if (asks && ownAi && noModel()) {
     void askOwnAiToUpdate({ editor, mindId, range, ownAi, dismissCard, openNewVersion });
