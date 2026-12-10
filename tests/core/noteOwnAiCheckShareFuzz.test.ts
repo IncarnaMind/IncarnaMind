@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { AgentLaunch, NoteTurnEvent } from "../../src/core/api";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { drawPastRuleParts } from "../helpers/checkRuleParts";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -74,8 +75,13 @@ const preloadOf = (prompt: string): CheckPage | null => {
 };
 
 async function drawPage(agent: Agent, mindId: string): Promise<CheckPage> {
-  const drawn = structured<{ task?: string; sentences?: { n: number; text: string }[] }>(
-    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+  const { page: drawn } = await drawPastRuleParts(async (task) =>
+    structured<{ task?: string; sentences?: { n: number; text: string }[]; more?: string }>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId, ...(task && { task }) },
+      }),
+    ),
   );
   return { task: drawn?.task ?? "", sentences: drawn?.sentences ?? [] };
 }
