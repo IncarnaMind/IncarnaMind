@@ -322,7 +322,8 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
         const stepLine = translate(language, "noteColumn.writeProblem.keep-yours");
         if (language === "en") {
           expect(noteLine).toContain("weren’t rewritten");
-          expect(noteLine).toContain("additions were kept");
+          expect(noteLine).toContain("your additions");
+          expect(noteLine).toContain("were kept");
           expect(stepLine).toContain("rewrite");
           expect(stepLine).not.toContain("revised paragraph");
         } else {

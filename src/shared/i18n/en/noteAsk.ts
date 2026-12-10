@@ -187,7 +187,7 @@ export const messages = {
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
   "noteAsk.problem.kept-yours":
-    "The notes weren’t rewritten because {agent} tried to remove something you added; your additions were kept.",
+    "{agent} tried to remove your additions, so they were kept and the notes weren’t rewritten.",
   "noteAsk.problem.local-mode": "{agent} stopped: “Keep everything on this computer” is on.",
   "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
   "noteAsk.problem.no-answer":

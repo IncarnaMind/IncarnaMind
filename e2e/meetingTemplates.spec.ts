@@ -890,7 +890,7 @@ for (const { language, initialHeading, secondHeading } of [
       await expect(problemLine).toBeVisible({ timeout: 30_000 });
       await expect(problemLine).toContainText(
         language === "en"
-          ? /weren’t rewritten.*tried to remove something you added; your additions were kept/
+          ? /tried to remove your additions, so they were kept and the notes weren’t rewritten\./
           : /试图删掉你在笔记中添加的内容，你的内容已保留，笔记未重写。/,
       );
       // Earlier notes and User code block remain untouched, control stays on Default.
@@ -910,7 +910,7 @@ for (const { language, initialHeading, secondHeading } of [
       await pointAndClick(window, stepsToggle);
       await expect(window.getByTestId("note-conversation-body")).toContainText(
         language === "en"
-          ? /The rewrite tried to remove something you added to the note/
+          ? /The rewrite tried to remove your additions, so it was stopped to keep them\./
           : /这次重写试图删掉你在笔记中添加的内容，已拦截以保留你的内容。/,
       );
 
