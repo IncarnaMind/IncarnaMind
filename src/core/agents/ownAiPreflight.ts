@@ -7,7 +7,7 @@
  * Adapted from Orca (https://github.com/stablyai/orca, commit 4ecbd2556f032f4e586e661282b3524c8814c915),
  * licensed under the MIT License (see NOTICE).
  */
-import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiStatus } from "../adapters";
+import type { OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../adapters";
 
 /** Failure reasons that indicate the program's sign-in or binary may have changed. */
 const RECHECK_PREFLIGHT_REASONS: ReadonlySet<OwnAiFailure> = new Set([
@@ -100,6 +100,19 @@ export function decideOwnAiPreflight(
     problem: "too-old",
     versions: { found: status.found, lowest: status.lowest },
   };
+}
+
+/** Returns which `clients` are currently installed and remembers each found client in `everInstalled`. */
+export async function probeOwnAiRunsHere<T extends OwnAiClient>(
+  runner: OwnAiRunner | undefined,
+  clients: readonly T[],
+  everInstalled: Set<OwnAiClient>,
+): Promise<T[]> {
+  if (!runner) return [];
+  const here = await Promise.all(clients.map((client) => runner.installed(client)));
+  const found = clients.filter((_, at) => here[at]);
+  for (const client of found) everInstalled.add(client);
+  return found;
 }
 
 /** Whether `end` indicates the program's sign-in or binary changed and preflight must recheck. */

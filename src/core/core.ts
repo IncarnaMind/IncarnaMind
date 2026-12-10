@@ -117,6 +117,7 @@ import {
   eachOwnAiReplyCitation,
   type OwnAiConversations,
 } from "./agents/ownAiConversations";
+import { probeOwnAiRunsHere } from "./agents/ownAiPreflight";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { isEmptyNoteForFirstWrite } from "./agents/proposals";
@@ -11372,16 +11373,8 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       await ownAiConversations.chooseMode(mindId, conversationId, mode);
     },
-    ownAiRunsHere: async () => {
-      const runner = adapters.ownAi;
-      if (!runner) return [];
-      const here = await Promise.all(
-        NOTE_CONVERSATION_CLIENTS.map((client) => runner.installed(client)),
-      );
-      const found = NOTE_CONVERSATION_CLIENTS.filter((_, at) => here[at]);
-      for (const client of found) everInstalledOwnAi.add(client);
-      return found;
-    },
+    ownAiRunsHere: () =>
+      probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),
     frontAgent: (pairingId) => agentAsk.front(pairingId),
     ...versions.deckApi,
     writingDecks: () =>

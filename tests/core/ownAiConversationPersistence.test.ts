@@ -585,9 +585,7 @@ describe("own-AI note conversation state lives in the core", () => {
       pairing: { id: opencodePairing?.id },
     });
 
-    // 6. Multi-pairing Check: when a seen-installed FIRST pairing disappears (either before
-    // installed() or between installed() and status()), Check probes it first and falls through to
-    // a ready second pairing rather than stopping early.
+    // 6. Multi-pairing Check: askable order, named pairing (#4269), grant coverage, and unnamed fallback.
     let claudeInstalled = true;
     let claudeDisappearsOnStatus = false;
     const probedInstalled: OwnAiClient[] = [];
@@ -621,9 +619,98 @@ describe("own-AI note conversation state lives in the core", () => {
       expect.arrayContaining(["claude-code", "codex"]),
     );
 
-    // 6a. Claude disappears before initial installed() probe.
+    // 6a. When both are ready and no pairing is named, Check runs the first askable pairing — the
+    // same pairing listAgentsToAsk puts first on the control.
+    const nextCheckEnd = () =>
+      new Promise<void>((resolve) => {
+        const off = dual.core.on("agents.ownCheck", () => {
+          off();
+          resolve();
+        });
+      });
+    const askableDual = await dual.core.listAgentsToAsk(dual.noteA.id);
+    expect(askableDual.map((each) => each.id)).toEqual([
+      reconnectedClaude.pairing.id,
+      dual.codex.id,
+    ]);
+    const bothReadyDone = nextCheckEnd();
+    const bothReadyCheck = await dual.core.checkWithOwnAi(dual.noteA.id);
+    expect(bothReadyCheck).toMatchObject({
+      kind: "started",
+      pairing: { id: reconnectedClaude.pairing.id },
+    });
+    dual.core.stopOwnAiCheck(dual.noteA.id);
+    await bothReadyDone;
+
+    // 6b. Named pairing gone (#4269): when a control names Claude (passes pairingId) and Claude
+    // disappears (before installed() or during status()), Check NEVER probes or runs Codex even
+    // though Codex is ready on the same Note.
+    dualRun.runs.length = 0;
     probedInstalled.length = 0;
     claudeInstalled = false;
+    expect(
+      await dual.core.checkWithOwnAi(dual.noteA.id, reconnectedClaude.pairing.id),
+    ).toMatchObject({
+      kind: "problem",
+      pairing: { id: reconnectedClaude.pairing.id },
+      problem: "missing",
+    });
+    expect(
+      await dual.core.checkItem({
+        item: { kind: "note", mindId: dual.noteA.id },
+        pairingId: reconnectedClaude.pairing.id,
+      }),
+    ).toMatchObject({
+      kind: "own-ai",
+      targetId: dual.noteA.id,
+      start: {
+        kind: "problem",
+        pairing: { id: reconnectedClaude.pairing.id },
+        problem: "missing",
+      },
+    });
+    expect(probedInstalled).toEqual(["claude-code", "claude-code"]);
+    expect(dualRun.runs).toEqual([]);
+
+    probedInstalled.length = 0;
+    claudeInstalled = true;
+    claudeDisappearsOnStatus = true;
+    expect(
+      await dual.core.checkWithOwnAi(dual.noteA.id, reconnectedClaude.pairing.id),
+    ).toMatchObject({
+      kind: "problem",
+      pairing: { id: reconnectedClaude.pairing.id },
+      problem: "missing",
+    });
+    expect(probedInstalled).toEqual(["claude-code", "claude-code"]);
+    expect(dualRun.runs).toEqual([]);
+    claudeDisappearsOnStatus = false;
+
+    // 6c. Unnamed Check button (pairingId omitted): when the first pairing disappears, Check falls
+    // through only to another pairing whose grant covers the Note (never to a pairing outside it).
+    const claudeOnlyFolder = await dual.core.createLibraryGroup({
+      name: "Claude Only",
+      description: "",
+    });
+    const claudeOnlyNote = await dual.core.createMind({
+      title: "Private Note",
+      folderId: claudeOnlyFolder.id,
+    });
+    await dual.core.updateAgent(reconnectedClaude.pairing.id, {
+      folderIds: [dual.noteA.folderId ?? "", claudeOnlyFolder.id].filter(Boolean),
+    });
+    probedInstalled.length = 0;
+    claudeInstalled = false;
+    expect(await dual.core.checkWithOwnAi(claudeOnlyNote.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: reconnectedClaude.pairing.id },
+      problem: "missing",
+    });
+    expect(probedInstalled).toEqual(["claude-code"]);
+
+    // On noteA (where Codex's grant covers the Note), unnamed Check falls through to Codex both
+    // when Claude disappears before installed() and when Claude disappears during status().
+    probedInstalled.length = 0;
     const dualCheck = await dual.core.checkWithOwnAi(dual.noteA.id);
     expect(probedInstalled[0]).toBe("claude-code");
     expect(dualCheck).toMatchObject({
@@ -632,7 +719,6 @@ describe("own-AI note conversation state lives in the core", () => {
     });
     dual.core.stopOwnAiCheck(dual.noteA.id);
 
-    // 6b. Claude passes initial installed(), then disappears during status() preflight.
     probedInstalled.length = 0;
     claudeInstalled = true;
     claudeDisappearsOnStatus = true;
@@ -644,7 +730,7 @@ describe("own-AI note conversation state lives in the core", () => {
     });
     dual.core.stopOwnAiCheck(dual.noteA.id);
 
-    // 6c. Narrow single-sentence Check defers sealed `missing` until ACP fallback is tried, and
+    // 6d. Narrow single-sentence Check defers sealed `missing` until ACP fallback is tried, and
     // preserves `missing` if ACP cannot run.
     const narrowInput = {
       mindId: dual.noteA.id,
