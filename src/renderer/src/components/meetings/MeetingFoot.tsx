@@ -6,6 +6,7 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { shortcutLabel } from "../../commands/keymap";
 import { useT } from "../../i18n";
 import { currentTabOf } from "../../layoutSlice";
+import { useTemplateProblem } from "../../meetingNotesAsked";
 import { isLive, isWaitingForPermission, useMeetingOf, useMeetings } from "../../meetings";
 import {
   focusTaken,
@@ -24,7 +25,11 @@ import {
   type SpeakerReviewOpener,
 } from "../../viewer/TranscriptView";
 import { type ViewerFrame, ViewerFrameContext } from "../../viewer/ViewerHeader";
-import { useNotesAsked, writeMeetingNotes } from "../../writeMeetingNotes";
+import {
+  meetingWriteNotesRequest,
+  useNotesAsked,
+  writeMeetingNotes,
+} from "../../writeMeetingNotes";
 import { CallEndingLine } from "../CallEndingLine";
 import { CaptureDetails, CaptureDetailsToggle, CaptureProblem } from "../CaptureDetails";
 import {
@@ -181,19 +186,14 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   // Pressed and gone nowhere: the line above the input says why, or, where the AI chosen for the
   // notes can't read them, the card over the control does.
   const [unsent, setUnsent] = useState(false);
+  const templateProblem = useTemplateProblem(meeting.id);
+  const skills = useAppStore((state) => state.skills);
+  const openAiSettings = useAppStore((state) => state.openSettings);
   const notesAgentId = meeting.fill?.agentId ?? null;
   const writeNotes = () => {
     if (conversationBusy) return;
     setSheet(tabId, mindId, false);
-    writeMeetingNotes(
-      meeting,
-      t(
-        meeting.kind === "memo"
-          ? "meetings.memo.writeNotesRequest"
-          : "meetings.foot.writeNotesRequest",
-      ),
-      notesAgentId,
-    )
+    writeMeetingNotes(meeting, meetingWriteNotesRequest(meeting, skills, t), notesAgentId)
       .then((went) => setUnsent(!went))
       .catch(useAppStore.getState().reportError);
   };
@@ -249,6 +249,45 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
             {writable && unsent && notesAgentId && (
               <div className="meeting-foot-card">
                 <MeetingAgentUnavailable meeting={meeting} agentId={notesAgentId} role="alert" />
+              </div>
+            )}
+            {!live &&
+              templateProblem?.kind === "agent-unavailable" &&
+              !(writable && unsent && notesAgentId === templateProblem.agentId) && (
+                <div className="meeting-foot-card">
+                  <MeetingAgentUnavailable
+                    meeting={meeting}
+                    agentId={templateProblem.agentId}
+                    role="alert"
+                  />
+                </div>
+              )}
+            {!live && templateProblem?.kind === "fill-problem" && meeting.fill?.state === "off" && (
+              <div className="meeting-foot-card">
+                <ProblemLine
+                  role="alert"
+                  testId="meeting-template-problem"
+                  action={
+                    templateProblem.problem.kind === "no-model"
+                      ? {
+                          label: t(
+                            templateProblem.problem.agent
+                              ? "meetings.notesAgent.settings"
+                              : "agents.install.connectYourAi",
+                          ),
+                          onClick: () => openAiSettings("ai"),
+                        }
+                      : undefined
+                  }
+                >
+                  {templateProblem.problem.kind === "no-model"
+                    ? templateProblem.problem.agent
+                      ? t("meetings.fill.problem.agentUnreached", {
+                          agent: templateProblem.problem.agent,
+                        })
+                      : t("meetings.fill.failed", { reason: t("meetings.fill.problem.noModel") })
+                    : templateProblem.problem.message}
+                </ProblemLine>
               </div>
             )}
             <SharedScreenLine meeting={meeting} />

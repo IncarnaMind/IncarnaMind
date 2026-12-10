@@ -16,6 +16,7 @@ const RETRIED: ReadonlySet<NoteTurnProblem> = new Set<NoteTurnProblem>([
   "tools-unavailable",
   "folder",
   "unmoved",
+  "app-closed",
 ]);
 
 /** Whether a request that stopped with `problem` offers Try again (none is read as "failed"). */

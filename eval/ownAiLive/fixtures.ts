@@ -260,7 +260,8 @@ export type PromptShape =
   | "check"
   | "check-one"
   | "check-conflict"
-  | "scoped";
+  | "scoped"
+  | "meeting-templates";
 
 /** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
 export const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {

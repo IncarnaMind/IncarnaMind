@@ -26,15 +26,13 @@ const openIn = (
   onClick: async () => {
     // Loaded when pressed: the notes' writer brings the editor's AI, which the meeting line needn't.
     const went = noteAskShownNow(meeting.mindId)
-      ? await (await import("../../writeMeetingNotes"))
-          .writeMeetingNotes(
-            meeting,
-            t(
-              meeting.kind === "memo"
-                ? "meetings.memo.writeNotesRequest"
-                : "meetings.foot.writeNotesRequest",
+      ? await import("../../writeMeetingNotes")
+          .then(({ meetingWriteNotesRequest, writeMeetingNotes }) =>
+            writeMeetingNotes(
+              meeting,
+              meetingWriteNotesRequest(meeting, useAppStore.getState().skills, t),
+              agent.id,
             ),
-            agent.id,
           )
           .catch((error: unknown) => {
             useAppStore.getState().reportError(error);

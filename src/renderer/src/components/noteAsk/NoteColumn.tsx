@@ -836,6 +836,27 @@ function Turn({
               </li>
             ))}
           </ol>
+        ) : turn.problem === "app-closed" && turn.changedCount === 0 ? (
+          <p data-testid="note-column-interrupted" className="note-column-interrupted">
+            <span>{t("noteAsk.problem.app-closed")}</span>
+            {turn.quote === "" && (
+              <button
+                type="button"
+                data-testid="own-ask-again"
+                onClick={() => {
+                  const reask = askedFromTurn(turn);
+                  if (reask) {
+                    void askAgainInNote(mindId, reask, conversationId).catch(
+                      useAppStore.getState().reportError,
+                    );
+                  }
+                }}
+                className="note-ask-pill-action"
+              >
+                {t("ownAsk.askAgain")}
+              </button>
+            )}
+          </p>
         ) : (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
             {t("noteAsk.stopped")}

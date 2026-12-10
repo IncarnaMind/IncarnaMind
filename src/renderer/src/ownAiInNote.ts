@@ -1350,7 +1350,7 @@ export function askFromStoredTurn(
     pairingId: turn.pairingId ?? fallbackPairingId,
     agent: turnAgentName(turn, fallbackAgent),
     ...(turn.client && { client: turn.client }),
-    state: "failed",
+    state: turn.outcome === "stopped" ? "stopped" : "failed",
     doing: null,
     startedAt: turn.at,
     problem: turn.problem,

@@ -90,7 +90,7 @@ import {
 import { type CandidateReviewScope, candidateReviewUnavailable } from "./candidateReviewLifecycle";
 import type { CaptureHealthRecords } from "./health";
 import type { StoredMeetingSummary } from "./liveSummary";
-import type { FillVersion, Refill } from "./refill";
+import type { StoredMeetingFill } from "./ownAiTemplate";
 import type { SharedScreens } from "./screens";
 import {
   acceptedSummaryCandidates,
@@ -173,11 +173,7 @@ const COLUMNS =
   "id, mind_id, kind, status, paused_by, system_audio, periods, started_at, stopped_at, audio_expires_at, audio_kept_at, audio_deleted_at, fill, summary, summary_corrections, edited_summary_content, writeup_template_id, last_transcript_action_id, transcript_document_id, purged_at, created_at, updated_at";
 
 /** A Meeting's fill as stored: as the API has it, and the ids of the Blocks it added, for Undo. */
-export interface StoredFill extends FillVersion {
-  /** The initial note is still being prepared and has not entered the write to the Mind. */
-  unwritten?: true;
-  refill?: Refill;
-}
+export type StoredFill = StoredMeetingFill;
 
 function storedSummaryOf(row: Pick<MeetingRow, "summary">): StoredSummaryWithReview | null {
   return row.summary ? (JSON.parse(row.summary) as StoredSummaryWithReview) : null;
@@ -441,7 +437,7 @@ export function createMeetings(options: MeetingsOptions) {
   function fillOf(row: MeetingRow): MeetingFill | null {
     const stored = storedFillOf(row);
     if (!stored) return null;
-    const { refill, unwritten: _unwritten, ...latest } = stored;
+    const { refill, unwritten: _unwritten, ownAiTemplates: _ownAi, ...latest } = stored;
     const {
       blocks,
       fingerprints: _fingerprints,
