@@ -31,12 +31,20 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { writeOpinionSentences } from "../../src/shared/opinions";
-import {
-  CHECK_ONE_ARCHIVE_DOC,
-  type FixtureDocument,
-  LIVE_CASES,
-  type LiveProgramId,
-} from "./fixtures";
+import type { FixtureDocument, LiveProgramId } from "./fixtures";
+import { CHECK_CASES } from "./shapes/check";
+
+/** Outside-Folder Document used by `check-one` so Search all Documents finds support beyond the Note's Folder. */
+const CHECK_ONE_ARCHIVE_DOC: FixtureDocument = {
+  filename: "Northwind-Archive-Annex.md",
+  content: [
+    "# Northwind Logistics — Archive Annex",
+    "",
+    "Northwind opened its Yokohama cold-storage depot on March 12, 2025 with 640 pallet bays.",
+    "The Yokohama depot holds backup refrigeration units rated for 72 hours of grid outage.",
+  ].join("\n"),
+};
+
 import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
@@ -929,7 +937,7 @@ export async function runCheckOne(options: {
     } else if (!acpPairingId) {
       errors.push(`No hosted Note agent found for ${options.programId}`);
     } else {
-      const checkCase = LIVE_CASES.find((c) => c.lang === "en" && c.shape === "check");
+      const checkCase = CHECK_CASES.find((c) => c.lang === "en");
       const checkPrompt =
         checkCase?.notePrompt ??
         "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";
