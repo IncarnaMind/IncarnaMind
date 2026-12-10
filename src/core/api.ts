@@ -13913,7 +13913,9 @@ export type NoteTurnProblem =
   /** What it read was more than its model holds at once (#3970). */
   | "too-long"
   /** The program is no longer installed on this computer. */
-  | "missing";
+  | "missing"
+  /** IncarnaMind closed while this request was still running (#4270). */
+  | "app-closed";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {

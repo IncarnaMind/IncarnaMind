@@ -1,20 +1,37 @@
+import type { NoteRequestPurpose, Skill } from "../../core/api";
+import type { MessageKey } from "../../shared/i18n";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
 import { type CallStop, setWriting, useNotesAsked } from "./meetingNotesAsked";
 import { checkFromAssistant } from "./mindCheck";
 import { setSelectedPairingForMind } from "./noteConversations";
 import { askInNote, turnApplied, useNoteAsks } from "./ownAiInNote";
+import { skillTitle } from "./skillText";
 import { useAppStore } from "./store";
 
 export { useNotesAsked };
 
-/**
- * The Meeting turn once it has ended: what it changed, or null when it didn't land. Keyed by
- * turnId (through `endedByTurn`) so a follow-up taking the conversation's visible slot never
- * leaves Write notes hanging (#3731).
- */
-function landed(conversationId: string, turnId: string): Promise<{ changed: number } | null> {
-  return new Promise((resolve) => {
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+
+/** Visible request text for Write notes, naming the chosen Meeting template when one applies (#4270). */
+export function meetingWriteNotesRequest(
+  meeting: Pick<CallStop, "kind" | "writeupTemplateId">,
+  skills: readonly Skill[],
+  t: Translate,
+  templateId?: string | null,
+): string {
+  if (meeting.kind === "memo") return t("meetings.memo.writeNotesRequest");
+  const chosenId = templateId !== undefined ? templateId : (meeting.writeupTemplateId ?? null);
+  const chosen = chosenId
+    ? skills.find((skill) => skill.id === chosenId && skill.meetingTemplate && skill.enabled)
+    : undefined;
+  return chosen
+    ? t("meetings.foot.writeNotesRequestWithTemplate", { template: skillTitle(chosen.name, t) })
+    : t("meetings.foot.writeNotesRequest");
+}
+
+const landed = (conversationId: string, turnId: string): Promise<{ changed: number } | null> =>
+  new Promise((resolve) => {
     const settled = (state: ReturnType<typeof useNoteAsks.getState>) => {
       const ended = state.endedByTurn?.[turnId];
       if (ended) {
@@ -32,7 +49,6 @@ function landed(conversationId: string, turnId: string): Promise<{ changed: numb
       if (settled(state)) stop();
     });
   });
-}
 
 /**
  * Write notes (#3762): the meeting's Note asks its own AI to write the notes from the call, as
@@ -43,17 +59,28 @@ export async function writeMeetingNotes(
   meeting: CallStop,
   words: string,
   agentId?: string | null,
+  options?: { templateId?: string | null },
 ): Promise<boolean> {
   const { mindId } = meeting;
   setWriting(meeting, true);
   let byLink = false;
+  const templateId =
+    meeting.kind === "memo"
+      ? undefined
+      : options?.templateId !== undefined
+        ? options.templateId
+        : meeting.writeupTemplateId !== undefined
+          ? meeting.writeupTemplateId
+          : undefined;
+  const purpose: NoteRequestPurpose =
+    templateId !== undefined ? { kind: "meeting-notes", templateId } : { kind: "meeting-notes" };
   try {
     const went = await askInNote(
       mindId,
       { words, quote: "", selection: null, caret: "" },
       {
         ...(agentId ? { pairingId: agentId } : {}),
-        purpose: { kind: "meeting-notes" },
+        purpose,
       },
     );
     if (agentId && (went === "started" || went === "sent")) {

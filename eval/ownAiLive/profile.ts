@@ -40,6 +40,7 @@ import {
   type LiveCoreHost,
   toNoteMode,
 } from "./hostTypes";
+import { renderMeetingTemplatesMarkdown, runMeetingTemplates } from "./meetingTemplates";
 import {
   buildAcceptProposalsUpdate,
   buildClearMindScopeUpdate,
@@ -246,7 +247,8 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
             v === "check" ||
             v === "check-one" ||
             v === "check-conflict" ||
-            v === "scoped",
+            v === "scoped" ||
+            v === "meeting-templates",
         );
     } else {
       throw new Error(`Unknown option: ${arg}`);
@@ -255,7 +257,7 @@ function parseArgs(argv: readonly string[]): ProfileArgs {
   if (!out.help && !out.requestsFile) {
     if (out.shapes.length === 0) {
       throw new Error(
-        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped",
+        "--shapes must include at least one of: question, summary, check, check-one, check-conflict, scoped, meeting-templates",
       );
     }
     if (out.shapes.includes("check") && !out.shapes.includes("summary")) {
@@ -1537,7 +1539,7 @@ async function main() {
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
-        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped (default: question,summary,check)",
+        "  --shapes <list>     Comma-separated shapes: question,summary,check,check-one,check-conflict,scoped,meeting-templates (default: question,summary,check)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1613,6 +1615,7 @@ async function main() {
 
     const isCheckOne = !customRequests && args.shapes.includes("check-one");
     const isCheckConflict = !customRequests && args.shapes.includes("check-conflict");
+    const isMeetingTemplates = !customRequests && args.shapes.includes("meeting-templates");
 
     let targetCommand: string;
     let prefixArgs: string[] = [];
@@ -1620,8 +1623,11 @@ async function main() {
     const envOverrides: Record<string, string> = {};
     if (args.dryRun) {
       targetCommand = process.execPath;
-      if ((isCheckOne || isCheckConflict) && spec.sealedCheck) {
-        const scenarioDir = join(workspaceDir, "check-one-scenario");
+      if ((isCheckOne || isCheckConflict || isMeetingTemplates) && spec.sealedCheck) {
+        const scenarioDir = join(
+          workspaceDir,
+          isMeetingTemplates ? "meeting-templates-scenario" : "check-one-scenario",
+        );
         await mkdir(scenarioDir, { recursive: true });
         prefixArgs = [OWN_AI_CHECK_DRIVER];
         envOverrides.INCARNAMIND_STRESS_SCENARIO_DIR = scenarioDir;
@@ -1737,6 +1743,49 @@ async function main() {
         await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
         process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
         if (report.steps.some((step) => step.errors.length > 0)) {
+          process.exitCode = 1;
+        }
+      } finally {
+        await host.close().catch(() => {});
+      }
+      return;
+    }
+
+    if (isMeetingTemplates) {
+      if (args.appPath) {
+        throw new Error(
+          "--shapes meeting-templates requires source mode (omit --app) so it can seed a meeting Transcript.",
+        );
+      }
+      const runDataDir = join(workspaceDir, "data-meeting-templates");
+      const runAppHome = join(workspaceDir, "app-home-meeting-templates");
+      const host = await openSourceHost({
+        spec,
+        dataDir: runDataDir,
+        appHome: runAppHome,
+        tapCommand: tapShim,
+        timeoutMs,
+        enableSeededMeetings: true,
+      });
+      try {
+        const report = await runMeetingTemplates({
+          host,
+          programId: spec.id,
+          programTitle: spec.title,
+          hostKind: "source",
+          dryRun: args.dryRun,
+          runDataDir,
+          wireOut,
+          ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
+          ...(args.mode && { mode: args.mode }),
+          ...(args.model && { model: args.model }),
+          timeoutMs,
+        });
+        const markdown = renderMeetingTemplatesMarkdown(report);
+        await writeFile(outPath, markdown, "utf8");
+        await writeFile(outJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+        if (report.runs.some((run) => run.errors.length > 0)) {
           process.exitCode = 1;
         }
       } finally {

@@ -170,6 +170,8 @@ export interface ConversationRun extends ConversationHears {
     folder: string | null;
     /** True when the active request came from "Ask your AI to fix" on a check result (#4048). */
     fixAsk?: true;
+    /** True when the active request carries the meeting-notes purpose (#4270). */
+    meetingNotes?: true;
     /** Waiting proposal being revised from its Change Card (#3655). */
     reviseProposal?: { request: string; ids: string[] };
   };
@@ -266,6 +268,11 @@ export interface CallHears {
   landingDraft?(mindId: string, requestId: string, callId?: string): void;
   /** Clears the matching streamed draft for `mindId` when `propose_changes` fails or is refused (#4046). */
   clearDraft?(mindId: string, callId?: string): void;
+  /** Records Blocks added or rewritten by a `meeting-notes` `propose_changes` call (#4270). */
+  meetingWrite?(info: {
+    addedBlockIds: readonly string[];
+    rewrittenBefore?: Readonly<Record<string, string>>;
+  }): void;
   /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
   coverageStatus?(): { read: number; total: number } | null;
 }

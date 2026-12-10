@@ -11,8 +11,17 @@ import {
 } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { scriptedLocalServers } from "../../src/core/providers/localServers";
 import { createFakeCrossEncoder } from "../../src/core/reranking/fake";
+import {
+  createChannelTranscriber,
+  serveTranscriber,
+  type TranscriberPort,
+  type TranscriberRequest,
+  type TranscriberResponse,
+} from "../../src/core/transcription/channel";
+import { createFakeSpeechEngine } from "../../src/core/transcription/fake";
 import { createAgentSkillFiles } from "../../src/main/agentSkillFiles";
 import { createOwnAi } from "../../src/main/ownAi";
 import { createRequestTraceStore } from "../../src/main/requestTraceStore";
@@ -21,6 +30,7 @@ import type { LiveCoreHost } from "./hostTypes";
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CITATION_STYLES = fileURLToPath(new URL("../../resources/citation-styles", import.meta.url));
+const BUILT_IN_SKILLS = fileURLToPath(new URL("../../resources/skills", import.meta.url));
 const NO_MODEL_FILES = { baseUrl: "http://127.0.0.1/", files: [] } as const;
 const NOWHERE = "http://127.0.0.1:9";
 
@@ -66,6 +76,7 @@ export interface SourceHostOptions {
   appHome: string;
   tapCommand: string;
   timeoutMs: number;
+  enableSeededMeetings?: boolean;
 }
 
 export async function openSourceHost(options: SourceHostOptions): Promise<LiveCoreHost> {
@@ -99,6 +110,47 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
   }
 
   const ownAi = createOwnAi(ownAiOptions as Parameters<typeof createOwnAi>[0]);
+  let seededNowMs = Date.now();
+  const seededLines: { lines: string[]; theirLines: string[] } = { lines: [], theirLines: [] };
+  const fakeCapture = options.enableSeededMeetings
+    ? createFakeCapture({ now: () => seededNowMs })
+    : undefined;
+  const fakeTranscriber = options.enableSeededMeetings
+    ? createChannelTranscriber(() => {
+        let open = true;
+        let deliver: (request: TranscriberRequest) => void = () => {};
+        const responses: ((response: TranscriberResponse) => void)[] = [];
+        const exits: ((code: number | null) => void)[] = [];
+        const port: TranscriberPort = {
+          onRequest: (listener) => {
+            deliver = listener;
+          },
+          respond: (response) =>
+            setImmediate(() => {
+              if (open) for (const listener of responses) listener(response);
+            }),
+        };
+        serveTranscriber(
+          async () =>
+            createFakeSpeechEngine({
+              lines: seededLines.lines,
+              theirLines: seededLines.theirLines,
+            }),
+          port,
+        );
+        return {
+          send: (request) =>
+            setImmediate(() => {
+              if (open) deliver(request);
+            }),
+          onResponse: (listener) => responses.push(listener),
+          onExit: (listener) => exits.push(listener),
+          stop: () => {
+            open = false;
+          },
+        };
+      })
+    : undefined;
   const traceLog = {
     debug: () => undefined,
     info: () => undefined,
@@ -160,10 +212,16 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       version: "0.0.0-live",
     },
     ownAi,
+    ...(fakeCapture && { audioCapture: fakeCapture }),
+    ...(fakeTranscriber && {
+      transcriber: fakeTranscriber,
+      transcriptionModelSource: { model: NO_MODEL_FILES, vad: NO_MODEL_FILES },
+    }),
     paths: {
       dataDir,
       home: appHome,
       documents: docsDir,
+      builtInSkills: BUILT_IN_SKILLS,
       citationStyles: CITATION_STYLES,
       tempDir,
     },
@@ -237,6 +295,78 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     },
     async onOwnCheck(listener) {
       return core.on("agents.ownCheck", listener);
+    },
+    listSkills: () => core.listSkills(),
+    createSkill: (input) => core.createSkill(input),
+    setMeetingWriteupTemplate: (meetingId, templateId) =>
+      core.setMeetingWriteupTemplate(meetingId, templateId),
+    async seedStoppedMeeting({ folderId, lines, theirLines }) {
+      if (!fakeCapture) throw new Error("sourceHost was opened without enableSeededMeetings.");
+      seededLines.lines = [...lines];
+      seededLines.theirLines = [...(theirLines ?? lines)];
+      await core.updateSettings({
+        device: { meetingNoticeAccepted: true, transcriptionRoute: "local" },
+      });
+      const created = await core.createMeeting({ folderId });
+      await core.startMeeting({ meetingId: created.id, systemAudio: true });
+      const deadline = Date.now() + 30_000;
+      const micCount = lines.length;
+      const theirCount = theirLines?.length ?? 0;
+      const targetLines = micCount + theirCount;
+      while (Date.now() < deadline) {
+        const current = (await core.listMeetings()).find((m) => m.id === created.id);
+        if (current?.transcript?.state === "live") break;
+        await new Promise<void>((r) => setTimeout(r, 25));
+      }
+      let micPushed = 0;
+      let theirPushed = 0;
+      while (Date.now() < deadline) {
+        const current = (await core.listMeetings()).find((m) => m.id === created.id);
+        if ((current?.transcript?.lines ?? 0) >= targetLines) break;
+        if (micPushed < micCount) {
+          for (let step = 0; step < 5; step += 1) {
+            seededNowMs += 500;
+            fakeCapture.push("microphone", 500);
+          }
+          micPushed += 1;
+        }
+        if (theirPushed < theirCount) {
+          for (let step = 0; step < 5; step += 1) {
+            seededNowMs += 500;
+            fakeCapture.push("system", 500);
+          }
+          theirPushed += 1;
+        }
+        if (micPushed >= micCount && theirPushed >= theirCount) {
+          seededNowMs += 500;
+          fakeCapture.push("microphone", 500);
+        }
+        await new Promise<void>((r) => setTimeout(r, 40));
+      }
+      await core.stopMeeting(created.id);
+      let transcriptDocumentId = "";
+      while (Date.now() < deadline) {
+        const current = (await core.listMeetings()).find((m) => m.id === created.id);
+        if (
+          current?.transcript?.state === "saved" &&
+          current.transcript.documentId &&
+          current.fill?.state !== "waiting" &&
+          current.fill?.state !== "filling"
+        ) {
+          transcriptDocumentId = current.transcript.documentId;
+          break;
+        }
+        await new Promise<void>((r) => setTimeout(r, 50));
+      }
+      if (!transcriptDocumentId) {
+        throw new Error(`Timed out waiting for seeded meeting ${created.id} transcript to save.`);
+      }
+      while (Date.now() < deadline) {
+        const doc = (await core.listDocuments()).find((each) => each.id === transcriptDocumentId);
+        if (doc?.status === "ready") break;
+        await new Promise<void>((r) => setTimeout(r, 50));
+      }
+      return { meetingId: created.id, mindId: created.mindId, transcriptDocumentId };
     },
     async close() {
       try {
