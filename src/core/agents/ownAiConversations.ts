@@ -102,7 +102,7 @@ import type {
   SelectedInBlock,
   SingleSentenceCheckScope,
 } from "./askedChecks";
-import { isNoteConversationClient, isSealedCheckClient } from "./clients";
+import { isNoteConversationClient } from "./clients";
 import {
   clearLeaseTimer,
   retireStaleWarmLeases,
@@ -136,7 +136,7 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
-import { type OwnAiNoteCheck, SENTENCES_A_RUN } from "./ownRun";
+import { type OwnAiNoteCheck, usesBackgroundCheck } from "./ownRunPrompts";
 import { parseTurnSteps, persistedStepsOf } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
@@ -3037,7 +3037,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         null,
         options.noteEmpty?.(mindId) ?? false,
-        isSealedCheckClient(client) || (options.toJudge?.(mindId) ?? 0) > SENTENCES_A_RUN,
+        usesBackgroundCheck(client, options.toJudge?.(mindId)),
         undefined,
         s.searchScope,
       );
@@ -4754,7 +4754,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ),
       ...(turn.narrow && { narrow: turn.narrow }),
     };
-    const sealedCheck = isSealedCheckClient(client);
     const { entry: warmEntry, retiring: retiringWarm } = acquireWarmLease(
       pairing.id,
       client,
@@ -4844,7 +4843,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.checksWritten?.() ?? false,
         s.folderParts,
         options.noteEmpty?.(mindId) ?? false,
-        sealedCheck || (!turn.narrow && (options.toJudge?.(mindId) ?? 0) > SENTENCES_A_RUN),
+        usesBackgroundCheck(client, options.toJudge?.(mindId), turn.narrow),
         preloadedCheckTask &&
           (grant.deliverPreloadedCheckTask?.(recordDelivery) ?? preloadedCheckTask),
         s.searchScope,
@@ -4864,7 +4863,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       if (
         !checkPreloadAttempted &&
-        !(sealedCheck || (!turn.narrow && (options.toJudge?.(mindId) ?? 0) > SENTENCES_A_RUN)) &&
+        !usesBackgroundCheck(client, options.toJudge?.(mindId), turn.narrow) &&
         turn.quote === "" &&
         !turn.reviseProposal &&
         !(options.noteEmpty?.(mindId) ?? false) &&

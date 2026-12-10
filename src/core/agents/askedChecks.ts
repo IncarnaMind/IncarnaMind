@@ -11,7 +11,6 @@ import type { CheckNumbering, CheckShare } from "../answers/checks/judgedOutside
 import {
   AGENT_TOOLS,
   type AgentActivity,
-  type AgentClientId,
   type AgentHandedFileInfo,
   type AgentSavedFile,
   type AgentToolName,
@@ -22,7 +21,7 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
-import { isNoteConversationClient } from "./clients";
+import { isAcpCheckClient, isSealedCheckClient } from "./clientDefinitions";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
 
@@ -136,7 +135,7 @@ export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
 export const conversationToolsFor = (
   client: string | null | undefined,
 ): readonly AgentToolName[] =>
-  client && !isNoteConversationClient(client as AgentClientId)
+  client && !isSealedCheckClient(client) && !isAcpCheckClient(client)
     ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
     : CONVERSATION_TOOLS;
 

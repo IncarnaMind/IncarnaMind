@@ -82,6 +82,7 @@ async function setupCheckNote(
   client: "antigravity" | "claude-code" = "antigravity",
 ) {
   const runs: RunRequest[] = [];
+  let callbackError: unknown = null;
   const adapter: OwnAiRunner = {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
@@ -98,6 +99,9 @@ async function setupCheckNote(
           ? { ...request, prompt: request.deliverPrompt() }
           : request;
         return await act(agent, effective);
+      } catch (error) {
+        callbackError ??= error;
+        throw error;
       } finally {
         await agent.close().catch(() => {});
       }
@@ -167,6 +171,9 @@ async function setupCheckNote(
     runs,
     checkEnds,
     turnEnds,
+    throwIfCallbackFailed: () => {
+      if (callbackError) throw callbackError;
+    },
   };
 }
 
@@ -311,6 +318,8 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
       words: "Check this note against the documents.",
     });
     await expect.poll(() => shortRun.turnEnds.length, { timeout: 10_000 }).toBe(1);
+    shortRun.throwIfCallbackFailed();
+    expect(shortRun.turnEnds[0]?.state).toBe("landed");
     expect(shortRun.runs).toHaveLength(1);
 
     // 2. Long Note (30 sentences): skips preloading, instructs check_this_note, spawns 2 parallel workers.
@@ -330,7 +339,7 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
               await agent.callTool({ name: "check_this_note", arguments: {} }),
             );
           }
-          expect(res.status).toBe("done");
+          expect(res.status).toBe("checked");
           return { kind: "finished", reply: "Long check done." };
         }
         return runCheckWorker(agent, longRun.mindId, seen);
@@ -343,6 +352,8 @@ describe("ACP parallel whole-Note Check (#4213)", () => {
       words: "Check this note against the documents.",
     });
     await expect.poll(() => longRun.turnEnds.length, { timeout: 15_000 }).toBe(1);
+    longRun.throwIfCallbackFailed();
+    expect(longRun.turnEnds[0]?.state).toBe("landed");
     const bgRuns = longRun.runs.filter((r) => !r.conversation);
     expect(bgRuns).toHaveLength(2);
     await longRun.mindClient.settled();

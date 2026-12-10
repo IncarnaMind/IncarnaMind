@@ -74,6 +74,18 @@ export const ownAiCheckClientOf = (
     ? pairing.client
     : null;
 
+/** About as many sentences as one check worker judges in good time (#3946, #4213). */
+export const SENTENCES_A_RUN = 15;
+
+/** Whether a conversation turn delegates whole-Note Checks to `check_this_note` instead of preloading (#4213). */
+export const usesBackgroundCheck = (
+  client: string | null | undefined,
+  toJudge: number | undefined,
+  narrow?: unknown,
+): boolean =>
+  isSealedCheckClient(client) ||
+  (isAcpCheckClient(client) && !narrow && (toJudge ?? 0) > SENTENCES_A_RUN);
+
 export function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
   const cancel = new AbortController();
   const listeners = new Set<(progress: ProgressFloor) => void>();

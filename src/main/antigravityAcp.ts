@@ -32,6 +32,7 @@ import { GENERAL_ACP_ASKS } from "./acpAsks";
 import { createAcpCheckScratch } from "./acpCheckScratch";
 import { formatAcpFirstPrompt } from "./acpManagedSettings";
 import { normalizeAcpConversationMode } from "./acpPermissionMode";
+import { geminiCliMcpMetaOf } from "./acpToolNames";
 import { object } from "./agentCommand";
 
 /** Per-session server name in Antigravity Note conversations, distinct from standing `"incarnamind"`. */
@@ -53,6 +54,16 @@ export function antigravityCheckTool(
 ): string | null {
   const direct = GENERAL_ACP_ASKS.directOurTool(toolCall, server);
   if (direct !== null) return direct;
+  // Never fall back to title when an explicit tool identity is present (fail closed on foreign tools).
+  const meta = object(toolCall._meta);
+  if (
+    text(toolCall.name) !== "" ||
+    text(meta.toolName) !== "" ||
+    text(meta.tool) !== "" ||
+    geminiCliMcpMetaOf(toolCall) !== null
+  ) {
+    return null;
+  }
   const kind = text(toolCall.kind);
   if (kind !== "" && kind !== "other") return null;
   const input = object(toolCall.rawInput);

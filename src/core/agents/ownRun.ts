@@ -48,6 +48,7 @@ import {
   observeCheck,
   ownAiCheckClientOf,
   runNarrowedAttempt,
+  SENTENCES_A_RUN,
   SINGLE_RUN_INSTRUCTIONS,
   WHOLE_NOTE_INSTRUCTIONS,
 } from "./ownRunPrompts";
@@ -61,8 +62,7 @@ import {
   traceForRun,
 } from "./requestTrace";
 
-/** About as many sentences as one run judges in good time; the most runs one check starts. */
-export const SENTENCES_A_RUN = 15;
+/** The most parallel workers one whole-Note check starts. */
 const MOST_RUNS = 4;
 /** How long a Note's check may take, all its runs together: as long as the User is told one may. */
 const CHECK_MS = 15 * 60_000;

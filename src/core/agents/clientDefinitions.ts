@@ -631,9 +631,13 @@ export type SealedCheckClientId = Extract<
 export const isSealedCheckClient = (c: string | null | undefined): c is SealedCheckClientId =>
   typeof c === "string" && SEALED_CHECK_CLIENT_SET.has(c);
 
-/** Whether `client` is an ACP-only Note-conversation program that runs whole-Note Checks in parallel (#4213). */
+/**
+ * Whether `client` is a named ACP-only Note-conversation program whose launch flags IncarnaMind
+ * controls for parallel whole-Note Checks (#4213, ADR-0032). Excludes `custom-acp`, whose
+ * user-supplied command may carry arbitrary permission-bypass flags.
+ */
 export const isAcpCheckClient = (c: string | null | undefined): c is NoteConversationClientId =>
-  isNoteConversationClient(c) && !isSealedCheckClient(c);
+  isNoteConversationClient(c) && !isSealedCheckClient(c) && c !== "custom-acp";
 
 /** Whether sealed Checks on `client` wait for our MCP server's initial `tools/list`. */
 export const clientWaitsForToolsListed = (c: string | null | undefined): boolean =>

@@ -22,16 +22,12 @@ import { splitCommand } from "../shared/splitCommand";
 import {
   type AcpConversationRun,
   type AcpPreparedRun,
-  type AcpPreparedSealedCheck,
   type AcpProgram,
-  type AcpSealedCheckRun,
   acpStdioMcpServer,
   defaultAcpFailure,
   runAcpConversation,
-  runAcpSealedCheck,
 } from "./acpAdapter";
 import { GENERAL_ACP_ASKS } from "./acpAsks";
-import { createAcpCheckScratch } from "./acpCheckScratch";
 import { formatAcpFirstPrompt, isolatedHomeEnv } from "./acpManagedSettings";
 import {
   findOnPath,
@@ -275,38 +271,4 @@ export function runCustomAcpConversation(
   run: AcpConversationRun,
 ): Promise<OwnAiEnd> {
   return runAcpConversation(createCustomAcpProgram(agent, args), run);
-}
-
-/** Runs one parallel whole-Note Check worker on the User's custom ACP v1 program (#4213). */
-export function runCustomAcpCheck(
-  agent: string,
-  args: readonly string[],
-  run: AcpSealedCheckRun,
-): Promise<OwnAiEnd> {
-  return runAcpSealedCheck(
-    {
-      agent,
-      serverName: CUSTOM_ACP_NOTE_SERVER,
-      asks: GENERAL_ACP_ASKS,
-      classifyError: classifyCustomAcpError,
-      prepareCheck: async (checkRun): Promise<AcpPreparedSealedCheck> => {
-        const { cwd, cleanup } = await createAcpCheckScratch(
-          "incarnamind-custom-acp-check-",
-          checkRun.scratchRoot,
-        );
-        return {
-          kind: "ready",
-          args: [...args],
-          env: {},
-          cwd,
-          mcpServers: [acpStdioMcpServer(CUSTOM_ACP_NOTE_SERVER, checkRun.server)],
-          replaceEnv: false,
-          instructionsInPrompt: true,
-          allowOurToolsInPermission: true,
-          cleanup,
-        };
-      },
-    },
-    run,
-  );
 }

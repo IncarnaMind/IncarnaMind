@@ -604,7 +604,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
             },
           }),
         );
-        handedHow = reported.how;
+        handedHow ??= reported.how;
         return { kind: "finished", reply: "Reported page 1." };
       },
     );

@@ -11,7 +11,6 @@ import {
   customAcpStatus,
   probeCustomAcp,
   resolveCustomAcpLaunch,
-  runCustomAcpCheck,
   runCustomAcpConversation,
 } from "./customAcp";
 import { workingTime } from "./ownAiWorkingTime";
@@ -194,18 +193,9 @@ export async function executeCustomAcpOwn(
   extraFolders: (() => Promise<readonly string[]>) | undefined,
   request: RunRequest,
 ): RunResult {
+  if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
   const resolved = await resolveCustomAcpLaunch(command, extraFolders);
   if (resolved.kind === "failed") return resolved;
-  if (!request.conversation && !request.own) {
-    return executeSimpleAcpCheck(
-      runtime,
-      resolved.program,
-      (run) => runCustomAcpCheck(resolved.program, resolved.args, run),
-      request,
-      resolved.path,
-    );
-  }
-  if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
   return executeSimpleAcpOwn(
     runtime,
     resolved.program,

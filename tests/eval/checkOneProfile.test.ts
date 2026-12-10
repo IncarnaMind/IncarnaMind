@@ -225,6 +225,8 @@ describe("eval:live:profile --shapes check-one (#4265)", () => {
       expect(whole?.workerRuns).toBe(4);
       expect(whole?.workerProfiles).toHaveLength(4);
       expect(whole?.markDetails.total).toBe(120);
+      // Only the 1 intentional wording-mismatch sentence is contradicted (non-numeric repeat tags add zero false contradictions).
+      expect(whole?.markDetails.contradicted).toBe(1);
       // 119 factual sentences judged; the 1 opinion sentence stays unchecked until Step 4 (Check anyway).
       expect(whole?.markDetails.notChecked).toBe(1);
     } finally {

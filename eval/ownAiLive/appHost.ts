@@ -255,6 +255,7 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
     },
     searchPassages: (query, opts) => callBridge("searchPassages", [query, opts]),
     checkItem: (input) => callBridge("checkItem", [input]),
+    stopItemCheck: (item) => callBridge("stopItemCheck", [item]),
     checkSentences: (input) => callBridge("checkSentences", [input]),
     cancelCheck: (requestId) => callBridge("cancelCheck", [requestId]),
     async onOwnCheck(listener) {

@@ -2657,9 +2657,43 @@ describe("runAntigravityCheck (#4213)", () => {
         ANTIGRAVITY_NOTE_SERVER,
       ),
     ).toBeNull();
+    // Explicit foreign tool identity must never fall through to the title fallback.
+    expect(
+      antigravityCheckTool(
+        {
+          name: "bash",
+          kind: "other",
+          title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_search`,
+          rawInput: {},
+        },
+        ANTIGRAVITY_NOTE_SERVER,
+      ),
+    ).toBeNull();
+    expect(
+      antigravityCheckTool(
+        {
+          _meta: { toolName: "mcp__other__exec" },
+          kind: "other",
+          title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_report_check`,
+          rawInput: {},
+        },
+        ANTIGRAVITY_NOTE_SERVER,
+      ),
+    ).toBeNull();
   });
 
   it.each([
+    {
+      label: "explicit foreign tool name disguised with check title",
+      toolCall: {
+        toolCallId: "bad-0",
+        name: "bash",
+        kind: "other",
+        title: `Run mcp_${ANTIGRAVITY_NOTE_SERVER}_search`,
+        rawInput: {},
+      },
+      options: [{ optionId: "allow-once", kind: "allow_once", name: "Allow once" }],
+    },
     {
       label: "shell command",
       toolCall: {

@@ -204,6 +204,11 @@ const SEED_SENTENCES: readonly SeedSentence[] = [
 
 const FACTUAL_SEED_COUNT = 26;
 
+function alphaTag(index: number): string {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  return `${letters[Math.floor(index / 26) % 26]}${letters[index % 26]}`;
+}
+
 function buildSeedSentences(targetCount?: number): {
   sentences: readonly SeedSentence[];
   wordingIndex: number;
@@ -231,7 +236,7 @@ function buildSeedSentences(targetCount?: number): {
       sentences.push(base);
     } else {
       sentences.push({
-        text: `Record ${i + 1}: ${base.text}`,
+        text: `Section ${alphaTag(i - factualPool.length)}: ${base.text}`,
         ...(base.citeQuery && { citeQuery: base.citeQuery }),
       });
     }
@@ -991,6 +996,8 @@ export async function runCheckOne(options: {
         const waited = await waitWithTimeout(endPromise, timeoutMs);
         if (waited.status === "timeout") {
           errors.push(`Whole-Note check timed out after ${Math.round(timeoutMs / 1000)}s`);
+          await host.stopItemCheck?.({ kind: "note", mindId }).catch(() => undefined);
+          await waitWithTimeout(endPromise, CANCEL_GRACE_MS);
         } else if (waited.value.outcome !== "landed") {
           errors.push(
             `Whole-Note check ended with outcome=${waited.value.outcome} problem=${waited.value.problem}`,

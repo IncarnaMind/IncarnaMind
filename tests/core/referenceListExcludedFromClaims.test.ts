@@ -211,6 +211,7 @@ describe("conversationToolsFor includes check_this_note for Note-conversation cl
     expect(conversationToolsFor("claude-code")).toContain("check_this_note");
     expect(conversationToolsFor("codex")).toContain("check_this_note");
     expect(conversationToolsFor("opencode")).toContain("check_this_note");
+    expect(conversationToolsFor("custom-acp")).not.toContain("check_this_note");
     expect(conversationToolsFor("claude-desktop")).not.toContain("check_this_note");
     expect(conversationToolsFor("other")).not.toContain("check_this_note");
   });

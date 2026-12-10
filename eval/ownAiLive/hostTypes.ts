@@ -88,6 +88,7 @@ export interface LiveCoreHost {
   onNoteTurn(listener: (event: NoteTurnEvent) => void): Promise<() => void>;
   searchPassages(query: string, options?: SearchPassagesOptions): Promise<PassageSearchResult[]>;
   checkItem(input: CheckItemInput): Promise<CheckItemStart>;
+  stopItemCheck?(item: CheckItemInput["item"]): Promise<void>;
   checkSentences(input: CheckSentencesInput): Promise<CheckSentencesResult>;
   cancelCheck(requestId: string): Promise<void>;
   onOwnCheck(listener: (end: OwnAiCheckEnd) => void): Promise<() => void>;

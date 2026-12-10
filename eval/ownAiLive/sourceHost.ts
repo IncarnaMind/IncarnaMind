@@ -291,6 +291,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     },
     searchPassages: (query, opts) => core.searchPassages(query, opts),
     checkItem: (input) => core.checkItem(input),
+    stopItemCheck: async (item) => {
+      await core.stopItemCheck(item);
+    },
     checkSentences: (input) => core.checkSentences(input),
     async cancelCheck(requestId) {
       core.cancelCheck(requestId);
