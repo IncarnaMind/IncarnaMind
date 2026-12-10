@@ -13617,7 +13617,7 @@ export interface AskedSelection {
  */
 export type AgentAsk =
   | { kind: "organize"; target: OrganizeTarget }
-  | { kind: "meeting"; meetingId: string }
+  | { kind: "meeting"; meetingId: string; templateId?: string | null }
   | { kind: "fix"; sentences: AskedSentence[] }
   | { kind: "question"; text: string }
   | { kind: "note" }
@@ -13658,7 +13658,9 @@ export interface AskAgentInput {
  * "opened": the agent's app opened with the request's line typed in it; "copy": the line, `text`,
  * for the User to paste. The rest of the request waits in IncarnaMind for that agent (#3419).
  */
-export type AskAgentResult = { kind: "opened" } | { kind: "copy"; text: string };
+export type AskAgentResult =
+  | { kind: "opened"; templateFallback?: true }
+  | { kind: "copy"; text: string; templateFallback?: true };
 
 /**
  * Why a check IncarnaMind started on the User's own command-line AI (ADR-0032) didn't land: not
