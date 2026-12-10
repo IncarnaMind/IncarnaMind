@@ -29,12 +29,12 @@ export const DEFAULT_RESULT_BOUND: ResultBound = {
 };
 
 /**
- * Antigravity's per-tool-result byte bound (#4339): one named number so every long tool result
- * (`result` and `parts`) stays under Antigravity's truncation limit without changing any other
- * program's bounds. Initial value from 7.5 kB whole vs 17.8 kB cut to ~10.3 kB; replace with the
- * measured value from the real ladder run.
+ * Antigravity cuts MCP tool results above 10,000 UTF-8 bytes of the result's `text`
+ * (`JSON.stringify(result)`, excluding `structuredContent`; measured on Antigravity 1.5.20:
+ * 22/22 whole at <= 10,000 B, cut to ~4,848 B at >= 12,000 B across English, numbers, and
+ * Chinese, #4339).
  */
-export const ANTIGRAVITY_RESULT_BYTES = 9_000;
+export const ANTIGRAVITY_RESULT_BYTES = 10_000;
 
 const ANTIGRAVITY_RESULT_BOUND: ResultBound = {
   tokens: RESULT_TOKENS,

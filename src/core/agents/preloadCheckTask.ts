@@ -7,6 +7,7 @@ import {
 import type { AgentCheckTask } from "./access";
 import { type AgentAccess, AgentRefusedError } from "./access";
 import type { CallHears, ConversationHears } from "./askedChecks";
+import type { RulesDeliveryOutcome } from "./checkRulesPaging";
 
 export const isUsablePreloadTask = (task: AgentCheckTask): boolean =>
   task.sentences.length > 0 &&
@@ -175,7 +176,7 @@ export async function runSilentPreload<
     documentIds: string[];
     disclosedDocumentIds?: string[];
     readsUnknown?: boolean;
-    rules?: { mindId: string; sent?: unknown; alone?: boolean };
+    rules?: RulesDeliveryOutcome<unknown>;
     bound?: unknown;
   },
 >(params: {
@@ -195,15 +196,6 @@ export async function runSilentPreload<
   }
   return bounded;
 }
-
-export const commitRulesState = <R>(
-  rules: { mindId: string; sent?: R; alone?: boolean } | undefined,
-  rulesGiven: Map<string, R>,
-  rulesAlone: Set<string>,
-): void => {
-  if (rules?.sent) rulesGiven.set(rules.mindId, rules.sent);
-  if (rules?.alone) rulesAlone.add(rules.mindId);
-};
 
 export function applyCallLandedUpdate(
   state: {

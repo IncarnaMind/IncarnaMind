@@ -183,6 +183,11 @@ import {
   createCanvasTools,
 } from "./canvases";
 import {
+  createCheckRulesTracker,
+  type RulesDeliveryOutcome,
+  type RulesWay,
+} from "./checkRulesPaging";
+import {
   extractNearMalformedInner,
   formatNearCitationAdvice,
   formatOutOfRangeSentenceAdvice,
@@ -254,7 +259,6 @@ import {
   type OwnVerdict,
   RULES_GIVEN,
   rulesGivenLine,
-  rulesText,
 } from "./ownCheck";
 import {
   citeSpansOf,
@@ -302,7 +306,6 @@ import {
 } from "./preloadCheckPassages";
 import {
   activatePreloadOffer,
-  commitRulesState,
   giveBackHeldTasks,
   runSilentPreload,
   type SilentPreloadState,
@@ -1215,7 +1218,7 @@ type SheetsBuild<P> = (
 /** The next page of a check its own AI was asked for in chat, or what is left when none is (#3948). */
 type DirectPage<R> =
   | { kind: "page"; result: R; count: number; sent?: JudgingRules }
-  | { kind: "alone"; result: R; sent: JudgingRules }
+  | { kind: "alone"; result: R; rules: RulesDeliveryOutcome<JudgingRules> }
   | { kind: "waits"; tooLongNotice?: string }
   | {
       kind: "none";
@@ -1230,12 +1233,6 @@ type DirectPage<R> =
         track?: boolean,
       ) => P;
     };
-
-/**
- * Where a check page goes, for what it says of the rules (#3948): to a call, to the call just after
- * the rules came alone, or in a report's result.
- */
-type RulesWay = "call" | "afterAlone" | "handed";
 
 /** Sentences of a report's task its result's page gives first, to report again (#3948). */
 interface Redo {
@@ -2838,7 +2835,7 @@ export interface Done<T> {
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
   /** A check's rules this result gave, or its rules alone with no sentence beside them (#3948). */
-  rules?: { mindId: string; sent?: JudgingRules; alone?: boolean };
+  rules?: RulesDeliveryOutcome<JudgingRules>;
   /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
   handed?: AgentHandedFileInfo;
   /** Bounded Document names and total count for a multi-Document read step (#3977). */
@@ -3593,10 +3590,14 @@ export function createAgentAccess(
     sessionReadsKnown = false;
     if (grant?.kind === "conversation") grant.markReadsUnknown?.();
   };
-  /** By Note, the rules this connection was last given in its check. */
-  const rulesGiven = new Map<string, JudgingRules>();
-  /** Notes whose last check result to this connection was their rules alone (#3948). */
-  const rulesAlone = new Set<string>();
+  const rulesTracker = createCheckRulesTracker({
+    bound,
+    fits: resultFits,
+    withNarrowRules: (rules) => narrowCheck.withNarrowRules(rules, grant),
+    joinLeft,
+    t,
+  });
+  const howFor = rulesTracker.howFor;
   const preloadOffer = createPreloadOfferState<JudgingRules>({
     pairingId,
     readDocumentsEffect: READ_DOCUMENTS,
@@ -3613,45 +3614,6 @@ export function createAgentAccess(
     recordActivity: deps.record,
     reportError: deps.reportError,
   });
-  /**
-   * What a page of a check of `mindId` says of the rules (#3948): the rules, as `sent`, but on the
-   * page just after they came alone, which says only `RULES_GIVEN` when they cover it. A model
-   * whose app dropped earlier results unseen still has them in front of it; a page in a report's
-   * result says the rules this connection was given are the same.
-   */
-  const howFor = (
-    mindId: string,
-    need: JudgingRules,
-    way: RulesWay,
-  ): { how: string; sent?: JudgingRules } => {
-    const last = rulesGiven.get(mindId);
-    const same =
-      last !== undefined &&
-      last.folderId === need.folderId &&
-      (last.given === need.given || (way === "handed" && !need.given && last.given));
-    const covers =
-      same &&
-      (!need.framed || last.framed) &&
-      (!need.sheets || last.sheets) &&
-      (!need.notRead || last.notRead) &&
-      (!need.rows || last.rows);
-    if (covers && way === "afterAlone") return { how: RULES_GIVEN };
-    const sent =
-      same && last
-        ? {
-            ...need,
-            framed: need.framed || last.framed,
-            sheets: need.sheets || last.sheets,
-            notRead: need.notRead || last.notRead,
-            rows: need.rows || last.rows,
-          }
-        : need;
-    const how = narrowCheck.withNarrowRules(rulesText(sent), grant);
-    return {
-      how: covers && way === "handed" ? `${t("agents.check.rulesRepeated")}\n${how}` : how,
-      sent,
-    };
-  };
 
   /**
    * What a call of a stopped run tells the AI: that the User stopped it, what it lost, or that its
@@ -3819,7 +3781,7 @@ export function createAgentAccess(
         },
         { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
       );
-      commitRulesState(done.rules, rulesGiven, rulesAlone);
+      rulesTracker.commit(done.rules);
       return uniqueDocIds;
     };
     if (silentPreload) {
@@ -7043,6 +7005,7 @@ export function createAgentAccess(
     };
     if (conversation) {
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
+      const drawBound = conversation.offer ? DEFAULT_RESULT_BOUND : bound;
       const prioritize = redo && redo.why.size > 0 ? new Set(redo.why.keys()) : undefined;
       let tooLongTotal = 0;
       const tooLongVerdicts: CheckVerdictEntry[] = [];
@@ -7128,7 +7091,7 @@ export function createAgentAccess(
         for (const candidate of allPending.slice(0, pageCap)) {
           const { id: _id, ...own } = candidate;
           const ownFrames = framesOf([own]);
-          const ok = resultFits(
+          const ok = resultFitsBound(
             page({
               task: provisionalTask,
               ...(ownFrames.length > 0 && { frames: ownFrames }),
@@ -7137,6 +7100,7 @@ export function createAgentAccess(
               how: RULES_GIVEN,
               ...pagedSheets,
             }),
+            drawBound,
           );
           if (!ok) tooLongIds.push(sentenceIdOf(candidate));
         }
@@ -7228,14 +7192,18 @@ export function createAgentAccess(
         if (sentSheets) {
           const beside = sentencesBesideSheets(pageOf(0, pagedSheets), sentSheets);
           shownCount = beside.whole
-            ? fitWhile(pageCap, (count) => pageOf(count, { sheets: sentSheets, sheetNotes })).count
-            : fitWhileBound(pageCap, (count) => pageOf(count, pagedSheets), beside.within).count;
+            ? fitWhileBound(
+                pageCap,
+                (c) => pageOf(c, { sheets: sentSheets, sheetNotes }),
+                drawBound,
+              ).count
+            : fitWhileBound(pageCap, (c) => pageOf(c, pagedSheets), beside.within).count;
           // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
           if (shownCount === 0) {
-            shownCount = fitWhile(pageCap, (count) => pageOf(count, pagedSheets)).count;
+            shownCount = fitWhileBound(pageCap, (c) => pageOf(c, pagedSheets), drawBound).count;
           }
         } else {
-          shownCount = fitWhile(pageCap, (count) => pageOf(count, {})).count;
+          shownCount = fitWhileBound(pageCap, (c) => pageOf(c, {}), drawBound).count;
         }
         if (shownCount === 0) {
           if (every) share.everyParties.add(party ?? "");
@@ -7344,7 +7312,7 @@ export function createAgentAccess(
                 plainSentences: finalSentences,
                 plainHow: how,
                 onPlainFallback: offer.onPlainFallback,
-                resultFits,
+                resultFits: (value) => resultFitsBound(value, drawBound),
               })
             : null;
         return {
@@ -7905,21 +7873,27 @@ export function createAgentAccess(
           if (ownPage && rules.sent) {
             if (!check.tasks.has(task)) check.tasks.set(task, new Map());
             check.givenAt.set(task, nextInOrder());
-            return {
-              kind: "alone",
-              result: around({
-                mindId: mind.id,
-                title,
-                task,
-                how: leadOf(rules.how, []),
-                sentences: [],
-                ...(notRead !== null && { notRead }),
-                more:
-                  joinLeft(tooLongNotice, t("agents.check.rulesAlone", { call: callFor(every) })) ??
-                  t("agents.check.rulesAlone", { call: callFor(every) }),
-              }),
-              sent: rules.sent,
+            const call = callFor(every);
+            const singleResult: AgentCheckTask = {
+              mindId: mind.id,
+              title,
+              task,
+              how: leadOf(rules.how, []),
+              sentences: [],
+              ...(notRead !== null && { notRead }),
+              more:
+                joinLeft(tooLongNotice, t("agents.check.rulesAlone", { call })) ??
+                t("agents.check.rulesAlone", { call }),
             };
+            const delivered = rulesTracker.deliverAlone({
+              mindId: mind.id,
+              rules: rules.how,
+              sent: rules.sent,
+              singleResult,
+              call,
+              prefixes: [overWords ?? (held.length > 0 ? factsOf([]) : undefined), tooLongNotice],
+            });
+            return { kind: "alone", result: around(delivered.result), rules: delivered.rules };
           }
           const [firstTooLong, ...restEligible] = eligible;
           if (firstTooLong) {
@@ -14475,7 +14449,7 @@ export function createAgentAccess(
           }
           const { text: checkNotRead, ids: checkNotReadIds } = notReadOfCheck(pairing, mind);
           // The call just after a check's rules came alone gives the page they had no room for.
-          const afterAlone = rulesAlone.delete(mind.id);
+          const afterAlone = rulesTracker.takeAfterAlone(mind.id);
           const shareTask = (drawnTaskId: string) => {
             if (grant?.kind === "check") grant.onShareTask?.(drawnTaskId);
             else if (grant?.kind === "conversation") hears?.onShareTask?.(mind.id, drawnTaskId);
@@ -14535,6 +14509,7 @@ export function createAgentAccess(
                 documentIds: [],
                 ...(checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
                 effects,
+                rules: { mindId: mind.id, clearPending: true },
                 nothingLeft: true as const,
               };
             }
@@ -14559,6 +14534,7 @@ export function createAgentAccess(
               ...(checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
               ...(readsUnknown && { readsUnknown: true }),
               effects: [...effects, READ_DOCUMENTS],
+              rules: { mindId: mind.id, clearPending: true },
               usageMeta: { mindId: mind.id, askedCheckHolds },
               nothingLeft: true as const,
             };
@@ -14604,6 +14580,7 @@ export function createAgentAccess(
                     notRead: checkNotRead !== null,
                   },
                   afterAlone ? "afterAlone" : "call",
+                  silentPreload ? DEFAULT_RESULT_BOUND : bound,
                 );
                 sent = rules.sent;
                 return rules.how;
@@ -14632,6 +14609,7 @@ export function createAgentAccess(
                               notRead: checkNotRead !== null,
                             },
                             afterAlone ? "afterAlone" : "call",
+                            DEFAULT_RESULT_BOUND,
                           );
                           return {
                             how: rules.how,
@@ -14652,8 +14630,12 @@ export function createAgentAccess(
             if (!silentPreload) workOut.checks(pairing.id, mind.id);
             const { task, sentences, passages, sheets, framingSheets, sheetFraming } = drawn.value;
             if (drawn.value.waits) {
-              return {
-                result: {
+              const callAgain = callFor(isConversation && input?.again === true);
+              const delivered = rulesTracker.deliverAlone({
+                mindId: mind.id,
+                rules: drawn.value.how ?? RULES_GIVEN,
+                sent,
+                singleResult: {
                   ...buildDrawn({
                     task,
                     sentences,
@@ -14662,15 +14644,18 @@ export function createAgentAccess(
                     how: drawn.value.how,
                     ...(drawn.value.facts !== undefined && { facts: drawn.value.facts }),
                   }),
-                  more: t("agents.check.rulesAlone", {
-                    call: callFor(isConversation && input?.again === true),
-                  }),
+                  more: t("agents.check.rulesAlone", { call: callAgain }),
                 },
+                call: callAgain,
+                prefixes: [drawn.value.facts],
+              });
+              return {
+                result: delivered.result,
                 count: 0,
                 documentIds: [],
                 ...(checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
                 effects,
-                rules: { mindId: mind.id, sent, alone: true },
+                rules: delivered.rules,
               };
             }
             // Rules drawn for sentences that all turned out too long were never given.
@@ -14695,7 +14680,8 @@ export function createAgentAccess(
                 ...(sentences.length > 0 &&
                   checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
                 effects: isConversation ? effects : [...effects, READ_DOCUMENTS],
-                rules: { mindId: mind.id, sent },
+                rules: { mindId: mind.id, sent, clearPending: true },
+                ...(silentPreload && { bound: DEFAULT_RESULT_BOUND }),
                 ...(tooLongVerdicts &&
                   tooLongVerdicts.length > 0 && {
                     checkReport: {
@@ -14808,11 +14794,11 @@ export function createAgentAccess(
               count: next.kind === "page" ? next.count : 0,
               documentIds: [],
               ...(checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
-              rules: { mindId: mind.id, sent: next.sent, alone: next.kind === "alone" },
-              usageMeta: {
-                mindId: mind.id,
-                askedCheckHolds,
-              },
+              rules:
+                next.kind === "alone"
+                  ? next.rules
+                  : { mindId: mind.id, sent: next.sent, clearPending: true },
+              usageMeta: { mindId: mind.id, askedCheckHolds },
             };
           }
           if (next.kind === "waits") {
@@ -14875,7 +14861,7 @@ export function createAgentAccess(
                 tasksGiven.push(offer.task);
                 hears?.onShareTask?.(mind.id, offer.task);
                 workOut.checks(pairing.id, mind.id);
-                commitRulesState({ mindId: mind.id, sent: offer.sent }, rulesGiven, rulesAlone);
+                rulesTracker.commit({ mindId: mind.id, sent: offer.sent, clearPending: true });
                 if (offer.disclosedDocumentIds.length > 0) {
                   recordToolDisclosure(
                     "check_mind_yourself",

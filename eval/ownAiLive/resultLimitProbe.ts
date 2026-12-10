@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { ANTIGRAVITY_RESULT_BYTES } from "../../src/core/agents/hostResultLimits";
 import {
   ALL_PROBE_FORMATS,
   ALL_PROBE_KINDS,
@@ -378,7 +379,10 @@ export async function runResultLimitProbe(
   const formats: readonly ProbeFormat[] =
     options.formats ?? (mode === "assert-bound" ? ["structured"] : ALL_PROBE_FORMATS);
   const sizes =
-    options.sizes ?? (mode === "assert-bound" ? [options.maxBytes ?? 8_000] : DEFAULT_PROBE_SIZES);
+    options.sizes ??
+    (mode === "assert-bound"
+      ? [options.maxBytes ?? ANTIGRAVITY_RESULT_BYTES]
+      : DEFAULT_PROBE_SIZES);
   const chineseExtraSizes =
     options.chineseExtraSizes ?? (mode === "measure" ? DEFAULT_CHINESE_EXTRA_SIZES : []);
 

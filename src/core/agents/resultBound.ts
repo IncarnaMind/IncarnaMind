@@ -196,6 +196,7 @@ const PROTECTED_KEYS = new Set([
   "left",
   "state",
   "more",
+  "how",
 ]);
 
 function mapValue(
