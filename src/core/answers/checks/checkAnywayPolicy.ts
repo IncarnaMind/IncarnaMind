@@ -146,6 +146,7 @@ export function updateOutsideMindCheck(
       unexamined: (previous?.unexamined ?? []).filter((key) => input.keys.has(key)),
       ...(previous?.unchecked && { unchecked: previous.unchecked }),
       ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+      ...(previous?.referenceEntries && { referenceEntries: previous.referenceEntries }),
     });
     return;
   }
@@ -177,5 +178,6 @@ export function updateOutsideMindCheck(
     unexamined: (previous?.unexamined ?? []).filter((key) => input.keys.has(key)),
     ...(unchecked.length > 0 && { unchecked }),
     ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
+    ...(previous?.referenceEntries && { referenceEntries: previous.referenceEntries }),
   });
 }

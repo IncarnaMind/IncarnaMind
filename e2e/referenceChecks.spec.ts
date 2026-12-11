@@ -106,6 +106,8 @@ test.afterEach(async () => {
 /** Launches with the own-AI stand-in and the Crossref stand-in, and checks the paper. */
 async function verifyPaper(width: number) {
   await writeFile(join(sources, "Memory paper.pdf"), PAPER);
+  // The stand-in names every Block of the reference list it is asked about as an entry (#4244).
+  await writeFile(join(scenarioDir, "check.json"), JSON.stringify({ references: "all" }));
   const claude = await installOwnAiDriverShim(ownBin);
   const { app, window } = await launchApp(dataDir, {
     ownAi: claude,
@@ -129,7 +131,7 @@ async function verifyPaper(width: number) {
   // One press checks the paper (#4170); its card holds the references line.
   const check = window.getByTestId("file-check").getByTestId("note-check");
   await pointAndClick(window, check);
-  await expect(check).not.toHaveAttribute("data-state", /check|checking/, { timeout: 60_000 });
+  await expect(check).not.toHaveAttribute("data-state", /^(check|checking)$/, { timeout: 60_000 });
   if (!(await window.getByTestId("file-check-card").isVisible()))
     await pointAndClick(window, check);
   await expect(window.getByTestId("references-line")).toBeVisible();
@@ -151,6 +153,9 @@ test("a checked file's references are looked up, and the invented one is flagged
   const asked = await recordConsentRequests(window);
 
   const line = window.getByTestId("references-line");
+  await expect(window.getByTestId("file-check-references-left-out")).toHaveText(
+    "4 reference entries aren’t checked as sentences.",
+  );
   await expect(line.getByTestId("references-sends")).toHaveText(
     "Sends 4 references, as written, to Crossref, OpenAlex or arXiv.",
   );
@@ -213,6 +218,9 @@ test("in Chinese and a narrow window, and in local mode, where it says why and o
   await pointAndClick(window, local.getByTestId("references-local-mode-off"));
 
   const line = window.getByTestId("references-line");
+  await expect(window.getByTestId("file-check-references-left-out")).toHaveText(
+    "4 条参考文献不作为句子核对。",
+  );
   await expect(line.getByTestId("references-sends")).toHaveText(
     "会把 4 条参考文献的原文发送给 Crossref、OpenAlex 或 arXiv。",
   );

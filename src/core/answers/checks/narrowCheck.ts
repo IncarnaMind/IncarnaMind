@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { recordCheckRead } from "../../../shared/checkRead";
+import { isSkippedLine } from "../../../shared/mindCheck";
 import type {
   NarrowCheckTarget,
   RunGrant,
@@ -105,7 +106,7 @@ export function isLineSkipped(
   if (sentence.inWorkbookCell && resolvedBasis) {
     return resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text);
   }
-  return skipped.has(sentence.key);
+  return isSkippedLine(skipped, sentence.blockId, sentence.key);
 }
 
 export function recordOutsideCheckRead(

@@ -1,5 +1,6 @@
 import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { everySentence } from "../../src/core/answers/checks/sentences";
@@ -23,11 +24,12 @@ import {
   healthSummary,
   type NoteHealth,
   noteHealth,
+  sentencesToCheck,
 } from "../../src/renderer/src/editor/healthCounts";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { KeptMark } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
-import { sentenceKey } from "../../src/shared/mindCheck";
+import { blockLineKey, sentenceKey } from "../../src/shared/mindCheck";
 import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
 import type { Verification } from "../../src/shared/verification";
 import {
@@ -388,6 +390,23 @@ describe("A Mind's health", () => {
 
     expect(healthOf(doc).toCheck).toHaveLength(3);
     expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(2);
+  });
+
+  // protects=a line a check left out with its Block is left out there alone, and a sentence still names the top-level Block it sits in, a table's for a cell (#4244); fails_when=the same words in another Block are left out too, or a cell's sentence names its cell, so a reply's table counts nothing left to check
+  test("a line left out with its Block is left out there alone, and a cell's sentence names its table (#4244)", () => {
+    const said = "The east breakwater was overtopped during the winter storms.";
+    const cell = { type: "paragraph", attrs: { id: "cell" }, content: [text(said)] };
+    const doc = docOf(
+      { type: "paragraph", attrs: { id: "body" }, content: [text(said)] },
+      { ...table(cell), attrs: { id: "t1" } },
+    );
+    const places = (...skipped: string[]) =>
+      sentencesToCheck(EditorState.create({ doc }), new Set(skipped)).map(({ blockId }) => blockId);
+
+    expect(places()).toEqual(["body", "t1"]);
+    expect(places(blockLineKey("cell", sentenceKey(said)))).toEqual(["body"]);
+    expect(places(blockLineKey("body", sentenceKey(said)))).toEqual(["t1"]);
+    expect(places(sentenceKey(said))).toEqual([]);
   });
 
   test("a sentence the last whole-Mind check didn't examine is still to check, and counted as not examined until a check marks it (#1682)", () => {

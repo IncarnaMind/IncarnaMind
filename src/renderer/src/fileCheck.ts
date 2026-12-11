@@ -10,6 +10,7 @@ import {
   type CheckItem,
   MIND_SETTINGS_FIELD,
 } from "../../core/api";
+import { mindCheckOf } from "../../shared/mindCheck";
 import {
   checkableReferences,
   type ListBlock,
@@ -48,6 +49,8 @@ export interface FileCheckView {
   marks: readonly FileCheckMark[];
   /** The entries of the file's reference list a service can look up. */
   references: readonly ListedReference[];
+  /** How many of them its check leaves out of the sentences it checks (#4244). */
+  referencesLeftOut: number;
   /** A workbook's cells as their table names them, by the cell's line. */
   cellNames: Readonly<Record<string, string>>;
 }
@@ -136,6 +139,7 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       verification,
       marks: fileCheckMarks(evaluation.claims, verification),
       references: checkableReferences(listBlocksOf(parsed.root)),
+      referencesLeftOut: mindCheckOf(parsed.doc)?.referenceEntries ?? 0,
       cellNames: verification?.workbook ? cellNamesOf(parsed.root) : {},
     };
   } finally {

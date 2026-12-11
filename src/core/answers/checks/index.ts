@@ -1988,6 +1988,7 @@ export function createChecks(given: ChecksOptions) {
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
     giveBackOutside: (task: string, share: CheckShare, redoIds?: ReadonlySet<string>) =>
       judgedOutside.giveBack(task, share, redoIds),
+    answerReferencesOutside: judgedOutside.answerReferences,
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>

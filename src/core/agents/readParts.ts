@@ -100,3 +100,12 @@ export function planParts(
   if (current.length > 0) parts.push(current);
   return parts;
 }
+
+/** A short fingerprint of a Passage's words, to tell one that changed from one only stored again. */
+export function wordsPrint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < text.length; at += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
+}

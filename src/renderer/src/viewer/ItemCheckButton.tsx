@@ -224,6 +224,13 @@ export function ItemCheckButton({
             onAgain={!running && !cardProblem ? runCheck : null}
           >
             {note}
+            {file && file.referencesLeftOut > 0 && (
+              <p data-testid="file-check-references-left-out" className="check-card-note">
+                {t(file.referencesLeftOut === 1 ? "references.leftOut.one" : "references.leftOut", {
+                  count: new Intl.NumberFormat(language).format(file.referencesLeftOut),
+                })}
+              </p>
+            )}
             {listKind && file && (
               <FileCheckList kind={listKind} file={file} everyResult={everyResult} goTo={shownAt} />
             )}
