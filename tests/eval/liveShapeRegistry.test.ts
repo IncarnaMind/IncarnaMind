@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadRegisteredShapes, loadStandardCases } from "../../eval/ownAiLive/shapeRegistry";
 
@@ -49,13 +50,14 @@ describe("live-profile self-registering shapes (#4321)", () => {
     expect(standard).toHaveLength(6);
   });
 
-  it("keeps profile.ts, fixtures.ts, and dryRunFake.mjs free of per-shape branches and lists", () => {
+  it("keeps profile.ts, fixtures.ts and the dry-run fake free of per-shape branches and lists", () => {
     const perShapeNames =
       /"(?:question|summary|check|scoped|check-one|check-conflict|meeting-templates|update-citation)"/;
     for (const rel of [
       "eval/ownAiLive/profile.ts",
       "eval/ownAiLive/fixtures.ts",
       "eval/ownAiLive/dryRunFake.mjs",
+      "eval/ownAiLive/dryRunShapes.mjs",
     ]) {
       const source = readFileSync(join(ROOT, rel), "utf8");
       expect(source, `${rel} should hold no per-shape literal names`).not.toMatch(perShapeNames);
@@ -123,6 +125,45 @@ describe("live-profile self-registering shapes (#4321)", () => {
       rmSync(work, { recursive: true, force: true });
     }
   });
+
+  it("loads a shape that imports ../fixtures without its extension in the profile and in the dry-run child", () => {
+    const work = mkdtempSync(join(tmpdir(), "im-4321-ext-"));
+    try {
+      mkdirSync(join(work, "shapes"));
+      writeFileSync(
+        join(work, "fixtures.ts"),
+        'export const PROBE_NAME: string = "probe";\n',
+        "utf8",
+      );
+      writeFileSync(
+        join(work, "shapes", "probe.ts"),
+        'import { PROBE_NAME } from "../fixtures";\n\nexport const shape = { name: PROBE_NAME, dryRun: { matchNote: () => false } };\n',
+        "utf8",
+      );
+      const names = (nodeArgs: string[], module: string, call: string) =>
+        execFileSync(
+          process.execPath,
+          [
+            ...nodeArgs,
+            "--input-type=module",
+            "-e",
+            `const m = await import(${JSON.stringify(pathToFileURL(join(ROOT, module)).href)});
+console.log((await m.${call}(process.argv[1])).map((each) => each.name).join());`,
+            join(work, "shapes"),
+          ],
+          { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        ).trim();
+
+      const profileArgs = ["--import", "./eval/ownAiLive/tsLoader.mjs"];
+      expect(names(profileArgs, "eval/ownAiLive/shapeRegistry.ts", "loadRegisteredShapes")).toBe(
+        "probe",
+      );
+      // The profile starts the fake with plain node, so no loader flag here.
+      expect(names([], "eval/ownAiLive/dryRunShapes.mjs", "loadDryRunHandlers")).toBe("probe");
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it("runs question,summary,check and scoped dry-run profiles cleanly via registered shapes", () => {
     const work = mkdtempSync(join(tmpdir(), "im-4321-dry-"));

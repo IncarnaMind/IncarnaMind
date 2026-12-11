@@ -9,9 +9,8 @@
  * so Allow once handling and `raw-asks.jsonl` wire capture are exercised end-to-end.
  */
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import { loadDryRunHandlers } from "./dryRunShapes.mjs";
 
 const rawArgs = process.argv.slice(2);
 const claudeCliMode = rawArgs.includes("--claude-cli");
@@ -181,27 +180,10 @@ function isChinese(text) {
   return /[\u4e00-\u9fff]/.test(text);
 }
 
-const SHAPES_DIR = fileURLToPath(new URL("./shapes", import.meta.url));
 let dryRunHandlersPromise = null;
 
-function loadDryRunHandlers() {
-  if (!dryRunHandlersPromise) {
-    dryRunHandlersPromise = (async () => {
-      const files = readdirSync(SHAPES_DIR)
-        .filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts") && !f.endsWith(".test.ts"))
-        .sort();
-      const handlers = [];
-      for (const file of files) {
-        const mod = await import(pathToFileURL(join(SHAPES_DIR, file)).href);
-        const shape = mod.shape ?? mod.default;
-        if (shape?.dryRun) {
-          handlers.push({ name: shape.name, ...shape.dryRun });
-        }
-      }
-      handlers.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.name.localeCompare(b.name));
-      return handlers;
-    })();
-  }
+function dryRunHandlers() {
+  dryRunHandlersPromise ??= loadDryRunHandlers();
   return dryRunHandlersPromise;
 }
 
@@ -465,7 +447,7 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
   const mindId = mindMatch?.[1] ?? session.lastMindId ?? "";
   if (mindId) session.lastMindId = mindId;
 
-  const handlers = await loadDryRunHandlers();
+  const handlers = await dryRunHandlers();
   const helpers = makeDryRunHelpers();
   const zh = isChinese(promptText);
   const hasScopeGuidance = promptText.includes("This note's Search scope is narrowed to:");
@@ -505,7 +487,7 @@ async function handleNotePrompt(session, sessionId, promptText, customEmit) {
 }
 
 async function handleStandalonePrompt(session, sessionId, promptText) {
-  const handlers = await loadDryRunHandlers();
+  const handlers = await dryRunHandlers();
   const helpers = makeDryRunHelpers();
   const zh = isChinese(promptText);
   for (const handler of handlers) {
