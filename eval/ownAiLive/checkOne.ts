@@ -31,12 +31,7 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { writeOpinionSentences } from "../../src/shared/opinions";
-import {
-  CHECK_ONE_ARCHIVE_DOC,
-  type FixtureDocument,
-  LIVE_CASES,
-  type LiveProgramId,
-} from "./fixtures";
+import { CHECK_ONE_ARCHIVE_DOC, type FixtureDocument, type LiveProgramId } from "./fixtures";
 import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
@@ -44,6 +39,7 @@ import {
   toNoteMode,
 } from "./hostTypes";
 import { inspectNoteSnapshot } from "./noteInspect";
+import { CHECK_CASES } from "./shapes/check";
 import {
   buildRequestProfile,
   type RequestProfile,
@@ -946,7 +942,7 @@ export async function runCheckOne(options: {
     } else if (!acpPairingId) {
       errors.push(`No hosted Note agent found for ${options.programId}`);
     } else {
-      const checkCase = LIVE_CASES.find((c) => c.lang === "en" && c.shape === "check");
+      const checkCase = CHECK_CASES.find((c) => c.lang === "en");
       const checkPrompt =
         checkCase?.notePrompt ??
         "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";

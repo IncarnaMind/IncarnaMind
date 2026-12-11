@@ -43,13 +43,14 @@ import {
   waitForDocumentsReady,
   waitWithTimeout,
 } from "./checkOne";
-import { type FixtureDocument, LIVE_CASES, type LiveProgramId, type PromptLang } from "./fixtures";
+import type { FixtureDocument, LiveProgramId, PromptLang } from "./fixtures";
 import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
   type LiveCoreHost,
   toNoteMode,
 } from "./hostTypes";
+import { CHECK_CASES } from "./shapes/check";
 
 const mindSchema = getSchema(noteExtensions());
 
@@ -972,7 +973,7 @@ export async function runCheckConflictRepeat(options: {
     } else if (!acpPairingId) {
       errors.push(`No hosted Note agent found for ${options.programId}`);
     } else {
-      const checkCase = LIVE_CASES.find((c) => c.lang === lang && c.shape === "check");
+      const checkCase = CHECK_CASES.find((c) => c.lang === lang);
       const checkPrompt =
         checkCase?.notePrompt ??
         "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";
