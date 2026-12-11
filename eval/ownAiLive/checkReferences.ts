@@ -271,7 +271,11 @@ export async function runCheckReferencesRepeat(options: {
       try {
         if (!documentId) throw new Error(`${file} (${lang}) wasn't added.`);
         const start = await host.checkItem({ item: { kind: "file", documentId } });
-        if (start.kind !== "own-ai" || start.start.kind !== "started") {
+        if (start.kind === "ask") {
+          errors.push(
+            `${options.programId} checks a file in its own app, where its entries are checked as sentences as before; this shape measures only a Check the app runs itself`,
+          );
+        } else if (start.kind !== "own-ai" || start.start.kind !== "started") {
           errors.push(`The Check didn't start on the own AI: ${JSON.stringify(start)}`);
         } else {
           targetId = start.targetId;
