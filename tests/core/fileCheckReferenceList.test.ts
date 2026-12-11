@@ -5,11 +5,15 @@
  * agree on is left out, counted on the file's card. Through the core's public interface, with the
  * scripted model standing in for the User's own AI.
  */
+import { EditorState } from "@tiptap/pm/state";
 import { beforeAll, describe, expect, test } from "vitest";
+import type { AgentCheckTask, AgentReported } from "../../src/core/agents/access";
+import { ANTIGRAVITY_RESULT_BYTES } from "../../src/core/agents/hostResultLimits";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
 import { mindCheckOf } from "../../src/shared/mindCheck";
-import { buildAgentShim, startAgentsCore } from "../helpers/agents";
+import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
@@ -121,6 +125,11 @@ async function checkFile(paragraphs: readonly string[], answer: Answer = reader,
     await client.settled();
     const marked = claimSpans(readMind(client), null).map(({ sentence }) => sentence.text);
     const record = mindCheckOf(client.doc);
+    /** The sentences the file's card counts, those its Check left out aside, with no mark shown. */
+    const counted = sentencesToCheck(
+      EditorState.create({ doc: readMind(client) }),
+      new Set(record?.skipped),
+    ).map(({ text }) => text);
     /** The paragraphs, headings aside, a sentence of which the model judged or carries a mark. */
     const judged = (texts: readonly string[]) =>
       paragraphs.filter(
@@ -132,9 +141,11 @@ async function checkFile(paragraphs: readonly string[], answer: Answer = reader,
       steps,
       record,
       asked,
+      drawn,
       checked: judged(drawn),
       marked: judged(marked),
       leftOut: record?.referenceEntries ?? 0,
+      counted,
     };
   } finally {
     core.close();
@@ -225,6 +236,79 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     );
     expect(checked).toEqual([...PROSE, BHATIA]);
     expect(leftOut).toBe(2);
+  });
+
+  // protects=an entry is left out by its Block, never by its words: the other of two entries with the same words stays to check unless the model names it too; fails_when=naming one entry leaves out its twin unjudged
+  test("of two entries with the same words, only the one the model names is left out", async () => {
+    const paragraphs = ["# Harbour report", ...PROSE, "# References", ALDRIDGE, ALDRIDGE, COLE];
+    const linesOf = (run: { drawn: string[] }) =>
+      run.drawn.filter((line) => ALDRIDGE.includes(line)).length;
+    const both = await checkFile(paragraphs);
+    expect(both.asked).toEqual([ALDRIDGE, ALDRIDGE, COLE]);
+    expect(linesOf(both)).toBe(0);
+    expect(both.leftOut).toBe(3);
+    expect(both.counted.filter((line) => ALDRIDGE.includes(line))).toEqual([]);
+
+    const first = await checkFile(paragraphs, (asked) => [
+      asked.findIndex(({ text }) => text === ALDRIDGE) + 1,
+      ...reader(asked.filter(({ text }) => text === COLE)),
+    ]);
+    const neither = await checkFile(paragraphs, () => []);
+    expect(linesOf(first)).toBeGreaterThan(0);
+    expect(linesOf(neither)).toBe(2 * linesOf(first));
+    expect(first.leftOut).toBe(2);
+    const counts = (run: { counted: string[] }) =>
+      run.counted.filter((line) => ALDRIDGE.includes(line));
+    expect(counts(first).length).toBeGreaterThan(0);
+    expect(counts(neither)).toEqual([...counts(first), ...counts(first)]);
+  });
+
+  // protects=an entry left out never takes a sentence of the body with the same words with it, whether the body repeats the whole entry or one of its sentences; fails_when=the body's copy goes unjudged
+  test("an entry the body repeats word for word is left out, and the body's copy is checked", async () => {
+    const said = "Sea levels at Berth 1 rose 4 cm in 2025.";
+    const repeating = `[3] Cole, M. (2019). ${said} Journal of Maritime Studies, 3(2), 5-9.`;
+    const paragraphs = [
+      "# Harbour report",
+      ...PROSE,
+      said,
+      BHATIA,
+      "# References",
+      ALDRIDGE,
+      BHATIA,
+      repeating,
+    ];
+    const run = await checkFile(paragraphs);
+    expect(run.asked).toEqual([ALDRIDGE, BHATIA, repeating]);
+    expect(run.leftOut).toBe(3);
+    expect(run.drawn.filter((line) => line === said)).toEqual([said]);
+    expect(run.drawn.filter((line) => BHATIA.includes(line)).join(" ")).toBe(BHATIA);
+    expect(run.counted.filter((line) => line === said)).toEqual([said]);
+    expect(run.counted.filter((line) => ALDRIDGE.includes(line))).toEqual([]);
+    const counts = ({ counted }: { counted: string[] }) =>
+      counted.filter((line) => BHATIA.includes(line));
+    const none = await checkFile(paragraphs, () => []);
+    expect(counts(run).length).toBeGreaterThan(0);
+    expect(counts(none)).toEqual([...counts(run), ...counts(run)]);
+  });
+
+  // protects=a sentence of the body repeated inside the list's run is left out there only when the model names it, and its copy in the body is checked either way; fails_when=leaving the copy in the list out skips the body's copy
+  test("a sentence of the body repeated inside the list is left out there alone", async () => {
+    const said = "Sea levels at Berth 1 rose 4 cm in 2025.";
+    const paragraphs = [
+      "# Harbour report",
+      ...PROSE,
+      said,
+      "# References",
+      ALDRIDGE,
+      said,
+      BHATIA,
+      COLE,
+    ];
+    const named = await checkFile(paragraphs, every);
+    expect(named.asked).toContain(said);
+    expect(named.drawn.filter((line) => line === said)).toEqual([said]);
+    const notNamed = await checkFile(paragraphs);
+    expect(notNamed.drawn.filter((line) => line === said)).toEqual([said, said]);
   });
 
   // protects=no answer, a bad answer, numbers never asked about, or the model naming more than it was shown leave nothing out because of them; fails_when=a reference list goes unjudged on an answer the code can't confirm
@@ -353,4 +437,90 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       expect({ lines, leftOut }).toEqual({ lines, leftOut: leftOutCount });
     }
   }, 120_000);
+
+  // protects=a file checked from an AI's own app, which takes the direct path, is checked as before: its entries as sentences, nothing asked and nothing left out, every page inside Antigravity's 10,000-byte bound; fails_when=the direct path drops an entry, asks a question it can't take the answer to, or a page passes the bound
+  test("from an AI's own app, a file's entries are checked as sentences, as before", async () => {
+    const entries = Array.from(
+      { length: 40 },
+      (_, at) =>
+        `[${at + 1}] Aldridge, A., Bhatia, B. and Cole, M. (${2000 + at}). Coastal sediment transport and harbour dredging records for berth ${at + 1}, a long-run survey. Journal of Maritime Studies, ${at + 1}(2), ${10 + at}-${30 + at}. doi:10.5555/jms.${2000 + at}.${at + 1}`,
+    );
+    const prose = Array.from(
+      { length: 16 },
+      (_, at) => `Berth ${at + 1} handled ${500 + at} vessels in 2025.`,
+    );
+    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+    const [log, report] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Harbour log.md", LOG),
+      await writeSourceFile(
+        sources,
+        "Report.md",
+        `${["# Harbour report", ...prose, "# References", ...entries].join("\n\n")}\n`,
+      ),
+    ]);
+    if (!log || !report) throw new Error("The files weren't added.");
+    await core.assignDocumentGroup(log.id, coast.id);
+    await core.assignDocumentGroup(report.id, coast.id);
+    await core.setAgentsEnabled(true);
+    const { pairing, launch } = await core.connectAgent({
+      name: "Antigravity",
+      client: "antigravity",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agy = await connectLegacyAgent(launch);
+    try {
+      const start = await core.checkItem({ item: { kind: "file", documentId: report.id } });
+      if (start.kind !== "ask") throw new Error(`The Check wasn't handed over: ${start.kind}`);
+      const mindId = start.targetId;
+      // As the Check button does for an AI IncarnaMind doesn't start itself: ask it to check.
+      await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+      const call = async <T>(name: string, args: Record<string, unknown>) => {
+        const text = resultText(await agy.callTool({ name, arguments: args }));
+        expect(Buffer.byteLength(text, "utf8"), name).toBeLessThanOrEqual(ANTIGRAVITY_RESULT_BYTES);
+        return JSON.parse(text) as T & { tooLongCount?: number };
+      };
+      const judged: string[] = [];
+      const asked: string[] = [];
+      let page = await call<AgentCheckTask>("check_mind_yourself", { mindId });
+      for (let round = 0; round < 40; round += 1) {
+        expect(page.tooLongCount ?? 0).toBe(0);
+        if (page.sentences.length === 0 && !page.more) break;
+        if (page.sentences.length === 0) {
+          page = await call<AgentCheckTask>("check_mind_yourself", { mindId, task: page.task });
+          continue;
+        }
+        judged.push(...page.sentences.map(({ text }) => text));
+        asked.push(...(page.references ?? []).map(({ text }) => text));
+        const reported: AgentReported = await call<AgentReported>("report_check", {
+          mindId,
+          task: page.task,
+          results: page.sentences.map(({ n }) => ({
+            n,
+            verdict: "not found",
+            explanation: "The Documents don't say.",
+          })),
+          ...(page.references && { references: reader(page.references) }),
+        });
+        if (!reported.sentences?.length || !reported.task) break;
+        page = {
+          ...page,
+          task: reported.task,
+          sentences: reported.sentences,
+          references: reported.references,
+        };
+      }
+      expect(asked).toEqual([]);
+      for (const sentence of prose) expect(judged).toContain(sentence);
+      for (const entry of entries) expect(judged.some((line) => entry.includes(line))).toBe(true);
+      const client = await connectToFileCheck(core, report.id);
+      await client.settled();
+      expect(mindCheckOf(client.doc)?.referenceEntries).toBeUndefined();
+    } finally {
+      await agy.close();
+      core.close();
+    }
+  }, 60_000);
 });

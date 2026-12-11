@@ -162,8 +162,8 @@ export function referenceAskIn<L extends { blockId: string }>(
       byBlock.set(line.blockId, [...(byBlock.get(line.blockId) ?? []), line]);
     }
   }
-  // A line is skipped by its words, so leaving one entry out can skip a line of another that
-  // reads the same; that entry is still asked about for the lines it has left.
+  // A Block with no line open was settled by an earlier page or Check; it is not asked about
+  // again, and the entries after it still are.
   const isWaiting = (blockId: string) => {
     const ofBlock = byBlock.get(blockId) ?? [];
     return (

@@ -16,7 +16,12 @@ import {
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
 import { perNote } from "../../../shared/memo";
-import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
+import {
+  blockLineKey,
+  readMindCheck,
+  sentenceKey,
+  writeMindCheck,
+} from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
 import { isClaim } from "../../../shared/sentences";
@@ -1701,13 +1706,18 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         content.editSettings(mindId, (settings) => {
           const run = readMindCheck(settings);
           if (!run) return;
+          // Each line by its Block, never by its words alone: the same words elsewhere in the
+          // file, in the body or in another entry, stay to check.
           const skipped = new Set([
             ...run.skipped,
-            ...lines.filter(leaves).map((line) => line.key),
+            ...lines.filter(leaves).map((line) => blockLineKey(line.blockId, line.key)),
           ]);
           const out = (blockId: string) => {
             const ofBlock = lines.filter((line) => line.blockId === blockId);
-            return ofBlock.length > 0 && ofBlock.every((line) => skipped.has(line.key));
+            return (
+              ofBlock.length > 0 &&
+              ofBlock.every((line) => skipped.has(blockLineKey(blockId, line.key)))
+            );
           };
           writeMindCheck(settings, {
             ...run,
@@ -2728,7 +2738,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         return {
           keys: new Set([
             ...every.map((each) => sentenceKey(each.text)),
-            ...lines.filter((each) => !each.inWorkbookCell).map((each) => each.key),
+            ...lines
+              .filter((each) => !each.inWorkbookCell)
+              .flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
             ...(resolvedAfter?.validSkipKeys ?? []),
           ]),
           sentences: marksAfter.length,

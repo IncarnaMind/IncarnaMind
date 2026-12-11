@@ -28,7 +28,7 @@ import { addedCouldChange, checkedSentence } from "../../../shared/claimChecks";
 import { partsToCheck } from "../../../shared/claimParts";
 import { ANALYSIS_REASONS } from "../../../shared/figureChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
+import { lineKeys, readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
@@ -596,7 +596,8 @@ export function createMindCheck(options: MindCheckOptions) {
       // A run keeps what makes no claim by its words, which a value cell can share with another
       // sentence or hold from a run before #2447: its figure is checked all the same.
       const leftOut = (sentence: SelectedSentence) =>
-        (skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
+        (lineKeys(sentence.blockId, sentence.text).some((key) => skipped.has(key)) &&
+          !inValueCell(sentence.figures)) ||
         opinions.some(
           (each) =>
             each.blockId === sentence.blockId &&
@@ -606,7 +607,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const keys = new Set(
         every
           .filter((sentence) => sentence.figures?.length || isClaim(sentence.text))
-          .map((sentence) => sentenceKey(sentence.text)),
+          .flatMap((sentence) => lineKeys(sentence.blockId, sentence.text)),
       );
       const widened = new Set<SelectedSentence>();
       const userOwned = new Set<SelectedSentence>();

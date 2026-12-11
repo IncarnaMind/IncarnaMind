@@ -50,7 +50,7 @@ import { readTableBinding } from "../../../shared/figureRuns";
 import { holdsFigures } from "../../../shared/figures";
 import type { InlineTextPiece } from "../../../shared/inlineText";
 import { memoized } from "../../../shared/memo";
-import { sentenceKey } from "../../../shared/mindCheck";
+import { isSkippedLine, sentenceKey } from "../../../shared/mindCheck";
 import {
   countSentence,
   countTable,
@@ -110,7 +110,10 @@ const UNCOUNTED: ReadonlySet<string> = new Set([
 /** What each sentence counts with, read the same way from the core and the window. */
 export interface SentenceInput {
   claims: readonly ShownClaim[];
-  /** The last whole-Mind check found these sentences make no claim, by `sentenceKey`. */
+  /**
+   * The last whole-Mind check found these sentences make no claim, by `sentenceKey`, or left
+   * them out with their Block, by `blockLineKey` (#4244).
+   */
   skipped?: ReadonlySet<string>;
   /** The last whole-Mind check couldn't tell whether these make a claim, by `sentenceKey`. */
   unexamined?: ReadonlySet<string>;
@@ -670,13 +673,14 @@ function eachSentence(
       const cellClaim = cellInfo
         ? workbookCellClaim(words.trim(), cellInfo.rowLabel, cellInfo.colHeading)
         : undefined;
+      const blockId = typeof ownId === "string" ? ownId : "";
       const skippedByWorkbook = !workbook
-        ? skipped.has(sentence.key) && !(value && hasFigures)
+        ? isSkippedLine(skipped, blockId, sentence.key) && !(value && hasFigures)
         : cellInfo
           ? perCellWorkbook && resolvedBasis && typeof ownId === "string"
             ? resolvedBasis.isSkipped(ownId, sentence.occurrence, words)
             : cellClaim !== undefined && skipped.has(sentenceKey(cellClaim))
-          : skipped.has(sentence.key);
+          : isSkippedLine(skipped, blockId, sentence.key);
       const state = checkedSentence({
         text: perCellWorkbook && cellClaim !== undefined ? cellClaim : words,
         hasFigures: hasFigures || (perCellWorkbook && cellInfo !== undefined),

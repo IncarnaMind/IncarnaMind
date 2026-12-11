@@ -29,6 +29,25 @@ export function sentenceKey(text: string): string {
   return (hash >>> 0).toString(36);
 }
 
+/**
+ * The key a line a check left out with its whole Block is kept by (#4244): the Block's id with the
+ * line's `sentenceKey`, so no line of another Block, whatever its words, is ever left out with it.
+ */
+export const blockLineKey = (blockId: string, key: string): string => `${blockId}:${key}`;
+
+/** The keys a line of a Block can be left out by: its words', and its Block's with its words. */
+export const lineKeys = (blockId: string, text: string): [string, string] => {
+  const key = sentenceKey(text);
+  return [key, blockLineKey(blockId, key)];
+};
+
+/** Whether a check left this line out: by its words, which make no claim, or with its Block. */
+export const isSkippedLine = (
+  skipped: ReadonlySet<string>,
+  blockId: string,
+  key: string,
+): boolean => skipped.has(key) || (blockId !== "" && skipped.has(blockLineKey(blockId, key)));
+
 /** The last whole-Mind check, or null for none (or one this version can't read). */
 export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
   const value = settings.get(KEY);

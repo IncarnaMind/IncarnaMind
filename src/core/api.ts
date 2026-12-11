@@ -9167,7 +9167,11 @@ export interface MindCheckRun {
   /** The Mind's sentences with a check then. */
   sentences: number;
   stop: RunStop | null;
-  /** The sentences it found make no claim, by `sentenceKey`, so a later run doesn't send them again. */
+  /**
+   * The sentences it found make no claim, by `sentenceKey`, so a later run doesn't send them again;
+   * and the lines of the Blocks it left out whole, such as a file's reference entries, by
+   * `blockLineKey` (#4244).
+   */
   skipped: string[];
   /**
    * The sentences the model decided nothing about, even asked twice (#1682), by `sentenceKey`:
@@ -9188,7 +9192,7 @@ export interface MindCheckRun {
    * removed, while User edits in other Blocks stay under `#3840`.
    */
   uncheckedBlocks?: string[];
-  /** Of `skipped`, how many entries of a file's reference list its model and code agreed on (#4244). */
+  /** How many entries of a file's reference list its model and code agreed on, left out whole (#4244). */
   referenceEntries?: number;
 }
 
