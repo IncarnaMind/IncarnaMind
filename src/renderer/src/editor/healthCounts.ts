@@ -673,14 +673,14 @@ function eachSentence(
       const cellClaim = cellInfo
         ? workbookCellClaim(words.trim(), cellInfo.rowLabel, cellInfo.colHeading)
         : undefined;
-      const blockId = typeof ownId === "string" ? ownId : "";
+      const lineBlock = typeof ownId === "string" ? ownId : "";
       const skippedByWorkbook = !workbook
-        ? isSkippedLine(skipped, blockId, sentence.key) && !(value && hasFigures)
+        ? isSkippedLine(skipped, lineBlock, sentence.key) && !(value && hasFigures)
         : cellInfo
           ? perCellWorkbook && resolvedBasis && typeof ownId === "string"
             ? resolvedBasis.isSkipped(ownId, sentence.occurrence, words)
             : cellClaim !== undefined && skipped.has(sentenceKey(cellClaim))
-          : isSkippedLine(skipped, blockId, sentence.key);
+          : isSkippedLine(skipped, lineBlock, sentence.key);
       const state = checkedSentence({
         text: perCellWorkbook && cellClaim !== undefined ? cellClaim : words,
         hasFigures: hasFigures || (perCellWorkbook && cellInfo !== undefined),
