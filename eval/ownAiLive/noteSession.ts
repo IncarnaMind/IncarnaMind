@@ -5,7 +5,7 @@ import type {
   NoteQuestion,
   NoteTurnEvent,
 } from "../../src/core/api";
-import { LIVE_CASES, type LiveShapeCase, type ProgramSpec, type PromptLang } from "./fixtures";
+import type { LiveShapeCase, ProgramSpec, PromptLang } from "./fixtures";
 import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
@@ -14,6 +14,7 @@ import {
   toNoteMode,
 } from "./hostTypes";
 import { buildAcceptProposalsUpdate, inspectNoteSnapshot } from "./noteInspect";
+import { loadStandardCases } from "./shapeRegistry";
 import type { AskRecord, CheckCounts, RunRow } from "./table";
 
 export interface NoteSequenceOptions {
@@ -240,7 +241,8 @@ export async function runNoteSequence(options: NoteSequenceOptions): Promise<Run
     if (noteMode !== undefined && mode !== undefined) {
       await applyVerifiedNoteMode(host, mindId, spec.id, mode, noteMode);
     }
-    const cases = LIVE_CASES.filter((c) => c.lang === lang);
+    const standardCases = await loadStandardCases();
+    const cases = standardCases.filter((c) => c.lang === lang);
     for (const testCase of cases) {
       const result = await runOneNoteTurn(
         host,
