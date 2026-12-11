@@ -1,5 +1,6 @@
 import crossSpawn from "cross-spawn";
-import { LIVE_CASES, type LiveShapeCase, type PromptLang } from "./fixtures";
+import type { LiveShapeCase, PromptLang } from "./fixtures";
+import { loadStandardCases } from "./shapeRegistry";
 import type { AskRecord, RunRow } from "./table";
 
 const CANCEL_GRACE_MS = 5_000;
@@ -297,8 +298,9 @@ export async function runStandaloneSequence(options: StandaloneOptions): Promise
   const rows: RunRow[] = [];
   const langs: PromptLang[] = ["en", "zh"];
 
+  const standardCases = await loadStandardCases();
   for (const lang of langs) {
-    const cases = LIVE_CASES.filter((c) => c.lang === lang);
+    const cases = standardCases.filter((c) => c.lang === lang);
     const client = new StandaloneAcpClient(options.tapCommand, options.acpArgs, options.docsDir);
     try {
       await client.request(
