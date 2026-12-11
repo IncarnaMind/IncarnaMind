@@ -8274,6 +8274,7 @@ export function createCore(adapters: CoreAdapters): Core {
       stopReply: (turnId) => ownAiChecks.stopReply(turnId),
       running: () => ownAiChecks.runningChecks(),
     },
+    inConversation: () => acpNarrowChecks,
     marksOf: (targetId) => {
       try {
         const marks = handedMarks(targetId, null);
@@ -8537,11 +8538,10 @@ export function createCore(adapters: CoreAdapters): Core {
     isBusy: (mindId) =>
       ownAiChecks.isRunning(mindId) ||
       ownAiConversations.runningTurns().some((turn) => turn.mindId === mindId),
-    askNarrow: ownAiConversations.askNarrow,
-    modeFor: ownAiConversations.modeFor,
-    turnNow: ownAiConversations.now,
-    stop: ownAiConversations.stop,
-    onTurn: (listener) => events.on("agents.noteTurn", listener),
+    conversations: ownAiConversations,
+    events,
+    language: () => settings.get().language,
+    everInstalled: everInstalledOwnAi,
   });
   const invalidateClientPreflight = (client?: string | null) => {
     if (client === undefined || client === null) {
@@ -11226,7 +11226,7 @@ export function createCore(adapters: CoreAdapters): Core {
     stopOwnAiCheck: async (mindId) => ownAiChecks.stop(mindId),
     listRunningChecks: async () => ({
       builtIn: checks.runningChecks(),
-      ownAi: ownAiChecks.runningChecks(),
+      ownAi: [...ownAiChecks.runningChecks(), ...(acpNarrowChecks?.runningWhole() ?? [])],
     }),
     async checkReplyWithOwnAi(turnId, pairingId) {
       if (

@@ -10,6 +10,7 @@ import type {
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
+import type { OwnCheckInConversation } from "./agents/ownCheckInConversation";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -13724,7 +13725,11 @@ export type OwnAiCheckProblem =
  * "problem", the agent that would run it can't now.
  */
 export type OwnAiCheckStart =
-  | { kind: "started"; pairing: AgentPairing }
+  /**
+   * `conversationId` and `turnId` where a program with no background Check asks in the Note's
+   * conversation instead (#4343): the turn its request went in.
+   */
+  | { kind: "started"; pairing: AgentPairing; conversationId?: string; turnId?: string }
   | { kind: "link" }
   | { kind: "stopped" }
   | {
@@ -13736,7 +13741,7 @@ export type OwnAiCheckStart =
     };
 
 /** A check on the User's own AI started in the background (#3937). */
-export interface OwnAiCheckStarted {
+export interface OwnAiCheckStarted extends OwnCheckInConversation {
   mindId: string;
   pairing: AgentPairing;
   at: string;

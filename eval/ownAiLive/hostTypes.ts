@@ -79,6 +79,11 @@ export interface LiveCoreHost {
     conversationId: string | null,
     mode: NoteMode | null,
   ): Promise<void>;
+  chooseNoteModel(
+    mindId: string,
+    conversationId: string | null,
+    model: string | null,
+  ): Promise<void>;
   askInNote(input: NoteRequestInput): Promise<NoteRequestStart>;
   stopInNote(conversationIdOrMindId: string): Promise<void>;
   answerInNote(conversationId: string, questionId: string, answer: NoteAnswer): Promise<void>;
@@ -105,4 +110,29 @@ export interface LiveCoreHost {
   }): Promise<{ meetingId: string; mindId: string; transcriptDocumentId: string }>;
   setMeetingWriteupTemplate?(meetingId: string, templateId: string | null): Promise<unknown>;
   close(): Promise<void>;
+}
+
+/**
+ * The Note's Check pressed as the window's button presses it (`checkItem`): on a program with no
+ * background Check it asks in the Note's conversation (#4343). The turn it asked in, or why not.
+ */
+export async function pressNoteCheck(
+  host: Pick<LiveCoreHost, "checkItem" | "chooseNoteMode" | "chooseNoteModel">,
+  mindId: string,
+  pairingId: string,
+  choice: { mode?: NoteMode; model?: string | null } = {},
+): Promise<
+  { kind: "started"; conversationId: string; turnId: string } | { kind: "error"; error: string }
+> {
+  if (choice.mode !== undefined) await host.chooseNoteMode(mindId, null, choice.mode);
+  if (choice.model) await host.chooseNoteModel(mindId, null, choice.model);
+  const start = await host.checkItem({ item: { kind: "note", mindId }, pairingId });
+  if (start.kind === "own-ai" && start.start.kind === "started") {
+    const { conversationId, turnId } = start.start;
+    if (conversationId && turnId) return { kind: "started", conversationId, turnId };
+  }
+  return {
+    kind: "error",
+    error: `Check did not ask in the Note's conversation: ${JSON.stringify(start)}`,
+  };
 }

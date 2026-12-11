@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
@@ -26,6 +26,7 @@ import {
 import {
   assertNoBuiltInChatModel,
   connectOwnAiStandIn,
+  installAcpDryRunShim,
   installOwnAiDriverShim,
   writeOwnAiCheckConfig,
   writeOwnAiControl,
@@ -35,7 +36,6 @@ const SPRING = "Spring tides come at new moon and at full moon.";
 const TARGET = "Harbours publish the times of high water every 12 months.";
 const ALPINE = "Alpine glaciers retreat fastest during warm summers.";
 const OPINION = "Coastal walks feel calmer at dusk.";
-const DRY_RUN_ACP_PATH = resolve(__dirname, "../eval/ownAiLive/dryRunFake.mjs");
 
 async function expectCardShowsAllContent(
   window: Page,
@@ -66,19 +66,6 @@ async function expectCardShowsAllContent(
     expect(box.y).toBeGreaterThanOrEqual(cardBox.y - 2);
     expect(box.y + box.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 2);
   }
-}
-
-async function installAcpDryRunShim(binDir: string): Promise<string> {
-  if (process.platform === "win32") {
-    const shim = join(binDir, "antigravity.cmd");
-    await writeFile(shim, `@echo off\r\n"${process.execPath}" "${DRY_RUN_ACP_PATH}" %*\r\n`);
-    return shim;
-  }
-  const shim = join(binDir, "antigravity");
-  const sq = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-  await writeFile(shim, `#!/bin/sh\nexec ${sq(process.execPath)} ${sq(DRY_RUN_ACP_PATH)} "$@"\n`);
-  await chmod(shim, 0o755);
-  return shim;
 }
 
 async function applySettings(window: Page, update: number[]) {

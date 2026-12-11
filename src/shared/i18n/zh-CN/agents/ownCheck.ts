@@ -40,6 +40,8 @@ export const messages = {
   "agents.ownCheck.problem.partly-checked.one": "有 1 句未能核对。其余标记保持不变。再试一次。",
   "agents.ownCheck.problem.plan-limit":
     "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
+  "agents.ownCheck.problem.plan-limit.other":
+    "{agent} 已停止：你的 {agent} 订阅或 API 密钥已达用量上限。稍后再试。",
   "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.refused": "这次核对已停止，因为同一份报告无法接受。再试一次。",
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",

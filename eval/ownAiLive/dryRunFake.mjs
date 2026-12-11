@@ -6,10 +6,12 @@
  * `session/cancel`. When `session/new` passes IncarnaMind's MCP server, spawns it over stdio and
  * calls real IncarnaMind Tools (`search`, `read_passages`, `propose_changes`, `check_mind_yourself`,
  * `report_check`). Emits real `session/request_permission` asks on both Note and standalone runs
- * so Allow once handling and `raw-asks.jsonl` wire capture are exercised end-to-end.
+ * so Allow once handling and `raw-asks.jsonl` wire capture are exercised end-to-end. While the file
+ * `INCARNAMIND_DRY_PROMPT_HOLD_FILE` names exists, `session/prompt` waits; then, while the one
+ * `INCARNAMIND_DRY_PROMPT_FAULT_FILE` names exists, it fails with a usage limit.
  */
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { loadDryRunHandlers } from "./dryRunShapes.mjs";
 
 const rawArgs = process.argv.slice(2);
@@ -703,6 +705,10 @@ async function onMessage(msg) {
     }
 
     if (msg.method === "session/prompt") {
+      const hold = process.env.INCARNAMIND_DRY_PROMPT_HOLD_FILE;
+      while (hold && existsSync(hold)) await new Promise((resolve) => setTimeout(resolve, 100));
+      const fault = process.env.INCARNAMIND_DRY_PROMPT_FAULT_FILE;
+      if (fault && existsSync(fault)) throw new Error("Usage limit reached for this model. Try again later.");
       const sessionId = msg.params?.sessionId;
       const session = sessions.get(sessionId);
       const promptText = extractPromptText(msg.params?.prompt);

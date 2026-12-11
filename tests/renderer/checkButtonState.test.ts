@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { ownCheckProblemKey } from "../../src/renderer/src/components/agents/agentWords";
 import {
   type CheckButtonInput,
   checkButtonOf,
@@ -6,7 +7,10 @@ import {
 } from "../../src/renderer/src/editor/checkButtonState";
 import type { FileCheckOutcome } from "../../src/renderer/src/itemCheck";
 import type { NoteState } from "../../src/renderer/src/noteState";
-import { itemCheckButtonView } from "../../src/renderer/src/viewer/fileCheckProblem";
+import {
+  fileCheckProblem,
+  itemCheckButtonView,
+} from "../../src/renderer/src/viewer/fileCheckProblem";
 import { translate } from "../../src/shared/i18n";
 
 /*
@@ -413,6 +417,13 @@ for (const language of ["en", "zh-CN"] as const) {
         { kind: "not-ready", readiness: { ready: false, reason: "no-provider" } },
         { kind: "not-asked", reason: "no-documents" },
         { kind: "not-asked", reason: "not-ready" },
+        {
+          kind: "not-asked",
+          reason: "conversation-only",
+          agent: "Antigravity",
+          can: ["Claude Code"],
+          installed: true,
+        },
       ];
       for (const outcome of nonFailures) {
         const view = itemCheckButtonView({ ...base, outcome }, t, language);
@@ -449,6 +460,58 @@ for (const language of ["en", "zh-CN"] as const) {
         title: translate(language, "checkButton.nothingToCheck"),
         disabled: true,
       });
+    });
+
+    // protects=#4343: a file's Check on a program that checks only in a Note's conversation says so in one line and leads to Settings: when a program that checks files is on this computer it says to choose it there, and only when none is does it say to install one; fails_when=the line tells the User to install a program they already have, names no program, or the card offers Check again
+    test("a file's Check where only a conversation checks says to choose an installed program, or install one", () => {
+      const line = (can: string[], installed: boolean) =>
+        fileCheckProblem(
+          { kind: "not-asked", reason: "conversation-only", agent: "Antigravity", can, installed },
+          t,
+          language,
+        );
+      const expected = {
+        en: [
+          "Antigravity can’t check files. Choose Claude Code or Codex in Settings › AI to check them.",
+          "Antigravity can’t check files. Choose Claude Code in Settings › AI to check them.",
+          "Antigravity can’t check files. Install Claude Code, Codex, OpenCode, or Qwen Code to check them.",
+        ],
+        "zh-CN": [
+          "Antigravity 无法核对文件。在“设置 › AI”中选择 Claude Code 或 Codex 即可核对。",
+          "Antigravity 无法核对文件。在“设置 › AI”中选择 Claude Code 即可核对。",
+          "Antigravity 无法核对文件。安装 Claude Code、Codex、OpenCode 或 Qwen Code 后即可核对。",
+        ],
+      }[language];
+      expect(line(["Claude Code", "Codex"], true)).toEqual({
+        words: expected[0],
+        next: "settings",
+      });
+      expect(line(["Claude Code"], true)).toEqual({ words: expected[1], next: "settings" });
+      expect(line(["Claude Code", "Codex", "OpenCode", "Qwen Code"], false)).toEqual({
+        words: expected[2],
+        next: "settings",
+      });
+    });
+
+    // protects=#4343: a Check that hits its program's limit names that program's plan; only Claude Code's names the Claude plan; fails_when=Antigravity's or Codex's limit says "your Claude plan"
+    test("a Check that hits its limit names the program's own plan", () => {
+      const line = (client: string, agent: string) =>
+        t(ownCheckProblemKey("plan-limit", client), { agent });
+      const expected = {
+        en: [
+          "Antigravity stopped: your Antigravity plan or API key has reached its limit. Try again later.",
+          "Codex stopped: your Codex plan or API key has reached its limit. Try again later.",
+          "Claude Code stopped: your Claude plan or API key has reached its limit. Try again later.",
+        ],
+        "zh-CN": [
+          "Antigravity 已停止：你的 Antigravity 订阅或 API 密钥已达用量上限。稍后再试。",
+          "Codex 已停止：你的 Codex 订阅或 API 密钥已达用量上限。稍后再试。",
+          "Claude Code 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
+        ],
+      }[language];
+      expect(line("antigravity", "Antigravity")).toBe(expected[0]);
+      expect(line("codex", "Codex")).toBe(expected[1]);
+      expect(line("claude-code", "Claude Code")).toBe(expected[2]);
     });
   });
 }

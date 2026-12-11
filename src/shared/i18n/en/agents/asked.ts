@@ -3,6 +3,8 @@ export const messages = {
   "agents.asked.changing": "Changing the words you selected in {agent}.",
   "agents.asked.checkAgain": "Check again",
   "agents.asked.checking": "Checking this note in {agent}.",
+  "agents.asked.queued": "Starts after {agent} finishes.",
+  "agents.asked.checking.file": "Checking this file in {agent}.",
   "agents.asked.copied": "Copied for {agent}: paste the request there and send it.",
   "agents.asked.opened": "Asked {agent}: send the request there.",
   "agents.asked.organizing": "Organizing your Documents in {agent}.",

@@ -1,5 +1,6 @@
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { listOf } from "../../../shared/i18n/join";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import type { FileCheckOutcome } from "../itemCheck";
 import type { NoteState } from "../noteState";
@@ -10,6 +11,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
+  language: Language,
 ): { words: string; next: "again" | "settings" | "connect" } | null {
   switch (outcome.kind) {
     case "checked":
@@ -48,6 +50,13 @@ export function fileCheckProblem(
           return { words: t("checks.file.beyondReach"), next: "settings" };
         case "no-documents":
           return { words: t("verify.noDocuments.all"), next: "again" };
+        case "conversation-only": {
+          const names = listOf(outcome.can, language, "disjunction");
+          const key = outcome.installed
+            ? "checks.file.conversationOnly"
+            : "checks.file.conversationOnly.none";
+          return { words: t(key, { agent: outcome.agent, names }), next: "settings" };
+        }
       }
   }
 }
@@ -73,7 +82,8 @@ export function itemCheckButtonView(
   t: Translate,
   language: Language,
 ): CheckButtonView {
-  const problem = input.outcome && !input.appRunning ? fileCheckProblem(input.outcome, t) : null;
+  const problem =
+    input.outcome && !input.appRunning ? fileCheckProblem(input.outcome, t, language) : null;
   const askedFailed = input.asked?.failed === true;
   const checkFailed = input.outcome?.kind === "failed" && problem !== null;
   const nothingToCheck =

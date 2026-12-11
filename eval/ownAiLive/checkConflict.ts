@@ -48,9 +48,9 @@ import {
   applyVerifiedNoteMode,
   type LiveConversationMode,
   type LiveCoreHost,
+  pressNoteCheck,
   toNoteMode,
 } from "./hostTypes";
-import { CHECK_CASES } from "./shapes/check";
 
 const mindSchema = getSchema(noteExtensions());
 
@@ -973,10 +973,6 @@ export async function runCheckConflictRepeat(options: {
     } else if (!acpPairingId) {
       errors.push(`No hosted Note agent found for ${options.programId}`);
     } else {
-      const checkCase = CHECK_CASES.find((c) => c.lang === lang);
-      const checkPrompt =
-        checkCase?.notePrompt ??
-        "Check every claim in this Note against the shared Documents using check_mind_yourself and report_check, then report the verdict counts.";
       let activeConversationId: string | null = null;
       let activeTurnId: string | null = null;
       const answeredIds = new Set<string>();
@@ -1021,16 +1017,12 @@ export async function runCheckConflictRepeat(options: {
         processTurnEvent(ev);
       });
       try {
-        const start = await host.askInNote({
-          mindId,
-          words: checkPrompt,
-          pairingId: acpPairingId,
-          conversationId: null,
-          ...(noteMode !== undefined ? { mode: noteMode } : {}),
-          ...(requestModel ? { model: requestModel } : {}),
+        const start = await pressNoteCheck(host, mindId, acpPairingId, {
+          ...(noteMode !== undefined && { mode: noteMode }),
+          ...(requestModel && { model: requestModel }),
         });
         if (start.kind !== "started") {
-          errors.push(`Whole-Note askInNote=${start.kind}`);
+          errors.push(`Whole-Note ${start.error}`);
         } else {
           activeConversationId = start.conversationId;
           activeTurnId = start.turnId;
