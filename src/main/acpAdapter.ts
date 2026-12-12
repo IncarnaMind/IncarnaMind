@@ -2132,7 +2132,7 @@ export async function runAcpSealedCheck(
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
       const given = directTool !== null && run.tools.includes(directTool);
-      if (given) bare.ours(directTool);
+      if (given) bare.ours(directTool, callId);
       else {
         const over = acpStrayCall(bare, merged, callId);
         if (over !== null) return stray(over);

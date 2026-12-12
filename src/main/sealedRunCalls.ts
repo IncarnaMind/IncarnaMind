@@ -58,9 +58,15 @@ export function bareNames(
   const counted = new Set<string>();
   let inARow = 0;
   let total = 0;
+  /** Whether call `id` is told for the first time, as a call is told again in its whole message. */
+  const first = (id: string) => {
+    if (id === "") return true;
+    if (counted.has(id)) return false;
+    counted.add(id);
+    return true;
+  };
   const slip = (name: string, id: string) => {
-    if (id !== "" && counted.has(id)) return null;
-    if (id !== "") counted.add(id);
+    if (!first(id)) return null;
     inARow += 1;
     total += 1;
     if (inARow >= BARE_NAMES_IN_A_ROW) return `${name} without its prefix ${inARow} times in a row`;
@@ -72,8 +78,8 @@ export function bareNames(
   };
   return {
     /** A call of one of the run's Tools by its right name: the count in a row starts again. */
-    ours(tool: unknown) {
-      if (typeof tool === "string" && given.has(tool)) inARow = 0;
+    ours(tool: unknown, id: string) {
+      if (first(id) && typeof tool === "string" && given.has(tool)) inARow = 0;
     },
     /**
      * A call that isn't one of the run's Tools by its right name: `what` the run stops for, or
@@ -133,7 +139,7 @@ export function claudeStrayCalls(
       const { type, name } = part;
       if (typeof type !== "string" || !type.endsWith("tool_use")) return;
       if (type === "tool_use" && typeof name === "string" && name.startsWith(prefix)) {
-        bare.ours(name.slice(prefix.length));
+        bare.ours(name.slice(prefix.length), typeof part.id === "string" ? part.id : "");
         return;
       }
       const id = typeof part.id === "string" ? part.id : "";

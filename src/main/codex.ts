@@ -1019,7 +1019,7 @@ async function execute(
           if (over !== null) throw new OutsideError("outside", over);
           return undefined;
         }
-        if (item.server === SERVER) bare.ours(item.tool);
+        if (item.server === SERVER) bare.ours(item.tool, id);
         if (message.type === "item.started") {
           calls.add(id);
           progress?.({ kind: "tool", name: String(item.tool) });

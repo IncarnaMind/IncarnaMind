@@ -468,6 +468,30 @@ describe("a check run on the User's own Claude Code", () => {
       message:
         "A check run on Claude Code showed report_check without its prefix 3 times in a row, so it was stopped.",
     });
+
+    // A call by the right name told again in its whole message, after a bare one, starts nothing again.
+    const right = {
+      type: "tool_use",
+      id: "r1",
+      name: "mcp__incarnamind__read_passages",
+      input: {},
+    };
+    const slip = { type: "tool_use", id: "b1", name: "report_check", input: {} };
+    useClaude({
+      run: session([
+        init(),
+        starts(right),
+        starts(slip),
+        { type: "assistant", message: { content: [right, slip] } },
+        ...bare("report_check", "b2"),
+        ...bare("report_check", "b3"),
+        done,
+      ]),
+    });
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
+    expect(warn.mock.calls.map((each) => each.join(" ")).at(-1)).toBe(
+      "A run of the User's own AI failed: StrayRunError (report_check without its prefix 3 times in a row)",
+    );
   });
 
   // protects=every stop for a tool a sealed run may not have or call writes the tool's or server's name, never a call's input, into the run's own record and the log, so one stop is enough to know what it was (#4348); fails_when=a stop says only that it was a tool of its own
