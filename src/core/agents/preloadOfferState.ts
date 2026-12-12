@@ -31,10 +31,18 @@ export function createPreloadOfferState<R>(deps: {
   liveReach: () => ReadonlySet<string>;
   documentsNamed: (documentIds: readonly string[]) => { id: string; contentHash?: string }[];
   passage: (passageId: string) => { contentHash?: string } | null;
+  /** How a Transcript's speakers are named now: a rename changes what its Passages show (#4341). */
+  speakersOf: (documentId: string) => string;
   recordDisclosure: (docIds: readonly string[]) => void;
   recordActivity: (entry: PreloadOfferActivity) => void;
   reportError: (error: unknown) => void;
 }) {
+  const withSpeakers = (versions: Map<string, string | undefined>) => {
+    for (const [id, hash] of versions) {
+      if (hash !== undefined) versions.set(id, `${hash}\u0002${deps.speakersOf(id)}`);
+    }
+    return versions;
+  };
   const drawnVersions = (passages: readonly { passageId: string; documentId: string }[]) => {
     const ids = [...new Set(passages.map((each) => each.documentId))];
     const versions = new Map(deps.documentsNamed(ids).map((doc) => [doc.id, doc.contentHash]));
@@ -48,10 +56,10 @@ export function createPreloadOfferState<R>(deps: {
         versions.set(each.documentId, live.contentHash);
       }
     }
-    return versions;
+    return withSpeakers(versions);
   };
   const liveVersions = (documentIds: readonly string[]) =>
-    new Map(deps.documentsNamed(documentIds).map((doc) => [doc.id, doc.contentHash]));
+    withSpeakers(new Map(deps.documentsNamed(documentIds).map((doc) => [doc.id, doc.contentHash])));
   let nextSilent: SilentPreloadState<AgentCheckTask> | undefined;
   let pending: PendingPreloadOffer<R> | null = null;
   let prepared: PreparedPreloadDelivery<R> | null = null;

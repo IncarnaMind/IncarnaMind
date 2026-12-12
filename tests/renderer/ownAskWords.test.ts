@@ -6,6 +6,7 @@
  * acts (#3762).
  */
 import { describe, expect, it, test } from "vitest";
+import { NOTE_CONVERSATION_CLIENTS } from "../../src/core/agents/clients";
 import { AGENT_TOOLS, type NoteAction, type NoteSuggested } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import {
@@ -480,6 +481,20 @@ describe("a done step with no name", () => {
     expect(ownToolText("constructor", false, false, t)).toBe(t("noteColumn.done.ownTool"));
     for (const name of ["ToolSearch", "Agent", "TodoWrite"]) {
       expect(ownToolText(name, false, false, t)).not.toBe(t("noteAsk.pill.working"));
+    }
+  });
+});
+
+describe("what a note's request sends, once taken back", () => {
+  // protects=every program's words for what a note's request sends say that taking it back can't recall a request already sent, or what it carried, such as a Transcript put into it (#4341); fails_when=a program's line leaves that out
+  test.each([
+    ["en", "Taking this back can’t recall a request already sent, or what it carried"],
+    ["zh-CN", "在这里撤回无法收回已经发出的请求及其附带的内容"],
+  ] as const)("%s", (language, words) => {
+    for (const client of NOTE_CONVERSATION_CLIENTS) {
+      expect(translate(language, dataKindKey("hosted-agents", "note-requests", client))).toContain(
+        words,
+      );
     }
   });
 });
