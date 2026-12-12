@@ -139,6 +139,7 @@ import {
   runQwenSealedCheck,
   sweepQwenRuns,
 } from "./qwenAcp";
+import { claudeStrayCalls, StrayRunError } from "./sealedRunCalls";
 import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
@@ -290,17 +291,6 @@ const failureOf = (category: unknown): OwnAiFailure | null =>
 
 const endedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
   result.terminal_reason === "prompt_too_long" ? "too-long" : null;
-
-/**
- * The run showed something no check run should: a flag didn't hold. The flags are what hold the
- * run to IncarnaMind's Tools; this only notices when they didn't, so anything it can't read stops.
- */
-class StrayRunError extends Error {
-  constructor(what: string) {
-    super(`A check run on Claude Code showed ${what}, so it was stopped.`);
-    this.name = `StrayRunError (${what})`;
-  }
-}
 
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.local/bin/claude`. */
 function resolveCommand(command: string): Promise<string | null> {
@@ -1896,12 +1886,9 @@ export function createOwnAi({
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);
       const { own } = request;
       // A call to one of IncarnaMind's other Tools is denied by Claude Code and refused by the
-      // server; any other call, of a tool of its own or one its servers run, stops a sealed run.
-      const stray = (part: Record<string, unknown>) =>
-        !own &&
-        typeof part.type === "string" &&
-        part.type.endsWith("tool_use") &&
-        !(part.type === "tool_use" && ours(part.name));
+      // server, and one by the bare name of the run's own Tools refused by Claude Code (#4348); any
+      // other call, of a tool of its own or one its servers run, stops a sealed run.
+      const strays = claudeStrayCalls(SERVER, request.tools, request.trace);
       // A run with its own abilities (#3653): its own calls as they go, by their ids, and until when
       // each command of them may run silently, as Claude Code's own time for it.
       const ownCalls = new Map<string, NonNullable<ReturnType<typeof actionOf>>>();
@@ -2403,9 +2390,7 @@ export function createOwnAi({
               // A call stops the run as it starts, not once it has been written whole.
               if (event.type === "content_block_start") {
                 if (!begun) throw new StrayRunError("a reply before its start");
-                if (stray(object(event.content_block))) {
-                  throw new StrayRunError("a call to a tool of its own");
-                }
+                if (!own) strays.call(object(event.content_block));
               }
               if (begun) {
                 thinking.observe(message);
@@ -2449,20 +2434,7 @@ export function createOwnAi({
               return;
             }
             if (message.type === "system" && message.subtype === "init") {
-              const { tools, mcp_servers: servers } = message;
-              // Only IncarnaMind's server, connected, and its Tools: anything else, a flag didn't hold.
-              if (!own && (!Array.isArray(tools) || !tools.every(ours))) {
-                throw new StrayRunError("a tool of its own, or no list of its tools");
-              }
-              if (
-                !own &&
-                (!Array.isArray(servers) ||
-                  servers.length !== 1 ||
-                  object(servers[0]).name !== SERVER ||
-                  object(servers[0]).status !== "connected")
-              ) {
-                throw new StrayRunError("another server, or IncarnaMind's not connected");
-              }
+              if (!own) strays.start(message);
               mode(message.permissionMode);
               session = typeof message.session_id === "string" ? message.session_id : null;
               begun = true;
@@ -2502,7 +2474,7 @@ export function createOwnAi({
               ) {
                 progress?.({ kind: "said", text: part.text });
               }
-              if (stray(part)) throw new StrayRunError("a call to a tool of its own");
+              if (!own) strays.call(part);
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
               if (!isToolUse) continue;
               if (part.type === "tool_use") whole(part);

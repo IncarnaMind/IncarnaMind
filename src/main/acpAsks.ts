@@ -47,7 +47,7 @@ const nonEmptyObject = (value: unknown): Record<string, unknown> | null => {
 };
 
 /** Extracts the tool name from `toolCall.name`, `_meta.toolName`, or `_meta.tool`. */
-function toolNameOf(toolCall: Record<string, unknown>): string {
+export function acpToolName(toolCall: Record<string, unknown>): string {
   const direct = text(toolCall.name);
   if (direct !== "") return direct;
   const meta = object(toolCall._meta);
@@ -122,7 +122,7 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
       ? geminiMcp.tool
       : null;
   }
-  const explicitName = toolNameOf(toolCall);
+  const explicitName = acpToolName(toolCall);
   if (explicitName !== "") return ourToolFromName(explicitName, server);
 
   const callId = text(toolCall.toolCallId);
@@ -247,7 +247,7 @@ export function actionOfAcpTool(
     isQuestion = false,
   }: { forCard?: boolean; executeTitleIsCommand?: boolean; isQuestion?: boolean } = {},
 ): NoteAction | null {
-  const name = toolNameOf(toolCall);
+  const name = acpToolName(toolCall);
   const title = text(toolCall.title);
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
