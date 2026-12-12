@@ -121,7 +121,9 @@ export interface ClaudeCodeTurn {
 
 export const SYSTEM_PROMPT_FILE = "system-prompt.txt";
 
-export function buildClaudeCodeArgs(turn: ClaudeCodeTurn): string[] {
+export function buildClaudeCodeArgs(
+  turn: Pick<ClaudeCodeTurn, "server" | "own" | "model" | "session" | "partial" | "scratch">,
+): string[] {
   const { server } = turn;
   const kept = [
     ...(turn.model ? ["--model", turn.model] : []),
