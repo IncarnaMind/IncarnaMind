@@ -7723,6 +7723,7 @@ export function createCore(adapters: CoreAdapters): Core {
         checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
+      workbookCellPageCap: adapters.workbookCellPageCap,
       allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
       show: (place) => events.emit("agents.citationShown", place),
       opened: (opened) => events.emit("agents.opened", opened),

@@ -7,6 +7,7 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
+import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
 import type {
   AgentLaunch,
@@ -364,7 +365,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const stop = new AbortController();
     const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
     const signal = AbortSignal.any([options.lifetime, stop.signal, canceled, deadline]);
-    const traceScope = target.kind === "reply" ? target.conversationId : target.scopeMindId;
+    const traceScope =
+      target.kind === "reply"
+        ? target.conversationId
+        : (fileCheckIdOf(target.scopeMindId) ?? target.scopeMindId);
     const trace = traceBackgroundCheck(options, traceScope, pairing.id, client, signal);
     const clock = options.clock ?? Date.now;
     const startedAtMs = clock();

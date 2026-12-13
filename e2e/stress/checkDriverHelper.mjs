@@ -5,6 +5,7 @@
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { judgeWorkbookCell } from "../../eval/ownAiLive/workbookDryRunJudge.mjs";
 
 const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
 const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe|recommend)\b|我们认为|我认为|建议/i;
@@ -422,8 +423,10 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
   batch = await drawIfWaiting(batch);
   let totalMarked = 0;
   let steppedCount = 0;
+  const workbookRowCache = new Map();
+  const isWorkbookDryRun = process.env.INCARNAMIND_DRY_RUN_WORKBOOK_CHECK === "1";
 
-  for (let round = 0; round < 60; round += 1) {
+  for (let round = 0; round < 200; round += 1) {
     const sentences = Array.isArray(batch?.sentences) ? batch.sentences : [];
     const task = typeof batch?.task === "string" ? batch.task : "";
     if (sentences.length === 0 || !task) break;
@@ -455,6 +458,14 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     );
     const results = [];
     for (const sentence of sentences) {
+      if (isWorkbookDryRun) {
+        results.push(
+          await judgeWorkbookCell(sentence, batch.passages, workbookRowCache, (code) =>
+            callTool("search", { query: code, cited: true }),
+          ),
+        );
+        continue;
+      }
       const text = String(sentence.text ?? "");
       const frameText =
         typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";

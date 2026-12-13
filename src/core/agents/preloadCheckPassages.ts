@@ -5,6 +5,7 @@ import type {
   AgentCheckSentence,
   AgentPassage,
 } from "./access";
+import { sameFirstWorkbookRow } from "./workbookPageSize";
 
 export interface CitedSentencePassages {
   sentence: AgentCheckSentence;
@@ -157,7 +158,17 @@ export function fitCheckPassages(
       sentences.length > 0 &&
       !fits(build([...sentences, given], [...passages, ...added], withFrame))
     ) {
-      break;
+      if (sameFirstWorkbookRow(sentences, sentence)) {
+        while (
+          added.length > 0 &&
+          !fits(build([...sentences, given], [...passages, ...added], withFrame))
+        ) {
+          const dropped = added.pop();
+          if (dropped) named.splice(named.indexOf(dropped.ref), 1);
+          given = sentenceWithPassageRefs(sentence, named, cites, refOf);
+        }
+      }
+      if (!fits(build([...sentences, given], [...passages, ...added], withFrame))) break;
     }
     if (sentences.length === 0) {
       if (!alone({ ...sentence, passages: [] }, nextFrame ? [nextFrame] : [])) {
