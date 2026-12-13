@@ -100,7 +100,7 @@ for (const [language, request, line, useAll] of [
   ],
 ] as const) {
   test(`“${request}” says it is from 2 of 7, and Use all writes it again from all 7 (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await addLeases(app, window, language);
@@ -170,7 +170,7 @@ for (const [language, request, line, useAll] of [
 }
 
 test("in an empty Mind the request filled, Use all writes it again there, and ⌘Z brings the 2-Document text back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addLeases(app, window, "en", { empty: true });
@@ -197,7 +197,7 @@ test("in an empty Mind the request filled, Use all writes it again there, and �
 });
 
 test("a chart from 2 of the 7 leases, written again with Use all, is drawn from the new table, and ⌘Z brings back the table and chart of 2", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addLeases(app, window, "en", { rent: true });

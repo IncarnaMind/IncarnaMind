@@ -8,6 +8,7 @@ import type { Language } from "../language";
 import type { CheckRecord } from "./index";
 import {
   checkersOf,
+  formatChecker,
   KIND_LABELS,
   ORIGIN_LABELS,
   partCheckerOf,
@@ -80,11 +81,7 @@ function checkerDetails(
     detail(
       t("checkRecord.checkedBy"),
       [
-        escapeHtml(
-          by.place === null
-            ? by.name
-            : t("checkRecord.modelAt", { name: by.name, place: by.place }),
-        ),
+        escapeHtml(formatChecker(by, t)),
         ...(by.at ? [escapeHtml(recordTime(by.at, language, t))] : []),
       ].join(" · "),
     ),
@@ -266,11 +263,7 @@ function renderPart(part: SentencePartItem, context: RenderContext): string {
     ? detail(
         t("checkRecord.checkedBy"),
         [
-          escapeHtml(
-            by.place === null
-              ? by.name
-              : t("checkRecord.modelAt", { name: by.name, place: by.place }),
-          ),
+          escapeHtml(formatChecker(by, t)),
           ...(by.at ? [escapeHtml(recordTime(by.at, language, t))] : []),
         ].join(" · "),
       )

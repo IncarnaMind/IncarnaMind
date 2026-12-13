@@ -43,7 +43,7 @@ test.afterEach(async () => {
 
 for (const each of CASES) {
   test(`a request to write in a new, empty, unnamed Mind writes there (${each.name})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);

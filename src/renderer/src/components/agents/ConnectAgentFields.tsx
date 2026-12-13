@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { AgentClient, AgentSetupPreview } from "../../../../core/api";
 import { clientInSentence } from "../../../../shared/agentNames";
 import { useAgentPairings } from "../../agentNote";
+import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useGap, useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -58,8 +59,7 @@ export function useAgentConnection() {
         options,
       );
       // The agent is connected either way: "Copy settings" in its details copies it again.
-      if (result.kind === "copy")
-        await navigator.clipboard.writeText(result.text).catch(reportError);
+      if (result.kind === "copy") await writeClipboardText(result.text).catch(reportError);
       return { pairingId: pairing.id, result };
     } catch (error) {
       setProblem(setupProblem(error, t));
@@ -158,6 +158,21 @@ export function ConnectAgentFields({
       {client.id === "kimi-code" && (
         <p data-testid="connect-agent-background" className={dialogTextClass}>
           {t("agents.connect.background.kimi")}
+        </p>
+      )}
+      {client.id === "antigravity" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.antigravity")}
+        </p>
+      )}
+      {client.id === "gemini-cli" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {client.id === "goose" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.goose")}
         </p>
       )}
       {client.id === "other" && (

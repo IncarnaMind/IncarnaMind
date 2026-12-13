@@ -12,6 +12,20 @@
     outline: 2px solid var(--color-accent);
     outline-offset: -2px;
   }
+  .pdf-find-bar {
+    position: absolute;
+    top: 8px;
+    right: 16px;
+    z-index: 30;
+  }
+  ::highlight(transcript-find) {
+    background-color: var(--color-find);
+    color: inherit;
+  }
+  ::highlight(transcript-find-current) {
+    background-color: var(--color-find-current);
+    color: inherit;
+  }
   .viewer-area-drawing {
     position: absolute;
     z-index: 20;
@@ -61,11 +75,14 @@
    * `useFittingChips`). The room keeps 6rem: that, its 4px margin, the gap and
    * the 28px Tags button.
    */
+  .viewer-title-slot {
+    @apply flex min-w-0 shrink items-center gap-1 overflow-hidden;
+  }
   .viewer-name-area {
-    @apply flex min-w-24 flex-1 basis-0 items-center gap-1;
+    @apply flex min-w-7 flex-1 basis-0 items-center gap-1 overflow-hidden;
   }
   .viewer-title {
-    @apply ml-1 min-w-15 shrink truncate text-ui text-ink;
+    @apply ml-0.5 min-w-16 shrink truncate text-ui text-ink;
   }
   /* Keep open, on a preview: a small secondary button, as on the design. */
   .viewer-keep {
@@ -79,8 +96,13 @@
       outline-offset: 0;
     }
   }
-  @container viewer (width < 620px) {
+  @container viewer (width < 760px) {
     .viewer-keep > span {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 790px) {
+    .viewer-header--check .viewer-keep > span {
       @apply sr-only;
     }
   }
@@ -132,6 +154,11 @@
       @apply sr-only;
     }
   }
+  @container viewer (width < 730px) {
+    .viewer-header--check .viewer-meta {
+      @apply sr-only;
+    }
+  }
   .viewer-page-input {
     @apply h-6 shrink-0 rounded-sm border border-rule bg-sheet px-1 text-center text-ink tabular-nums;
 
@@ -152,8 +179,32 @@
    * the zoom percentage, Tags, Keep's label, the page count, the dividers. The name truncates
    * and never goes; the arrows, zoom, Select area, Open externally and ⋯ always stay.
    */
-  @container viewer (width < 700px) {
+  @container viewer (width < 760px) {
+    .viewer-header {
+      @apply gap-px;
+    }
+    .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
     .viewer-zoom-level {
+      @apply sr-only;
+      min-width: 0;
+    }
+  }
+  @container viewer (width < 870px) {
+    .viewer-header--check {
+      @apply gap-px;
+    }
+    .viewer-header--check .viewer-divider {
+      @apply mx-0.5;
+    }
+    .viewer-header--check .viewer-keep {
+      @apply mx-0.5 px-1.5;
+    }
+    .viewer-header--check .viewer-zoom-level {
       @apply sr-only;
       min-width: 0;
     }
@@ -164,8 +215,18 @@
       @apply hidden;
     }
   }
+  @container viewer (width < 680px) {
+    .viewer-header--check .viewer-annotations-toggle {
+      @apply hidden;
+    }
+  }
   @container viewer (width < 600px) {
     .viewer-page-count {
+      @apply sr-only;
+    }
+  }
+  @container viewer (width < 770px) {
+    .viewer-header--check .viewer-page-count {
       @apply sr-only;
     }
   }
@@ -173,16 +234,84 @@
     .viewer-divider {
       @apply hidden;
     }
-  }
-  /* Once the Tags leave the bar (below 630px), the name's room no longer keeps theirs. */
-  @container viewer (width < 630px) {
-    .viewer-name-area {
-      @apply min-w-18;
+    .viewer-header .version-chip {
+      @apply hidden;
     }
   }
-  @container viewer (width < 540px) {
-    .viewer-header {
-      @apply gap-px;
+  @container viewer (width < 750px) {
+    .viewer-header--check .viewer-divider {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 660px) {
+    .viewer-header--check .version-chip {
+      @apply hidden;
+    }
+  }
+  /* Once the Tags leave the bar (below 630px, or 800px with Check), the Tags slot needs no minimum width. */
+  @container viewer (width < 630px) {
+    .viewer-name-area {
+      @apply min-w-0;
+    }
+  }
+  @container viewer (width < 800px) {
+    .viewer-header--check .viewer-name-area {
+      @apply min-w-0;
+    }
+  }
+  /*
+   * Narrower still (e.g. two panes with the sidebar open at 1100 or 900px): Check and ⋯ never
+   * clip or scroll out of sight. Secondary tools fold into the top of the ⋯ menu
+   * (`narrowToolsMenu.tsx`), and the item's name (already in the tab above) gives way as space
+   * tightens, while Previous/Next page arrows stay visible down to the pane minimum.
+   */
+  @container viewer (width < 560px) {
+    .viewer-header--check-pill .viewer-kind {
+      @apply hidden;
+    }
+    .viewer-header--check-pill .viewer-title {
+      @apply min-w-10;
+    }
+  }
+  @container viewer (width < 460px) {
+    .viewer-header .viewer-area-select,
+    .viewer-header .viewer-secondary-tool {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 500px) {
+    .viewer-header--check-pill .viewer-area-select,
+    .viewer-header--check-pill .viewer-secondary-tool,
+    .viewer-header--check-pill .viewer-title-slot:not(:has(input)) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 405px) {
+    .viewer-header .viewer-kind,
+    .viewer-header .viewer-title-slot:not(:has(input)) {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 325px) {
+    .viewer-header .viewer-zoom-tool {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 410px) {
+    .viewer-header--check-pill .viewer-zoom-tool {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 300px) {
+    .viewer-header .viewer-open-externally,
+    .viewer-header .viewer-keep {
+      @apply hidden;
+    }
+  }
+  @container viewer (width < 355px) {
+    .viewer-header--check-pill .viewer-open-externally,
+    .viewer-header--check-pill .viewer-keep {
+      @apply hidden;
     }
   }
 
@@ -254,13 +383,17 @@
       outline-offset: -1.5px;
     }
   }
-  /* A Document's page is paper in both themes, with its own ink (#1262). */
+  /* A Document's page is paper in both themes, with its own ink (#1262).
+   * A Transcript is native sheet UI, so its rows and highlights follow the theme. */
   .viewer-page {
     @apply bg-sheet;
-    color-scheme: light;
+    isolation: isolate;
     box-shadow:
       0 0 0 1px var(--color-rule),
       0 1px 2px var(--color-shadow-soft);
+  }
+  .viewer-page:not(.transcript-page) {
+    color-scheme: light;
   }
 
   /* A TXT or Markdown Document: one page, the Mind's serif at a readable measure. */
@@ -348,7 +481,13 @@
   }
   .transcript-sentence--partial,
   .transcript-turn--partial .transcript-text {
-    @apply text-ink-secondary;
+    @apply italic text-ink-meta;
+  }
+  .transcript-sentence--partial::after,
+  .transcript-turn--partial .transcript-text::after {
+    content: " …";
+    font-style: normal;
+    opacity: 0.7;
   }
   /*
    * A column for the turn's actions keeps them beside the words when shown on pointer or focus.
@@ -380,7 +519,7 @@
     }
   }
   @container viewer (width < 400px) {
-    .viewer-text-backdrop:has(.transcript-page) {
+    .viewer-text-backdrop.transcript-backdrop {
       @apply px-2 pt-2;
     }
     .transcript-page {
@@ -903,13 +1042,15 @@
 
   /*
    * Holds a PDF page's text layer, with the scale the layer was made at (`--scale-factor`, set
-   * with it). The layer sizes itself from these, as in pdf.js's own viewer.
+   * with it). Blending on the wrapper keeps the quote wash multiplied over the page canvas even
+   * while `transform: scale(...)` temporarily isolates the wrapper during a resize or zoom (#4226).
    */
   .pdf-page-text {
     --user-unit: 1;
     --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
     --scale-round-x: 1px;
     --scale-round-y: 1px;
+    mix-blend-mode: multiply;
   }
 }
 
@@ -976,6 +1117,20 @@
     &.appended {
       position: initial;
     }
+  }
+
+  .pdf-find-match {
+    position: initial;
+    margin: -1px;
+    padding: 1px;
+    border-radius: 2px;
+    background-color: var(--color-find);
+    mix-blend-mode: multiply;
+  }
+
+  .pdf-find-match--current {
+    background-color: var(--color-find-current);
+    box-shadow: 0 0 0 1px var(--color-warning);
   }
 
   ::selection {
@@ -1088,6 +1243,17 @@
       @apply hidden;
     }
   }
+  @container viewer (width < 800px) {
+    .viewer-header--check .viewer-tags {
+      width: 0;
+      min-width: 0;
+      gap: 0;
+      overflow: visible;
+    }
+    .viewer-header--check .viewer-tags > :not([popover]) {
+      @apply hidden;
+    }
+  }
 }
 
 /*
@@ -1119,23 +1285,23 @@
   }
   .annotation-highlight--yellow,
   .annotation-area--yellow {
-    --annotation-wash: #ffe066;
+    --annotation-wash: light-dark(#ffe066, rgb(180 138 20 / 0.38));
   }
   .annotation-highlight--green,
   .annotation-area--green {
-    --annotation-wash: #d4f0cc;
+    --annotation-wash: light-dark(#d4f0cc, rgb(56 142 60 / 0.34));
   }
   .annotation-highlight--blue,
   .annotation-area--blue {
-    --annotation-wash: #d6e8ff;
+    --annotation-wash: light-dark(#d6e8ff, rgb(59 130 246 / 0.32));
   }
   .annotation-highlight--pink,
   .annotation-area--pink {
-    --annotation-wash: #ffc2da;
+    --annotation-wash: light-dark(#ffc2da, rgb(219 39 119 / 0.34));
   }
   .annotation-highlight--purple,
   .annotation-area--purple {
-    --annotation-wash: #d6bdff;
+    --annotation-wash: light-dark(#d6bdff, rgb(139 92 246 / 0.36));
   }
 
   /* A region the User highlighted (#327, #118): its wash over the picture, under the words' ink. */

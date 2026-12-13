@@ -16,6 +16,9 @@ import { noteReadText } from "../../../../shared/noteRead";
 import { isCjk } from "../../../../shared/text";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
+import { ASKS_NOTHING, isUnaskingMode, STEERED } from "./ownAskModes";
+
+export { ASKS_NOTHING, isUnaskingMode };
 
 type Translate = ReturnType<typeof useT>;
 
@@ -48,6 +51,7 @@ export const AGENT_DOING: Record<AgentToolName, MessageKey> = {
   propose_changes: "noteAsk.doing.propose_changes",
   create_mind: "noteAsk.doing.create_mind",
   check_mind: "noteAsk.doing.check_mind",
+  check_this_note: "noteAsk.doing.check_mind",
   check_mind_yourself: "noteAsk.doing.check_mind",
   report_check: "noteAsk.doing.report_check",
   calculate: "noteAsk.doing.run_analysis",
@@ -88,6 +92,7 @@ export const AGENT_DID: Record<AgentToolName, MessageKey> = {
   propose_changes: "noteAsk.did.propose_changes",
   create_mind: "noteAsk.did.create_mind",
   check_mind: "noteAsk.did.check_mind",
+  check_this_note: "noteAsk.did.check_this_note",
   check_mind_yourself: "noteAsk.did.check_mind",
   report_check: "noteAsk.did.report_check",
   calculate: "noteAsk.did.run_analysis",
@@ -192,6 +197,9 @@ export const ownDoingWords = (t: Translate, action: NoteAction): string => t(DOI
  * Why a request that has answered still works: a command it left running in the background, which
  * Stop ends (#3903); otherwise a plain working line.
  */
+export const landedDoingWords = (t: Translate, what: "written" | "checked"): string =>
+  t(what === "checked" ? "noteAsk.doing.landed.checked" : "noteAsk.doing.landed.written");
+
 export const backgroundWords = (
   t: Translate,
   doing: Extract<NoteDoing, { kind: "background" }>,
@@ -217,6 +225,7 @@ export function doingOf(
   if (doing.kind === "checking") {
     return t("badge.checking", { done: doing.done, total: doing.total });
   }
+  if (doing.kind === "landed") return landedDoingWords(t, doing.what);
   if (doing.kind === "said") return t("noteAsk.doing.reply");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];
@@ -235,20 +244,14 @@ export function doingOf(
   return t(key, { summary: doing.summary, agent: ask.agent });
 }
 
-const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  "qwen-code": "Qwen Code",
-  "kimi-code": "Kimi Code",
-};
-
 /**
  * What a card says of a file one of the command-line AIs reads as its own: the AI it steers, by
  * whose file it is, which may not be the AI asking.
  */
 export const steersWords = (t: Translate, agent: NonNullable<NoteAction["steers"]>): string =>
-  t("ownAsk.steers", { agent: STEERED[agent] });
+  t("ownAsk.steers", {
+    agent: agent === "gemini-shared" ? t("ownAsk.steers.geminiShared") : STEERED[agent],
+  });
 
 /** Text cut to about `most` characters, its start kept. */
 const cut = (text: string, most: number) =>
@@ -402,7 +405,14 @@ function partsOf(t: Translate, language: string, action: NoteAction, agent: stri
     ];
   }
   if (action.kind === "web") return pageWords(t, action);
-  if (action.kind === "other") return [t("ownAsk.facts.uses", { paths: named(t, action.value) })];
+  if (action.kind === "other") {
+    if (action.value === "") return [];
+    return [
+      action.question
+        ? visible(action.value)
+        : t("ownAsk.facts.uses", { paths: named(t, action.value) }),
+    ];
+  }
   if (action.kind === "search") return [named(t, action.value)];
   if (action.kind === "tool") {
     return [
@@ -504,22 +514,3 @@ export const saidInReply = (said: string, reply: string): boolean => {
   const words = said.trim();
   return words !== "" && reply !== "" && `\n\n${reply}`.includes(`\n\n${words}`);
 };
-
-/**
- * The modes of the AI's own that ask nothing (#3653): Claude Code's auto mode and the one that skips
- * every question, Codex's, and OpenCode ("never") when write, edit or shell runs unasked.
- */
-export const ASKS_NOTHING: ReadonlySet<string> = new Set([
-  "auto",
-  "autoEdit",
-  "auto_edit",
-  "auto-edit",
-  "bypassPermissions",
-  "yolo",
-  // Codex's approval policy (reused by OpenCode when write, edit or shell runs unasked), Codex's
-  // full access, and a reviewer of its own that decides in the User's place.
-  "never",
-  "dangerFullAccess",
-  "auto_review",
-  "guardian_subagent",
-]);

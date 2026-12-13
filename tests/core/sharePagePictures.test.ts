@@ -277,7 +277,7 @@ describe("a web page to share: page pictures", { timeout: 60_000 }, () => {
           quote: quoted,
         },
       ],
-      answer: "Margins fell [^1], as the results say [^2].",
+      answer: "Margins fell [^1]. The results say so [^2].",
     });
     const setup = await setUpWithDocuments(model, [
       {

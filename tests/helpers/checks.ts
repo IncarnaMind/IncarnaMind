@@ -158,8 +158,6 @@ export const checkGenerate =
             return word === "undecided" ? undefined : (word ?? (text in plans ? "claim" : "no"));
           }),
         };
-      case "verify-brief":
-        return { text: JSON.stringify({ conclusions: [], figures: [] }) };
       case "parts":
         return { text: plan?.part ?? "" };
       case "record-cite":

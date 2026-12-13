@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
+import { allItemByKey, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -17,10 +18,10 @@ import {
   pointAndClick,
   removeDataFolder,
   setWindowSize,
-  sidebarFolder,
   takeKeyLatency,
 } from "./app";
 import { INPUT_CEILING_MS } from "./feel";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A Note of bullet points the User's own AI wrote from ten interview transcripts, each sentence
@@ -222,16 +223,16 @@ function resultsFor(
   });
 }
 
-/** Opens the Note from the sidebar, timed from the press to its last bullet and mark drawn. */
-async function openFromSidebar(
+/** Opens the Note from its item in All, timed from the press to its last bullet and mark drawn. */
+async function openTimed(
   window: Page,
   mindId: string,
   bullets: number,
   marks: number,
 ): Promise<number> {
-  const folderRow = sidebarFolder(window, "Pilot interviews").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true")
-    await pointAndClick(window, folderRow);
+  await openAll(window);
+  const item = allItemByKey(window, `mind:${mindId}`);
+  await expect(item).toBeVisible();
   await window.evaluate(
     ({ id, wanted, marked }) => {
       const w = window as unknown as { __opened?: number | null };
@@ -257,10 +258,7 @@ async function openFromSidebar(
     },
     { id: mindId, wanted: bullets, marked: marks },
   );
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await item.getByTestId("all-open").click();
   await expect
     .poll(
       () => window.evaluate(() => (window as unknown as { __opened: number | null }).__opened),
@@ -518,6 +516,7 @@ for (const size of [30, 110, 200])
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, 1440, 900);
       await installKeyLatency(window);
       const { launch, folderId } = await library(window);
@@ -553,7 +552,7 @@ for (const size of [30, 110, 200])
               );
             }, elsewhere);
             await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
-            opens.push(await openFromSidebar(window, mindId, size, marks));
+            opens.push(await openTimed(window, mindId, size, marks));
           }
           const opened = middleOf(opens);
           const bullets = await frontMind(window).locator(".ProseMirror li").count();
@@ -714,10 +713,11 @@ for (const size of [30, 110, 200])
  */
 test("a realistic Note with paragraphs, bullets and checked tables types, pastes and scrolls with a card open", async () => {
   test.setTimeout(600_000);
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { home });
   try {
     await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await installKeyLatency(window);
     const { launch, folderId } = await library(window);
@@ -797,7 +797,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
             })
           ).id,
       );
-      await openFromSidebar(window, mindId, 1, 0);
+      await openTimed(window, mindId, 1, 0);
       const bulletCount = await frontMind(window).locator(".ProseMirror li").count();
       const fallbackCite = cite.get("0:0") ?? "";
 
@@ -948,7 +948,7 @@ test("a realistic Note with paragraphs, bullets and checked tables types, pastes
             );
           }, elsewhere);
           await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
-          opens.push(await openFromSidebar(window, mindId, bulletCount, marks));
+          opens.push(await openTimed(window, mindId, bulletCount, marks));
         }
         return middleOf(opens);
       };

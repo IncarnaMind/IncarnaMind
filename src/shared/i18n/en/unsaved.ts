@@ -1,0 +1,18 @@
+export const messages = {
+  "unsaved.details.busy": "Close the other program.",
+  "unsaved.details.full": "Free up space on the disk.",
+  "unsaved.details.io": "Check that the disk is connected and working.",
+  "unsaved.details.other": "If Try again fails, save a copy of the note.",
+  "unsaved.details.readOnly": "Check that IncarnaMind may write to its data folder.",
+  "unsaved.lost": "{count} changes made before IncarnaMind closed couldn’t be saved",
+  "unsaved.lost.one": "1 change made before IncarnaMind closed couldn’t be saved",
+  "unsaved.notice": "Couldn’t save your recent changes: {reason}. Keep IncarnaMind open",
+  "unsaved.reason.busy": "another program is using IncarnaMind’s data",
+  "unsaved.reason.full": "the disk is full",
+  "unsaved.reason.io": "the disk couldn’t be written to",
+  "unsaved.reason.other": "the data couldn’t be written",
+  "unsaved.reason.readOnly": "IncarnaMind isn’t allowed to write to its data folder",
+  "unsaved.saveCopy": "Save a copy…",
+  "unsaved.saveCopy.title": "Save a copy of the note",
+  "unsaved.tryAgain": "Try again",
+} as const satisfies Record<string, string>;

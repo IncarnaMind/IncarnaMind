@@ -4,17 +4,22 @@ The machinery behind [`testing.md`](testing.md). Read the section you need when 
 
 ## What CI runs on a pull request
 
-`.github/workflows/ci.yml` runs on every pull request, except one that changes only ADRs (`docs/adr/`) or pictures (`docs/images/`). Every other document counts as code: unit tests read the READMEs, `CONTEXT.md` and the guides in `docs/` as text. A draft runs nothing until it is marked ready, and a push to `main` runs nothing. There is no merge queue: the sign-off check is the only required check, and the others report.
+`.github/workflows/ci.yml` runs on every pull request, except one that changes only ADRs (`docs/adr/`) or pictures (`docs/images/`). Every other document counts as code: unit tests read the READMEs, `CONTEXT.md` and the guides in `docs/` as text. A draft runs nothing until it is marked ready. The sign-off check is the only required check. There is no merge queue.
 
 | Check | What it runs |
 |---|---|
 | Typecheck and lint | `npm run typecheck` and `npm run lint` |
-| Unit tests (N/8) | Only the tests that import, directly or through other modules, a file the pull request changes: a renderer change runs few or none, a `src/core` or `src/shared` change about half. A change to `package.json`, the lockfile, `vitest.config.ts`, `tests/setup/`, `ci.yml` or a Markdown file runs them all: a test reads a document as text and never imports it, so nothing else would pick that test. The tests that read source files as text run by name (`ci.yml` lists them) |
+| Unit tests (N/8) | Only the tests that import, directly or through other modules, a file the pull request changes (including renderer tests that load a component through a non-literal `import(path)` variable, found by `scripts/changed-dynamic-unit-tests.mjs`): a renderer change runs few or none, a `src/core` or `src/shared` change about half. A change to `package.json`, the lockfile, `vitest.config.ts`, `tests/setup/`, `ci.yml`, `scripts/changed-dynamic-unit-tests.mjs` or a Markdown file runs them all: a test reads a document as text and never imports it, so nothing else would pick that test. The tests that read source files as text run by name (`ci.yml` lists them) |
 | Smoke specs to run, then Smoke tests (N/M, Linux) | Only the specs the pull request adds or changes. A change to app code, to what every spec runs on (`e2e/app.ts`, `playwright.config.ts`) or to the dependencies runs no other spec; every spec runs nightly. To check the specs such a change reaches, use [Run named specs](#run-named-specs). A failed shard uploads its traces as `smoke-results-N` |
 | Every commit is signed off (DCO) | Its own workflow, `dco.yml`, on every pull request: a `Signed-off-by:` line on each commit (`git commit -s`). No author, committer or sign-off at anthropic.com, and no `Co-Authored-By:` trailer naming Claude or an anthropic.com address: a commit carries its contributor's own name |
 
 - Both test jobs are split into shards balanced by how long each file takes. Refresh `tests/durations.json` with `node scripts/unitDurations.ts <run id>` from a green nightly run, and `e2e/durations.json` from a green run's log, when files are added or slow down. A unit test file the table doesn't know yet counts by its size.
 - CI runs the smoke specs with two workers, each on its own virtual display, because windows on one display take the keyboard focus from each other and share a clipboard. Locally and on macOS a run has one worker: keep `--workers=1` when you run a spec by hand.
+- The file length baseline sets ceilings for files already over the standard limit. CI checks it against the pull request's base. A file can shrink without a baseline edit. Run `npm run lint:update-file-length-baseline` separately to lower ceilings and remove entries for deleted files or files back within the standard limit.
+
+## What CI runs on `main`
+
+Every push to `main` runs typecheck, lint and all eight unit test shards. A failed run's summary links the pull requests merged since the last successful push run. If there is no earlier green run, the summary covers the current push.
 
 ## Nightly
 
@@ -45,13 +50,23 @@ The Windows mapped-SHM probe is an expected failure for [#2067](https://github.c
 - **What is public:** anyone who can see a run can download its artifact and read its log. So the artifact holds only `summary.md` (each case's result, the key used and the spend), `status.json` and each step's `usage.jsonl` (token counts). A step's own reports hold what the providers answered, account and key ids included, and stay on the runner: to read an everyday reply, run that request by hand. The summary and the log name a failed request by its status in our words (`refused: out of credit`); the log rewrites only the shapes of provider text it knows, so a provider's words in any other shape would still show.
 - **By hand:** Actions › Nightly real models › Run workflow, or `NIGHTLY_ANTHROPIC_KEY_1=… NIGHTLY_ANTHROPIC_KEY_2=… NIGHTLY_KIMI_KEY=… NIGHTLY_DEEPSEEK_KEY=… npm run nightly:real-model`. `NIGHTLY_STEPS` (`live`, `everyday`, `kimi-live`, `kimi-everyday`, `deepseek-live`, `deepseek-everyday`, `claim-probes`, separated by commas) runs only those, `NIGHTLY_SKIP_STEPS` leaves named steps out, `NIGHTLY_LIVE_SHARD=i/N` runs one balanced shard of `live` (`tests/live`), and `INCARNAMIND_EVAL_EVERYDAY` runs only some everyday requests (`eval/everyday/README.md`). Keep to a few requests for a check: the whole night costs a few dollars.
 
-**A red night shows itself.** The last job of both nightly workflows (`scripts/nightlyIssue.ts`) keeps one issue, "Nightly is red" (`priority:P1`, `ready-to-build`). It reports only for the scheduled run on `main`, never for a run by hand, from another branch or on a pull request.
+**A red night shows itself.** The last job of Nightly, Nightly real models and Stress (`scripts/nightlyIssue.ts`) keeps one issue, "Nightly is red" (`priority:P1`, `ready-to-build`). It reports only for the scheduled run on `main`, never for a run by hand, from another branch or on a pull request.
 
-- It opens the issue or updates the open one, so there is never one issue per night. The first night after which both workflows are green comments "green again" and closes it.
+- It opens the issue or updates the open one, so there is never one issue per night. The first night after which every scheduled workflow is green comments "green again" and closes it.
 - A night is **green** (everything ran and passed), **red** (a test failed) or **not measured** (a check couldn't run). Not measured is never green, and the issue says since which date nothing was measured.
 - Each failing Playwright or Vitest test keeps the date it first failed, until it passes for a night. A failed job whose log names no test is listed by its name and its failed step.
 - The issue holds only our own words (test, job and step names, dates, the commit, run links, a provider's name), never a log line, a request or a provider's answer. The job's only write access is `issues: write`, no other job has it, and it gets no secret.
 - To see what it would write for a saved run: `gh run view <id> --json createdAt,headSha,url,jobs > run.json`, then `node scripts/nightlyIssue.ts nightly --dry-run --run run.json` (the script lists its other options).
+
+## Scheduled stress suites
+
+`.github/workflows/stress.yml` runs the `#4226` stress suites on `macos-latest`, separate from `nightly.yml` so they never add to Nightly's queue. Each suite runs in its own job through `.github/actions/stress-suite`, using scripted stand-in AIs with no API keys.
+
+- **Schedule on `main`:** `stress:window`, `stress:note`, `stress:check`, `stress:check:export`, `stress:check:motion`, `stress:library` and `stress:meetings` run every night at 04:17 UTC (`17 4 * * *`). `stress:meetings:duration` (~40 minutes) runs once a week on Sunday at 05:17 UTC (`17 5 * * 0`).
+- **What hosted CI judges vs records:** the scheduled run judges every functional, memory, layout-animation, reduced-motion, idle-CPU and scroll long-task check, and only records `rAF` frame-clock counts (`p95`, frames >32 ms) in metrics and the job summary because the hosted VM's virtual display steps at 30 Hz even with zero animations; strict display frame bounds stay enforced off CI on a real Mac display.
+- **Speech models and caches:** all jobs cache npm and the Electron binary; the two meetings jobs also share Nightly's `incarnamind-packaged-models` cache (populated via `scripts/ensureSpeechModels.ts` on a cold cache) and cache synthesized meeting audio keyed on `e2e/stress/meetings/audio.ts`.
+- **Summary and failures:** `Summarize stress suites` (`scripts/stressSummary.ts`) lists every suite's outcome and passed/failed/skipped counts in the run summary, failed jobs upload Playwright traces and metrics for 7 days, and a red scheduled run on `main` updates the shared "Nightly is red" issue under `Stress` or `Stress (weekly)`.
+- **By hand on any branch:** Actions › Stress › Run workflow (choose `nightly`, `all`, or a single suite), or `gh workflow run stress.yml --ref <branch> -f suite=nightly` (use `-f suite=all` to include `stress:meetings:duration`, or a single suite name such as `window` or `meetings`).
 
 ## Run named specs
 
@@ -71,6 +86,17 @@ node scripts/run-specs.mjs --os macos --repeat 3 e2e/undoPill.spec.ts e2e/scans.
 - **Limits:** one run per branch and system at a time; a new dispatch cancels the one still going. macOS runners are few and the Nightly shares them, so ask for macOS only for what needs it. A run stops after 45 minutes. A green run here doesn't replace the pull request's checks.
 
 A spec, here or on your computer, runs only on a test build made in your own worktree right before the run (`npx electron-vite build --mode test`), never on an `out/` you didn't just build. Any other build ignores the fakes, so a Meeting would record with the real microphone and download the real speech model; the launchers refuse to start one (#2941).
+
+## System packages on a Linux runner
+
+`.github/actions/apt-install` installs the apt packages a job needs: bubblewrap, socat and ripgrep for the unit tests (the OS sandbox), the Noto CJK fonts for the smoke specs and Run named specs, and ffmpeg for the feel check's videos. No workflow runs `apt-get` itself.
+
+- **From a cache.** The `.deb` files are restored from a cache, so a slow package mirror (50 kB/s on some runners, #1731) holds a job up only for what the cache lacks. Only a run on `main` saves the cache, under a key that holds the runner image's version, and the nightly keeps it current.
+- **The lists can lack a package.** `apt-get update` has ended with exit 0 and lists that held none of the packages (socat, ripgrep, the CJK fonts), so every try after it was "Unable to locate package": 13 jobs failed so on 9 and 10 December, each with a cache of its runner image (#1741). Each try therefore checks that apt lists a version of every package, whatever update said, and shows what update printed when it does not.
+- **Five tries.** Each one after the first waits 15, 30, 45 and 60 seconds, deletes the lists so that update fetches them whole, and uses the other mirror of the Ubuntu archive. A download is dropped after 5 minutes, which also stops a slow mirror from holding the runner; the last try has no limit. A package is downloaded before it is installed, so the limit never stops dpkg half way.
+- **Then the cache.** When all five fail and the cache is the one of this runner image, dpkg installs the files in it, which needs neither lists nor a mirror. A cache of another image is not used that way: dpkg could replace a library with an older one.
+- **When nothing works,** the step prints an error that names the packages and fails, so the job stops before its tests and never runs without a tool they need. Only the ffmpeg step in Run named specs may fail (`continue-on-error`): its videos are optional.
+- **To change the step,** prove it with the fault made on purpose, on a branch: a push-triggered workflow puts a script named `apt-get` in `/usr/local/bin` that runs the real one and then deletes the package lists in `/var/lib/apt/lists`, for the first update or for every update, and calls the action with and without a cache of this image.
 
 ## What a launched app's environment holds
 

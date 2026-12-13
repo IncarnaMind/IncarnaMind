@@ -360,7 +360,7 @@ async function readOnToEnd(
       from,
       ...(cited && { cited }),
     });
-    expectKeptWhole(on.text);
+    expectKeptWhole(on.text, PART_BYTES);
     texts.push(...on.out.passages.map((each) => withoutHandles(each.text)));
     from = on.out.next;
   }
@@ -1904,7 +1904,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       "search with phrases",
     ]);
     for (const [tool, text] of largest) {
-      expectKeptWhole(text, tool === "read_passages by Folder" ? PART_BYTES : RESULT_BYTES);
+      expectKeptWhole(text, tool.startsWith("read_passages") ? PART_BYTES : RESULT_BYTES);
     }
     // A part is filled toward the bound, not left half empty.
     expect(Buffer.byteLength(largest.get("read_passages by Folder") ?? "")).toBeGreaterThan(

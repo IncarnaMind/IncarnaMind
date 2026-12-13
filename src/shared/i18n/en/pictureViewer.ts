@@ -1,0 +1,15 @@
+export const messages = {
+  "pictureViewer.close": "Close",
+  "pictureViewer.copy": "Copy",
+  "pictureViewer.count": "{at} of {total}",
+  "pictureViewer.documentSource": "{document} · {place}",
+  "pictureViewer.fileName.fallback": "Picture",
+  "pictureViewer.fileName.picture": "Picture {number}",
+  "pictureViewer.fileName.plot": "Plot {number}",
+  "pictureViewer.picture": "Picture",
+  "pictureViewer.pictureInNote": "Picture {number} in this note",
+  "pictureViewer.plotInAnswer": "Plot {number} in this Answer",
+  "pictureViewer.save": "Save picture…",
+  "pictureViewer.saveTitle": "Save picture",
+  "pictureViewer.saved": "Saved the picture",
+} as const satisfies Record<string, string>;

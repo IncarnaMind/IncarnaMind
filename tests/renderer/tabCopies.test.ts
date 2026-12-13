@@ -112,8 +112,9 @@ const { ProposalReview, proposalsIn } = await import(
 const { AppliedEditLine, appliedLineIn } = await import(
   "../../src/renderer/src/editor/appliedEditLine"
 );
-const { actOnAppliedEdit, applyArrived, applyArrivedInHistory, finishApplying, startApplying } =
+const { applyArrived, applyArrivedInHistory, finishApplying, heldReasonOf, startApplying } =
   await import("../../src/renderer/src/appliedEdits");
+const { resolveProposalsIn } = await import("../../src/renderer/src/editWithAi");
 const { bindCapturedAgentStep } = await import("../../src/renderer/src/editor/agentOwnUndo");
 await import("../../src/renderer/src/agentNotes");
 const { agentOwnChangeRequestId } = await import("../../src/shared/agentOwnChanges");
@@ -631,8 +632,8 @@ describe("an edit through a tab switch", () => {
     expect(bridge.calls).toContain("undoAskedChanges:core-undo");
   });
 
-  // protects=an edit held back keeps its line through a tab switch, and Apply in the tab's next editor applies it there as one step: its line says what changed, it is on the app's Undo, and ⌘Z takes it back to waiting (#3115); fails_when=Apply after the switch accepts the changes with no line and nothing on the app's Undo; no_claim=whether an edit is held, the core's call.
-  test("an edit held back applies from its line in the tab's next editor, with its line and Undo", async () => {
+  // protects=an edit held back keeps its held reason through a tab switch with no separate held line, and accepting it on the change in the tab's next editor accepts it as one Undo step (#3115); fails_when=the held reason is lost across the switch or Undo fails to return the waiting change; no_claim=whether an edit is held, the core's call.
+  test("an edit held back keeps its held reason through a tab switch and accepts on the change with Undo", async () => {
     serverWith([ORIGINAL, PROPOSED]);
     const first = await showInTab("tab-1", true);
     const edit = startApplying(first.editor, MIND, "req-1");
@@ -642,10 +643,12 @@ describe("an edit through a tab switch", () => {
 
     const second = await showInTab("tab-1", true);
     await ticked();
-    expect(appliedLineIn(second.editor.state)?.kind).toBe("held");
-    actOnAppliedEdit(second.editor, "apply");
+    expect(appliedLineIn(second.editor.state)).toBeNull();
+    const [waiting] = proposalsIn(second.editor.state.doc);
+    if (!waiting) throw new Error("Expected a waiting proposal.");
+    expect(heldReasonOf(second.editor, waiting, MIND)).toBe("selection");
+    resolveProposalsIn(second.editor, MIND, [waiting.id], "accept");
     expect(proposalsIn(second.editor.state.doc)).toHaveLength(0);
-    expect(appliedLineIn(second.editor.state)?.kind).toBe("applied");
     expect(useUndo.getState().done).toHaveLength(1);
     await useUndo.getState().undo();
     expect(proposalsIn(second.editor.state.doc)).toHaveLength(1);
@@ -1053,12 +1056,14 @@ describe("AI writes into a kept tab history (#3839)", () => {
 
     expect(back.editor.commands.undo()).toBe(true);
     await settled(back.editor, ["Original typed"]);
+    expect(appliedLineIn(back.editor.state)).toBeNull();
     expect(back.editor.commands.undo()).toBe(true);
     await settled(back.editor, ["Original"]);
     expect(back.editor.commands.redo()).toBe(true);
     await settled(back.editor, ["Original typed"]);
     expect(back.editor.commands.redo()).toBe(true);
     await settled(back.editor, ["Original typed", "AI text"]);
+    expect(appliedLineIn(back.editor.state)?.kind).toBe("applied");
   });
 
   // protects=an outside agent's immediate change to its own Note lands on the tab's kept Undo stack as one step (newest-first across User typing and agent writes) and leaves the stack if another copy later writes into its Blocks (#3839); fails_when=⌘Z undoes older User typing before the newer agent change or leaves a conflicting step in history

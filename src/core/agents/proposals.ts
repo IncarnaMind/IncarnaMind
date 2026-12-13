@@ -25,12 +25,11 @@
  * accepts them at once (#3371).
  */
 import * as Y from "yjs";
-import { asGenerated, INLINE_CODE_MARK } from "../../shared/aiText";
+import { asGenerated } from "../../shared/aiText";
 import { type NodeJSON, replaceMarkers } from "../../shared/blockJson";
 import { REFUSAL_WORDS } from "../../shared/changeRefusals";
 import { gridOfTable, readChart, redrawnData } from "../../shared/charts";
-import { type CitedPlace, overlapsCitation } from "../../shared/citationOverlap";
-import { citationsBeforeTheStop } from "../../shared/citationStop";
+import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationAttributesOf } from "../../shared/citations";
 import { INERT_BRACKET, inertBrackets } from "../../shared/inertBrackets";
 import { hasTablePipe, type TableAlign } from "../../shared/markdownTables";
@@ -71,7 +70,6 @@ import {
   CITATION_NODE,
   CLAIM_CHECK_MARK,
   FOOTNOTE_NODE,
-  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   NOTE_TAB_NODE,
   NOTE_TAB_TITLE_ATTRIBUTE,
@@ -81,6 +79,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
+  type ProposalRef,
 } from "../api";
 import {
   escapeNames,
@@ -113,8 +112,11 @@ import {
   textBlocks,
   textBlocksOf,
 } from "../proposals/write";
+import { addedColumnLook, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
+import { blockUsersFor, classifyMeetingBlock, whoseRun } from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
+import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 import {
   cellPieces,
   cellText,
@@ -136,6 +138,11 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
+import {
+  checkedUpdateCitation,
+  type UpdateCitationGuard,
+  type UpdateCitationRefusal,
+} from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -237,14 +244,14 @@ export interface NamedOptions {
    * text mark, which the User's typing never carries. A title line is never marked: the one a Note
    * is made with from its name carries no mark, whoever named it.
    */
-  users?: { wrote: string; changed: string };
+  users?: { wrote: string; changed: string; allBlocks?: true };
   /**
    * The requests of this run whose changes apply in the Note once the request ends, as the window
    * that asked applies them (ADR-0034): read with their words in and what they add named in its
    * place, so the agent sees the Note as it will be, never as if its change hadn't landed, and
    * places its next change there (`ProposeOptions.own`).
    */
-  ownPending?: ReadonlySet<string>;
+  ownPending?: OwnProposals;
 }
 
 /**
@@ -343,31 +350,28 @@ const HELD_KEPT = /\uE004(\d{1,4})\uE005/g;
 const heldKept = (n: number) => `\uE004${n}\uE005`;
 const HOLDING_KEPT = /[\uE004\uE005]/g;
 
-/** The request of the Proposal that adds this element, itself or a Block it is inside. */
-function addingRequest(element: Y.XmlElement): string | null {
+/** The Proposal that adds this element, itself or a Block it is inside. */
+function addingProposal(element: Y.XmlElement): ProposalAttribute | null {
   for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
     const proposal = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (proposal?.kind === "insert") return proposal.request;
+    if (proposal?.kind === "insert") return proposal;
   }
   return null;
 }
 
-/** Whether one of `own`'s requests takes `element` out whole. */
-function takenOutBy(element: Y.XmlElement, own: ReadonlySet<string> | undefined): boolean {
+/** Whether one of `own`'s requests or revision ids takes `element` out whole. */
+function takenOutBy(element: Y.XmlElement, own: OwnProposals | undefined): boolean {
   const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
-  return proposal?.kind === "delete" && own?.has(proposal.request) === true;
+  return proposal?.kind === "delete" && matchesOwnProposal(proposal, own);
 }
 
 /**
  * The Block one of `own`'s requests put in `element`'s place, taking it out whole as one change
  * with the Blocks it added after it: the first of them, which reads under its name (#3970).
  */
-function replacementOf(
-  element: Y.XmlElement,
-  own: ReadonlySet<string> | undefined,
-): Y.XmlElement | null {
+function replacementOf(element: Y.XmlElement, own: OwnProposals | undefined): Y.XmlElement | null {
   const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
-  if (proposal?.kind !== "delete" || own?.has(proposal.request) !== true) return null;
+  if (proposal?.kind !== "delete" || !matchesOwnProposal(proposal, own)) return null;
   const next = element.nextSibling;
   if (!(next instanceof Y.XmlElement)) return null;
   const added = readProposalAttribute(next.getAttribute(PROPOSAL_ATTRIBUTE));
@@ -384,23 +388,23 @@ const wholeOf = (element: Y.XmlElement, blockId: string) =>
   }) as const;
 
 /**
- * The requests of the changes waiting in a paragraph: in its words and inline nodes, on it, and on
+ * The changes waiting in a paragraph: in its words and inline nodes, on it, and on
  * a Block it is in that a change takes out with it.
  */
-function pendingIn(element: Y.XmlElement): Set<string> {
-  const requests = new Set(pendingProposals(element).map((ref) => ref.request));
+function pendingIn(element: Y.XmlElement): ProposalRef[] {
+  const refs: ProposalRef[] = [...pendingProposals(element)];
   for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
     const proposal = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (proposal) requests.add(proposal.request);
+    if (proposal) refs.push(proposal);
   }
-  return requests;
+  return refs;
 }
 
 /** Whether every change waiting in a paragraph is one of `own`, and there is at least one. */
-function onlyOwn(element: Y.XmlElement, own: ReadonlySet<string> | undefined): boolean {
-  if (!own || own.size === 0) return false;
-  const requests = pendingIn(element);
-  return requests.size > 0 && [...requests].every((request) => own.has(request));
+function onlyOwn(element: Y.XmlElement, own: OwnProposals | undefined): boolean {
+  if (!hasOwnProposals(own)) return false;
+  const refs = pendingIn(element);
+  return refs.length > 0 && refs.every((ref) => matchesOwnProposal(ref, own));
 }
 
 /** A Citation's or footnote's id, or, for one written without, its element's (`citationElementId`). */
@@ -492,7 +496,7 @@ function numberingOf(element: Y.XmlElement): HeldIds {
  */
 function readerOnceIn(
   blocks: Y.XmlFragment,
-  own: ReadonlySet<string>,
+  own: OwnProposals,
   words: NamedWords,
 ): (blockId: string) => string | null {
   let read: ((blockId: string) => string | null) | null = null;
@@ -502,7 +506,7 @@ function readerOnceIn(
       if (blocks.doc) Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
       const changed = copy.getXmlFragment(MIND_CONTENT_FIELD);
       copy.transact(() =>
-        resolveProposals(changed, (proposal) => own.has(proposal.request), "accept"),
+        resolveProposals(changed, (proposal) => matchesOwnProposal(proposal, own), "accept"),
       );
       const byId = (fragment: Y.XmlFragment) =>
         new Map(
@@ -577,31 +581,6 @@ function shownText(selection: Selection, words: NamedWords, held?: HeldIds): str
       return kept > 0 ? handle("note", kept) : "";
     },
   );
-}
-
-/** Whose a run's words are, by the AI text mark the Note stores; null for words that tell nobody's. */
-function whoseRun(attributes: Attributes): "user" | "ai" | null {
-  // Waiting words aren't in the Note yet, and code never carries the AI text mark.
-  if (hasMarkIn(PROPOSAL_INSERT_MARK, attributes) || INLINE_CODE_MARK in attributes) return null;
-  return attributes[GENERATED_MARK] != null ? "ai" : "user";
-}
-
-/** Whether a paragraph's words are the User's: every one, some, or none (or none that can be told). */
-function usersWordsIn(element: Y.XmlElement): NamedParagraph["users"] {
-  let theirs = 0;
-  let ai = 0;
-  for (const { node } of layout(element)) {
-    if (!(node instanceof Y.XmlText)) continue;
-    for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
-      if (typeof run.insert !== "string") continue;
-      const whose = whoseRun(run.attributes ?? {});
-      const counted = run.insert.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-      if (whose === "ai") ai += counted;
-      else if (whose === "user") theirs += counted;
-    }
-  }
-  if (theirs === 0) return null;
-  return ai === 0 ? "wrote" : "changed";
 }
 
 /** A stretch of the names an agent read that a change moved, each by `by`; `to` null: to the last. */
@@ -753,7 +732,7 @@ export function namedNote(
   const tops = new Map(blocks.toArray().map((block, index) => [block, index]));
   const places: number[] = [];
   const own = words.yours ? options.ownPending : undefined;
-  const onceIn = own && own.size > 0 ? readerOnceIn(blocks, own, words) : null;
+  const onceIn = own && hasOwnProposals(own) ? readerOnceIn(blocks, own, words) : null;
   const seen = new Set<string>();
   const numbering = new Map<Y.XmlElement, HeldIds>();
   const numberedIn = (element: Y.XmlElement) => {
@@ -814,12 +793,12 @@ export function namedNote(
     const blockId = table.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof blockId !== "string" || blockId === "" || seen.has(blockId)) return;
     if (replacing(table, blockId)) return;
-    const adding = addingRequest(table);
-    const added = onceIn !== null && adding !== null && own?.has(adding) === true;
+    const adding = addingProposal(table);
+    const added = onceIn !== null && adding !== null && matchesOwnProposal(adding, own);
     if (adding !== null && !added) return;
     seen.add(blockId);
     const taken = takenOutBy(table, own);
-    const others = [...pendingIn(table)].some((request) => !own?.has(request));
+    const others = pendingIn(table).some((ref) => !matchesOwnProposal(ref, own));
     tableNames.set(table, paragraphs.length);
     tableElements.set(blockId, table);
     paragraphs.push({
@@ -827,7 +806,7 @@ export function namedNote(
       blockId,
       text: "",
       held: others ? "waiting" : null,
-      users: null,
+      users: options.users?.allBlocks && !added ? classifyMeetingBlock(table) : null,
       table: true,
       content: table
         .toArray()
@@ -846,11 +825,11 @@ export function namedNote(
     if (typeof blockId !== "string" || blockId === "" || seen.has(blockId)) continue;
     seen.add(blockId);
     if (replacing(element, blockId)) continue;
-    const adding = addingRequest(element);
-    const added = onceIn !== null && adding !== null && own?.has(adding) === true;
+    const adding = addingProposal(element);
+    const added = onceIn !== null && adding !== null && matchesOwnProposal(adding, own);
     if (adding !== null && !added) continue;
     if (whole !== null) {
-      const waits = !added && pendingIn(element).size > 0;
+      const waits = !added && pendingIn(element).length > 0;
       const taken = waits && onceIn !== null && onlyOwn(element, own);
       const isVisual = element.nodeName === PICTURE_NODE || element.nodeName === CHART_NODE;
       paragraphs.push({
@@ -858,7 +837,7 @@ export function namedNote(
         blockId,
         text: whole,
         held: busy ? "busy" : waits && !taken ? "waiting" : null,
-        users: null,
+        users: options.users?.allBlocks && !added ? classifyMeetingBlock(element) : null,
         ...(isVisual ? { visual: true as const } : { whole: true as const }),
         content: wholeBlockContent(element),
         ...(added && { yours: "added" as const }),
@@ -906,7 +885,7 @@ export function namedNote(
       blockId,
       text,
       held,
-      users: options.users && !title ? usersWordsIn(element) : null,
+      users: blockUsersFor(element, options.users, added, title),
       ...(element.nodeName === "heading" && { heading: true as const }),
       ...(yours && { yours }),
       ...takes,
@@ -995,7 +974,11 @@ export function namedNote(
       tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged, labels });
     }
     const what = rendered.text === "" ? undefined : words.table?.(rowsShown(rendered.rows));
-    const headLine = head ? [named(head), status(head), what].filter(Boolean).join(" ") : "";
+    const headLine = head
+      ? [named(head), status(head), head.users && options.users?.[head.users], what]
+          .filter(Boolean)
+          .join(" ")
+      : "";
     const text = [headLine, rendered.text].filter(Boolean).join("\n");
     const place = places[index] ?? 0;
     if (text !== "") shown.push({ at: place, text });
@@ -1274,12 +1257,12 @@ function settledIn(
 function tabLines(
   blocks: Y.XmlFragment,
   untitled: (number: number) => string,
-  own?: ReadonlySet<string>,
+  own?: OwnProposals,
 ): { at: number; text: string }[] {
   const starts = blocks.toArray().flatMap((block, at) => {
     if (!(block instanceof Y.XmlElement) || block.nodeName !== NOTE_TAB_NODE) return [];
-    const adding = addingRequest(block);
-    if (adding !== null && own?.has(adding) !== true) return [];
+    const adding = addingProposal(block);
+    if (adding !== null && !matchesOwnProposal(adding, own)) return [];
     if (takenOutBy(block, own)) return [];
     return [{ block, at }];
   });
@@ -1342,7 +1325,7 @@ function namedTable(
   table: Y.XmlElement,
   byId: ReadonlyMap<string, NamedParagraph>,
   line: (paragraph: NamedParagraph) => string,
-  own: ReadonlySet<string> | undefined,
+  own: OwnProposals | undefined,
   placeOf: ReadonlyMap<NamedParagraph, number>,
 ): { text: string; rows: ReadRow[]; merged: boolean } {
   const rowLines: string[] = [];
@@ -1354,8 +1337,8 @@ function namedTable(
   if (takenOutBy(table, own)) return { text: "", rows, merged };
   for (const [rowIndex, row] of table.toArray().entries()) {
     if (!(row instanceof Y.XmlElement) || row.nodeName !== "tableRow") continue;
-    const adding = addingRequest(row);
-    if ((adding !== null && !own?.has(adding)) || takenOutBy(row, own)) continue;
+    const adding = addingProposal(row);
+    if ((adding !== null && !matchesOwnProposal(adding, own)) || takenOutBy(row, own)) continue;
     const cells: string[] = [];
     const read: ReadCell[] = [];
     for (const [cellIndex, cell] of row.toArray().entries()) {
@@ -1554,11 +1537,13 @@ export interface ProposeOptions {
   checkpoint?(): void;
   /** True when the change will apply at once even though its Checkpoint is saved on the editor thread (#3839). */
   allowEmptyTab?: boolean;
+  /** Enforces Update-the-sentence constraints on `propose_changes` (#4285). */
+  updateCitation?: UpdateCitationGuard;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
    */
-  own?: ReadonlySet<string>;
+  own?: OwnProposals;
   /**
    * What `openOwn` opened of the Blocks this run's changes add, with their Proposals. In a table
    * this call takes over (`TableRows.takeover`), they and `besides`, the User's cells in the place
@@ -1575,6 +1560,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
+      | UpdateCitationRefusal
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
       | "agents.propose.visualKept"
@@ -1629,68 +1615,6 @@ const sameCitation = (had: Attributes, minted: CitedToken["minted"]) =>
   had.documentId === minted.documentId &&
   had.quote === minted.quote &&
   (had.pageFrom ?? null) === minted.pageFrom;
-
-/** Where a Citation's attributes put it: its Document, version, pages and words. */
-const placeOfAttributes = (attributes: Attributes | undefined): CitedPlace => {
-  const { documentId, contentHash, pageFrom, pageTo, quote } = citationAttributesOf(
-    attributes ?? {},
-  );
-  return {
-    documentId: documentId ?? null,
-    contentHash: contentHash ?? null,
-    pageFrom: pageFrom ?? null,
-    pageTo: pageTo ?? null,
-    quote: quote ?? null,
-  };
-};
-
-/** A marker of a rewrite's words: "[2]" a Citation, "[^1]" a footnote, "[=1]" a figure. */
-const REWRITE_MARKER = /(\[\^\d+\]|\[\d+\]|\[=\d+\])/;
-const COUNTED_CITATION = /^\[(\d+)\]$/;
-
-/**
- * A rewrite's words with each Citation the agent's tokens made new that it wrote after a
- * sentence's stop put before it, and taken out where it repeats one its sentence holds (and out of
- * `fresh`, which says what the rewrite adds): a Citation the paragraph already has stays where it
- * is. Lines that hold code, a formula or a table cell are left as they are: a "[2]" there may be words.
- */
-function freshBeforeTheStop(
-  text: string,
-  fresh: Map<number, Attributes>,
-  had: readonly Attributes[],
-): string {
-  const attributesOf = (node: NodeJSON): Attributes | undefined => {
-    const n = Number(COUNTED_CITATION.exec(String(node.attrs?.raw))?.[1]);
-    return fresh.get(n) ?? had[n - 1];
-  };
-  return text
-    .split("\n")
-    .map((line) => {
-      if (/[$`|]/.test(line) || !REWRITE_MARKER.test(line)) return line;
-      const content = line.split(REWRITE_MARKER).flatMap((part): NodeJSON[] => {
-        if (part === "") return [];
-        return REWRITE_MARKER.test(part)
-          ? [{ type: COUNTED_CITATION.test(part) ? CITATION_NODE : "marker", attrs: { raw: part } }]
-          : [{ type: "text", text: part }];
-      });
-      const placed = citationsBeforeTheStop(content, {
-        moves: (node) => fresh.has(Number(COUNTED_CITATION.exec(String(node.attrs?.raw))?.[1])),
-        repeats: (moved, held) =>
-          held.type === CITATION_NODE &&
-          overlapsCitation(
-            placeOfAttributes(attributesOf(held)),
-            placeOfAttributes(attributesOf(moved)),
-          ),
-      });
-      for (const node of placed.dropped) {
-        fresh.delete(Number(COUNTED_CITATION.exec(String(node.attrs?.raw))?.[1]));
-      }
-      return placed.content
-        .map((node) => (node.type === "text" ? node.text : node.attrs?.raw))
-        .join("");
-    })
-    .join("\n");
-}
 
 /**
  * The agent's new text for one paragraph, for Edit with AI's reading of a reply: a Citation or
@@ -1779,7 +1703,7 @@ function rewriteText(
     throw new ChangeRefused("agents.propose.formula", name);
   }
   return {
-    text: freshBeforeTheStop(rewrite.text, rewrite.fresh, selection.citations),
+    text: rewrite.text,
     fresh: rewrite.fresh,
     kept: rewrite.kept,
   };
@@ -1926,26 +1850,12 @@ export function newBlocks(
       node.content ? { ...node, content: node.content.flatMap((each) => own(each, inCode)) } : node,
     ];
   };
-  // Every Citation here is new: one the agent put after a stop goes before it, and a repeat goes.
-  const beforeTheStop = (node: NodeJSON): NodeJSON => {
-    if (!node.content || node.type === "codeBlock") return node;
-    const placed = citationsBeforeTheStop(node.content, {
-      repeats: (moved, held) =>
-        held.type === CITATION_NODE &&
-        overlapsCitation(placeOfAttributes(held.attrs), placeOfAttributes(moved.attrs)),
-    });
-    for (const each of placed.dropped) {
-      const attributes = madeFrom.get(each);
-      const at = attributes ? cited.indexOf(attributes) : -1;
-      if (at >= 0) cited.splice(at, 1);
-    }
-    return { ...node, content: placed.content.map(beforeTheStop) };
-  };
-  const writtenNodes = asGenerated(parsed.flatMap((each) => own(each)))
-    .filter((block) => !(block.type === "paragraph" && (block.content?.length ?? 0) === 0))
-    .map(beforeTheStop);
+  const writtenNodes = asGenerated(parsed.flatMap((each) => own(each))).filter(
+    (block) => !(block.type === "paragraph" && (block.content?.length ?? 0) === 0),
+  );
   // What the paragraph keeps by handle goes back as it was, after the new words are marked AI's.
-  const parsedNodes = replaceMarkers(writtenNodes, HELD_KEPT, (match, before) => {
+  const keptCitations = new WeakSet<NodeJSON>();
+  const restoredNodes = replaceMarkers(writtenNodes, HELD_KEPT, (match, before) => {
     const each = handles[Number(match[1])];
     if (!each) return { before, put: null };
     each.back = true;
@@ -1955,11 +1865,23 @@ export function newBlocks(
     const put: NodeJSON = node
       ? withoutProposal(nodeOf(node))
       : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
-    return { before, put: keeps?.copies ? withIdsOf(put, keeps.copies) : put };
+    const restored = keeps?.copies ? withIdsOf(put, keeps.copies) : put;
+    if (restored.type === CITATION_NODE) keptCitations.add(restored);
+    return { before, put: restored };
   });
+  // Place all Citations (fresh and kept) before sentence stops after restoring kept handles,
+  // preferring kept Citations when a fresh Citation strictly covers or repeats one.
+  const placed = placeCitationsInBlocks(restoredNodes, {
+    own: (node) => keptCitations.has(node),
+  });
+  for (const each of placed.dropped) {
+    const attributes = madeFrom.get(each);
+    const at = attributes ? cited.indexOf(attributes) : -1;
+    if (at >= 0) cited.splice(at, 1);
+  }
   const { nodes, refused } = options.visuals
-    ? placeVisuals(parsedNodes, pictures, options.visuals, before)
-    : { nodes: parsedNodes, refused: [] };
+    ? placeVisuals(placed.blocks, pictures, options.visuals, before)
+    : { nodes: placed.blocks, refused: [] };
   // A token the parse took into a formula or a link's address is neither a Citation nor words:
   // it never came back, or its held place is still there.
   const kept = JSON.stringify(nodes);
@@ -2024,11 +1946,7 @@ function addAfter(
  * Where `addAfter` puts what is no item of the paragraph's list: after its top-level Block. `own`:
  * the requests whose added Blocks are written in as the Note's own text by then.
  */
-function wordsAfter(
-  blocks: Y.XmlFragment,
-  paragraph: Y.XmlElement,
-  own?: ReadonlySet<string>,
-): number {
+function wordsAfter(blocks: Y.XmlFragment, paragraph: Y.XmlElement, own?: OwnProposals): number {
   let top: Y.XmlElement = paragraph;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
   return pastAdded(blocks.toArray(), blocks.toArray().indexOf(top), own);
@@ -2038,13 +1956,13 @@ function wordsAfter(
  * Where what is added after the Block at `at` goes: after the Blocks already waiting to be added
  * right after it, so a second addition after one paragraph comes after the first (#3747).
  */
-function pastAdded(siblings: readonly unknown[], at: number, own?: ReadonlySet<string>): number {
+function pastAdded(siblings: readonly unknown[], at: number, own?: OwnProposals): number {
   let next = at + 1;
   while (true) {
     const sibling = siblings[next];
     if (!(sibling instanceof Y.XmlElement)) return next;
     const proposal = readProposalAttribute(sibling.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (proposal?.kind !== "insert" || own?.has(proposal.request)) return next;
+    if (proposal?.kind !== "insert" || matchesOwnProposal(proposal, own)) return next;
     next += 1;
   }
 }
@@ -2146,9 +2064,8 @@ export function proposeNamed(
   options: ProposeOptions,
 ): Written {
   const doc = blocks.doc;
-  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks) {
+  if (!doc || doc.getXmlFragment(MIND_CONTENT_FIELD) !== blocks)
     throw new Error("The Note's Blocks aren't in its document.");
-  }
   // This one Note, already in the caller's transaction: any id names it.
   const notes: Pick<MindContent, "read" | "edit"> = {
     read: (_mindId, look) => look(blocks),
@@ -2161,7 +2078,11 @@ export function proposeNamed(
     made,
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
-  const outcome = change.write((copy) => writeNamed(copy, note, changes, options));
+  const outcome = change.write((copy) =>
+    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, (reason) => {
+      throw new ChangeRefused(reason, "");
+    }),
+  );
   switch (outcome.kind) {
     case "written":
       return outcome.value;
@@ -2197,6 +2118,21 @@ function emptyLines(blocks: Y.XmlFragment): Y.XmlElement[] | null {
   );
   return lines.length > 0 && lines.length === all.length ? lines : null;
 }
+
+/**
+ * Whether a Note holds no body content and no waiting changes — either blank lines only or a
+ * single opening title heading plus blank lines — so a first add-only write needs no prior read
+ * (#4033, #4161).
+ */
+export const isEmptyNoteForFirstWrite = (blocks: Y.XmlFragment): boolean =>
+  pendingProposals(blocks).length === 0 &&
+  blocks
+    .toArray()
+    .every(
+      (child, index) =>
+        child instanceof Y.XmlElement &&
+        ((index === 0 && child.nodeName === "heading") || isEmptyLine(child)),
+    );
 
 /**
  * What is added to a Note of empty lines takes their place, as text written into an empty document
@@ -2310,13 +2246,13 @@ interface Opened {
  * inside a paragraph's words, a Citation among them, stays as it is, for `takeBackOwnIn`: opened,
  * it would count among the paragraph's own, and a handle would keep another than the one read.
  */
-function openOwn(blocks: Y.XmlFragment, own: ReadonlySet<string>): Opened[] {
+function openOwn(blocks: Y.XmlFragment, own: OwnProposals): Opened[] {
   const opened: Opened[] = [];
   const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
     for (const child of parent.toArray()) {
       if (!(child instanceof Y.XmlElement)) continue;
       const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
-      if (proposal?.kind === "insert" && own.has(proposal.request)) {
+      if (proposal?.kind === "insert" && matchesOwnProposal(proposal, own)) {
         opened.push({ element: child, proposal });
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
       }
@@ -2441,7 +2377,7 @@ interface TakenOver {
 function takeOver(
   blocks: Y.XmlFragment,
   tables: readonly Y.XmlElement[],
-  own: ReadonlySet<string>,
+  own: OwnProposals,
 ): TakenOver {
   const taken: TakenOver = { takenBack: [], besides: new Set(), outOfDate: [] };
   if (tables.length === 0) return taken;
@@ -2449,7 +2385,8 @@ function takeOver(
   for (const table of tables) {
     const rows = table.toArray().filter((row): row is Y.XmlElement => row instanceof Y.XmlElement);
     for (const place of cellsInColumnsOf(gridOf(table)).places) {
-      if (place.on !== "reject" || place.within !== null || !own.has(place.ref.request)) continue;
+      if (place.on !== "reject" || place.within !== null || !matchesOwnProposal(place.ref, own))
+        continue;
       const cell = rows[place.row]
         ?.toArray()
         .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement)[place.cell];
@@ -2458,7 +2395,7 @@ function takeOver(
     for (const part of rows.flatMap((row) => [row, ...row.toArray()])) {
       if (!(part instanceof Y.XmlElement) || !TABLE_PARTS.has(part.nodeName)) continue;
       const proposal = readProposalAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
-      if (proposal?.kind !== "delete" || !own.has(proposal.request)) continue;
+      if (proposal?.kind !== "delete" || !matchesOwnProposal(proposal, own)) continue;
       part.removeAttribute(PROPOSAL_ATTRIBUTE);
       taken.takenBack.push({ element: part, proposal });
       if (stale.has(proposal.id)) taken.outOfDate.push({ element: part, proposal });
@@ -2504,20 +2441,20 @@ function stillOutOfDate(parts: readonly Opened[], request: string): void {
 function takeBackOwnIn(
   blocks: Y.XmlFragment,
   element: Y.XmlElement,
-  own: ReadonlySet<string>,
+  own: OwnProposals,
   kept: ReadonlySet<string> = new Set(),
 ): Set<string> {
   const took = new Set<string>();
   for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
     const proposal = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (proposal?.kind === "delete" && own.has(proposal.request)) {
+    if (proposal?.kind === "delete" && matchesOwnProposal(proposal, own)) {
       at.removeAttribute(PROPOSAL_ATTRIBUTE);
       took.add(proposal.id);
     }
   }
   const inside = new Set(
     pendingProposals(element)
-      .filter((ref) => own.has(ref.request) && !kept.has(ref.id))
+      .filter((ref) => matchesOwnProposal(ref, own) && !kept.has(ref.id))
       .map((ref) => ref.id),
   );
   if (inside.size > 0) resolveProposals(blocks, (ref) => inside.has(ref.id), "reject");
@@ -2540,7 +2477,7 @@ function writeNamed(
   const own = options.own;
   const tabled = tableChangesIn(blocks, note, asked, own);
   const changes = tabled.changes;
-  if (!own || own.size === 0) return writeChanges(blocks, note, changes, options, tabled);
+  if (!own || !hasOwnProposals(own)) return writeChanges(blocks, note, changes, options, tabled);
   // What this change does to a table never leaves an earlier change of the run undecidable (#3958).
   return keepingTablesDecidable(
     blocks,
@@ -2589,7 +2526,7 @@ function writeNamed(
         );
       }
     },
-    (ref) => own.has(ref.request),
+    (ref) => matchesOwnProposal(ref, own),
   );
 }
 
@@ -2731,6 +2668,9 @@ function writeChanges(
       oneForOne: true,
     });
     if (refusalOf(written)) return refused({ ...written, at: name });
+    for (const attributes of written.droppedRepeats ?? []) {
+      tally(placed, citationKey(attributes), -1);
+    }
   }
 
   // Drawn once the rewrites are written: a chart is drawn from its table as these changes leave it.
@@ -3063,7 +3003,7 @@ function namedElements(blocks: Y.XmlFragment): Map<string, Y.XmlElement> {
 }
 
 /** A table's rows and columns as a call's changes leave it (#3958), for `writeTableRows`. */
-interface TableRows {
+export interface TableRows {
   /** The table's own name's place in the reading's paragraphs. */
   at: number;
   read: ReadTable;
@@ -3091,13 +3031,13 @@ const reshapes = (plan: TablePlan): boolean =>
   plan.columns.some((pair) => pair.old === null || pair.next === null);
 
 /** Whether one of `own`'s requests adds or takes out a row or cell of a table. */
-function reshapedBy(table: Y.XmlElement, own: ReadonlySet<string>): boolean {
+function reshapedBy(table: Y.XmlElement, own: OwnProposals): boolean {
   return table.toArray().some((row) => {
     if (!(row instanceof Y.XmlElement)) return false;
     return [row, ...row.toArray()].some((part) => {
       if (!(part instanceof Y.XmlElement)) return false;
       const proposal = readProposalAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
-      return proposal !== null && own.has(proposal.request);
+      return proposal !== null && matchesOwnProposal(proposal, own);
     });
   });
 }
@@ -3121,7 +3061,7 @@ function heldTable(
   table: Y.XmlElement,
   read: ReadTable,
   note: NamedNote,
-  own: ReadonlySet<string>,
+  own: OwnProposals,
 ): { read: ReadTable; kept(parts: KeptParts): KeptParts } {
   const places = new Map(note.paragraphs.map((paragraph, at) => [paragraph.blockId, at]));
   const gone = (cell: Y.XmlElement, index: number): ReadCell => {
@@ -3194,11 +3134,11 @@ function tableRefusal(error: unknown, name: string): unknown {
  * replaced whole. A handle carried in a table names what the table holds wherever it is sent,
  * once (`tableHeldIds`); `used` are those that stay where they were, for no other to keep again.
  */
-function tableChangesIn(
+export function tableChangesIn(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],
-  own?: ReadonlySet<string>,
+  own?: OwnProposals,
 ): { changes: NamedChange[]; tables: TableRows[]; used: Map<string, Set<string>> } {
   const used = new Map<string, Set<string>>();
   for (const change of changes) {
@@ -3595,11 +3535,11 @@ const pipeRow = (texts: readonly string[], align: readonly TableAlign[] | null) 
 function movedCell(
   cell: Y.XmlElement,
   type: "tableHeader" | "tableCell",
-  own?: ReadonlySet<string>,
+  own?: OwnProposals,
 ): NodeJSON {
   const runs = (value: unknown) => {
     const ref = readProposalRef(value);
-    return ref !== null && own?.has(ref.request) === true;
+    return ref !== null && matchesOwnProposal(ref, own);
   };
   const renewed = (node: NodeJSON): NodeJSON => {
     // Kept whole with their ids: what looks a figure up by its id still finds it (#3958).
@@ -3619,7 +3559,7 @@ function movedCell(
     );
     const content = node.content?.flatMap((child): NodeJSON[] => {
       const proposal = readProposalAttribute(child.attrs?.[PROPOSAL_ATTRIBUTE]);
-      if (proposal?.kind === "delete" && own?.has(proposal.request)) return [];
+      if (proposal?.kind === "delete" && matchesOwnProposal(proposal, own)) return [];
       if (child.marks?.some((mark) => mark.type === PROPOSAL_DELETE_MARK && runs(mark.attrs))) {
         return [];
       }
@@ -3742,8 +3682,8 @@ function writeTableRows(
 ): Y.XmlElement {
   const { read, rows, name } = work;
   const own = options.own;
-  const others = [...pendingIn(table)].some(
-    (request) => request !== options.request && !own?.has(request),
+  const others = pendingIn(table).some(
+    (ref) => ref.request !== options.request && !matchesOwnProposal(ref, own),
   );
   if (others) throw new HeldParagraph(paragraph, "waiting");
   const ids = tableHeldIds(table);
@@ -3871,14 +3811,14 @@ function writeTableRows(
     for (const [at, cells] of rows.entries()) {
       const like = at === 0 ? old[0] : (old[1] ?? old[0]);
       const content = [
-        ...cells.map((text, column) =>
-          makers.together(
-            [cellText(text, read.labels)],
-            at === 0,
-            lookOf(cellOf(like, column), true),
-            name,
-          ),
-        ),
+        ...cells.map((text, column) => {
+          const base = cellOf(like, column);
+          const last = base ? null : cellOf(like, oldWidth - 1);
+          const look = base
+            ? lookOf(base, true)
+            : withNeighbourColwidth(lookOf(last, false), last, null);
+          return makers.together([cellText(text, read.labels)], at === 0, look, name);
+        }),
         ...Array.from({ length: Math.max(0, oldWidth - cells.length) }, () =>
           blank(at === 0, id, "delete"),
         ),
@@ -3959,9 +3899,7 @@ function writeTableRows(
     if (row === null) return lookOf(null, true);
     const column = plan.columns[place];
     if (column?.old != null) return lookOf(cellAt(row, column.old), true);
-    const beside = [...plan.columns.slice(0, place).reverse(), ...plan.columns.slice(place + 1)];
-    const old = beside.find((pair) => pair.old !== null)?.old ?? null;
-    return lookOf(old === null ? null : cellAt(row, old), false);
+    return addedColumnLook(plan.columns, place, (col) => cellAt(row, col), lookOf);
   };
   const madeCell = (next: number, place: number, header: boolean, like: number | null) =>
     make(
@@ -4162,7 +4100,7 @@ function writeTableRows(
     return table;
   }
   const heading = rowElements[0];
-  if (own && own.size > 0 && heading) {
+  if (hasOwnProposals(own) && heading) {
     const shown = {
       rows: new Set(rowElements.filter((row): row is Y.XmlElement => row !== null)),
       heading: new Set((grid[0] ?? []).filter((cell): cell is Y.XmlElement => cell !== null)),

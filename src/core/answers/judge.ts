@@ -43,7 +43,6 @@ export const JUDGE_QUESTIONS = [
   "parts",
   "record-cite",
   "find-claims",
-  "verify-brief",
   "claimed-changes",
   "request-done",
   "unmarked-quotes",

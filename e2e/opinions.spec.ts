@@ -15,6 +15,7 @@ import { writeOpinionSentences } from "../src/shared/opinions";
 import { writeVerification } from "../src/shared/verification";
 import { wordFile, paragraph as wordParagraph } from "../tests/helpers/word";
 import {
+  acceptPlainTextKeys,
   addDocuments,
   checkCard,
   createDataFolder,
@@ -32,13 +33,16 @@ import {
   removeDataFolder,
   runCommand,
   setLanguage,
-  useLocalChatModel as setLocalChatModel,
   setWindowSize,
   showFoldedParts,
   slideSelect,
 } from "./app";
-
 import { opinionSource, OPINION_WORDS as WORDS } from "./fixtures/opinions";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 const part = (
   start: number,
@@ -167,19 +171,23 @@ async function rightClickWords(window: Page, blockId: string, words: string) {
 
 async function terminalPart(window: Page, id: string, index: number) {
   await expect
-    .poll(async () => (await partsOfCheck(window, id))?.[index]?.verdict ?? "omitted")
+    .poll(async () => (await partsOfCheck(window, id))?.[index]?.verdict ?? "omitted", {
+      timeout: 30_000,
+    })
     .toMatch(/^(supported|unsupported|contradicted|not-checked)$/);
 }
 
 /** Check anyway judges the sentence whole (#3081): its check ends as one part with a verdict. */
 async function judgedWhole(window: Page, id: string, sentence: string) {
   await expect
-    .poll(async () =>
-      (await partsOfCheck(window, id))?.map((each) => [
-        each.span.start,
-        each.span.end,
-        each.verdict,
-      ]),
+    .poll(
+      async () =>
+        (await partsOfCheck(window, id))?.map((each) => [
+          each.span.start,
+          each.span.end,
+          each.verdict,
+        ]),
+      { timeout: 30_000 },
     )
     .toEqual([
       [0, sentence.length, expect.stringMatching(/^(supported|unsupported|contradicted)$/)],
@@ -212,16 +220,23 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(180_000);
     const data = await createDataFolder();
     const sources = await createDataFolder();
+    const ownBin = await createDataFolder();
+    const scenarioDir = await createDataFolder();
     const words = WORDS[language];
     await writeFile(join(sources, "Results.txt"), opinionSource(language));
     await writeFile(
       join(sources, "Analyst memo.txt"),
       `${words.attributed}\n${words.verifyOpinion}`,
     );
-    const { app, window } = await launchApp(data, { fakeChat: true });
+    const claude = await installOwnAiDriverShim(ownBin);
+    const { app, window } = await launchApp(data, {
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
+      await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
-      await setLocalChatModel(window);
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
       await addDocuments(window, [join(sources, "Results.txt"), join(sources, "Analyst memo.txt")]);
       const documents = await window.evaluate(() =>
@@ -842,7 +857,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await screenshot(window, `opinions-verify-attributed-${language}-${width}`);
         await window.keyboard.press("Escape");
         const verify = await checkCard(window);
-        await expect(verify.getByTestId("verify-done")).toBeVisible();
         await expect(verify.getByTestId("opinions-line")).toContainText(
           language === "en" ? "1 opinion left out" : "1 处观点未纳入核对",
         );
@@ -862,11 +876,6 @@ for (const language of ["en", "zh-CN"] as const) {
           });
           await applySettings(window, Array.from(Y.encodeStateAsUpdate(verifySettings)));
           const pureVerify = await checkCard(window);
-          await expect(pureVerify.getByTestId("verify-done")).toBeVisible();
-          await expect(pureVerify.getByTestId("verify-done")).toContainText(
-            language === "en" ? "No claims found" : "没有找到说法",
-          );
-          await expect(pureVerify.getByTestId("verify-again")).toHaveCount(0);
           await expect(window.getByTestId("claim-mark")).toHaveCount(0);
           await expect(pureVerify.getByTestId("opinions-line")).toContainText(
             language === "en" ? "1 opinion left out" : "1 处观点未纳入核对",
@@ -1062,15 +1071,18 @@ for (const language of ["en", "zh-CN"] as const) {
       await app.close();
       await removeDataFolder(data);
       await removeDataFolder(sources);
+      await removeDataFolder(ownBin);
+      await removeDataFolder(scenarioDir);
     }
   });
 }
 
 test("opinion Show opens one card and a real selection still opens the ordinary menu", async () => {
   const data = await createDataFolder();
-  const { app, window } = await launchApp(data, { fakeChat: true });
+  const { app, window } = await launchApp(data);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, "en");
     await newMind(window);
     await setWindowSize(app, window, 900, 900);

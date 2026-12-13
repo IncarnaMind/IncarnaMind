@@ -5,6 +5,7 @@ import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import { createFakeCalendars, type FakeCalendarsServer } from "../tests/helpers/fakeCalendars";
 import {
   acceptPlainTextKeys,
+  confirmFirstRecording,
   createDataFolder,
   interceptOpenExternal,
   launchApp,
@@ -218,7 +219,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await bar.getByTestId("event-bar-record").click();
       await expect.poll(() => urlsOpened(app)).toContain(MEET);
-      // The Meeting takes over from the event's bar, recording at once, the first time too.
+      await confirmFirstRecording(window);
+      // The Meeting takes over from the event's bar, recording after the first time's sheet.
       await expect(window.locator('[data-testid="event-bar"]:visible')).toHaveCount(0);
       await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
     } finally {

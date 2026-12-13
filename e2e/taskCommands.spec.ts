@@ -139,7 +139,7 @@ async function paletteLists(window: Page, id: string, words: string, list = true
 test("Pause, Resume and Stop are in ⌘K while a Task runs or is paused, with pinyin in Chinese, and ⌘. stops the Task in focus", async () => {
   test.setTimeout(150_000);
   const mod = process.platform === "darwin" ? "⌘." : "Ctrl+.";
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -225,7 +225,7 @@ test("Pause, Resume and Stop are in ⌘K while a Task runs or is paused, with pi
 
 test("a Task's row in the chip's popover stops it, by keyboard, and Show Tasks says when there is nothing to show", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);
@@ -323,7 +323,7 @@ test("a Task's row in the chip's popover stops it, by keyboard, and Show Tasks s
 
 test("Show Tasks opens the popover in a first open, and nothing opens by itself when the band comes back", async () => {
   test.setTimeout(90_000);
-  const { app, window } = await launchApp(dataDir, { examples: true });
+  const { app, window } = await launchApp(dataDir, { examples: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 860);
   // The popover's owner lives in the tab strip's band, which a first open draws as any other.
   await expect(window.getByTestId("tab-list")).toBeVisible();
@@ -361,7 +361,7 @@ test("⌘K acts on the Task the User opened, and a Done Task's block never acts 
   test.setTimeout(150_000);
   const folder = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { scriptedTasks: true });
+    const { app, window } = await launchApp(dataDir, { scriptedTasks: true, assistantPanel: true });
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -422,7 +422,7 @@ test("a Task's row keeps the focus after its action, and the row fits more than 
   test.setTimeout(120_000);
   const folder = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { scriptedTasks: true });
+    const { app, window } = await launchApp(dataDir, { scriptedTasks: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 860);
     await newMind(window);
@@ -489,7 +489,7 @@ test("the General page's Task notifications switch is on by default; off, a need
   test.setTimeout(120_000);
   const folder = await createDataFolder();
   try {
-    const { app, window } = await launchApp(dataDir, { scriptedTasks: true });
+    const { app, window } = await launchApp(dataDir, { scriptedTasks: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 860);
     await recordNotifications(app);
@@ -555,7 +555,7 @@ test("the General page's Task notifications switch is on by default; off, a need
 test("Research… with no Note open plans with Write into: New note, Start makes that Note the Task's, and its Done Task still offers Plan", async () => {
   test.setTimeout(150_000);
   const topic = "how tea reached Europe";
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 860);
   await useLocalChatModel(window);

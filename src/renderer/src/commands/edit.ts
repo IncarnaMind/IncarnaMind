@@ -7,13 +7,13 @@ import { mindEditor } from "../editor/openEditors";
 import { useT } from "../i18n";
 import type { Translate } from "../objects";
 import { nextToRedo, nextToUndo, typesText, type Undoable, undoReady, useUndo } from "../undo";
+import { noteHandle } from "./handles";
 import { type Command, type CommandContext, fromMenu } from "./registry";
 
 /**
- * Where ⌘Z and ⇧⌘Z go from the focus (docs/designs/interaction-system.md, C.6):
- * the note's own undo in the note, and the app's once the note has nothing of its
- * own to take back; a field's own in a field; and the app's changes everywhere
- * else. ⌘K runs them on what ⌘Z would there.
+ * Where ⌘Z and ⇧⌘Z go from the focus (docs/designs/interaction-system.md, C.6; #4166):
+ * the note's own undo in the note, never falling through to Library changes; a field's own in a
+ * field; and the app's changes everywhere else. ⌘K runs them on what ⌘Z would there.
  */
 /** Note inputs whose last undo emptied the field, so the next Redo belongs to the field (#3839). */
 const fieldUndoPending = new WeakSet<Element>();
@@ -107,8 +107,10 @@ export const editCommands: readonly Command[] = [
       const active = document.activeElement;
       if (place === "note") {
         clearFieldUndoPending(active);
-        const note = noteHere(active);
-        return note ? undoInNote(note) : useUndo.getState().undo();
+        const note =
+          noteHere(active) ??
+          (ctx.surface === "palette" ? (noteHandle.current?.editor ?? null) : null);
+        return note ? undoInNote(note) : undefined;
       }
       // A field's own undo, the system Edit menu's editing command, which only execCommand reaches.
       if (place === "field") {
@@ -137,8 +139,10 @@ export const editCommands: readonly Command[] = [
       const place = placeOf(ctx, "redo");
       const active = document.activeElement;
       if (place === "note") {
-        const note = noteHere(active);
-        return note ? redoInNote(note) : useUndo.getState().redo();
+        const note =
+          noteHere(active) ??
+          (ctx.surface === "palette" ? (noteHandle.current?.editor ?? null) : null);
+        return note ? redoInNote(note) : undefined;
       }
       if (place === "field") {
         clearFieldUndoPending(active);

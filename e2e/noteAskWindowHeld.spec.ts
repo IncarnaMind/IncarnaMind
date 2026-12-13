@@ -206,9 +206,13 @@ for (const language of ["en", "zh-CN"] as const) {
       const [, held] = await run.told();
       expect(held).toMatchObject({ status: "waiting" });
       expect(HELD_WHY).toContain(held?.why);
-      await expect(noteAskBox(window).getByTestId("note-ask-accept-all")).toBeVisible({
-        timeout: 30_000,
-      });
+      const heldMark = frontMind(window).locator("ins, del, .proposal-node").first();
+      await expect(heldMark).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(window, heldMark);
+      const changeBar = window.getByTestId("change-bar");
+      await expect(changeBar.getByTestId("change-accept")).toBeVisible();
+      await expect(changeBar.getByTestId("change-reject")).toBeVisible();
+      await expect(noteAskBox(window).getByTestId("note-ask-accept-all")).toHaveCount(0);
     } finally {
       await app.close();
     }
@@ -245,7 +249,13 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(HELD_WHY).toContain(held?.why);
       expect(await reloaded(false)).toBeNull();
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId, { timeout: 30_000 });
-      await expect(window.getByTestId("proposals-bar")).toBeVisible({ timeout: 30_000 });
+      const heldMark = frontMind(window).locator("ins, del, .proposal-node").first();
+      await expect(heldMark).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(window, heldMark);
+      const changeBar = window.getByTestId("change-bar");
+      await expect(changeBar.getByTestId("change-accept")).toBeVisible();
+      await expect(changeBar.getByTestId("change-reject")).toBeVisible();
+      await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
     } finally {
       await app.close();
     }

@@ -1,0 +1,22 @@
+export const messages = {
+  "export.word.change": "{author}’s tracked change “{text}” is in text you deleted",
+  "export.word.change.anonymous": "The tracked change “{text}” is in text you deleted",
+  "export.word.comment": "{author}’s comment “{text}” is on text you deleted",
+  "export.word.comment.anonymous": "The comment “{text}” is on text you deleted",
+  "export.word.copy": "Your copy of “{text}” goes in as plain text",
+  "export.word.copy.empty": "Your copy of a picture, shape or other object is left out",
+  "export.word.copy.note":
+    "Your copy of a footnote or endnote goes in as a new footnote, without its text",
+  "export.word.edit": "Your edit “{text}” can’t be written: the original stays",
+  "export.word.kept.both": "The header and footer you deleted stay in the file",
+  "export.word.kept.footer": "The footer you deleted stays in the file",
+  "export.word.kept.header": "The header you deleted stays in the file",
+  "export.word.more.one": "1 more",
+  "export.word.more.other": "{count} more",
+  "export.word.notKept.one": "1 thing in the Word file couldn’t be kept",
+  "export.word.notKept.other": "{count} things in the Word file couldn’t be kept",
+  "export.word.notKept.separator": "; ",
+  "export.word.notKept.show": "Show",
+  "export.word.notKept.spoken": ": {items}",
+  "export.word.signature": "The file’s digital signature won’t match once it changes",
+} as const satisfies Record<string, string>;

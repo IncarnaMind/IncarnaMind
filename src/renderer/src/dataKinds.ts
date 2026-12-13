@@ -26,6 +26,22 @@ const CLIENT_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>
     "note-requests": "consent.data.note-requests.kimi-code",
     "own-ai-context": "consent.data.own-ai-context.kimi-code",
   },
+  antigravity: {
+    "note-requests": "consent.data.note-requests.antigravity",
+    "own-ai-context": "consent.data.own-ai-context.antigravity",
+  },
+  "gemini-cli": {
+    "note-requests": "consent.data.note-requests.gemini-cli",
+    "own-ai-context": "consent.data.own-ai-context.gemini-cli",
+  },
+  goose: {
+    "note-requests": "consent.data.note-requests.goose",
+    "own-ai-context": "consent.data.own-ai-context.goose",
+  },
+  "custom-acp": {
+    "note-requests": "consent.data.note-requests.custom-acp",
+    "own-ai-context": "consent.data.own-ai-context.custom-acp",
+  },
 };
 
 /**

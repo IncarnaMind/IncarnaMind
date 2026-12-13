@@ -19,7 +19,6 @@ import {
   MOST_ASKED_QUOTES,
   type SelectedPart,
 } from "../../../core/api";
-import { TranslatableError } from "../../../core/errors";
 import type { NodeJSON } from "../../../shared/blockJson";
 import type { MessageKey } from "../../../shared/i18n";
 import { mindName } from "../../../shared/naming";
@@ -29,6 +28,7 @@ import { setTextOrigin } from "../../../shared/textOrigins";
 import { type AddTarget, addInEditor } from "../addToNote";
 import { askFirstAgent } from "../askYourAi";
 import { citationAttributesOf } from "../citedSelection";
+import { writeClipboardHtml } from "../clipboard";
 import { focusComposer } from "../commands/assistant";
 import { readMindHandle } from "../commands/handles";
 import { holdsQuote, NO_MIND, useComposer } from "../composer";
@@ -229,7 +229,7 @@ export async function addSelectionToNote(
  */
 async function askOwnAiAbout(asked: AskedQuote): Promise<void> {
   const { documentId } = asked;
-  const went = await askFirstAgent(
+  await askFirstAgent(
     null,
     asked.quote.trim() === ""
       ? { kind: "question", text: "" }
@@ -242,13 +242,8 @@ async function askOwnAiAbout(asked: AskedQuote): Promise<void> {
           pageTo: asked.pageTo,
           location: asked.location,
         },
-    { documentId, onScreen: [documentId] },
+    { documentId, onScreen: [documentId], reportNone: true },
   );
-  if (went === "none") {
-    useAppStore
-      .getState()
-      .reportError(new TranslatableError({ key: "error.agent.cantAskDocument" }));
-  }
 }
 
 /**
@@ -312,12 +307,10 @@ export async function copySelectionWithCitation(selection: ViewerSelection): Pro
     const holder = document.createElement("div");
     holder.append(DOMSerializer.fromSchema(schema).serializeFragment(fragment));
     addFootnotes(holder, fragment, context);
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/html": new Blob([wordFootnoteHtml(holder.innerHTML)], { type: "text/html" }),
-        "text/plain": new Blob([copiedText(fragment, schema, context)], { type: "text/plain" }),
-      }),
-    ]);
+    await writeClipboardHtml(
+      wordFootnoteHtml(holder.innerHTML),
+      copiedText(fragment, schema, context),
+    );
     useNotices.getState().confirm("viewer.selection.copied");
   } catch (error) {
     useAppStore.getState().reportError(error);
@@ -437,14 +430,10 @@ export async function copyRange(selection: RangeSelection): Promise<void> {
     const holder = document.createElement("div");
     holder.append(DOMSerializer.fromSchema(noteSchema).serializeFragment(fragment));
     addFootnotes(holder, fragment, context);
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/plain": new Blob([`${tsv}\n\n${translateNow("citedSource.title")}\n[1] ${source}`], {
-          type: "text/plain",
-        }),
-        "text/html": new Blob([wordFootnoteHtml(holder.innerHTML)], { type: "text/html" }),
-      }),
-    ]);
+    await writeClipboardHtml(
+      wordFootnoteHtml(holder.innerHTML),
+      `${tsv}\n\n${translateNow("citedSource.title")}\n[1] ${source}`,
+    );
     useNotices.getState().confirm("viewer.selection.copiedTsv");
   } catch (error) {
     useAppStore.getState().reportError(error);

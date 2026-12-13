@@ -120,8 +120,14 @@ async function workbookNote(build = harbourBudget) {
   build(book);
   const path = join(files, "Harbour budget.xlsx");
   await writeFile(path, book.xlsx());
-  const { mindId } = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
-  if (!mindId) throw new Error("The workbook made no Note.");
+  const handed = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
+  if (!handed.mindId) throw new Error("The workbook wasn't checked.");
+  // A check Note made before a file's check was kept with the file (#4170), as the User still has.
+  const made = await connectToMind(core, handed.mindId);
+  await made.settled();
+  const note = await core.createMind({ title: "Harbour budget", folderId: coast.id });
+  await core.applyMindUpdate(note.id, Y.encodeStateAsUpdate(made.doc));
+  const mindId = note.id;
   const client = await connectToMind(core, mindId);
   await client.settled();
 
@@ -140,7 +146,7 @@ async function workbookNote(build = harbourBudget) {
   };
 
   /**
-   * Checks the Note as the agent does, all it is given; each report's reply, the figures drawn and
+   * Checks the Note as the agent does once the User asks it, all it is given; each report's reply, the figures drawn and
    * every cell it asks of.
    */
   const check = async ({ rows }: Reading = {}) => {
@@ -151,6 +157,7 @@ async function workbookNote(build = harbourBudget) {
     const hows: string[] = [];
     const rowTexts = new Map<string, string>();
     for (;;) {
+      await core.askAgent({ pairingId: writer.pairing.id, mindId, ask: { kind: "check" } });
       const given = structured<{
         task?: string;
         how?: string;

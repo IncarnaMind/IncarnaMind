@@ -8,7 +8,8 @@
 
 import { markdownToBlocks, parseTableRow } from "../../../core/answers/markdown";
 import type { MarkJSON, NodeJSON } from "../../../shared/blockJson";
-import { type TableAlign, tableStart } from "../../../shared/markdownTables";
+import { hasTablePipe, type TableAlign, tableStart } from "../../../shared/markdownTables";
+import { holdTrailingPartialCitation, stripStreamedCitations } from "./streamedDraftCitations";
 import { WORD_LOOK_DOM_ATTRIBUTE } from "./wordSchema";
 
 const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
@@ -17,13 +18,7 @@ const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}>/;
 const LIST_ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
 const MATH_BLOCK = /^ {0,3}(\$\$|\\\[)/;
-const PIPE_ROW = /^ {0,3}\|/;
-
-const COMPLETE_CITE = / ?\[cite:[^\]]*\]/g;
-const TRAILING_PARTIAL_CITE = / ?\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
-const TRAILING_CODE_PARTIAL_CITE = /\[(?:c(?:i(?:t(?:e(?::[^\]]*)?)?)?)?)?$/;
-const MAX_PENDING_CITE = 300;
-const PLAIN_TAIL_TRIGGER = /[\n*_~`[\]\\$<#>|-]/;
+const PLAIN_TAIL_TRIGGER = /[\n*_~`[\]\\$<#>|｜-]/;
 
 const isBlank = (line: string): boolean => line.trim() === "";
 
@@ -46,38 +41,6 @@ function dedent(line: string, width: number): string {
     i += 1;
   }
   return line.slice(i);
-}
-
-/**
- * Strips `[cite:…]` tokens from streamed draft text so raw citation tokens never flash before
- * landing; when `open` is true, also trims an incomplete trailing `[cite:...` prefix.
- */
-export function stripStreamedCitations(text: string, open: boolean): string {
-  let cleaned = text.replace(COMPLETE_CITE, "");
-  if (open) {
-    const lastOpen = cleaned.lastIndexOf("[");
-    if (lastOpen >= 0 && cleaned.length - lastOpen <= MAX_PENDING_CITE) {
-      const tail = cleaned.slice(
-        lastOpen > 0 && cleaned[lastOpen - 1] === " " ? lastOpen - 1 : lastOpen,
-      );
-      if (TRAILING_PARTIAL_CITE.test(tail)) {
-        cleaned = cleaned.slice(0, cleaned.length - tail.length);
-      }
-    }
-  }
-  return cleaned;
-}
-
-/**
- * Holds back an incomplete trailing `[cite:...` prefix on a live fenced-code line while keeping
- * complete `[cite:...]` tags literal so the draft matches `propose_changes` (which leaves tags
- * inside code blocks untouched).
- */
-function holdTrailingPartialCitation(text: string): string {
-  const lastOpen = text.lastIndexOf("[");
-  if (lastOpen < 0 || text.length - lastOpen > MAX_PENDING_CITE) return text;
-  const tail = text.slice(lastOpen);
-  return TRAILING_CODE_PARTIAL_CITE.test(tail) ? text.slice(0, lastOpen) : text;
 }
 
 function wrapMarks(node: Node, marks: readonly MarkJSON[] | undefined, doc: Document): Node {
@@ -377,7 +340,7 @@ export class IncrementalDraftDom {
         while (table.nextLine <= lastComplete) {
           const idx = table.nextLine;
           const line = this.lines[idx] ?? "";
-          if (isBlank(line) || !line.includes("|") || startsBlock(line)) {
+          if (isBlank(line) || !hasTablePipe(line) || startsBlock(line)) {
             this.settledLine = idx;
             this.settledDomCount = this.root.childNodes.length;
             this.activeTable = null;
@@ -523,7 +486,7 @@ export class IncrementalDraftDom {
       }
 
       // 9. Normal paragraph: settles at a blank line, a block starter, or a pipe-table header.
-      if (PIPE_ROW.test(line) && this.settledLine === lastComplete) {
+      if (hasTablePipe(line) && this.settledLine === lastComplete) {
         // Could still become a table header once the next line finishes.
         return;
       }
@@ -539,7 +502,7 @@ export class IncrementalDraftDom {
           splitAt = end;
           break;
         }
-        if (PIPE_ROW.test(cur) && end === lastComplete) {
+        if (hasTablePipe(cur) && end === lastComplete) {
           // Hold back in case `cur` is a table header right after this paragraph.
           splitAt = end;
           break;

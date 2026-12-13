@@ -16,12 +16,16 @@ import {
   storedCheck,
 } from "../../../shared/claimChecks";
 import { partCitations, readClaimParts } from "../../../shared/claimParts";
+import {
+  checkableSentenceSpans,
+  claimSentenceFrame,
+  type WaitingProposalRange,
+} from "../../../shared/claimSentences";
 import { keptBinding } from "../../../shared/figureRuns";
 import { countFigureSteps } from "../../../shared/figures";
 import {
   type InlineTextPiece,
   type InlineTextProjection,
-  inlineRange,
   inlineSpan,
   projectInlineText,
   sliceInlineText,
@@ -33,7 +37,7 @@ import {
   keyedFormats,
   markValueOf,
 } from "../../../shared/markKeys";
-import { perBlock, perBlockText, perElement } from "../../../shared/memo";
+import { perBlockText, perElement } from "../../../shared/memo";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
@@ -43,7 +47,6 @@ import {
   labelsItsRow,
   onlyLabelsItsRow,
   type WorkbookRowCell,
-  workbookCellSpans,
 } from "../../../shared/workbookTable";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -77,6 +80,7 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
+import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import type { WorkbookCells } from "./verifyTables";
 
 const BREAK = "hardBreak";
@@ -431,39 +435,49 @@ function sentenceOfMark(frame: ReturnType<typeof claimFrame>, from: number, to: 
   };
 }
 
+function waitingProposalRanges(element: Y.XmlElement): WaitingProposalRange[] {
+  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
+    if (readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE)) !== null) {
+      return [{ from: 0, to: Number.POSITIVE_INFINITY }];
+    }
+  }
+  const ranges: WaitingProposalRange[] = [];
+  for (const { node, start, size } of layout(element)) {
+    if (node instanceof Y.XmlElement) {
+      if (readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE)) !== null) {
+        ranges.push({ from: start, to: start + size });
+      }
+      continue;
+    }
+    let offset = start;
+    for (const run of node.toDelta() as Run[]) {
+      const length = typeof run.insert === "string" ? run.insert.length : 1;
+      if (
+        readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes)) !== null ||
+        readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes)) !== null
+      ) {
+        ranges.push({ from: offset, to: offset + length });
+      }
+      offset += length;
+    }
+  }
+  return ranges;
+}
+
 function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
-  const pieces = inlinePieces(element);
-  const projection = projectInlineText(pieces);
-  const { text } = projection;
-  const citations = pieces.filter((piece) => piece.kind === "citation");
   const inWorkbookCell =
     isTableCellParagraph(element) &&
     (isPerCellWorkbook ? isPerCellWorkbook() : perCellWorkbookReader(element.doc)());
-  const rawSpans = inWorkbookCell ? workbookCellSpans(text) : sentenceSpans(text);
-  const spans = rawSpans.flatMap((span, index, all) => {
-    const range = inlineRange(projection, span.from, span.to);
-    const sliced = sliceInlineText(projection, span.from, span.to);
-    if (!range || !sliced) return [];
-    const { from, to } = range;
-    const next = projection.starts[all[index + 1]?.from ?? text.length] ?? Infinity;
-    const extent = citations
-      .filter((cite) => cite.from >= to && cite.to <= next)
-      .reduce((end, cite) => Math.max(end, cite.to), to);
-    return [
-      {
-        start: span.from,
-        end: span.to,
-        from,
-        to,
-        extent,
-        text: sliced.text,
-        projection: sliced,
-        cited: citedIn(element, from, extent),
-        citations: citationsIn(element, from, extent),
-      },
-    ];
+  const frame = claimSentenceFrame(inlinePieces(element), {
+    waitingProposals: waitingProposalRanges(element),
+    workbookCell: inWorkbookCell,
   });
-  return { text, pieces, projection, spans };
+  const spans = frame.spans.map((span) => ({
+    ...span,
+    cited: citedIn(element, span.from, span.extent),
+    citations: citationsIn(element, span.from, span.extent),
+  }));
+  return { text: frame.text, pieces: frame.pieces, projection: frame.projection, spans };
 }
 
 /** A table's header cell names its column or row: a heading, not a sentence to check (#2378). */
@@ -638,30 +652,26 @@ export function everySentence(
     }
     const read = element.nodeName === "paragraph" || (headings && element.nodeName === "heading");
     if (!read || notSentences(element)) return [];
-    const { text, spans } = claimFrame(element, isPerCellWorkbook);
-    const occurrences = new Map<string, number>();
-    return spans.flatMap((span) => {
-      const words = span.text;
-      const occurrence = occurrences.get(words) ?? 0;
-      occurrences.set(words, occurrence + 1);
-      return changesIn(element, span.from, span.extent).length > 0 || namesItsSourceOnly(span)
+    const frame = claimFrame(element, isPerCellWorkbook);
+    return checkableSentenceSpans(frame).flatMap((span) =>
+      namesItsSourceOnly(span)
         ? []
         : [
             {
               element,
               blockId,
-              occurrence,
+              occurrence: span.occurrence,
               from: span.from,
               to: span.to,
-              text: words,
-              context: text,
+              text: span.text,
+              context: frame.text,
               cited: span.cited,
               citations: span.citations,
               projection: span.projection,
               figures: inSpan(figures.get(blockId) ?? [], span.from, span.to),
             },
-          ];
-    });
+          ],
+    );
   });
 }
 
@@ -670,10 +680,8 @@ export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   return textBlocks(blocks).flatMap(({ element, busy }) => {
     if (busy || element.nodeName !== "paragraph" || notSentences(element)) return [];
-    return claimFrame(element, isPerCellWorkbook).spans.flatMap((span) =>
-      namesItsSourceOnly(span) && changesIn(element, span.from, span.extent).length === 0
-        ? [{ element, from: span.from, to: span.extent }]
-        : [],
+    return checkableSentenceSpans(claimFrame(element, isPerCellWorkbook)).flatMap((span) =>
+      namesItsSourceOnly(span) ? [{ element, from: span.from, to: span.extent }] : [],
     );
   });
 }
@@ -890,26 +898,6 @@ function rowLabelReader(
     onlyLabelsItsRow(cells, column, sentenceOfMark(frame, from, to).sentence.trim());
 }
 
-/**
- * `read` of a top-level Block as the Note's workbook record has it (`perCellWorkbookCells`), kept
- * while the Block stays the same, for each record: a record is written without touching any Block,
- * and `perBlock` alone would keep what the one before it said.
- */
-function perBlockAndRecord<T>(
-  read: (block: Y.XmlElement, workbook: WorkbookCells | null) => T,
-): (block: Y.XmlElement) => T {
-  const kept = perBlock((_block: Y.XmlElement) => new WeakMap<object, { value: T }>());
-  return (block) => {
-    const workbook = perCellWorkbookCells(block.doc);
-    const reads = kept(block);
-    const known = reads.get(workbook ?? NO_WORKBOOK);
-    if (known) return known.value;
-    const value = read(block, workbook);
-    reads.set(workbook ?? NO_WORKBOOK, { value });
-    return value;
-  };
-}
-
 let blockMarkReads = 0;
 
 /**
@@ -918,24 +906,25 @@ let blockMarkReads = 0;
  */
 export const blockMarksRead = (): number => blockMarkReads;
 
-/**
- * Every check's mark in one of the Mind's top-level Blocks, in order. A mark an earlier check left
- * on a workbook row's label isn't one: the label is no item of a check (#3506), so nothing that
- * reads the Note's checks reads it, though it stays in the Note.
- */
-const marksOfBlock = perBlockAndRecord((block, workbook): readonly MarkedSentence[] => {
-  blockMarkReads += 1;
-  const found = new Map<string, MarkedSentence>();
-  for (const { element } of textBlocksOf(block, { charts: true })) {
-    const marks = marksOfElement(element);
-    if (marks.length === 0) continue;
-    const labels = rowLabelReader(element, workbook);
-    for (const mark of marks)
-      if (!found.has(mark.check.id) && !labels?.(mark.from, mark.to))
-        found.set(mark.check.id, mark);
-  }
-  return [...found.values()];
-});
+const marksOfBlock = cachedPerBlockByRow(
+  perCellWorkbookCells,
+  (root, workbook): readonly MarkedSentence[] => {
+    const found = new Map<string, MarkedSentence>();
+    for (const { element } of textBlocksOf(root, { charts: true })) {
+      const marks = marksOfElement(element);
+      if (marks.length === 0) continue;
+      const labels = rowLabelReader(element, workbook);
+      for (const mark of marks)
+        if (!found.has(mark.check.id) && !labels?.(mark.from, mark.to))
+          found.set(mark.check.id, mark);
+    }
+    return [...found.values()];
+  },
+  (mark) => mark.check.id,
+  () => {
+    blockMarkReads += 1;
+  },
+);
 
 /** Every check's mark in one of a Block's paragraphs or charts, in order. */
 const marksOfElement = perElement((element): readonly MarkedSentence[] => {
@@ -1200,35 +1189,42 @@ type CheckedSentence = MarkedSentence & {
   sentences: { from: number; to: number };
 };
 
-const checkedOfBlock = perBlockAndRecord((block, workbook): readonly CheckedSentence[] => {
-  const isPerCellWorkbook = () => workbook !== null;
-  return marksOfBlock(block).map((marked) => {
-    const { element, from, to } = marked;
-    if (element.nodeName === CHART_NODE)
+const checkedOfBlock = cachedPerBlockAndRecord(
+  perCellWorkbookCells,
+  (block, workbook): readonly CheckedSentence[] => {
+    const isPerCellWorkbook = () => workbook !== null;
+    return marksOfBlock(block).map((marked) => {
+      const { element, from, to } = marked;
+      if (element.nodeName === CHART_NODE)
+        return {
+          ...marked,
+          sentence: textOf(element),
+          cited: [],
+          citations: [],
+          sentences: { from: 0, to: 1 },
+        };
+      const { touched, sentence } = sentenceOfMark(
+        claimFrame(element, isPerCellWorkbook),
+        from,
+        to,
+      );
+      const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+      const start = touched[0]?.from ?? 0;
       return {
         ...marked,
-        sentence: textOf(element),
-        cited: [],
-        citations: [],
-        sentences: { from: 0, to: 1 },
+        sentence,
+        cited: touched.flatMap((span) => span.cited),
+        citations: touched.flatMap((span) => span.citations),
+        noteText: textOf(element).slice(start, touched.at(-1)?.to ?? 0),
+        ...(typeof blockId === "string" && { place: { blockId, from: start } }),
+        sentences: {
+          from: Math.min(touched[0]?.from ?? from, from),
+          to: Math.max(touched.at(-1)?.to ?? to, to),
+        },
       };
-    const { touched, sentence } = sentenceOfMark(claimFrame(element, isPerCellWorkbook), from, to);
-    const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-    const start = touched[0]?.from ?? 0;
-    return {
-      ...marked,
-      sentence,
-      cited: touched.flatMap((span) => span.cited),
-      citations: touched.flatMap((span) => span.citations),
-      noteText: textOf(element).slice(start, touched.at(-1)?.to ?? 0),
-      ...(typeof blockId === "string" && { place: { blockId, from: start } }),
-      sentences: {
-        from: Math.min(touched[0]?.from ?? from, from),
-        to: Math.max(touched.at(-1)?.to ?? to, to),
-      },
-    };
-  });
-});
+    });
+  },
+);
 
 /**
  * Each Citation's sentence as checks read it, by the Citation's id: what a person's own check of

@@ -62,20 +62,31 @@ async function shot(window: Page, name: string) {
   if (SCREENSHOTS) await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
+/** Opens the sidebar's + and its More, where Import references… is. */
+async function openImport(window: Page): Promise<void> {
+  await window.getByTestId("plus-menu").click();
+  await window.getByTestId("plus-more").click();
+}
+
+async function importReferences(window: Page): Promise<void> {
+  await openImport(window);
+  await window.getByTestId("plus-import-references").click();
+}
+
 test("Import references: matched to Documents, the rest kept, Add the PDF, and Undo", async () => {
   const { bowler, halpern, rust } = await writeSources();
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await addDocuments(window, [bowler, halpern]);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await setWindowSize(app, window, 1000, 700);
 
-    // The Library's More menu, then the file picker (answered with the export).
+    // The sidebar's + → More, then the file picker (answered with the export).
     await interceptOpenDialog(app, join(sources, "library.bib"));
-    await window.getByTestId("library-add-documents").click();
-    await expect(window.getByTestId("import-references")).toHaveText("Import references…");
-    await window.getByTestId("import-references").click();
+    await openImport(window);
+    await expect(window.getByTestId("plus-import-references")).toHaveText("Import references…");
+    await window.getByTestId("plus-import-references").click();
 
     const panel = window.getByTestId("reference-import");
     await expect(window.getByTestId("import-summary")).toHaveText("Imported from “library.bib”");
@@ -105,7 +116,7 @@ test("Import references: matched to Documents, the rest kept, Add the PDF, and U
     );
     await shot(window, "287-import-en");
 
-    // The panel fits the Library at the width it is.
+    // The panel fits All at the width it is.
     const fits = await panel.evaluate((element) => element.scrollWidth <= element.clientWidth);
     expect(fits).toBe(true);
 
@@ -130,11 +141,9 @@ test("Import references: matched to Documents, the rest kept, Add the PDF, and U
 
     // Importing again, and once more: the second changes nothing.
     await interceptOpenDialog(app, join(sources, "library.bib"));
-    await window.getByTestId("library-add-documents").click();
-    await window.getByTestId("import-references").click();
+    await importReferences(window);
     await expect(window.getByTestId("import-summary")).toHaveText("Imported from “library.bib”");
-    await window.getByTestId("library-add-documents").click();
-    await window.getByTestId("import-references").click();
+    await importReferences(window);
     await expect(window.getByTestId("import-summary")).toHaveText(
       "Nothing new: “library.bib” is already imported.",
     );
@@ -150,13 +159,13 @@ test("Import references speaks Chinese, and says why a file can't be imported", 
     await dismissChatSetup(window);
     await addDocuments(window, [bowler, halpern]);
     await setLanguage(window, "zh-CN");
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     await setWindowSize(app, window, 900, 700);
 
-    await window.getByTestId("library-add-documents").click();
-    await expect(window.getByTestId("import-references")).toHaveText("导入引用信息…");
+    await openImport(window);
+    await expect(window.getByTestId("plus-import-references")).toHaveText("导入引用信息…");
     await interceptOpenDialog(app, join(sources, "library.ris"));
-    await window.getByTestId("import-references").click();
+    await window.getByTestId("plus-import-references").click();
 
     await expect(window.getByTestId("import-summary")).toHaveText("已从“library.ris”导入");
     await expect(window.getByTestId("import-matched").locator("summary")).toHaveText(
@@ -176,8 +185,7 @@ test("Import references speaks Chinese, and says why a file can't be imported", 
 
     // A file that isn't references says so, with the one thing to do next.
     await interceptOpenDialog(app, join(sources, "notes.txt"));
-    await window.getByTestId("library-add-documents").click();
-    await window.getByTestId("import-references").click();
+    await importReferences(window);
     await expect(window.getByTestId("import-failed")).toHaveText(
       "“notes.txt”不是 CSL JSON、BibTeX 或 RIS 文件。· 选择其他文件…",
     );

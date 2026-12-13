@@ -10,6 +10,7 @@ import { type ConversationAnswer, NOTE_BLOCK_TYPES } from "../../core/api";
 import { asQuoteChecked, pageBlocks, withAnswerChecks } from "../../shared/answerBlocks";
 import type { NodeJSON } from "../../shared/blockJson";
 import { unbackedCommandNotes, unrunToolNotes } from "../../shared/unrunTools";
+import { writeClipboardHtml } from "./clipboard";
 import { questionOf } from "./conversations";
 import { tablesOf } from "./editor/answerTables";
 import { withoutCitationGlue } from "./editor/citationGlue";
@@ -109,12 +110,7 @@ export async function copyAnswer(answerId: string): Promise<boolean> {
   for (const run of dom.querySelectorAll(".citation-glue")) run.replaceWith(...run.childNodes);
   const noticed = takeCopyNotice(dom);
   try {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/html": new Blob([dom.innerHTML], { type: "text/html" }),
-        "text/plain": new Blob([text.trim()], { type: "text/plain" }),
-      }),
-    ]);
+    await writeClipboardHtml(dom.innerHTML, text.trim());
     if (noticed) reportCopyNotice();
     return true;
   } catch (error) {

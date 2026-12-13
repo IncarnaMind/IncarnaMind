@@ -17,9 +17,9 @@ import {
 } from "../../../shared/wordFiles";
 import { DocumentLineIcon } from "../components/icons";
 import { ProblemLine } from "../components/ProblemLine";
+import { openDocumentBeside } from "../documentBeside";
 import { useT } from "../i18n";
 import { saidInLine } from "../lineNames";
-import { openDocumentBeside } from "../verify";
 import { useWordImport } from "../wordImport";
 import { wordAtomName } from "./WordAtomView";
 

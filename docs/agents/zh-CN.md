@@ -1,6 +1,6 @@
 # Writing Chinese strings
 
-Read this before adding or changing a string in `src/shared/i18n/zh-CN.ts`. It sits beside the words in [`CONTEXT.md`](../../CONTEXT.md) and the [interaction rules](interaction.md).
+Read this before adding or changing a string in `src/shared/i18n/zh-CN/`. It sits beside the words in [`CONTEXT.md`](../../CONTEXT.md) and the [interaction rules](interaction.md).
 
 **The bar:** the Chinese interface reads like mainstream Chinese software, in the words Chinese Users know from Feishu, Yuque, Tencent Docs, WPS, Kimi, Doubao, Yuanbao, ChatGPT, Notion, Obsidian, Zotero, macOS and Windows: as a Chinese product would say it, not as a translation. When a term isn't in the glossary below, use the word those apps show for the same thing, and add it here.
 

@@ -68,6 +68,9 @@
 // does between tool calls: it says it looks at the note, takes what was sent at step 1, reads the
 // note, takes what was sent at step 2, then answers the last request taken; "queue-turn" says it
 // writes its answer and answers at step 1, takes the next at step 2 and answers that at step 3.
+// A Note's conversation keeps one process for its requests (#4135): a request sent while it is idle
+// begins anew, on what the mode file says then, and is noted as a line of the mode file's
+// ".requests"; a Note's conversation also notes the mode it begins in, "turn <mode>" in ".modes".
 // Work in the background (#3897), as Claude Code 2.1.332 says it: "summary-background" says it
 // reads the interviews in parallel, starts a helper in the background and ends its turn; once the
 // mode file's ".step" reaches 1 the helper ends, and a turn of its own writes the summary as
@@ -80,6 +83,13 @@
 // many messages, and never ends.
 // Each run of a Note's conversation notes the folder it runs in, a line of "cwds" beside the mode
 // file, as the fakes of Codex and OpenCode do (#3959).
+// A check whose model names a Tool without its server's prefix (#4348), which Claude Code refuses
+// itself as a tool it doesn't have: "check-bare" calls report_check bare before each report, then
+// as "check" does; "check-bare-loop" calls it bare again and again and never reports;
+// "check-bare-between" calls it bare, then check_mind_yourself right, again and again;
+// "check-bare-ran" calls it bare and answers as a tool that ran would, then waits for ever;
+// "check-call:<name>" starts a call to <name>, then waits for ever, so only a run stopped as that
+// call starts ends.
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -132,7 +142,7 @@ const readOr = (path, fallback) => {
     return fallback;
   }
 };
-const mode = readOr(modeFile, "check");
+let mode = readOr(modeFile, "check");
 // Each start, as the spec counts them: what it was started for, and the model a run was given.
 if (modeFile !== "") {
   const what = args[0] === "-p" ? "run" : args.slice(0, 2).join(" ");
@@ -151,10 +161,19 @@ if (modeFile !== "") {
   }
 }
 if (args[0] === "--version") {
+  if (mode === "missing") process.exit(1);
   console.log(mode === "too-old" ? "2.0.1 (Claude Code)" : "2.1.330 (Claude Code)");
   process.exit(0);
 }
-if (args[0] === "auth") process.exit(mode === "signed-out" ? 1 : 0);
+if (args[0] === "auth") {
+  if (mode === "signed-out-gated") {
+    while (Number(readOr(`${modeFile}.step`, "0")) < 1) {
+      Atomics.wait(atomicPause, 0, 0, 25);
+    }
+    process.exit(1);
+  }
+  process.exit(mode === "signed-out" ? 1 : 0);
+}
 // `claude purge <folder> --yes` deletes a project's transcripts; the stand-in keeps none.
 if (args[0] === "purge") process.exit(0);
 
@@ -330,9 +349,21 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     return;
   }
   busy = true;
+  mode = readOr(modeFile, "check");
+  turns = 0;
+  if (modeFile !== "") {
+    appendFileSync(`${modeFile}.requests`, "request\n");
+    appendFileSync(
+      `${modeFile}.prompts`,
+      `${JSON.stringify(String(message.message?.content ?? ""))}\n`,
+    );
+    if (own) appendFileSync(`${modeFile}.modes`, `turn ${permission}\n`);
+  }
   for (let next = message; next; next = pending.shift()) {
     turns += 1;
-    if (mode === "queue-turn" && turns > 1) await gate(2 * turns - 2);
+    if ((mode === "queue-turn" || mode === "revise-queued") && turns > 1) {
+      await gate(2 * turns - 2);
+    }
     take(next);
     await run(next);
   }
@@ -341,6 +372,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 
 /** One turn: a request as Claude Code runs it, until its result. */
 async function run(message) {
+  const mode = readOr(modeFile, "check");
   chinese = /\p{Script=Han}/u.test(String(message.message?.content ?? ""));
   const agent = new Client({ name: "fake-claude-code", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
@@ -384,9 +416,35 @@ async function run(message) {
     setInterval(() => say({ type: "keep_alive" }), 500);
     await new Promise(() => {});
   }
+  if (mode === "signed-out") {
+    say({
+      type: "assistant",
+      error: "authentication_failed",
+      message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] },
+    });
+    say({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "Not logged in · Please run /login",
+    });
+    return;
+  }
   if (mode === "limit" || mode === "limit-gated") {
     if (mode === "limit-gated") await gate(1);
-    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
+    let extra = {};
+    if (modeFile !== "" && existsSync(`${modeFile}.limit`)) {
+      try {
+        const parsed = JSON.parse(readFileSync(`${modeFile}.limit`, "utf8"));
+        extra = {
+          ...(parsed.kind ? { limit_kind: parsed.kind } : {}),
+          ...(parsed.resetsAt ? { resets_at: parsed.resetsAt } : {}),
+        };
+      } catch {
+        extra = {};
+      }
+    }
+    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1, ...extra });
     say({ type: "result", subtype: "success", is_error: true, result: "Limit reached." });
     return;
   }
@@ -394,18 +452,56 @@ async function run(message) {
   const mindId = prompt.match(/mindId: ([^)]+)\)/)?.[1];
   // As the instructions ask, it answers in the language the User wrote in.
   chinese = /[㐀-鿿]/.test(askedIn(prompt));
-  const use = async (name, input) => {
+  let toolNumber = 0;
+  const use = async (name, input, beforeCall) => {
+    const id = `tool-${turns}-${++toolNumber}`;
     say({
       type: "assistant",
       message: {
-        content: [{ type: "tool_use", id: name, name: `mcp__incarnamind__${name}`, input }],
+        content: [{ type: "tool_use", id, name: `mcp__incarnamind__${name}`, input }],
       },
     });
-    return (await agent.callTool({ name, arguments: input })).structuredContent;
+    if (beforeCall !== undefined) await gate(beforeCall);
+    const result = await agent.callTool({ name, arguments: input });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: result.isError === true,
+            content: result.content,
+          },
+        ],
+      },
+    });
+    return result.structuredContent;
   };
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
   const inNote = /^In their (?:untitled )?note\b/.test(prompt);
+  if (inNote && mode === "request-trace") {
+    process.stderr.write(`Scripted diagnostic ${process.env.INCARNAMIND_TEST_TRACE_VALUE}\n`);
+    say({ type: "stream_event", event: { type: "message_start", message: { id: "model-1" } } });
+    say({
+      type: "assistant",
+      message: {
+        id: "model-1",
+        content: [{ type: "thinking", thinking: "Scripted reasoning" }],
+        usage: { input_tokens: 10 },
+      },
+    });
+    sayText("Reading the harbour report.");
+    await use("read_passages", { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT });
+    await ownCall({
+      tool_name: "Bash",
+      input: { command: "echo scripted", description: "Check the script" },
+    });
+    await agent.close();
+    end("Scripted reply.");
+    return;
+  }
   if (inNote && mode === "queue-step") {
     let asked = askedIn(prompt);
     const takeSent = () => {
@@ -429,6 +525,34 @@ async function run(message) {
     await gate(2 * turns - 1);
     await agent.close();
     end(answerTo(askedIn(prompt)));
+    return;
+  }
+  if (inNote && (mode === "revise-queued" || mode === "revise")) {
+    const isFollowUp =
+      prompt.includes("Change this proposed edit") || prompt.includes("请修改这处待审阅修订");
+    if (mode === "revise-queued" && !isFollowUp) {
+      sayText(chinese ? "正在查看笔记。" : "Looking over the note.");
+      await gate(1);
+      await agent.close();
+      end(chinese ? "已看完笔记。" : "Checked the note.");
+      return;
+    }
+    sayText(chinese ? "正在按要求修改。" : "Revising the proposed change.");
+    await gate(mode === "revise-queued" ? 3 : 1);
+    const read = await use("read_mind", { mindId, named: true });
+    const replacement = readOr(
+      `${modeFile}.revised`,
+      chinese
+        ? "涨潮与落潮每日各出现两次，港口每天上午发布潮汐时刻。"
+        : "Tides rise and fall twice daily, and harbour staff post times each morning.",
+    );
+    await use("propose_changes", {
+      mindId,
+      version: read.version,
+      changes: [{ paragraph: "¶1", text: replacement }],
+    });
+    await agent.close();
+    end(chinese ? "已更新这处修订。" : "Updated that proposed change.");
     return;
   }
   // Search gives Passages, not Citations: each Passage is cited by a quote copied from its text,
@@ -560,19 +684,126 @@ async function run(message) {
     await gate(1);
     const readNote = await use("read_mind", { mindId, named: true });
     await gate(2);
+    const previewRead = (index, id, args) => {
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_start",
+          index,
+          content_block: {
+            type: "tool_use",
+            id,
+            name: "mcp__incarnamind__read_passages",
+            input: {},
+          },
+        },
+      });
+      say({
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index,
+          delta: { type: "input_json_delta", partial_json: JSON.stringify(args) },
+        },
+      });
+      say({ type: "stream_event", event: { type: "content_block_stop", index } });
+    };
     let pageRead = await use("read_passages", { documentId: plan.longDocId });
     if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
-    if (pageRead?.next) await use("read_passages", { from: pageRead.next });
+    const lastPart = pageRead?.next ? { from: pageRead.next } : { documentId: plan.longDocId };
+    // Hold part 3 of the long Document at gate 3, then the 10th Document at gate 4, so the spec
+    // verifies active read labels before all 10 finish and transition to Thinking at gate 5 (#4046).
+    previewRead(1, "read_passages-long-last", lastPart);
     await gate(3);
-    for (const documentId of plan.docIds) {
+    await agent.callTool({ name: "read_passages", arguments: lastPart });
+    for (const documentId of plan.docIds.slice(0, -1)) {
       await use("read_passages", { documentId });
     }
-    await gate(4);
-    await use("read_passages", { documentId: plan.badDocId });
+    const lastDoc = { documentId: plan.docIds.at(-1) };
     const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
       Number(each[1]),
     );
     const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    // Send the 10th MCP read before gate 4 so the server holds it open while the parallel draft
+    // streams at gate 4, then releases the read before gate 5 ends the draft separately (#4046).
+    previewRead(2, "read_passages-tenth", lastDoc);
+    const tenthRead = agent.callTool({ name: "read_passages", arguments: lastDoc }).then(
+      (result) => {
+        say({
+          type: "user",
+          message: {
+            content: [
+              { type: "tool_result", tool_use_id: "read_passages-tenth", content: "read done" },
+            ],
+          },
+        });
+        return { ok: true, result };
+      },
+      (error) => ({ ok: false, error }),
+    );
+    await gate(4);
+    // Stream a draft delta while the 10th read is held open on the server: the draft shows in the
+    // Note while the live line keeps "Reading 10 Documents" until the server read returns (#4046).
+    const parallelDraftId = "propose_changes-parallel-draft";
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 3,
+        content_block: {
+          type: "tool_use",
+          id: parallelDraftId,
+          name: "mcp__incarnamind__propose_changes",
+          input: {},
+        },
+      },
+    });
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 3,
+        delta: {
+          type: "input_json_delta",
+          partial_json: JSON.stringify({
+            mindId,
+            version: readNote?.version,
+            changes: [{ paragraph, text: "Harbour summary draft streaming in parallel." }],
+          }).slice(0, -3),
+        },
+      },
+    });
+    await gate(5);
+    const tenthResult = await tenthRead;
+    if (!tenthResult.ok) throw tenthResult.error;
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        index: 3,
+        delta: { type: "input_json_delta", partial_json: "}]}" },
+      },
+    });
+    say({ type: "stream_event", event: { type: "content_block_stop", index: 3 } });
+    say({
+      type: "user",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: parallelDraftId, content: "parallel draft done" },
+        ],
+      },
+    });
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 4,
+        content_block: { type: "thinking", thinking: "Compare the reports by crossing time." },
+      },
+    });
+    await gate(6);
+    say({ type: "stream_event", event: { type: "content_block_stop", index: 4 } });
+    await use("read_passages", { documentId: plan.badDocId });
     await use("propose_changes", {
       mindId,
       version: readNote?.version,
@@ -585,7 +816,6 @@ async function run(message) {
         },
       ],
     });
-    await gate(5);
     await ownCall(
       {
         tool_name: "Bash",
@@ -848,6 +1078,59 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "artifact-turn") {
+      // Drives multi-turn Note, Canvas, Word, and handed-file creation/updates from a JSON plan.
+      const plan = JSON.parse(readOr(`${modeFile}.plan.json`, "{}"));
+      const out = {};
+      for (const created of plan.createNotes ?? []) {
+        const res = await use("create_mind", {
+          title: created.title,
+          markdown: created.markdown,
+        });
+        if (res?.mindId) out.createdMindId = res.mindId;
+      }
+      for (const edit of plan.editNotes ?? []) {
+        const targetId = edit.mindId || mindId;
+        const read = await use("read_mind", { mindId: targetId, named: true });
+        await use("propose_changes", {
+          mindId: targetId,
+          version: read?.version,
+          changes: edit.changes,
+        });
+      }
+      for (const canvas of plan.publishCanvases ?? []) {
+        const res = await use("publish_canvas", {
+          title: canvas.title,
+          html: canvas.html,
+        });
+        if (res?.canvasId) out.canvasId = res.canvasId;
+      }
+      for (const canvas of plan.updateCanvases ?? []) {
+        await use("update_canvas", {
+          canvasId: canvas.canvasId,
+          version: canvas.version,
+          ...(canvas.title !== undefined && { title: canvas.title }),
+          html: canvas.html,
+        });
+      }
+      if (plan.word) await use("save_as_word", { mindId: plan.wordMindId || mindId });
+      for (const item of plan.files ?? []) {
+        const dest = join(process.cwd(), item.name);
+        copyFileSync(item.source, dest);
+        await use("hand_over_file", { path: dest });
+      }
+      if (Object.keys(out).length > 0) {
+        writeAtomic(`${modeFile}.plan.out.json`, JSON.stringify(out));
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: plan.reply || "Done.",
+      });
+      return;
+    }
     if (mode === "word") {
       sayText("Saving your note as a Word file.");
       const saved = await use("save_as_word", { mindId });
@@ -886,7 +1169,65 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "explain") {
+    if (mode === "reading-partial" || mode === "reading-all") {
+      const listed = await use("list_minds", {});
+      const folder = listed?.folders?.find((each) => (each.documentList?.length ?? 0) > 0);
+      const docs = [...(folder?.documentList ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+      if (mode === "reading-partial") {
+        for (const doc of docs.slice(0, 2)) {
+          let part = await use("read_passages", { documentId: doc.id });
+          while (part?.next) part = await use("read_passages", { from: part.next });
+        }
+        if (docs[2]) {
+          await use("read_passages", { documentId: docs[2].id });
+        }
+        await use("search", {
+          query: "amber signal lantern",
+          ...(folder ? { folderIds: [folder.id] } : {}),
+        });
+        await agent.close();
+        say({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: chinese
+            ? "根据已读报告，07:40 渡轮平均晚点 14 分钟，且南码头信标在黄昏启用。"
+            : "Based on the filings reviewed, the 07:40 ferry averaged 14 minutes late and the south pier beacon activates at dusk.",
+        });
+        return;
+      }
+      for (const doc of docs) {
+        let part = await use("read_passages", { documentId: doc.id });
+        while (part?.next) part = await use("read_passages", { from: part.next });
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: chinese
+          ? "已完整核对全部六份港口文件，各项发船延误与泊位数据一致。"
+          : "All six harbour filings confirm the ferry delay and berth figures consistently.",
+      });
+      return;
+    }
+    if (mode === "search-default") {
+      const res = await agent.callTool({ name: "search", arguments: { query: "beacon" } });
+      const passages = res?.structuredContent?.passages ?? [];
+      const docs = [
+        ...new Set(passages.map((p) => String(p.document ?? p.documentName ?? ""))),
+      ].filter(Boolean);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: `SEARCH_DEFAULT_DOCS: ${docs.join(", ") || "none"}`,
+      });
+      return;
+    }
+    if (mode === "explain" || mode === "explain-gated") {
+      if (mode === "explain-gated") await gate(1);
       await agent.close();
       say({
         type: "result",
@@ -1077,6 +1418,102 @@ async function run(message) {
       end(chinese ? "我已把笔记缩短。" : "I made the note shorter.");
       return;
     }
+    if (mode.startsWith("order-")) {
+      const other = readOr(`${modeFile}.other`, "");
+      const failedResult = {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        result: "API Error: 529 Overloaded",
+      };
+      const appendWrite = async (target, text) => {
+        const read = await use("read_mind", { mindId: target, named: true });
+        const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
+          Number(each[1]),
+        );
+        return use("propose_changes", {
+          mindId: target,
+          version: read?.version,
+          changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
+        });
+      };
+      const finish = async (failed) => {
+        await agent.close();
+        if (failed) say(failedResult);
+        else say({ type: "result", subtype: "success", is_error: false, result: "I wrote it." });
+      };
+      if (mode === "order-one") {
+        await appendWrite(mindId, "Order write 1.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-three") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order write 2.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 3.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-one") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-two") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 2.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-three") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 2.");
+        await gate(3);
+        await appendWrite(mindId, "Order write 3.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-one-fail") {
+        await appendWrite(mindId, "Order write 1.");
+        await finish(true);
+        return;
+      }
+      if (mode === "order-two-fail") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order write 2.");
+        await finish(true);
+        return;
+      }
+      if (mode === "order-two-notes") {
+        await appendWrite(mindId, "Order A write 1.");
+        await appendWrite(other, "Order B write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order A write 2.");
+        await appendWrite(other, "Order B write 2.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-add-strike") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        const read2 = await use("read_mind", { mindId, named: true });
+        await use("propose_changes", {
+          mindId,
+          version: read2?.version,
+          changes: [{ paragraph: "¶1", text: "Typed before AI, now fixed by the AI." }],
+        });
+        await finish(false);
+        return;
+      }
+    }
     if (mode === "summary-two") {
       const told = [];
       // Each change at the Note's end, as the instructions say for a note with named paragraphs.
@@ -1117,7 +1554,8 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "write") {
+    if (mode === "write" || mode === "write-gated") {
+      if (mode === "write-gated") await gate(1);
       await use("create_mind", {
         title: "Ferry summary",
         markdown: "The harbour handled 1,240 ship calls in 2025.",
@@ -1209,7 +1647,59 @@ async function run(message) {
     });
     return;
   }
+  const slip = (name, refused = true) => {
+    const id = `slip-${turns}-${++toolNumber}`;
+    const block = { type: "tool_use", id, name, input: {} };
+    say({
+      type: "stream_event",
+      event: { type: "content_block_start", index: 0, content_block: block },
+    });
+    say({ type: "assistant", message: { content: [{ ...block, input: { mindId } }] } });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: refused,
+            content: refused
+              ? `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`
+              : "Reported.",
+          },
+        ],
+      },
+    });
+  };
+  if (mode.startsWith("check-call:")) {
+    const name = mode.slice("check-call:".length);
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "tool_use", id: "stray", name, input: {} },
+      },
+    });
+    await new Promise(() => {});
+  }
   const given = await use("check_mind_yourself", { mindId });
+  if (mode === "check-bare-loop") {
+    for (;;) {
+      slip("report_check");
+      await sleep(20);
+    }
+  }
+  if (mode === "check-bare-between") {
+    for (;;) {
+      slip("report_check");
+      await use("check_mind_yourself", { mindId });
+    }
+  }
+  if (mode === "check-bare-ran") {
+    slip("report_check", false);
+    await new Promise(() => {});
+  }
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
   // A Note's check gives its sentences a few at a time: each report brings the next ones (#3946).
@@ -1218,6 +1708,7 @@ async function run(message) {
     let at = 0;
     do {
       const sentences = batch.sentences ?? [];
+      if (mode === "check-bare") slip("report_check");
       batch = await use("report_check", {
         mindId,
         task: batch.task,

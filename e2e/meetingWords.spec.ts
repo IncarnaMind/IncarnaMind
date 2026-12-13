@@ -194,13 +194,13 @@ const AUDIO_ONLY_LINES = {
   en: {
     audio: "Audio goes to Soniox while you record.",
     paused: "Paused: “Keep everything on this computer” is on.",
-    told: "Each meeting’s transcriber is told your name, your Words to know,",
+    told: "Names and terms your transcripts should spell your way.",
     cloud: "A cloud service you transcribe with gets them with the audio.",
   },
   "zh-CN": {
     audio: "录音期间，音频会发送给 Soniox。",
     paused: "已暂停：已开启“所有内容都留在这台电脑上”。",
-    told: "每场会议的转写会用到你的名字、要识别的词、",
+    told: "希望转写稿按你的写法写出的人名和术语。",
     cloud: "用云服务转写时，这些词会随音频一起发送给该服务。",
   },
 } as const;
@@ -266,7 +266,7 @@ test("A route chosen before the words were sent says so under Words to know and 
       "Soniox gets the audio but not these words: you chose it before they were sent. Send them, and with each meeting it also gets your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
     );
     await expect(settings.getByTestId("meeting-words")).toContainText(
-      "Each meeting’s transcriber is told your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
+      "Names and terms your transcripts should spell your way.",
     );
     await expect(settings.getByTestId("meeting-words")).not.toContainText(
       "A cloud service you transcribe with",
@@ -322,7 +322,7 @@ test("A route chosen before the words were sent says so under Words to know and 
       "Audio goes to Soniox while you record, with your name, your Words to know, the meeting’s folder name, and the names and other capitalised words in its note, calendar event and folder’s documents.",
     );
     await expect(settings.getByTestId("meeting-words")).toContainText(
-      "A cloud service you transcribe with gets them with the audio.",
+      "Names and terms your transcripts should spell your way.",
     );
     await shot(window, "words-sent-en-1440");
     const after = await window.evaluate(async () => {

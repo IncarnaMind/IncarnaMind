@@ -40,3 +40,35 @@ export type CheckSheetContext = Pick<
   ReturnType<typeof createCheckSheetContext>,
   "generation" | "given"
 >;
+
+export const sheetContextCallbacks = (
+  sheetContext: ReturnType<typeof createCheckSheetContext> | undefined,
+) =>
+  sheetContext
+    ? { onCheckToolOutput: sheetContext.received, onCheckContextLost: sheetContext.clear }
+    : {};
+
+/**
+ * Returns the lowest offset inside `required` ranges that is NOT covered by `covered`, or `null`
+ * when every required range is fully covered (#3974).
+ */
+export function firstUncoveredOffset(
+  covered: readonly (readonly [number, number])[],
+  required: readonly (readonly [number, number])[],
+): number | null {
+  let lowest: number | null = null;
+  for (const [reqStart, reqEnd] of required) {
+    if (reqEnd <= reqStart) continue;
+    let cursor = reqStart;
+    for (const [covStart, covEnd] of covered) {
+      if (covEnd <= cursor) continue;
+      if (covStart > cursor) break;
+      cursor = Math.max(cursor, covEnd);
+      if (cursor >= reqEnd) break;
+    }
+    if (cursor < reqEnd && (lowest === null || cursor < lowest)) {
+      lowest = cursor;
+    }
+  }
+  return lowest;
+}

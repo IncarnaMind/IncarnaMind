@@ -16,6 +16,7 @@ import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   capture,
@@ -30,7 +31,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 
@@ -110,15 +111,8 @@ async function connectDocs(
   return folderId;
 }
 
-async function openMind(window: Page, folderName: string, mindId: string) {
-  const folderRow = sidebarFolder(window, folderName).getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+async function openMind(window: Page, mindId: string) {
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -157,12 +151,11 @@ test("English: Document reply carries Citations (including not-found), checks on
       [{ text: "Draft notes for the quarterly review." }],
       { folderId },
     );
-    await openMind(window, "Kestrel Bay", mindId);
+    await openMind(window, mindId);
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
     const handle = group.getByTestId("note-ask-handle-toggle");
-    const panelToggle = group.getByTestId("note-ask-conversation-toggle");
     const panel = group.getByTestId("note-ask-panel");
 
     // 1. Non-Document reply ("hey"): no Citations, no Check button, no Put it in the Note.
@@ -182,7 +175,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     await motionSettled(window);
     await capture(window, "3889-non-doc-reply-en-1440");
     // Fold back down so the next reply shows the foot line first.
-    await pointAndClick(window, panelToggle);
+    await toggleConversationFromPageMenu(window, group);
     await expect(panel).toHaveCount(0);
 
     // 2. Cited reply with a not-found inline quote: never silently dropped, shows amber not-found chip.
@@ -203,7 +196,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     ).toHaveCount(1);
     await motionSettled(window);
     await capture(window, "3889-not-found-chip-en-1440");
-    await pointAndClick(window, panelToggle);
+    await toggleConversationFromPageMenu(window, group);
     await expect(panel).toHaveCount(0);
 
     // 3. Cited Document reply: folded foot line shows "Check 2" (nothing checked automatically).
@@ -215,13 +208,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     );
     await window.keyboard.press("Enter");
     await waitTurnEnded(window, mindId, before);
-    const pillCheck = group
-      .getByTestId("note-ask-pill")
-      .getByTestId("reply-check")
-      .getByTestId("note-check");
-    await expect(pillCheck).toBeVisible();
-    await expect(pillCheck).toHaveAttribute("data-state", "check");
-    await expect(pillCheck.locator(".note-check-count")).toHaveText("2");
+    await expect(group.getByTestId("note-ask-pill").getByTestId("reply-check")).toHaveCount(0);
     await motionSettled(window);
     await capture(window, "3889-foot-line-check-en-1440");
 
@@ -234,7 +221,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     ).toHaveCount(2);
     const replyCheckBtn = citedTurn.getByTestId("reply-check").getByTestId("note-check");
     await expect(replyCheckBtn).toHaveAttribute("data-state", "check");
-    await expect(replyCheckBtn.locator(".note-check-count")).toHaveText("2");
+    await expect(replyCheckBtn.locator(".note-check-count")).toHaveCount(0);
     const putBtn = citedTurn.getByTestId("note-column-put-in-note");
     await expect(putBtn).toHaveText("Put it in the note");
     await motionSettled(window);
@@ -249,11 +236,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     // Close the opened Document tab so the Note's tab group is focused again and the reply stays visible.
     await pointAndClick(
       window,
-      window
-        .locator('[data-testid="tab-group"]')
-        .nth(1)
-        .locator('[data-testid="tab-close"]')
-        .first(),
+      window.getByTestId("document-tab").locator('[data-testid="tab-close"]').first(),
     );
     await expect(window.locator('[data-testid="tab-group"]')).toHaveCount(1);
     if ((await panel.count()) === 0) {
@@ -273,27 +256,23 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(2);
     await expect(frontMind(window).getByTestId("applied-line")).toBeVisible();
     await expect(noteCheck(group)).toHaveAttribute("data-state", "check");
-    await expect(noteCheck(group).locator(".note-check-count")).toHaveText("3");
+    await expect(noteCheck(group).locator(".note-check-count")).toHaveCount(0);
+    await expect(noteCheck(group)).toHaveAttribute("title", "3 sentences not checked yet");
     // Press Undo on the applied-edit line: removes the inserted reply in one step.
     await pointAndClick(window, frontMind(window).getByTestId("applied-undo"));
     await expect(editor).not.toContainText("07:40 crossing leaves late most weeks");
     await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(0);
 
-    // 5. Press "Check 2" on the foot line -> runs through User's own AI (NO built-in model set up!)
+    // 5. Open the reply and press "Check 2" -> runs through User's own AI (NO built-in model set up!)
     //    -> lands "1 needs a look" with inline ClaimMarks and read-only ClaimCard.
     await nextRun("check-reply-mixed");
-    await pointAndClick(window, pillCheck);
-    await expect(pillCheck).toHaveAttribute("data-state", "look", { timeout: 20_000 });
-    await expect(pillCheck).toContainText("1 needs a look");
-
-    // Open reply: shows "1 needs a look", inline ClaimMark on contradicted sentence, and read-only ClaimCard.
     await pointAndClick(window, handle);
     await expect(panel).toBeVisible();
     const checkedTurn = panel.getByTestId("note-column-turn").last();
-    await expect(checkedTurn.getByTestId("reply-check").getByTestId("note-check")).toHaveAttribute(
-      "data-state",
-      "look",
-    );
+    const openedCheck = checkedTurn.getByTestId("reply-check").getByTestId("note-check");
+    await pointAndClick(window, openedCheck);
+    await expect(openedCheck).toHaveAttribute("data-state", "look", { timeout: 20_000 });
+    await expect(openedCheck).toContainText("1 needs a look");
     const mark = checkedTurn.locator('[data-testid="claim-mark"][data-check="contradicted"]');
     await expect(mark).toBeVisible({ timeout: 10_000 });
     await pointAndClick(window, mark);
@@ -306,6 +285,17 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(claimCard.getByTestId("sign-off-toggle")).toHaveCount(0);
     await motionSettled(window);
     await capture(window, "3889-checked-claim-card-en-1440");
+    // The reply's own card, the same card every item's Check opens (#4170).
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, openedCheck);
+    const replyCard = window.getByTestId("reply-check-card");
+    await expect(replyCard).toBeVisible();
+    await motionSettled(window);
+    await capture(window, "4170-reply-card-en-1440");
+    await window.keyboard.press("Escape");
+    await expect(replyCard).toHaveCount(0);
+    await pointAndClick(window, mark);
+    await expect(claimCard).toBeVisible();
 
     // Narrow viewport (900x760) check for visual layout inspection.
     await setWindowSize(app, window, 900, 760);
@@ -353,7 +343,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     const mindId = await writeNote(window, "隼湾笔记", [{ text: "季度汇报草稿。" }], {
       folderId,
     });
-    await openMind(window, "隼湾项目", mindId);
+    await openMind(window, mindId);
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
@@ -376,15 +366,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await window.keyboard.type("早班渡轮为何晚点，第二座坡道何时完工？");
     await window.keyboard.press("Enter");
     await waitTurnEnded(window, mindId, before);
-
-    const pillCheck = group
-      .getByTestId("note-ask-pill")
-      .getByTestId("reply-check")
-      .getByTestId("note-check");
-    await expect(pillCheck).toBeVisible();
-    await expect(pillCheck).toHaveAttribute("data-state", "check");
-    await expect(pillCheck).toContainText("核对");
-    await expect(pillCheck.locator(".note-check-count")).toHaveText("2");
+    await expect(group.getByTestId("note-ask-pill").getByTestId("reply-check")).toHaveCount(0);
 
     await pointAndClick(window, handle);
     await expect(panel).toBeVisible();
@@ -414,6 +396,16 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await expect(claimCard).toContainText("2027 年建成");
     await motionSettled(window);
     await capture(window, "3889-checked-claim-card-zh-1440");
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, replyCheckBtn);
+    const replyCard = window.getByTestId("reply-check-card");
+    await expect(replyCard).toBeVisible();
+    await motionSettled(window);
+    await capture(window, "4170-reply-card-zh-1440");
+    await window.keyboard.press("Escape");
+    await expect(replyCard).toHaveCount(0);
+    await pointAndClick(window, mark);
+    await expect(claimCard).toBeVisible();
 
     await setWindowSize(app, window, 900, 760);
     await motionSettled(window);
@@ -463,11 +455,10 @@ test("a reply kept when the run's time ran out with a server still running in th
       [{ text: "Draft notes for the quarterly review." }],
       { folderId },
     );
-    await openMind(window, "Kestrel Bay", mindId);
+    await openMind(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
     const handle = group.getByTestId("note-ask-handle-toggle");
-    const panelToggle = group.getByTestId("note-ask-conversation-toggle");
     const panel = group.getByTestId("note-ask-panel");
     const editor = frontMind(window).locator(".ProseMirror");
 
@@ -480,13 +471,12 @@ test("a reply kept when the run's time ran out with a server still running in th
     await window.keyboard.press("Enter");
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     await waitTurnEnded(window, mindId, before);
-    const pillCheck = group
-      .getByTestId("note-ask-pill")
-      .getByTestId("reply-check")
-      .getByTestId("note-check");
-    await expect(pillCheck.locator(".note-check-count")).toHaveText("2");
+    await expect(group.getByTestId("note-ask-pill").getByTestId("reply-check")).toHaveCount(0);
     await pointAndClick(window, handle);
     const kept = panel.getByTestId("note-column-turn").last();
+    await expect(
+      kept.getByTestId("reply-check").getByTestId("note-check").locator(".note-check-count"),
+    ).toHaveCount(0);
     await expect(kept.getByTestId("note-column-reply")).toContainText(
       "The 07:40 crossing leaves late most weeks",
     );
@@ -529,7 +519,7 @@ test("a reply kept when the run's time ran out with a server still running in th
     await expect(none.getByTestId("note-column-put-in-note")).toHaveCount(0);
     await motionSettled(window);
     await capture(window, "3903-nothing-kept-at-limit-en-1440");
-    await pointAndClick(window, panelToggle);
+    await toggleConversationFromPageMenu(window, group);
   } finally {
     await app.close();
   }
@@ -552,7 +542,7 @@ test("while a server it started in the background runs on after its answer, the 
       [{ text: "Draft notes for the quarterly review." }],
       { folderId },
     );
-    await openMind(window, "Kestrel Bay", mindId);
+    await openMind(window, mindId);
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const input = group.getByTestId("note-ask-input");
     const handle = group.getByTestId("note-ask-handle-toggle");

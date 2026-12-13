@@ -119,7 +119,11 @@ export const useSeveralSelected = (surface: SelectSurface): boolean =>
  * that is a tree item holds `aria-selected` on the item itself, so it takes
  * only `refProps`.
  */
-export function useSelectable(ref: ObjectRef, surface: SelectSurface, open: () => void) {
+export function useSelectable(
+  ref: ObjectRef,
+  surface: SelectSurface,
+  open: (how: { keyboard: boolean }) => void,
+) {
   const key = refKey(ref);
   const selected = useSelection((state) => state.surface === surface && state.keys.has(key));
   const refProps = { "data-select-ref": key } as const;
@@ -137,7 +141,7 @@ export function useSelectable(ref: ObjectRef, surface: SelectSurface, open: () =
         extendTo(surface, ref);
       } else {
         choose(surface, ref);
-        open();
+        open({ keyboard: event.detail === 0 });
       }
     },
   };

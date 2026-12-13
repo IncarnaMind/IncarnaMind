@@ -1,0 +1,26 @@
+import type { messages as english } from "../../en/export/share";
+
+export const messages = {
+  "export.share.cards": "读者可以打开每条引用",
+  "export.share.cards.hint": "每处引文及其在原页面上的截图",
+  "export.share.contents": "来自 {documents}的 {quotes}和 {pictures}。",
+  "export.share.contents.text": "来自 {documents}的 {quotes}。",
+  "export.share.documents.one": "1 个文档",
+  "export.share.documents.other": "{count} 个文档",
+  "export.share.fewer": "减少截图",
+  "export.share.inFile": "文件中包含：",
+  "export.share.keywords": "fenxiang 分享 wangye 网页 html daochu 导出",
+  "export.share.large.one": "文件较大：含 1 张页面截图，共 {size}",
+  "export.share.large.other": "文件较大：含 {count} 张页面截图，共 {size}",
+  "export.share.menu": "导出为可分享的网页…",
+  "export.share.nothing": "只保存一个文件，不会上传任何内容。",
+  "export.share.pictures.one": "1 张截图",
+  "export.share.pictures.other": "{count} 张截图",
+  "export.share.quotes.one": "1 处引文",
+  "export.share.quotes.other": "{count} 处引文",
+  "export.share.readers": "收到文件的人都能看到这些内容，文档本身不会包含在内。",
+  "export.share.save": "保存",
+  "export.share.size": "文件约 {size}。",
+  "export.share.textOnly": "仅文字",
+  "export.share.title": "可分享的网页",
+} satisfies Record<keyof typeof english, string>;

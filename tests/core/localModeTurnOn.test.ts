@@ -10,6 +10,7 @@ import type { Core, LibraryClassifier } from "../../src/core";
 import {
   createMemoryKeychain,
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   manualClock,
   queryDatabase,
   startCore,
@@ -17,6 +18,8 @@ import {
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { scriptedModels } from "../helpers/models";
 import { taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const ANTHROPIC = "https://api.anthropic.com";
 

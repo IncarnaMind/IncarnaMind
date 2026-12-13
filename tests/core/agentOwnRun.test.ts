@@ -15,6 +15,7 @@ import type { AgentLaunch, OwnAiCheckEnd } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { HOSTED_SESSION_ARG } from "../../src/shared/agentSocket";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -208,10 +209,11 @@ async function written(ownAi?: OwnAiRunner, { codex = false }: { codex?: boolean
   const ends: OwnAiCheckEnd[] = [];
   core.on("agents.ownCheck", (end) => ends.push(end));
   const ended = () =>
-    expect
-      .poll(() => ends.length)
-      .toBeGreaterThan(0)
-      .then(() => ends[0]);
+    vi.waitFor(() => {
+      const [first] = ends;
+      if (!first) throw new Error("The Check has not ended.");
+      return first;
+    });
   const marks = async () => {
     await client.settled();
     const versions = new Map(
@@ -270,9 +272,10 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     );
     expect(request?.prompt).not.toContain(SPRING);
     // The same launcher as a written connection's (from an AppImage, the script in the data folder),
+    // tagged with --hosted-session so it stays active when INCARNAMIND_HOSTED_RUN=1 suppresses standing shims,
     // with a grant of its own in place of the pairing's token.
     expect(request?.server.command).toBe(claude.launch.command);
-    expect(request?.server.args).toEqual(claude.launch.args);
+    expect(request?.server.args).toEqual([...claude.launch.args, HOSTED_SESSION_ARG]);
     expect(request?.server.env.INCARNAMIND_AGENT_SOCKET).toBe(
       claude.launch.env.INCARNAMIND_AGENT_SOCKET,
     );
@@ -320,8 +323,11 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     const none = await written();
     expect(await none.core.checkWithOwnAi(none.mindId)).toEqual({ kind: "link" });
 
-    const missing = await written(runner(checks, { kind: "missing" }).adapter);
-    expect(await missing.core.checkWithOwnAi(missing.mindId)).toEqual({ kind: "link" });
+    const installedButBroken = await written(runner(checks, { kind: "missing" }).adapter);
+    expect(await installedButBroken.core.checkWithOwnAi(installedButBroken.mindId)).toMatchObject({
+      kind: "problem",
+      problem: "unreachable",
+    });
 
     const absent = runner(checks, { kind: "missing" }, false);
     const older = await written(absent.adapter);
@@ -612,7 +618,7 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     await again.core.checkWithOwnAi(again.mindId);
     expect(await again.ended()).toMatchObject({ outcome: "landed" });
     await again.core.checkWithOwnAi(again.mindId);
-    await expect.poll(() => again.ends.length).toBe(2);
+    await vi.waitFor(() => expect(again.ends).toHaveLength(2));
     expect(again.ends[1]).toMatchObject({ outcome: "failed", problem: "too-much", marked: true });
 
     // A report that marked nothing, then the limit: nothing stays to speak of.
@@ -974,7 +980,7 @@ describe("a Check run on the User's own Codex in the background (#3639)", () => 
     const run = preflightFails(["codex"], gate);
     const { core, mindId, ends } = await written(run.adapter, { codex: true });
     const first = core.checkWithOwnAi(mindId);
-    await expect.poll(() => run.runs.length).toBe(1);
+    await vi.waitFor(() => expect(run.runs).toHaveLength(1));
     const second = core.checkWithOwnAi(mindId);
     open();
     expect(await Promise.all([first, second])).toEqual([{ kind: "link" }, { kind: "link" }]);
@@ -1328,24 +1334,58 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     }
   });
 
-  // protects=background Checks exclude OpenCode (sealed to Claude Code and Codex only), so connecting OpenCode keeps the link handoff and never runs OpenCode in the background (#3653); fails_when=checkWithOwnAi starts OpenCode or asks hosted-agents consent for an OpenCode background Check
-  it("excludes OpenCode from background Checks and keeps the link", async () => {
-    const run = runner();
-    const started = await written(run.adapter);
+  // protects=OpenCode runs sealed background Checks once consented, waits for tools/list, and reports plain-word problems instead of falling back to a linkless "Asked OpenCode" state when unsupported; fails_when=OpenCode Check returns link on unsupported or skips consent/waitForToolsListed
+  it("runs sealed background Checks on OpenCode and reports plain-word problems when unsupported", async () => {
+    const receivedWait: boolean[] = [];
+    let status: OwnAiStatus = { kind: "ready" };
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => status,
+      purge: async () => true,
+      choosesModes: (client: string) => client === "claude-code",
+      async run(request) {
+        receivedWait.push(typeof request.waitForToolsListed === "function");
+        request.started?.();
+        return checks(await connectLegacyAgent(request.server), request);
+      },
+    };
+    const started = await written(adapter);
+    const asked: string[] = [];
+    started.core.on("consent.requested", (request) => {
+      asked.push(request.flow.id);
+      void started.core.respondToConsent(request.requestId, true);
+    });
     const oc = await started.core.connectAgent({
       name: "OpenCode",
       client: "opencode",
       folderIds: [started.coast.id],
       propose: false,
     });
-    const asked: string[] = [];
-    started.core.on("consent.requested", (request) => asked.push(request.flow.id));
+
     expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
-      kind: "link",
+      kind: "started",
+      pairing: oc.pairing,
     });
-    expect(run.runs).toEqual([]);
-    expect(run.statuses).toEqual([]);
-    expect(asked).toEqual([]);
+    expect((await started.ended())?.outcome).toBe("landed");
+    expect(receivedWait).toEqual([true]);
+    expect(asked.length).toBeGreaterThan(0);
+
+    // Unsupported OpenCode never falls back to a link (OpenCode has no prompt link); it reports check-unsupported.
+    status = { kind: "unsupported" };
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: oc.pairing.id },
+      problem: "check-unsupported",
+    });
+
+    // Too-old OpenCode reports too-old with versions.
+    status = { kind: "too-old", found: "2.4.1", lowest: "2.4.2" };
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      pairing: { id: oc.pairing.id },
+      problem: "too-old",
+      versions: { found: "2.4.1", lowest: "2.4.2" },
+    });
   });
 
   // protects=waitForToolsListed is scoped strictly to Qwen Code (0 overhead for Claude Code & Codex), tools-unavailable surfaces as its own problem, and an unverified Qwen Code version reports check-unsupported in plain words (#4049); fails_when=Claude Code or Codex receives waitForToolsListed, tools-unavailable degrades to generic failed, or Qwen 0.29.2 fails silently

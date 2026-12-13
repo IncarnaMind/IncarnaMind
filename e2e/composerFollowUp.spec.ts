@@ -72,7 +72,7 @@ async function openFromPalette(window: Page, find: string, question: string): Pr
 for (const language of ["en", "zh-CN"] as const) {
   test(`the composer asks for a follow-up once the conversation has a message, and for a Question while it has none (${language})`, async () => {
     const words = WORDS[language];
-    let { app, window } = await launchApp(dataDir, { fakeChat: true });
+    let { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 900, 700);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -123,7 +123,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // After a restart the conversation it showed comes back (#258); one opened from the past keeps its messages.
     await app.close();
-    ({ app, window } = await launchApp(dataDir, { fakeChat: true }));
+    ({ app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true }));
     await setWindowSize(app, window, 900, 700);
     await window.keyboard.press("ControlOrMeta+j");
     await expect(input(window)).toBeFocused();

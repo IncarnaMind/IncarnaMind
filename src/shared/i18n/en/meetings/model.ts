@@ -1,0 +1,15 @@
+export const messages = {
+  "meetings.first.title": "Record your first meeting",
+  "meetings.model.label": "Speech model",
+  "meetings.model.keywords": "download speech model transcribe offline this computer",
+  "meetings.model.download": "Download",
+  "meetings.model.missing": "Not downloaded · {size}",
+  "meetings.model.once": "Speech model downloads once · {size}",
+  "meetings.model.downloading": "Downloading · {percent}% of {size}",
+  "meetings.model.progress": "Speech model · {percent}% of {size}",
+  "meetings.model.ready": "Ready",
+  "meetings.model.readyNamed": "Speech model ready",
+  "meetings.model.failed": "Couldn’t download the speech model.",
+  "meetings.model.loadFailed": "Couldn’t open the speech model.",
+  "meetings.model.readFailed": "Couldn’t check the speech model.",
+} as const satisfies Record<string, string>;

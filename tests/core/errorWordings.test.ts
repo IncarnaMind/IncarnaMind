@@ -25,7 +25,8 @@ const CORE = join(import.meta.dirname, "../../src/core");
 const SENTENCES_LEFT: Record<string, number> = {
   "agents/index.ts": 6,
   "agents/setup.ts": 4,
-  "aiUse.ts": 7,
+  "aiUse.ts": 2,
+  "aiUseParse.ts": 5,
   "answers/checks/index.ts": 6,
   "answers/index.ts": 6,
   "approvals.ts": 9,
@@ -147,7 +148,7 @@ describe("an error the window shows", () => {
     );
     expect(
       counted,
-      "Give the new error a wording, { key, values }, with its key in src/shared/i18n/en.ts and zh-CN.ts; or, when one got a wording, lower its file's count in SENTENCES_LEFT.",
+      "Give the new error a wording, { key, values }, with its key in the matching area files under src/shared/i18n/en/ and zh-CN/; or, when one got a wording, lower its file's count in SENTENCES_LEFT.",
     ).toEqual(SENTENCES_LEFT);
   });
 });

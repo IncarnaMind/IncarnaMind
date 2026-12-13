@@ -109,8 +109,10 @@ describe("setting an agent up", () => {
       ["cursor", true],
     ]);
     expect(clients.at(-1)).toMatchObject({ id: "other", installed: false, setup: "manual" });
-    // The agents in wide use, and "Other agent" for the rest (ADR-0019, #3374).
-    expect(clients.map((each) => each.id).sort()).toEqual([...AGENT_CLIENT_IDS].sort());
+    // The agents in wide use, and "Other agent" for the rest (ADR-0019, #3374); custom-acp is configured via its own row.
+    expect(clients.map((each) => each.id).sort()).toEqual(
+      AGENT_CLIENT_IDS.filter((id) => id !== "custom-acp").sort(),
+    );
     expect(clients.find((each) => each.id === "devin")?.otherNames).toContain("Windsurf");
     expect(clients.find((each) => each.id === "codex")?.name).toBe("ChatGPT");
   });
@@ -950,7 +952,7 @@ describe("an agent is found where its installer put it (#3644)", () => {
     const folders = { applications, commands, home };
     // WorkBuddy is made for macOS and Windows only.
     const noBuildHere = process.platform === "linux" ? ["workbuddy"] : [];
-    for (const client of AGENT_CLIENT_IDS.filter((id) => id !== "other")) {
+    for (const client of AGENT_CLIENT_IDS.filter((id) => id !== "other" && id !== "custom-acp")) {
       const signs = installSigns(client);
       expect({ client, signs: signs.length > 0 }).toEqual({
         client,

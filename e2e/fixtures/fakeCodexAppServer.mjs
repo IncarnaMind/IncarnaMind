@@ -29,6 +29,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
+let traceServer;
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
 const beside = (name) => join(dirname(modeFile), name);
 const modeNow = () => {
@@ -231,6 +232,40 @@ async function act(mode, prompt) {
     notify("thread/compacted", { threadId: thread, turnId: turn });
     reply("Checked.");
     ended();
+  } else if (mode === "request-trace") {
+    const [{ Client }, { StdioClientTransport }] = await Promise.all([
+      import("@modelcontextprotocol/sdk/client/index.js"),
+      import("@modelcontextprotocol/sdk/client/stdio.js"),
+    ]);
+    process.stderr.write(`Scripted diagnostic ${process.env.INCARNAMIND_TEST_TRACE_VALUE}\n`);
+    const client = new Client({ name: "scripted-codex", version: "1" });
+    await client.connect(
+      new StdioClientTransport({
+        command: traceServer.command,
+        args: traceServer.args,
+        env: Object.fromEntries(traceServer.env_vars.map((key) => [key, process.env[key]])),
+      }),
+    );
+    try {
+      notify("item/reasoning/summaryTextDelta", {
+        threadId: thread,
+        turnId: turn,
+        delta: "Scripted reasoning",
+      });
+      notify("thread/tokenUsage/updated", {
+        threadId: thread,
+        turnId: turn,
+        tokenUsage: { total: { totalTokens: 10 }, last: { totalTokens: 10 } },
+      });
+      await client.callTool({
+        name: "read_passages",
+        arguments: { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT },
+      });
+      await command("echo scripted", ["accept", "cancel"]);
+      reply("Scripted reply.");
+    } finally {
+      await client.close();
+    }
   } else if (mode === "conv-tool") {
     const ours = await ask("mcpServer/elicitation/request", {
       threadId: thread,
@@ -302,7 +337,7 @@ async function act(mode, prompt) {
   } else if (mode === "conv-steer-slow") {
     item(true, { type: "agentMessage", id: "msg-first", text: "", phase: "commentary" });
     item(false, { type: "agentMessage", id: "msg-first", text: "Counting.", phase: "commentary" });
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
     if (steered.length === 0)
       await new Promise((resolve) => {
         steeredNow = resolve;
@@ -314,11 +349,11 @@ async function act(mode, prompt) {
       clientId: next.id,
       content: [{ type: "text", text: next.text }],
     });
-    const waitMs = next.text === "too-long" ? 1_600 : 700;
+    const waitMs = next.text === "too-long" ? 5_000 : 1_500;
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     reply(`Answered: ${next.text}`);
   } else if (mode === "conv-next-slow") {
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
     reply("First slow.");
   } else if (mode === "conv-progress-bytes" || mode === "conv-kept-bytes") {
     // What only says Codex is working, and what is read and let go (#3955): thinking as it comes,
@@ -373,7 +408,7 @@ async function act(mode, prompt) {
       });
     }
     if (mode === "conv-kept-bytes") {
-      for (let n = 0; n < 8; n++)
+      for (let n = 0; n < 40; n++)
         item(false, {
           type: "agentMessage",
           id: `said-${n}`,
@@ -595,7 +630,7 @@ async function act(mode, prompt) {
     });
     reply("Started command in the background.");
   } else if (mode === "conv-untaken-slow") {
-    await new Promise((resolve) => setTimeout(resolve, 1_600));
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
     reply("Too late.");
   } else if (mode === "conv-limit") {
     ended("failed", {
@@ -646,6 +681,21 @@ async function act(mode, prompt) {
       return false;
     }
     reply("Done after the subagent.");
+  } else if (mode === "explain-gated") {
+    while (
+      Number(
+        (() => {
+          try {
+            return readFileSync(`${modeFile}.step`, "utf8").trim();
+          } catch {
+            return "0";
+          }
+        })(),
+      ) < 1
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    reply("South pier holds 19 boats.");
   } else if (prompt.startsWith("slow:")) {
     await new Promise((resolve) => setTimeout(resolve, Number(prompt.slice(5))));
     reply(`Answered: ${prompt}`);
@@ -672,7 +722,15 @@ lines.on("line", async (line) => {
   if (message.method === "initialize")
     answer({ userAgent: "incarnamind/0.170.0 (test)", codexHome: process.env.CODEX_HOME ?? "" });
   else if (message.method === "initialized") return;
-  else if (message.method === "model/list")
+  else if (message.method === "config/read") {
+    let config = { model: null, model_provider: null, model_providers: {} };
+    try {
+      config = JSON.parse(readFileSync(beside("user-config.json"), "utf8"));
+    } catch {
+      // No custom user config file beside modeFile: default empty config.
+    }
+    answer({ config });
+  } else if (message.method === "model/list")
     answer({
       data: [
         {
@@ -703,6 +761,7 @@ lines.on("line", async (line) => {
       fail(`no rollout found for thread id ${params.threadId}`);
       return;
     }
+    traceServer = params.config?.mcp_servers?.incarnamind_note;
     thread = params.threadId ?? randomUUID();
     cwd = params.cwd ?? cwd;
     if (modeFile !== "") appendFileSync(beside("cwds"), `${process.cwd()}\n${cwd}\n`);

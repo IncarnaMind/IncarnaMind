@@ -18,6 +18,7 @@ import { sortingSwitchOn } from "../../src/shared/libraryModels";
 import {
   createMemoryKeychain,
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   startCore,
   turnOnAutomaticTagging,
 } from "../helpers/core";
@@ -29,6 +30,8 @@ import {
 } from "../helpers/documents";
 import { proposedFor } from "../helpers/library";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const ANTHROPIC = "https://api.anthropic.com";
 

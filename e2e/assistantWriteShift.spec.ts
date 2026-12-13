@@ -1,11 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
+import { openFromAll } from "./all";
 import {
   askInAssistant,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   mindWrittenBefore,
-  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -106,7 +106,7 @@ async function writeShift(
     finalWaiting = false,
   }: { width?: number; question?: boolean; finalWaiting?: boolean } = {},
 ) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
   // biome-ignore lint/correctness/useHookAtTopLevel: an e2e helper whose name begins with "use", not a React hook.
@@ -116,7 +116,7 @@ async function writeShift(
     { heading: "Summary" },
     { note: "The quarter was good. Sales rose and the margin held." },
   ]);
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: mindName }));
+  await openFromAll(window, mindName, false);
   const editor = window.locator('[data-testid="mind-editor"]:visible');
   await expect(editor).toContainText("The quarter was good.");
 
@@ -193,7 +193,7 @@ async function writeShift(
  * as tall once it lands as just before.
  */
 async function madeShift(language: "en" | "zh-CN", width: number) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
   // biome-ignore lint/correctness/useHookAtTopLevel: an e2e helper whose name begins with "use", not a React hook.

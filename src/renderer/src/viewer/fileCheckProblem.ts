@@ -1,0 +1,125 @@
+import type { Language } from "../../../core/language";
+import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
+import type { FileCheckOutcome } from "../itemCheck";
+import type { NoteState } from "../noteState";
+
+type Translate = (key: MessageKey, params?: MessageParams) => string;
+
+/** What a file's check that gave nothing says, and what helps: null when its results say it all. */
+export function fileCheckProblem(
+  outcome: FileCheckOutcome,
+  t: Translate,
+): { words: string; next: "again" | "settings" | "connect" } | null {
+  switch (outcome.kind) {
+    case "checked":
+      return null;
+    case "failed":
+      return outcome.error.kind === "cost-cap"
+        ? { words: t("answer.error.cost-cap"), next: "settings" }
+        : { words: t("checks.problem.failed"), next: "again" };
+    case "not-ready":
+      return { words: t("checks.problem.no-provider"), next: "connect" };
+    case "local-mode":
+      return { words: t("checks.problem.local-mode"), next: "settings" };
+    case "nothing":
+      return { words: t("checks.file.none"), next: "again" };
+    case "busy":
+      return { words: t("checks.file.busy"), next: "again" };
+    case "no-folder":
+    case "only-cited":
+      return { words: t("verify.noDocuments.folder"), next: "again" };
+    case "no-documents":
+      return {
+        words: outcome.unsearchable
+          ? t(`checks.problem.no-documents.${outcome.unsearchable}`)
+          : t(outcome.folderId === null ? "verify.noDocuments.all" : "verify.noDocuments.folder"),
+        next: "again",
+      };
+    case "not-asked":
+      switch (outcome.reason) {
+        case "not-ready":
+          return { words: t("checks.problem.no-provider"), next: "connect" };
+        case "consent-needed":
+          return { words: t("noteColumn.saved.notChecked.consent-needed"), next: "settings" };
+        case "local-mode":
+          return { words: t("checks.problem.local-mode"), next: "settings" };
+        case "beyond-reach":
+          return { words: t("checks.file.beyondReach"), next: "settings" };
+        case "no-documents":
+          return { words: t("verify.noDocuments.all"), next: "again" };
+      }
+  }
+}
+
+/**
+ * Maps a file's or Canvas's check state and last outcome into its CheckButtonView.
+ * Only a real failure (`outcome.kind === "failed"` or a failed external AI ask) shows the Failed
+ * pill; non-failure problems (no other Documents, busy, local mode, not ready, not asked) keep the
+ * Check pill and explain in the card. A file with no checkable sentences gets the quiet
+ * not-pressable state.
+ */
+export function itemCheckButtonView(
+  input: {
+    state: NoteState | null;
+    wholeCheck: boolean;
+    hasCheckDoc: boolean;
+    referenceCount: number;
+    running: { words: string; done: number; total: number; short?: string } | null;
+    asked: { short: string; words: string; failed: boolean } | null;
+    outcome: FileCheckOutcome | undefined;
+    appRunning: boolean;
+  },
+  t: Translate,
+  language: Language,
+): CheckButtonView {
+  const problem = input.outcome && !input.appRunning ? fileCheckProblem(input.outcome, t) : null;
+  const askedFailed = input.asked?.failed === true;
+  const checkFailed = input.outcome?.kind === "failed" && problem !== null;
+  const nothingToCheck =
+    !input.appRunning &&
+    input.running === null &&
+    !askedFailed &&
+    !checkFailed &&
+    input.referenceCount === 0 &&
+    (input.outcome?.kind === "nothing" || (input.hasCheckDoc && input.state === null));
+  if (nothingToCheck) {
+    return {
+      kind: "unavailable",
+      words: t("mindCheck.command"),
+      count: null,
+      short: null,
+      title: t("checkButton.nothingToCheck"),
+      tone: "neutral",
+      mark: "check",
+      disabled: true,
+      fresh: false,
+      widest: t("checkButton.checking.uncounted"),
+    };
+  }
+  return (
+    checkButtonOf(
+      {
+        state: input.state,
+        running: input.running,
+        asked: input.asked,
+        failed: checkFailed ? problem.words : null,
+        waiting: problem !== null || askedFailed,
+        justChecked: false,
+        wholeCheck: input.wholeCheck,
+      },
+      t,
+      language,
+    ) ?? {
+      kind: "check",
+      words: t("mindCheck.command"),
+      count: null,
+      short: null,
+      title: t("mindCheck.command"),
+      tone: "neutral",
+      mark: "check",
+      fresh: false,
+      widest: t("checkButton.checking.uncounted"),
+    }
+  );
+}

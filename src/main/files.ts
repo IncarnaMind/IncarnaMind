@@ -415,10 +415,6 @@ export function serveFileActions(
   handle(FILES_CHANNELS.pickWordFile, (event) =>
     pickOneFile(event, "wordImport.pick.title", "wordImport.pick.filter", ["docx", "doc", "dot"]),
   );
-  // The core adds it to the Library and makes a Mind of its text (#97), or of the Word file (#110).
-  handle(FILES_CHANNELS.pickFileToVerify, (event) =>
-    pickOneFile(event, "verify.pick.title", "verify.pick.filter", ["pdf", "docx", "xlsx", "pptx"]),
-  );
 
   // Only a folder the User linked: its path comes from the core's list, never from the page.
   handle(FILES_CHANNELS.showLinkedFolder, async (event, linkedFolderId: unknown) => {

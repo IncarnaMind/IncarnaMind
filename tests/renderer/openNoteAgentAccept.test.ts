@@ -140,6 +140,7 @@ let acceptOpenNoteWrite: typeof import("../../src/renderer/src/editor/openNoteAg
 let cancelOpenNoteWrite: typeof import("../../src/renderer/src/editor/openNoteAgentAccept").cancelOpenNoteWrite;
 let installOpenNoteAgentAccept: typeof import("../../src/renderer/src/editor/openNoteAgentAccept").installOpenNoteAgentAccept;
 let actOnAppliedEdit: typeof import("../../src/renderer/src/appliedEdits").actOnAppliedEdit;
+let heldReasonOf: typeof import("../../src/renderer/src/appliedEdits").heldReasonOf;
 let syncHeldOutsideProposals: typeof import("../../src/renderer/src/appliedEdits").syncHeldOutsideProposals;
 let showClosedAgentLine: typeof import("../../src/renderer/src/appliedEdits").showClosedAgentLine;
 let useAgentNotes: typeof import("../../src/renderer/src/agentNotes").useAgentNotes;
@@ -208,7 +209,7 @@ beforeAll(async () => {
     cancelOpenNoteWrite,
     installOpenNoteAgentAccept,
   } = acceptMod);
-  ({ actOnAppliedEdit, syncHeldOutsideProposals, showClosedAgentLine } = appliedMod);
+  ({ actOnAppliedEdit, heldReasonOf, syncHeldOutsideProposals, showClosedAgentLine } = appliedMod);
   ({ useAgentNotes, takeClosedAgentChange } = notesMod);
   ({ useAppStore } = storeMod);
   ({ useUndo } = undoMod);
@@ -549,19 +550,16 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
       const { editor } = mountEditor(mindId, [], reopenedDoc);
 
       syncHeldOutsideProposals(mindId, editor);
-      const heldLine = appliedLineIn(editor.state);
-      expect(heldLine).toMatchObject({
-        kind: "held",
-        request: "req-held",
-        asked: { mindId, requests: ["req-held"] },
-      });
+      expect(appliedLineIn(editor.state)).toBeNull();
+      expect(heldReasonOf(editor, { request: "req-held", theirs: false }, mindId)).toBe(
+        "most-text",
+      );
 
-      // Click Apply -> Checkpoint saved, changes land, #3866 uncheckedBlocks marks block "b1" unchecked!
-      actOnAppliedEdit(editor, "apply");
+      // Accept via change control -> Checkpoint saved, changes land, #3866 uncheckedBlocks marks block "b1" unchecked!
+      resolveProposalsIn(editor, mindId, ["prop-held"], "accept");
       expect(saveCheckpoint).toHaveBeenCalledWith(mindId, "accept");
       expect(editor.getText()).toContain(rewrite);
       expect(pendingProposals(reopenedDoc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
-      expect(appliedLineIn(editor.state)?.kind).toBe("applied");
 
       const checkAfter = readMindCheck(reopenedDoc.getMap(MIND_SETTINGS_FIELD));
       expect(checkAfter?.uncheckedBlocks).toContain("b1");
@@ -1712,8 +1710,8 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
     expect(appliedLineIn(secondEditor.state)).toBeNull();
   });
 
-  // protects=resolveProposalsIn("all") leaves every held request untouched, including held requests beyond the first and persisted held outside-agent requests (#3839); fails_when=Accept all or Reject all resolves a second held request or a persisted held request
-  it("resolveProposalsIn all leaves every held request untouched, including held requests beyond the first", () => {
+  // protects=held outside-agent requests carry their held reason on the change control without drawing a separate held inline line, and resolveProposalsIn("all") resolves every waiting change; fails_when=a held inline line appears, held reason is lost, or Accept all / Reject all skips held changes
+  it("records held reasons for all held requests without a held line and resolves them via resolveProposalsIn all", () => {
     const mindId = "mind-multi-held";
     const { doc, editor } = mountEditor(mindId, [
       {
@@ -1737,44 +1735,27 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
     stageInlineProposal(doc, 2, "Ordinary", "Updated", "req-normal-1", "prop-n1");
 
     syncHeldOutsideProposals(mindId, editor);
-    expect(appliedLineIn(editor.state)).toMatchObject({
-      kind: "held",
-      request: "req-held-1",
-      asked: { mindId, requests: ["req-held-1", "req-held-2"] },
-    });
-
-    // Accept all must accept only req-normal-1 and leave BOTH held requests pending.
-    resolveProposalsIn(editor, mindId, "all", "accept");
-    const afterAccept = pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).map(
-      (each) => each.request,
+    expect(appliedLineIn(editor.state)).toBeNull();
+    expect(heldReasonOf(editor, { request: "req-held-1", theirs: false }, mindId)).toBe(
+      "most-text",
     );
-    expect(afterAccept).toEqual(["req-held-1", "req-held-2"]);
+    expect(heldReasonOf(editor, { request: "req-held-2", theirs: false }, mindId)).toBe(
+      "most-text",
+    );
+    expect(heldReasonOf(editor, { request: "req-normal-1", theirs: false }, mindId)).toBeNull();
+
+    // Accept all resolves every waiting change, held ones included.
+    resolveProposalsIn(editor, mindId, "all", "accept");
+    expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
     expect(editor.getText()).toContain("Updated proposal paragraph.");
-    expect(editor.getText()).not.toContain("Ordinary");
-    expect(editor.getText()).toContain("First held");
-    expect(editor.getText()).toContain("Second held");
+    expect(editor.getText()).toContain("Rewritten one paragraph.");
+    expect(editor.getText()).toContain("Rewritten two paragraph.");
 
-    // Reject all must reject only a new normal proposal and still leave BOTH held requests pending.
-    stageInlineProposal(doc, 2, "Updated", "Third try", "req-normal-2", "prop-n2");
+    // Reject all resolves held requests too.
+    stageInlineProposal(doc, 0, "Rewritten one", "Third try", "req-held-3", "prop-h3", true);
     resolveProposalsIn(editor, mindId, "all", "reject");
-    const afterReject = pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).map(
-      (each) => each.request,
-    );
-    expect(afterReject).toEqual(["req-held-1", "req-held-2"]);
-
-    // Even while an applied Undo line is shown instead of the held line, persisted held: true requests stay protected.
-    setAppliedLine(editor, {
-      kind: "applied",
-      blockId: "p3",
-      blocks: { paragraphs: 1, tables: 0 },
-      reason: null,
-      kept: null,
-    });
-    resolveProposalsIn(editor, mindId, "all", "accept");
-    const afterAppliedLine = pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).map(
-      (each) => each.request,
-    );
-    expect(afterAppliedLine).toEqual(["req-held-1", "req-held-2"]);
+    expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
+    expect(editor.getText()).toContain("Rewritten one paragraph.");
   });
 
   // protects=acceptOpenNoteWrite rechecks the >50% User-text hold on the live mounted document before accepting a staged rewrite, holding it for Apply / Discard if concurrent User edits elsewhere pushed removal over half (#3839); fails_when=staged rewrite applies immediately past the >50% hold
@@ -1821,11 +1802,10 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
     expect(
       pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).map((each) => each.request),
     ).toEqual(["req-recheck"]);
-    expect(appliedLineIn(editor.state)).toMatchObject({
-      kind: "held",
-      request: "req-recheck",
-      asked: { mindId, requests: ["req-recheck"] },
-    });
+    expect(appliedLineIn(editor.state)).toBeNull();
+    expect(heldReasonOf(editor, { request: "req-recheck", theirs: false }, mindId)).toBe(
+      "most-text",
+    );
     expect(editor.getText()).toContain("shortnotes");
   });
 

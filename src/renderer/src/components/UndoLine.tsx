@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useContext, useEffect, useRef } from "react";
 import { shortcutLabel } from "../commands/keymap";
-import { useDismissOnEscape } from "../escapeDismiss";
+import { registerDismissable, useDismissOnEscape } from "../escapeDismiss";
 import { useT } from "../i18n";
 import { type Said, saidInLine } from "../lineNames";
 import { useBreathing, useFade } from "../motion";
@@ -25,12 +25,23 @@ const actionClass =
  * its line. Read out politely. With the sidebar out of sight the line is the
  * pill instead (`UndoPill`).
  */
+/** Keeps the foot undo line's place in Esc order across sidebar show/hide (UndoLine ↔ UndoPill). */
+export function useUndoEscape(): void {
+  const id = useUndo((state) => (lineShownAt(state) === null ? (state.line?.id ?? null) : null));
+  useEffect(
+    () => (id !== null ? registerDismissable(() => useUndo.getState().dismiss()) : undefined),
+    [id],
+  );
+}
+
 export function UndoLine() {
   const line = useUndo((state) => (lineShownAt(state) === null ? state.line : null));
   const sidebar = useContext(SidebarControlContext);
   return (
     <div role="status" aria-live="polite" data-testid="undo-line" className="flex flex-col">
-      {!showsUndoPill(sidebar) && line && <UndoLineBody key={line.id} line={line} />}
+      {!showsUndoPill(sidebar) && line && (
+        <UndoLineBody key={line.id} line={line} dismissOnEscape={sidebar === null} />
+      )}
     </div>
   );
 }
@@ -50,7 +61,7 @@ export function UndoLineAt({ place, className }: { place: string; className?: st
       data-undo-place={place}
       className={className}
     >
-      {line && <UndoLineBody key={line.id} line={line} />}
+      {line && <UndoLineBody key={line.id} line={line} dismissOnEscape />}
     </div>
   );
 }
@@ -62,11 +73,13 @@ export function UndoLineBody({
   inPill = false,
   held = false,
   fade = true,
+  dismissOnEscape = false,
 }: {
   line: UndoLineState;
   inPill?: boolean;
   held?: boolean;
   fade?: boolean;
+  dismissOnEscape?: boolean;
 }) {
   const t = useT();
   const shown = useRef<HTMLDivElement>(null);
@@ -75,7 +88,7 @@ export function UndoLineBody({
   useBreathing(working, Boolean(line.note && line.busy));
 
   useGoesBy(line.change || line.told || (line.note && !line.busy) ? line.id : null, held);
-  useDismissOnEscape(true, () => useUndo.getState().dismiss());
+  useDismissOnEscape(dismissOnEscape, () => useUndo.getState().dismiss());
 
   if (line.told) {
     const said = saidInLine(t, line.told.says);
@@ -241,16 +254,26 @@ function ActionButton({ action }: { action: LineAction }) {
   );
 }
 
+let expiry: { lineId: number; timer: ReturnType<typeof setTimeout> } | null = null;
+
 /**
  * A change's line goes after a few seconds, unless a newer line took its place; ⌘Z still reaches
  * it. `held`: the pointer or the focus rests on the line, so its clock doesn't run.
  */
 export function useGoesBy(lineId: number | null, held = false): void {
   useEffect(() => {
-    if (lineId === null || held) return;
+    if (lineId === null || useUndo.getState().line?.id !== lineId) return;
+    // The foot and the pill can trade places without giving the same line another ten seconds.
+    if (expiry?.lineId === lineId && !held) return;
+    if (expiry) {
+      clearTimeout(expiry.timer);
+      expiry = null;
+    }
+    if (held) return;
     const timer = setTimeout(() => {
+      expiry = null;
       if (useUndo.getState().line?.id === lineId) useUndo.getState().dismiss();
     }, UNDO_SHOWN_MS);
-    return () => clearTimeout(timer);
+    expiry = { lineId, timer };
   }, [lineId, held]);
 }

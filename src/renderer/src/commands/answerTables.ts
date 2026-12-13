@@ -8,6 +8,7 @@ import {
   lastAnswer,
   useConversations,
 } from "../conversations";
+import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { usePalette } from "../palette";
 import { useAppStore } from "../store";
 import { assistantHandle } from "./handles";
@@ -23,7 +24,7 @@ interface InView {
 
 function lookAt(active: Element | null): InView | null {
   // An Answer out of sight, in a folded assistant, never makes a note (#2291).
-  if (useAppStore.getState().layout?.assistant.folded) return null;
+  if (hiddenForOwnAiNow() || useAppStore.getState().layout?.assistant.folded) return null;
   const id = active?.closest("[data-answer-id]")?.getAttribute("data-answer-id");
   const focused = useConversations
     .getState()

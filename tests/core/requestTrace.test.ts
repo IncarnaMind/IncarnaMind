@@ -1,0 +1,395 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import type { NoteTurnEvent } from "../../src/core/api";
+import { createScrubber } from "../../src/main/crashScrubber";
+import {
+  createFileLogger,
+  createLogFile,
+  LOG_FILE,
+  logConsole,
+  logsFolder,
+} from "../../src/main/log";
+import { createOwnAi } from "../../src/main/ownAi";
+import { createRequestTraceStore, requestTraceLine } from "../../src/main/requestTraceStore";
+import { agentsAdapter, buildAgentShim } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { note, writeMind } from "../helpers/minds";
+import { scriptedModels } from "../helpers/models";
+
+const launch = vi.hoisted(() => vi.fn());
+const shell = vi.hoisted(() => ({ PATH: "", HOME: "" }) as Record<string, string>);
+vi.mock("../../src/main/processes", () => ({
+  createLoginShellProcesses: () => ({ spawn: launch, environment: async () => shell }),
+}));
+
+const CLIENTS = [
+  ["claude-code", "claude", "fakeClaudeCode.mjs"],
+  ["codex", "codex", "fakeCodex.mjs"],
+  ["opencode", "opencode", "fakeOpenCode.mjs"],
+] as const;
+const SECRET = ["sk", "proj", "syntheticTraceSecret1234567890"].join("-");
+const WORDS = "Read the tide table for the south pier.";
+const CONTENT = "The private tide table lists three high waters.";
+const TITLE = "Private Harbour Ledger";
+const LINE = "Scripted diagnostic";
+
+beforeAll(async () => {
+  await buildAgentShim();
+});
+
+async function files() {
+  const dataDir = await createTempDataFolder();
+  const logDir = logsFolder(dataDir);
+  const logger = createFileLogger({
+    file: createLogFile({ directory: logDir }),
+    scrubber: createScrubber({ dataDir, homeDir: process.env.HOME ?? "" }),
+  });
+  const summary = () => readFile(join(logDir, LOG_FILE), "utf8").catch(() => "");
+  const traces = join(dataDir, "request-traces");
+  return { dataDir, logDir, logger, summary, traces };
+}
+
+async function setup(client: readonly [(typeof CLIENTS)[number][0], string, string], mode: string) {
+  const [program, command, fixture] = client;
+  const { dataDir, logDir, logger, summary, traces } = await files();
+  const home = join(dataDir, "home");
+  const bin = join(dataDir, "bin");
+  const modeFile = join(dataDir, "mode");
+  await mkdir(home);
+  await mkdir(bin);
+  await writeFile(modeFile, mode);
+  await writeFile(join(bin, command), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  if (process.platform === "win32") await writeFile(join(bin, `${command}.cmd`), "@exit /b 0\r\n");
+  shell.PATH = bin;
+  shell.HOME = home;
+  let documentId = "";
+  launch.mockImplementation(
+    async (path: string, args: string[], options: { cwd?: string; env?: object }) => {
+      expect(basename(path, ".cmd")).toBe(command);
+      const child = spawn(
+        process.execPath,
+        [join(__dirname, "../../e2e/fixtures", fixture), ...args],
+        {
+          cwd: options.cwd,
+          env: {
+            ...process.env,
+            HOME: home,
+            ...options.env,
+            INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile,
+            INCARNAMIND_TEST_TRACE_VALUE: SECRET,
+            INCARNAMIND_TEST_TRACE_DOCUMENT: documentId,
+          },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        },
+      );
+      await new Promise<void>((resolve, reject) => {
+        child.once("spawn", resolve);
+        child.once("error", reject);
+      });
+      return child;
+    },
+  );
+  const ownAi = createOwnAi({
+    command: program === "claude-code" ? command : null,
+    codexCommand: program === "codex" ? command : null,
+    opencodeCommand: program === "opencode" ? command : null,
+    conversations: join(dataDir, "conversations"),
+    acpScratchRoot: dataDir,
+  });
+  onTestFinished(logConsole(logger));
+  const core = startCore(dataDir, {
+    agents: await agentsAdapter(dataDir),
+    createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
+    ownAi,
+    log: logger,
+    requestTraces: createRequestTraceStore(dataDir, logger),
+  });
+  core.on("consent.requested", (request) => {
+    void core.respondToConsent(request.requestId, true);
+  });
+  const notes: NoteTurnEvent[] = [];
+  core.on("agents.noteTurn", (event) => {
+    notes.push(event);
+    for (const question of event.questions ?? []) {
+      void core.answerInNote(event.conversationId, question.id, "once");
+    }
+  });
+  const sources = await createSourceFolder();
+  const path = await writeSourceFile(
+    sources,
+    `${TITLE}.md`,
+    `# Harbour tides\n\n${CONTENT} ${SECRET}\n`,
+  );
+  const [doc] = await addAndProcess(core, [path]);
+  if (!doc) throw new Error("Test Document wasn't added.");
+  documentId = doc.id;
+  const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+  await core.assignDocumentGroup(doc.id, folder.id);
+  await core.setAgentsEnabled(true);
+  const { pairing } = await core.connectAgent({
+    name: program,
+    client: program,
+    folderIds: [folder.id],
+    propose: true,
+  });
+  const mind = await core.createMind({ title: "Tides Note", folderId: folder.id });
+  const editor = await connectToMind(core, mind.id);
+  writeMind(editor, [note(CONTENT)]);
+  await editor.settled();
+  return { core, mind, pairing, notes, path, documentId, logDir, summary, traces };
+}
+
+const readTrace = async (path: string) =>
+  vi.waitFor(async () => {
+    const text = await readFile(path, "utf8");
+    const events = text
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { at: string; event: string });
+    expect(events.some(({ event }) => event === "end")).toBe(true);
+    expect(events.every(({ at }) => Number.isFinite(Date.parse(at)))).toBe(true);
+    return { text, events };
+  });
+
+const fieldsOf = (line: string) =>
+  Object.fromEntries(
+    [...line.matchAll(/(\w+)=([^ ]+)/g)].map(([, key, value]) => [key, Number(value)]),
+  );
+
+it.each(CLIENTS)(
+  "records a complete %s Note request with a content-free summary",
+  async (...client) => {
+    const ctx = await setup(client, "request-trace");
+    const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: WORDS });
+    expect(start.kind).toBe("started");
+    if (start.kind !== "started") throw new Error("Note request did not start.");
+    const folder = join(ctx.traces, start.conversationId);
+    const recorded = await readTrace(join(folder, `${start.turnId}.jsonl`));
+    expect(await readdir(ctx.logDir)).toEqual([LOG_FILE]);
+    expect(
+      recorded.events.some(({ event }) => event === "tool.start"),
+      recorded.text,
+    ).toBe(true);
+    expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(true);
+    expect(recorded.events.some(({ event }) => event === "program.end")).toBe(true);
+    expect(recorded.events.some(({ event }) => event === "program.stderr")).toBe(true);
+    if (client[0] !== "opencode") {
+      expect(recorded.events.some(({ event }) => event === "ask.start")).toBe(true);
+      expect(recorded.events.some(({ event }) => event === "ask.end")).toBe(true);
+    }
+    for (const content of [WORDS, CONTENT, TITLE, "Scripted reasoning", "Scripted reply.", LINE]) {
+      expect(recorded.text).toContain(content);
+    }
+    expect(recorded.text).toContain(`${LINE} [redacted]`);
+    expect(recorded.text).not.toContain(SECRET);
+    expect(recorded.text).toContain("[redacted]");
+    const summary = await ctx.summary();
+    const lines = summary.split("\n").filter((line) => line.includes(start.turnId));
+    for (const event of ["start", "firstTool", "firstText", "model", "tool", "program", "end"]) {
+      expect(
+        lines.some((line) => line.includes(`request.${event} `)),
+        summary,
+      ).toBe(true);
+    }
+    for (const content of [WORDS, CONTENT, TITLE, ctx.path, LINE, SECRET, "echo scripted"]) {
+      expect(summary).not.toContain(content);
+    }
+    expect(lines.join("\n")).not.toContain(ctx.documentId);
+    const end = fieldsOf(lines.find((line) => line.includes("request.end ")) ?? "");
+    expect(end.totalMs).toBe(end.toolMs + end.programMs + end.askMs + end.waitingMs);
+    expect(end.firstToolMs).toBeLessThanOrEqual(end.totalMs);
+    expect(end.firstTextMs).toBeLessThanOrEqual(end.totalMs);
+    expect(end.toolCalls).toBe(1);
+    expect(end.modelRequests).toBe(1);
+
+    if (client[0] === "claude-code") {
+      const follow = await ctx.core.askInNote({ mindId: ctx.mind.id, words: "Read it again." });
+      expect(follow.kind).toBe("started");
+      if (follow.kind !== "started") throw new Error("Follow-up did not start.");
+      const next = await readTrace(join(folder, `${follow.turnId}.jsonl`));
+      expect(next.text).toContain("Read it again.");
+      expect(recorded.text).not.toContain("Read it again.");
+      await ctx.core.deleteNoteConversation(start.conversationId);
+    } else if (client[0] === "codex") {
+      await ctx.core.deleteMind(ctx.mind.id);
+      expect(existsSync(folder)).toBe(true);
+      await ctx.core.deletePermanently([{ kind: "mind", id: ctx.mind.id }]);
+    } else {
+      await ctx.core.disconnectAgent(ctx.pairing.id);
+    }
+    expect(existsSync(folder)).toBe(false);
+  },
+);
+
+it.each(CLIENTS)("records a sealed background Check on %s", async (...client) => {
+  const mode = client[0] === "opencode" ? "check-ok" : "check";
+  const ctx = await setup(client, mode);
+  expect((await ctx.core.checkWithOwnAi(ctx.mind.id, ctx.pairing.id)).kind).toBe("started");
+  const noteFolder = join(ctx.traces, ctx.mind.id);
+  const folder = join(noteFolder, ctx.pairing.id);
+  const file = await vi.waitFor(async () => {
+    const names = await readdir(folder);
+    expect(names).toHaveLength(1);
+    return names[0] ?? "";
+  });
+  const trace = await readTrace(join(folder, file));
+  expect(trace.text).toContain("check_mind_yourself");
+  expect(trace.text).toContain("report_check");
+  expect(trace.text).toContain(CONTENT);
+  const summary = await ctx.summary();
+  expect(summary).toContain("mode=check");
+  expect(summary).toContain(`requestId=${file.slice(0, -6)}`);
+  expect(summary).not.toContain(CONTENT);
+  await ctx.core.deleteMind(ctx.mind.id);
+  await ctx.core.deletePermanently([{ kind: "mind", id: ctx.mind.id }]);
+  expect(existsSync(noteFolder)).toBe(false);
+});
+
+it("disconnects one pairing's standalone Check traces without removing another pairing's traces", async () => {
+  const ctx = await setup(CLIENTS[0], "check");
+  const { pairing: other } = await ctx.core.connectAgent({
+    name: "Other Claude Code pairing",
+    client: "claude-code",
+    folderIds: ctx.pairing.folderIds,
+    propose: true,
+  });
+  const runCheck = async (pairingId: string) => {
+    expect(await ctx.core.checkWithOwnAi(ctx.mind.id, pairingId)).toMatchObject({
+      kind: "started",
+      pairing: { id: pairingId },
+    });
+    const folder = join(ctx.traces, ctx.mind.id, pairingId);
+    const file = await vi.waitFor(async () => {
+      const [file] = await readdir(folder);
+      if (!file) throw new Error("Check trace missing.");
+      return join(folder, file);
+    });
+    await readTrace(file);
+    return file;
+  };
+  const first = await runCheck(ctx.pairing.id);
+  const second = await runCheck(other.id);
+  expect(await ctx.core.noteConversations()).toEqual([]);
+
+  await ctx.core.disconnectAgent(ctx.pairing.id);
+
+  expect(existsSync(first)).toBe(false);
+  expect((await readTrace(second)).text).toContain(CONTENT);
+});
+
+it("keeps Stop in the trace and ends the summary when a running request is stopped", async () => {
+  const ctx = await setup(CLIENTS[0], "wait");
+  const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: WORDS });
+  if (start.kind !== "started") throw new Error("Note request did not start.");
+  const file = join(ctx.traces, start.conversationId, `${start.turnId}.jsonl`);
+  await vi.waitFor(async () =>
+    expect(await readFile(file, "utf8")).toContain("Looking at your note"),
+  );
+  await ctx.core.stopInNote(start.conversationId);
+  const { events } = await readTrace(file);
+  expect(events.some(({ event }) => event === "stop")).toBe(true);
+  expect(await ctx.summary()).toMatch(/request\.end .*outcome=stopped/);
+});
+
+it("preserves trace text and paths while removing standalone and labelled credentials", () => {
+  const data = {
+    note: 'Basic settings say "Use /reports/ferry.md" and visit https://example.test/tides?day=2.',
+    credentialFields: { password: "plain passphrase", authorization: "Basic abcdefg" },
+    diagnostic: "The password is sent as password=`private passphrase`.",
+    extra: [{ name: "MY_API_KEY", value: "simple credential" }],
+    [SECRET]: SECRET,
+  };
+  const line = requestTraceLine({
+    at: new Date().toISOString(),
+    event: "program.event",
+    elapsedMs: 0,
+    data,
+  });
+  expect(JSON.parse(line)).toMatchObject({ data: { note: data.note } });
+  for (const value of [
+    SECRET,
+    "plain passphrase",
+    "private passphrase",
+    "abcdefg",
+    "simple credential",
+  ]) {
+    expect(line).not.toContain(value);
+  }
+});
+
+it("marks oversized data and keeps its redacted, JSON-encoded preview within one megabyte", () => {
+  const base = { at: new Date().toISOString(), event: "program.event", elapsedMs: 2 };
+  const data = '🌊"\\'.repeat(170_000);
+  const text = requestTraceLine({ ...base, data: { text: `${SECRET} ${data}` } });
+  const event = JSON.parse(text) as { data: string; truncated: boolean };
+  expect(event).toMatchObject({ ...base, truncated: true });
+  expect(event.data).toContain("[redacted] 🌊");
+  expect(text).not.toContain(SECRET);
+  const bytes = Buffer.byteLength(JSON.stringify(event.data));
+  expect(bytes).toBeLessThanOrEqual(1_000_000);
+  expect(bytes).toBeGreaterThan(999_990);
+  expect(event.data).not.toMatch(/[\uD800-\uDBFF]$/u);
+
+  const exact = requestTraceLine({ ...base, data: "a ".repeat(499_999) });
+  expect(JSON.parse(exact)).toEqual({ ...base, data: "a ".repeat(499_999) });
+});
+
+it("sweeps expired traces at startup and waits for queued appends before removing a conversation", async () => {
+  const { dataDir, logger, traces } = await files();
+  const conversationId = randomUUID();
+  const folder = join(traces, conversationId);
+  await mkdir(folder, { recursive: true });
+  const old = join(folder, `${randomUUID()}.jsonl`);
+  const recent = join(folder, `${randomUUID()}.jsonl`);
+  const pairingFolder = join(folder, randomUUID());
+  const oldCheck = join(pairingFolder, `${randomUUID()}.jsonl`);
+  const recentCheck = join(pairingFolder, `${randomUUID()}.jsonl`);
+  await writeFile(old, "{}\n");
+  await writeFile(recent, "{}\n");
+  await mkdir(pairingFolder);
+  await writeFile(oldCheck, "{}\n");
+  await writeFile(recentCheck, "{}\n");
+  const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1_000);
+  await utimes(old, fifteenDaysAgo, fifteenDaysAgo);
+  await utimes(oldCheck, fifteenDaysAgo, fifteenDaysAgo);
+  const store = createRequestTraceStore(dataDir, logger);
+  await vi.waitFor(() => expect([existsSync(old), existsSync(oldCheck)]).toEqual([false, false]));
+  expect(existsSync(recent)).toBe(true);
+  expect(existsSync(recentCheck)).toBe(true);
+  const append = store.open(conversationId, randomUUID());
+  const event = { at: new Date().toISOString(), event: "start", elapsedMs: 0 };
+  append(event);
+  await expect(store.remove(conversationId)).resolves.toBe(true);
+  append(event);
+  expect(existsSync(folder)).toBe(false);
+});
+
+it("reports a trace write failure once and continues accepting other requests", async () => {
+  const { dataDir, logger, summary, traces } = await files();
+  const blocked = randomUUID();
+  await mkdir(traces, { recursive: true });
+  await writeFile(join(traces, blocked), "");
+  const store = createRequestTraceStore(dataDir, logger);
+  const warn = vi.spyOn(logger, "warn");
+  const event = { at: new Date().toISOString(), event: "start", elapsedMs: 0 };
+  const append = store.open(blocked, randomUUID());
+  append(event);
+  expect(warn).not.toHaveBeenCalled();
+  await vi.waitFor(async () => expect(await summary()).toContain("request.traceWriteFailed"));
+  append(event);
+  const other = randomUUID();
+  const id = randomUUID();
+  store.open(other, id)(event);
+  await vi.waitFor(async () =>
+    expect(await readFile(join(traces, other, `${id}.jsonl`), "utf8")).toContain("start"),
+  );
+  expect((await summary()).match(/request\.traceWriteFailed/g)).toHaveLength(1);
+});

@@ -7,17 +7,34 @@
  */
 import { spawn as spawnNode } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inspect } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  createRequestTraceChannel,
+  type RequestTraceChannel,
+} from "../../src/core/agents/requestTrace";
 import { sweepCodexRuns } from "../../src/main/codex";
 import { createOwnAi } from "../../src/main/ownAi";
+import { requestTraceLine } from "../../src/main/requestTraceStore";
 import { processRunning } from "../helpers/processRunning";
+import { runRecord } from "../helpers/runRecord";
 
 const launch = vi.hoisted(() => vi.fn());
 /** The login shell's PATH, as the launcher reads it. */
-const shell = vi.hoisted(() => ({ PATH: "" }));
+const shell = vi.hoisted(() => ({ PATH: "" }) as Record<string, string>);
 vi.mock("../../src/main/processes", () => ({
   createLoginShellProcesses: () => ({ spawn: launch, environment: async () => shell }),
 }));
@@ -56,6 +73,8 @@ let starts: {
   env: Record<string, string>;
   cwd: string | undefined;
   catalog: string | null;
+  configToml: string | null;
+  configTomlMode: number | null;
 }[];
 
 beforeEach(async () => {
@@ -67,6 +86,7 @@ beforeEach(async () => {
   if (process.platform === "win32") await writeFile(join(bin, "codex.cmd"), "@exit /b 0\r\n");
   await writeFile(join(bin, "server.cjs"), SERVER_PROGRAM);
   shell.PATH = bin;
+  delete shell.DEEPSEEK_API_KEY;
   starts = [];
   launch.mockImplementation(
     async (
@@ -76,12 +96,16 @@ beforeEach(async () => {
     ) => {
       const at = args.findIndex((arg) => arg.startsWith("model_catalog_json="));
       const catalogFile = at >= 0 ? JSON.parse(args[at]?.split("=")[1] ?? '""') : null;
+      const cfgPath = options.env?.CODEX_HOME ? join(options.env.CODEX_HOME, "config.toml") : null;
+      const hasCfg = cfgPath !== null && existsSync(cfgPath);
       starts.push({
         args,
         env: options.env ?? {},
         cwd: options.cwd,
         catalog:
           catalogFile && existsSync(catalogFile) ? await readFile(catalogFile, "utf8") : null,
+        configToml: hasCfg ? await readFile(cfgPath, "utf8") : null,
+        configTomlMode: hasCfg ? (await stat(cfgPath)).mode & 0o777 : null,
       });
       const child = spawnNode(process.execPath, [FAKE_CODEX, ...args], {
         cwd: options.cwd,
@@ -116,6 +140,7 @@ const run = (
   signal = new AbortController().signal,
   started?: () => void,
   limits: { runMs?: number; codexStallMs?: number; maxRunBytes?: number } = {},
+  trace?: RequestTraceChannel,
 ) =>
   createOwnAi({ command: null, codexCommand: "codex", ...limits }).run({
     client: "codex",
@@ -124,6 +149,7 @@ const run = (
     instructions: INSTRUCTIONS,
     prompt: "The User pressed Check on their note “Tides” (mindId: m1). Check it.",
     signal,
+    ...(trace && { trace }),
     ...(started && { started }),
   });
 
@@ -143,6 +169,7 @@ describe("a check run on the User's own Codex (#3639)", () => {
     expect(told).toBe(1);
     expect(starts.map((start) => start.args.slice(0, 2).join(" "))).toEqual([
       "debug models",
+      "app-server --listen",
       "debug prompt-input",
       expect.stringMatching(/^exec --json/),
     ]);
@@ -249,7 +276,7 @@ describe("a check run on the User's own Codex (#3639)", () => {
   // protects=a catalog the binary prints that IncarnaMind can't read, and a preflight that exits on a switch this Codex no longer knows (a feature renamed in a later release), each leave the check to the link before exec starts; fails_when=a run starts with a catalog or switches Codex didn't take
   it.each([
     ["bad-catalog", ["debug models"]],
-    ["renamed", ["debug models", "debug prompt-input"]],
+    ["renamed", ["debug models", "app-server --listen", "debug prompt-input"]],
   ])("starts nothing on %s", async (shown, commands) => {
     await mode(shown);
     await expect(run()).resolves.toEqual({ kind: "failed", reason: "unsupported" });
@@ -260,6 +287,66 @@ describe("a check run on the User's own Codex (#3639)", () => {
   it("goes on past Codex's resource operations", async () => {
     await mode("resources");
     await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+  });
+
+  // protects=a call Codex refused by the bare name of one of the run's Tools ran nothing, so the run goes on and writes the slip down by name; fails_when=a model's slip it corrects ends the check (#4348)
+  it("goes on past a call Codex refused by the bare name of one of the run's Tools", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const { trace, events } = runRecord("codex");
+    await mode("check-bare");
+    await expect(run(undefined, undefined, {}, trace)).resolves.toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    expect(warn.mock.calls).toEqual([
+      [
+        "A check run on Codex called report_check without its prefix, which Codex refuses; the run goes on (1 in a row, 1 in all).",
+      ],
+    ]);
+    expect(events.filter((each) => each.event === "tool.bareName")).toEqual([
+      expect.objectContaining({ data: { name: "report_check", inARow: 1, total: 1 } }),
+    ]);
+  });
+
+  // protects=a call Codex refused by any other name stops the run, and so does a bare call that shows more than its refusal, or a run that names a Tool bare three times in a row (with or without the items' ids) or ten times in all between right calls, each writing down by name alone what it stopped for; fails_when=a stray call goes on, a bare call that ran goes on, a loop of slips runs to the run's limit, or a stop leaves no name or writes a call's input
+  it.each([
+    ["check-call:Read", "an item of its own (tool_call Read)", 0],
+    ["check-call:create_mind", "an item of its own (tool_call create_mind)", 0],
+    ["check-call:Report_check", "an item of its own (tool_call Report_check)", 0],
+    [
+      "check-call:mcp__incarnamind__report_check",
+      "an item of its own (tool_call mcp__incarnamind__report_check)",
+      0,
+    ],
+    ["other-server", "an item of its own (mcp_tool_call elsewhere search)", 0],
+    ["outside", "an item of its own (command_execution)", 0],
+    ["check-bare-loop", "report_check without its prefix 3 times in a row", 2],
+    ["check-bare-no-id", "report_check without its prefix 3 times in a row", 2],
+    ["check-bare-ran", "a call to report_check without its prefix that Codex ran", 0],
+    ["check-bare-between", "report_check without its prefix 10 times in the run", 9],
+  ])("stops a run that shows %s, naming %s", async (shown, what, slips) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const { trace, events } = runRecord("codex");
+    await mode(shown);
+    await expect(run(undefined, undefined, {}, trace)).resolves.toEqual({
+      kind: "failed",
+      reason: "outside",
+    });
+    const stop = `A check run on Codex showed ${what}, so it was stopped.`;
+    expect(warn.mock.calls.at(-1)).toEqual([stop]);
+    const stopped = events.find((each) => each.event === "error")?.data;
+    expect(stopped).toMatchObject({ message: stop });
+    const written = { depth: null, maxArrayLength: null, maxStringLength: null };
+    expect(inspect([warn.mock.calls, stopped], written)).not.toContain("PLANTED");
+    const slipped = events.filter((each) => each.event === "tool.bareName");
+    expect(slipped).toHaveLength(slips);
+    if (shown === "check-bare-between") {
+      expect(slipped.map((each) => each.data)).toEqual(
+        Array.from({ length: 9 }, (_, at) => ({ name: "report_check", inARow: 1, total: at + 1 })),
+      );
+    }
   });
 
   // protects=a Codex that goes silent past the stall limit, or works past the run's limit, is stopped and says which; fails_when=a stuck or endless run keeps the check and its grant open
@@ -292,25 +379,48 @@ describe("a check run on the User's own Codex (#3639)", () => {
     });
   }, 30_000);
 
-  // protects=a fallback can be told apart in the log: the tools a preflight listed, and what Codex printed when it ended before its turn, never the grant; fails_when=the link is all anyone can see of why the background didn't run, or the grant reaches the log
-  it("logs why a run went by the link, without the grant", async () => {
+  it("logs the fallback and traces its stderr without the grant", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const recorded: string[] = [];
+    const trace = createRequestTraceChannel(
+      {
+        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        store: {
+          open: (_conversation, _request, secrets) => (event) => {
+            recorded.push(requestTraceLine(event, secrets));
+          },
+          remove: async () => true,
+          removePairing: async () => undefined,
+        },
+        conversationId: "conversation",
+        mode: "check",
+        program: "codex",
+      },
+      "request",
+      new AbortController().signal,
+    );
     try {
       await mode("extra-tool");
       await run();
       await mode("late");
-      await run();
+      await run(undefined, undefined, {}, trace);
       await mode("late-debug");
-      await run();
+      await run(undefined, undefined, {}, trace);
       await mode("late-split");
-      await run();
+      await run(undefined, undefined, {}, trace);
       const logged = info.mock.calls.map((call) => call.join(" ")).join("\n");
+      const stderr = recorded.join("");
       expect(logged).toContain("functions.request_user_input");
-      expect(logged).toContain("unknown configuration field");
-      expect(logged).toContain("xxxx[hidden] end");
+      expect(logged).toContain("Codex ended before its turn started");
+      expect(logged).not.toContain("unknown configuration field");
       expect(logged).not.toContain("DEBUG-MARKER");
-      expect(logged).not.toContain(TOKEN.slice(0, 10));
-      expect(logged).toContain("Error: 配置无效");
+      expect(logged).not.toContain(TOKEN);
+      expect(logged).not.toContain("配置无效");
+      expect(stderr).toContain("unknown configuration field");
+      expect(stderr).toContain("DEBUG-MARKER");
+      expect(stderr).toContain("xxxx[redacted] end");
+      expect(stderr).toContain("Error: 配置无效");
+      expect(stderr).not.toContain(TOKEN);
     } finally {
       info.mockRestore();
     }
@@ -400,10 +510,13 @@ describe("whether Codex can run a check", () => {
     const own = createOwnAi({ command: null, codexCommand: "codex" });
     await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });
     await mode("old");
+    own.invalidatePreflight?.("codex");
     await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
     await mode("signed-out");
+    own.invalidatePreflight?.("codex");
     await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
     shell.PATH = "/nowhere";
+    own.invalidatePreflight?.("codex");
     await expect(own.installed("codex")).resolves.toBe(false);
     await expect(own.status("codex")).resolves.toEqual({ kind: "missing" });
     expect(starts.map((start) => start.args.join(" "))).toEqual([
@@ -412,7 +525,83 @@ describe("whether Codex can run a check", () => {
       "--version",
       "--version",
       "login status",
+      "app-server --listen stdio:// -c check_for_update_on_startup=false",
     ]);
+  });
+
+  // protects=a Codex configured with a custom model_provider (non-OpenAI auth) reports ready when its env_key is present, passes provider settings via a 0o600 config.toml in its temp CODEX_HOME (removed after the run) with zero secrets on argv, uses use_responses_lite:false for exec while preflight verifies exact tools with use_responses_lite:true, and tolerates pre-turn error notices and benign non-item events while still failing closed on unknown item events; fails_when=custom providers are dropped, secrets reach argv, config.toml stays behind, pre-turn error notices stop the check, or unknown item events slip past
+  it("runs custom model providers via private 0o600 CODEX_HOME config.toml and handles pre-turn notices and benign events", async () => {
+    const userConfig = {
+      model: "deepseek-flash",
+      model_provider: "deepseek",
+      model_providers: {
+        deepseek: {
+          name: "DeepSeek",
+          base_url: "https://api.deepseek.test/v1",
+          env_key: "DEEPSEEK_API_KEY",
+          wire_api: "responses",
+          requires_openai_auth: false,
+          query_params: { "api-key": "secret-query-value-999" },
+          http_headers: { "X-Custom-Auth": "secret-header-value-12345" },
+        },
+      },
+    };
+    await writeFile(join(bin, "user-config.json"), JSON.stringify(userConfig));
+    await mode("signed-out");
+    const own = createOwnAi({ command: null, codexCommand: "codex" });
+    // Missing DEEPSEEK_API_KEY -> not ready.
+    await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
+    // Present DEEPSEEK_API_KEY -> ready even when `codex login status` exits 1.
+    shell.DEEPSEEK_API_KEY = "test-deepseek-key";
+    await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });
+
+    starts = [];
+    await mode("pre-turn-error");
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    const preflight = starts.find((start) => start.args[1] === "prompt-input");
+    const exec = execOf();
+    if (!preflight || !exec) throw new Error("expected preflight and exec");
+    // Custom provider runs in isolated temp CODEX_HOME with 0o600 config.toml, no --ignore-user-config, and zero secrets in argv.
+    expect(exec.args).not.toContain("--ignore-user-config");
+    expect(exec.env.CODEX_HOME).toMatch(/codex-home$/);
+    expect(exec.configToml).toContain('model = "deepseek-flash"');
+    expect(exec.configToml).toContain('model_provider = "deepseek"');
+    expect(exec.configToml).toContain('[model_providers."deepseek"]');
+    expect(exec.configToml).toContain('base_url = "https://api.deepseek.test/v1"');
+    expect(exec.configToml).toContain('env_key = "DEEPSEEK_API_KEY"');
+    expect(exec.configToml).toContain('query_params = { "api-key" = "secret-query-value-999" }');
+    expect(exec.configToml).toContain(
+      'http_headers = { "X-Custom-Auth" = "secret-header-value-12345" }',
+    );
+    if (process.platform !== "win32") expect(exec.configTomlMode).toBe(0o600);
+    // Zero secrets or provider settings on argv (both preflight and exec).
+    for (const start of [preflight, exec]) {
+      expect(start.args.join(" ")).not.toContain("secret-query-value-999");
+      expect(start.args.join(" ")).not.toContain("secret-header-value-12345");
+      expect(start.args.join(" ")).not.toContain("query_params");
+      expect(start.args.join(" ")).not.toContain("model_providers");
+    }
+    // Temp CODEX_HOME (and its config.toml) is removed after the run.
+    expect(existsSync(exec.env.CODEX_HOME ?? "")).toBe(false);
+    const preflightModels = JSON.parse(preflight.catalog ?? "{}").models as Record<
+      string,
+      unknown
+    >[];
+    const execModels = JSON.parse(exec.catalog ?? "{}").models as Record<string, unknown>[];
+    expect(preflightModels.find((m) => m.slug === "deepseek-flash")?.use_responses_lite).toBe(true);
+    expect(execModels.find((m) => m.slug === "deepseek-flash")?.use_responses_lite).toBe(false);
+
+    // Benign unknown top-level non-item events are ignored cleanly.
+    await mode("unknown-event");
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+
+    // Unknown item.* events still fail closed as unreadable.
+    await mode("unknown-item-event");
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "unreadable" });
+
+    // Auth failure after turn start reports signed-out.
+    await mode("auth-failed");
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "signed-out" });
   });
 
   // protects=the codex inside the ChatGPT app's bundle is never started, even when the login shell's PATH reaches it through a link; one installed on its own is; fails_when=IncarnaMind starts the copy an app ships for itself
@@ -429,8 +618,10 @@ describe("whether Codex can run a check", () => {
       await mkdir(linked);
       await symlink(join(app, "codex"), join(linked, "codex"));
       shell.PATH = linked;
+      own.invalidatePreflight?.("codex");
       await expect(own.installed("codex")).resolves.toBe(false);
       shell.PATH = app;
+      own.invalidatePreflight?.("codex");
       await expect(own.installed("codex")).resolves.toBe(false);
       expect(launch).not.toHaveBeenCalled();
     },

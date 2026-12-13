@@ -2,16 +2,31 @@ import * as Y from "yjs";
 import { checkedScope, coveredPart, saysNotFound } from "../../shared/claimChecks";
 import { restsOnPassage } from "../../shared/claimParts";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
+import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
-import type { CitationAttributes, RecordCiteResult, SearchScope } from "../api";
+import type { CitationAttributes, ExportMindOptions, RecordCiteResult, SearchScope } from "../api";
+
+/** Parsed export options: every choice filled in except optional comment overrides. */
+export type ParsedExportOptions = Required<
+  Omit<ExportMindOptions, "includeMyComments" | "checkComments">
+> & { includeMyComments?: boolean };
+
+import {
+  canShowPassage,
+  evaluateSentenceMarkWall,
+  gateRecordCite,
+  type WallGate,
+} from "../checkRecord/wallGate";
 import { noteFooting } from "../figureSchedule";
 import type { FailedSentence, RecordCiteComment } from "../mindText";
 
 /** What the checks of a Mind's sentences are compared with, and how an export names things. */
 export interface SentenceCheckContext {
   versions: ReadonlyMap<string, string>;
+  documents: readonly SourceDocument[];
+  gate: WallGate;
   folderId: string | null;
   /** The Search scope the User set for the Mind; null for none. */
   scope: SearchScope | null;
@@ -32,6 +47,20 @@ function recordCiteComments(
   const sourceOf = (cite: Partial<CitationAttributes>) =>
     context.sourceOf({ ...cite, contentHash: undefined });
   return cites.map((cite) => {
+    const gated = gateRecordCite(cite, context.gate, context.documents);
+    const candidates = gated.candidates.map((candidate) => candidate.name);
+    if (gated.withheld) {
+      return {
+        raw: cite.raw,
+        outcome: cite.outcome,
+        source: null,
+        passage: null,
+        covered: null,
+        uncovered: null,
+        candidates,
+        nearby: null,
+      };
+    }
     const sourced =
       cite.documentId !== undefined ||
       cite.documentName !== undefined ||
@@ -44,7 +73,7 @@ function recordCiteComments(
       passage: cite.passage ?? null,
       covered: cite.covered ?? null,
       uncovered: cite.uncovered ?? null,
-      candidates: (cite.candidates ?? []).map((candidate) => candidate.name),
+      candidates,
       nearby: cite.nearby
         ? {
             source: sourceOf({ ...cite, ...cite.nearby }),
@@ -78,24 +107,30 @@ export function failedSentences(
     const shown = reading.ofMarked(marked, check);
     if (shown.state === "contradicted") {
       const { calculation, evidence } = check;
+      const markWall = evaluateSentenceMarkWall(fragment.doc, check, context.gate);
+      const showEvidence =
+        evidence != null &&
+        (!context.gate.hasWall ||
+          (canShowPassage(evidence, context.gate) && !markWall.candidatesBlocked));
       failed.set(id, {
         id,
         check: "contradicted",
-        says: check.says,
+        says: markWall.withholdReason ? null : check.says,
         worked:
-          calculation && !calculation.agrees
+          !markWall.withholdReason && calculation && !calculation.agrees
             ? {
                 shown: calculation.figure.shown,
                 stated: calculation.stated,
                 ...(calculation.relation && { relation: calculation.relation }),
               }
             : null,
-        quoted: evidence?.quote
-          ? {
-              quote: restsOnPassage(check) ? null : context.quoteOf(evidence),
-              source: context.sourceOf(evidence),
-            }
-          : null,
+        quoted:
+          showEvidence && evidence.quote
+            ? {
+                quote: restsOnPassage(check) ? null : context.quoteOf(evidence),
+                source: context.sourceOf(evidence),
+              }
+            : null,
       });
     } else if (shown.state === "unsupported" && check.citedCaseUnchecked) {
       failed.set(id, { id, check: "cited-case-unchecked", unsupported: true });
@@ -106,6 +141,11 @@ export function failedSentences(
       failed.set(id, { id, check: "own-workings" });
     } else if (shown.state === "unsupported") {
       const { evidence } = check;
+      const markWall = evaluateSentenceMarkWall(fragment.doc, check, context.gate);
+      const showEvidence =
+        evidence != null &&
+        (!context.gate.hasWall ||
+          (canShowPassage(evidence, context.gate) && !markWall.candidatesBlocked));
       const covers = evidence ? null : coveredPart(check.unsupported);
       const why = check.unsupported;
       const looked = checkedScope(check.scope);
@@ -113,21 +153,25 @@ export function failedSentences(
         id,
         check: "unsupported",
         citations:
-          !evidence && cited.length > 0 && why?.covered && why.uncovered
+          !markWall.withholdReason && !evidence && cited.length > 0 && why?.covered && why.uncovered
             ? { count: cited.length, covered: why.covered, uncovered: why.uncovered }
             : null,
         scope: looked && scopeName(looked, context.scopeItemName),
-        nearest: evidence?.quote
-          ? { quote: context.quoteOf(evidence), source: context.sourceOf(evidence) }
-          : null,
-        covers: covers && {
-          covered: covers.covered,
-          uncovered: covers.uncovered,
-          quote: context.quoteOf(covers.quoted),
-          source: context.sourceOf(covers.quoted),
-        },
+        nearest:
+          showEvidence && evidence.quote
+            ? { quote: context.quoteOf(evidence), source: context.sourceOf(evidence) }
+            : null,
+        covers:
+          !markWall.withholdReason && covers
+            ? {
+                covered: covers.covered,
+                uncovered: covers.uncovered,
+                quote: context.quoteOf(covers.quoted),
+                source: context.sourceOf(covers.quoted),
+              }
+            : null,
         notFound: saysNotFound(shown, check, cited.length),
-        reason: why?.reason ?? null,
+        reason: markWall.withholdReason ? null : (why?.reason ?? null),
         unconfirmed: why?.unconfirmed === true,
       });
     } else if (shown.state === "needs-recheck") {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  clampedToColumn,
   movedClearOfBadge,
   movedClearOfNoteAsk,
 } from "../../src/renderer/src/editor/claimCardPlace";
@@ -76,5 +77,39 @@ describe("a check card near the floating Note input (#3919)", () => {
     const moved = movedClearOfNoteAsk({ ...tall, x: 480, y: 350 }, 340, NOTE_ASK);
     expect(moved).toEqual({ y: 288 });
     expect(apart(480, moved?.y ?? 0, NOTE_ASK, tall)).toBe(true);
+  });
+
+  test("respects a tab-strip top edge when clamping upward (#4309)", () => {
+    const tall = { width: 360, height: 760 };
+    const moved = movedClearOfNoteAsk({ ...tall, x: 480, y: 80 }, 70, NOTE_ASK, 44);
+    expect(moved).toEqual({ y: 44 });
+  });
+});
+
+describe("keeping a card sideways inside the Note's column (#4309)", () => {
+  const COLUMN = { left: 260, top: 64, right: 940, bottom: 760 };
+  const PAGE = { left: 200, top: 36, right: 1280, bottom: 820 };
+
+  test("stays put when already inside the Note column", () => {
+    expect(clampedToColumn(400, 360, COLUMN, PAGE)).toBeNull();
+  });
+
+  test("pulls a card sticking past the right edge of the Note column back inside it", () => {
+    expect(clampedToColumn(760, 360, COLUMN, PAGE)).toBe(580);
+  });
+
+  test("pushes a card sticking past the left edge of the Note column back inside it", () => {
+    expect(clampedToColumn(180, 360, COLUMN, PAGE)).toBe(260);
+  });
+
+  test("falls back to the tab pane when the Note column is narrower than the card", () => {
+    const narrowColumn = { left: 40, top: 64, right: 360, bottom: 760 };
+    const narrowPage = { left: 0, top: 36, right: 400, bottom: 820 };
+    expect(clampedToColumn(60, 360, narrowColumn, narrowPage)).toBe(32);
+  });
+
+  test("leaves viewport clamping to shift when neither column nor pane fits", () => {
+    const tiny = { left: 0, top: 36, right: 340, bottom: 820 };
+    expect(clampedToColumn(20, 360, tiny, tiny)).toBeNull();
   });
 });

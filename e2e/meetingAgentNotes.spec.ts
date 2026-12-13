@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -210,10 +211,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await tab.hover();
       await pointAndClick(window, tab.getByTestId("tab-close"));
       await expect(window.getByTestId("mind-editor")).toHaveCount(0);
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${meeting.mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${meeting.mindId}`);
       await expect(window.getByTestId("mind-editor").getByTestId("citation")).toBeVisible();
       await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "stopped");
       await expect(action).toHaveCount(0);
@@ -256,6 +254,7 @@ for (const transcriptFails of [false, true]) {
         const settings = await openSettings(window, "meetings");
         await settings.getByLabel("AI for meeting notes").selectOption(agent);
         await settings.getByTestId("meeting-summary-route").selectOption(agent);
+        await settings.getByTestId("meeting-summary-allow").click();
         await closeSettings(window);
         await recordMeeting(window);
         if (transcriptFails)
@@ -288,6 +287,7 @@ for (const transcriptFails of [false, true]) {
         await problem.getByRole("button", { name: "Settings", exact: true }).click();
         await expect(settings).toHaveAttribute("data-page", "meetings");
         await settings.getByTestId("meeting-summary-route").selectOption(agent);
+        await settings.getByTestId("meeting-summary-allow").click();
         await closeSettings(window);
         await expect(problem.getByTestId("meeting-summary-retry")).toBeEnabled();
       } finally {

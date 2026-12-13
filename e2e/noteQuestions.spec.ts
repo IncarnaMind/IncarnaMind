@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { CoreBridge } from "../src/core/api";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
 import type { TestHooks } from "../src/shared/testHooks";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxOf,
@@ -21,7 +22,7 @@ import {
   secondWindow,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 import {
@@ -39,6 +40,8 @@ import {
  * Stop with it open; and IncarnaMind closed with it open. With the stand-in for Claude Code (no
  * model, no key). Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
+
+test.describe.configure({ mode: "parallel" });
 
 let dataDir: string;
 let sources: string;
@@ -160,14 +163,7 @@ async function harbourNotes(window: Page): Promise<{ mindId: string; otherId: st
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -985,7 +981,7 @@ async function conversationInColumn(app: ElectronApplication, window: Page) {
   const card = await ask(window, "ask-command", "Check the late crossings and save a table");
   await pointAndClick(window, card.getByTestId("own-ask-deny"));
   await ended(window, mindId, before);
-  await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+  await toggleConversationFromPageMenu(window, group(window));
   await fromConversationMenu(window, group(window), "conversation-move-left");
   return { mindId, column: window.getByTestId("note-column") };
 }
@@ -3291,8 +3287,14 @@ async function edgesChecked(
       to: end.once.right - 2,
       blank: blankOf(end),
     });
+    // The card's own scroll can hide the heading even when its rectangle is in the column.
+    const body = card.locator(".own-ask-body");
+    await body.evaluate((node) => {
+      node.scrollTop = 0;
+    });
     const start = await scrolledTo(card, 0);
     const shown = await scrolledTo(card, start.scroll + start.line.top - (start.top + 40));
+    await expect(body).toHaveJSProperty("scrollTop", 0);
     const line = await inkOf(app, {
       ...shown.line,
       from: shown.line.left + 8,
@@ -3316,11 +3318,22 @@ async function edgesChecked(
       true,
     ]);
     if (!fadesTop) continue;
+    // A card that fits in the column needs room below it to scroll its heading through the top.
+    const tail = await card.evaluateHandle((node) => {
+      const spacer = document.createElement("div");
+      spacer.style.height = "100vh";
+      spacer.style.flex = "none";
+      node.after(spacer);
+      return spacer;
+    });
     // The heading's first line cut by the box's top, its middle 2px under the edge.
     const high = await scrolledTo(
       card,
       start.scroll + (start.line.top + start.line.bottom) / 2 - (start.top + 2),
     );
+    await expect(body).toHaveJSProperty("scrollTop", 0);
+    expect(high.line.top).toBeLessThan(high.top);
+    expect(high.line.bottom).toBeGreaterThan(high.top + 6);
     const head = await inkOf(app, {
       top: high.top,
       bottom: high.top + 6,
@@ -3328,6 +3341,8 @@ async function edgesChecked(
       to: high.line.right - 8,
       blank: blankOf(high),
     });
+    await tail.evaluate((node) => node.remove());
+    await tail.dispose();
     expect([...where, "top", Math.round((head / line) * 100) / 100 < 0.5]).toEqual([
       ...where,
       "top",
@@ -4443,7 +4458,6 @@ test("in the conversation's column, a suggested answer reads in Chinese; a lasti
     await expect(card).toHaveAttribute("data-kind", "command");
     await pointAndClick(window, card.getByTestId("own-ask-once"));
     await expect(column.getByTestId("own-ask-card")).toHaveAttribute("data-kind", "web");
-    await pointAndClick(window, column.getByTestId("own-waiting"));
     await expect(column.getByTestId("note-column-live").getByTestId("own-step")).toContainText(
       "· allowed once",
     );
@@ -4570,7 +4584,7 @@ test("a question asked with the conversation folded shows whole once the convers
     await window.keyboard.type("What does the harbour plan add?");
     await window.keyboard.press("Enter");
     await ended(window, mindId, before);
-    await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group(window));
     await fromConversationMenu(window, group(window), "conversation-move-left");
     const column = window.getByTestId("note-column");
     await fromConversationMenu(window, column, "note-column-close");
@@ -4581,7 +4595,7 @@ test("a question asked with the conversation folded shows whole once the convers
     await ask(window, "ask-web", "What does the harbour's notice about the ramp works say?");
     await setWindowSize(app, window, 900, 760);
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(760);
-    await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group(window));
     await expect(column).toHaveCount(0);
     const card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
     await expect(card).toBeVisible();
@@ -4652,20 +4666,15 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await expect(panel.getByTestId("own-first")).toHaveCount(0);
     await pointAndClick(window, panel.getByTestId("own-step").last());
     await expect(panel.getByTestId("own-first")).toHaveText(
-      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      "You can see Claude Code’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
     );
     await shot(window, "card-auto-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // Elsewhere: the Note's tab and its row carry the dot an approval waiting shows.
+    // Elsewhere: the Note's tab carries the dot an approval waiting shows.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-command", "Count the late crossings");
     await open(window, notes.otherId);
-    const row = window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first();
-    await expect(row.getByTestId("mind-approval")).toHaveAttribute(
-      "aria-label",
-      "Waiting for your approval",
-    );
     await expect(
       window.locator('[data-testid="mind-tab-status"][data-status="waiting-for-approval"]'),
     ).toHaveCount(1);
@@ -4697,9 +4706,10 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
       .toBe("gone");
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const stopped = panel.getByTestId("note-column-turn").last();
+    await expect(stopped.getByTestId("note-column-interrupted")).toHaveText("Stopped.");
+    await pointAndClick(window, stopped.getByTestId("note-column-steps-toggle"));
     expect(await stepsIn(stopped)).toEqual([`Not run, stopped before you answered: ${DESCRIBED}`]);
     // One single non-wrapping line with the stopped state first so narrow ellipsis never hides it.
-    await expect(stopped.getByTestId("note-column-interrupted")).toHaveCount(0);
     await setWindowSize(app, window, 900, 760);
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(900);
     const narrowStopped = await stopped.getByTestId("own-step").evaluate((el) => {
@@ -4718,19 +4728,20 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await shot(window, "card-stopped-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // Stopped after it read the Note and then asked: the step says what didn't run, and a line
-    // what it had read.
+    // Stopped after it read the Note and then asked: the read and what didn't run are both steps.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-after-read", "Read the note, then count them");
     await pointAndClick(window, group(window).getByTestId("note-ask-stop"));
     await ended(window, mindId, before);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const readThenStopped = panel.getByTestId("note-column-turn").last();
+    await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText("Stopped.");
+    await pointAndClick(window, readThenStopped.getByTestId("note-column-steps-toggle"));
     expect(await stepsIn(readThenStopped)).toEqual([
       `Not run, stopped before you answered: ${DESCRIBED}`,
     ]);
-    await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText(
-      "Stopped. It had read “Harbour notes”.",
+    await expect(readThenStopped.getByTestId("note-column-steps-list")).toContainText(
+      "Read “Harbour notes”",
     );
     await fromConversationMenu(window, panel, "note-ask-fold");
 
@@ -4764,6 +4775,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await ended(window, mindId, before);
     await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
     expect((await stepsIn(panel.getByTestId("note-column-turn").last()))[0]).toBe(
       "Not run, stopped before you answered: Count the lines in every draft",
     );

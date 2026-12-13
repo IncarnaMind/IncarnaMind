@@ -78,7 +78,7 @@ const gapsAround = async (line: Locator, above: Locator, below: Locator) => {
 
 for (const { language, lines, ask, shortened } of CASES) {
   test(`the applied line sits with the paragraph it changed, nearer to it than to the paragraph above, wide and narrow (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

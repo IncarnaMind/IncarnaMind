@@ -69,7 +69,7 @@ const WORDS = {
 } as const;
 
 async function start(language: "en" | "zh-CN", width: number) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, width, 800);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);

@@ -8,6 +8,7 @@ import type {
   EmbeddingSettings,
   PassageSearchResult,
 } from "../src/core/api";
+import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -54,8 +55,7 @@ test("with embeddings off, the default, an added file is ready once read: nothin
   await recordStatuses(window);
 
   await window.getByTestId("add-documents-input").setInputFiles([path]);
-  const item = window.getByTestId("document-list-item");
-  await expect(item).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window);
 
   expect(await window.evaluate(() => (globalThis as Recorder).statuses)).toEqual([
     "queued",
@@ -96,7 +96,8 @@ test("turned on, an added TXT file is embedded in the utility process, then read
   await recordStatuses(window);
 
   await window.getByTestId("add-documents-input").setInputFiles([path]);
-  const item = window.getByTestId("document-list-item");
+  await openAll(window);
+  const item = documentsInAll(window);
   await expect(item.getByTestId("document-status")).toContainText("Embedding…");
   await expect(item).toHaveAttribute("data-status", "ready");
 

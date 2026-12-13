@@ -54,6 +54,9 @@ export function YourAiConsent({
   const opencode = connects.some((client) => client.id === "opencode");
   const qwenCode = connects.find((client) => client.id === "qwen-code");
   const kimiCode = connects.some((client) => client.id === "kimi-code");
+  const antigravity = connects.some((client) => client.id === "antigravity");
+  const geminiCli = connects.some((client) => client.id === "gemini-cli");
+  const goose = connects.some((client) => client.id === "goose");
   const said = one
     ? t(propose ? "setupPage.ai.consent.one.write" : "setupPage.ai.consent.one", { agent })
     : t(propose ? "setupPage.ai.consent.many.write" : "setupPage.ai.consent.many", { agents });
@@ -118,6 +121,21 @@ export function YourAiConsent({
       {kimiCode && (
         <p data-testid="setup-consent-background-kimi" className={dialogTextClass}>
           {t("agents.connect.background.kimi")}
+        </p>
+      )}
+      {antigravity && (
+        <p data-testid="setup-consent-background-antigravity" className={dialogTextClass}>
+          {t("agents.connect.background.antigravity")}
+        </p>
+      )}
+      {geminiCli && (
+        <p data-testid="setup-consent-background-gemini" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {goose && (
+        <p data-testid="setup-consent-background-goose" className={dialogTextClass}>
+          {t("agents.connect.background.goose")}
         </p>
       )}
       {installs && <InstallDisclosure testId="setup-consent-install" />}

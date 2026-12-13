@@ -1,11 +1,13 @@
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import type { Core } from "../../src/core";
 import type { AssignmentState, DocumentGroupAssignment } from "../../src/core/api";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { startFakeJev } from "../helpers/jev";
 import { classifierModel, proposedFor } from "../helpers/library";
 import { proposedTagNamesOf } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 /** An assignment as a change carries it: its fields and the Document's tagging row. */
 const stateOf = (item: DocumentGroupAssignment): AssignmentState => {

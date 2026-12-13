@@ -6,16 +6,36 @@
  */
 import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import { constants } from "node:fs";
-import { access, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, realpath, rm, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import { stopProcessTree } from "../core/execution";
 import { pathFolders } from "./agentPlaces";
+import {
+  createProcessRecordWriter,
+  listProcessRecordNames,
+  readProcessRecord,
+} from "./agentProcessRecords";
+import { OutputTooLargeError, StalledError, UnreadableLineError } from "./agentStreamErrors";
 import type { KeptBytes } from "./keptBytes";
-import { createLoginShellProcesses } from "./processes";
+import { createLoginShellProcesses, type LoginShellOptions } from "./processes";
 
-export const processes = createLoginShellProcesses();
+export {
+  MAX_LINE_BYTES,
+  OutputTooLargeError,
+  StalledError,
+  UnreadableLineError,
+} from "./agentStreamErrors";
+
+export let processes = createLoginShellProcesses();
+
+/** Replaces the login-shell launcher (e.g., in tests pointing at a temporary login profile). */
+export function resetProcesses(options?: LoginShellOptions): typeof processes {
+  processes = createLoginShellProcesses(options);
+  return processes;
+}
 
 /** How long a short command (its version, its sign-in) may take before it counts as no answer. */
 const SHORT_MS = 15_000;
@@ -180,36 +200,6 @@ export async function drained(
   );
 }
 
-/** The run got nowhere for as long as `stallMs`, and was stopped. */
-export class StalledError extends Error {
-  constructor(agent: string) {
-    super(`${agent} made no progress for too long, so the request was stopped.`);
-    this.name = "StalledError";
-  }
-}
-
-/** A line of the run's stream wasn't JSON. */
-export class UnreadableLineError extends Error {
-  constructor(agent: string) {
-    super(`${agent} returned an unreadable result.`);
-    this.name = "UnreadableLineError";
-  }
-}
-
-/** The run kept more of one request than `kept` may hold, or printed a line longer than `lineMaxBytes`, and was stopped. */
-export class OutputTooLargeError extends Error {
-  constructor(agent: string) {
-    super(`${agent} printed more than IncarnaMind keeps of one request.`);
-    this.name = "OutputTooLargeError";
-  }
-}
-
-/**
- * The longest one line of a working run may be: what reading it holds at once, whether IncarnaMind
- * keeps any of it or not. Pictures in a Tool's result come whole on one line, a few hundred KiB each.
- */
-export const MAX_LINE_BYTES = 64 * 1024 * 1024;
-
 /** How long a run asked to end may take to end what it started, before all of it is killed. */
 const END_GRACE_MS = 2_000;
 
@@ -321,12 +311,7 @@ export async function endLeftRuns(
   list: () => Promise<ProcessRow[] | null> = listProcesses,
 ): Promise<void> {
   if (process.platform === "win32") return;
-  let names: string[];
-  try {
-    names = (await readdir(folder)).filter((name) => name.endsWith(".json"));
-  } catch {
-    return;
-  }
+  const names = await listProcessRecordNames(folder);
   if (names.length === 0) return;
   const rows = await list();
   if (rows === null) {
@@ -339,11 +324,13 @@ export async function endLeftRuns(
   for (const name of names) {
     const file = join(folder, name);
     try {
-      const noted = JSON.parse(await readFile(file, "utf8")) as SeenProcess[];
-      const { pids, groups } = stillOurs(Array.isArray(noted) ? noted : [], rows);
-      const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
-      for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
-      for (const pid of pids) killNow(pid);
+      const noted = (await readProcessRecord(file)) as SeenProcess[] | null;
+      if (noted !== null) {
+        const { pids, groups } = stillOurs(noted, rows);
+        const ownGroup = rows.find((row) => row.pid === process.pid)?.pgid;
+        for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
+        for (const pid of pids) killNow(pid);
+      }
     } catch (error) {
       console.warn("Could not end what a run left running:", error);
     }
@@ -367,19 +354,8 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
   const seen = new Map<number, SeenProcess>();
   let ownGroup: number | null = null;
   const running = () => child.exitCode === null && child.signalCode === null;
-  const noted = folder && pid !== undefined ? join(folder, `${pid}.json`) : null;
-  let noting = Promise.resolve();
-  const note = () => {
-    if (!noted || !folder) return;
-    const list = JSON.stringify([...seen.values()]);
-    noting = noting
-      .then(async () => {
-        await mkdir(folder, { recursive: true });
-        await writeFile(noted, list);
-      })
-      .catch((error: unknown) => console.warn("Could not note what a run started:", error));
-  };
-  const seeIn = (rows: readonly ProcessRow[]) => {
+  const records = createProcessRecordWriter(folder, pid);
+  const seeIn = (rows: readonly ProcessRow[], sync = false) => {
     if (pid === undefined) return;
     ownGroup ??= rows.find((row) => row.pid === process.pid)?.pgid ?? null;
     const before = seen.size;
@@ -391,7 +367,8 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
         seen.set(each.pid, { pid: each.pid, pgid: each.pgid, started: each.started });
       }
     }
-    if (seen.size !== before) note();
+    if (sync) records.noteSync([...seen.values()]);
+    else if (seen.size !== before) records.note([...seen.values()]);
   };
   const look = async () => {
     if (!posix) return;
@@ -415,7 +392,7 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
         // What runs under it now, before it is asked to end: a command started since the last
         // look would otherwise leave with its parent unseen.
         const nowRows = listProcessesNow();
-        if (nowRows !== null) seeIn(nowRows);
+        if (nowRows !== null) seeIn(nowRows, true);
         try {
           process.kill(-pid, "SIGTERM");
         } catch {
@@ -438,24 +415,14 @@ export function wholeTree(child: ChildProcess, closed: Promise<unknown>, folder?
           // side and keep any already-written tracking file so the next start can retry.
           if (pid > 1 && pid !== ownGroup) killNow(-pid);
           if (running()) killNow(pid);
-          await noting;
-          if (noted && seen.size === 0) {
-            await rm(noted, { force: true }).catch((error: unknown) =>
-              console.warn("Could not forget what a run started:", error),
-            );
-          }
+          await records.forget(seen.size === 0);
           return;
         }
         const { pids, groups } = stillOurs([...seen.values()], rows, { pid, running: running() });
         // Never IncarnaMind's own group, which a process that didn't start a group of its own shares.
         for (const group of groups) if (group > 1 && group !== ownGroup) killNow(-group);
         for (const each of pids) killNow(each);
-        await noting;
-        if (noted) {
-          await rm(noted, { force: true }).catch((error: unknown) =>
-            console.warn("Could not forget what a run started:", error),
-          );
-        }
+        await records.forget();
       })();
     },
   };
@@ -478,6 +445,7 @@ export interface JsonLines<T> {
   kept: KeptBytes;
   /** The longest one line may be, counted or not: what reading it holds at once. */
   lineMaxBytes: number;
+  unreadable?(line: string): void;
   /**
    * Whether IncarnaMind keeps a message whole, or near enough, past reading it (#3955): as a
    * question, a step or the reply. Every message counts unless this says no; of one it says no to,
@@ -578,6 +546,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
       try {
         message = object(JSON.parse(line));
       } catch {
+        run.unreadable?.(line);
         throw new UnreadableLineError(agent);
       }
       if (run.progressed?.(message) ?? true) heard = performance.now();
@@ -609,4 +578,284 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
     stop();
     await drained(child, closed, agent);
   }
+}
+
+export interface PersistentJsonTurn<T> {
+  signal: AbortSignal;
+  kept: KeptBytes;
+  lineMaxBytes: number;
+  unreadable?(line: string): void;
+  counted?(message: Record<string, unknown>): boolean;
+  startsRequest?(message: Record<string, unknown>): boolean;
+  stallMs?: number;
+  progressed?(message: Record<string, unknown>): boolean;
+  busy?(): boolean;
+  begin?(stdin: Writable): void;
+  onMessage(message: Record<string, unknown>, stdin: Writable): T | undefined;
+}
+
+export interface PersistentJsonProcess {
+  readonly child: ChildProcess;
+  readonly stdin: Writable;
+  readonly closed: Promise<void>;
+  alive(): boolean;
+  runTurn<T>(turn: PersistentJsonTurn<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
+const DEFAULT_IDLE_MAX_LINE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Wraps a long-lived child process speaking newline-delimited JSON across multiple turns without
+ * terminating it on clean turn completion. Any abort, stall, size overflow, malformed line, or
+ * unexpected process exit terminates the whole process tree and marks the handle dead.
+ */
+export function openPersistentJsonProcess(
+  child: ChildProcess,
+  options: {
+    agent: string;
+    end?(): void;
+    onIdleMessage?(message: Record<string, unknown>, stdin: Writable): void;
+    onDead?(): void;
+  },
+): PersistentJsonProcess {
+  const { agent, onIdleMessage, onDead } = options;
+  let open = true;
+  let closing: Promise<void> | null = null;
+  let deadNotified = false;
+  const notifyDead = () => {
+    if (deadNotified) return;
+    deadNotified = true;
+    onDead?.();
+  };
+
+  let active: {
+    turn: PersistentJsonTurn<unknown>;
+    heard: number;
+    watch: ReturnType<typeof setInterval> | undefined;
+    onAbort: () => void;
+    resolve: (value: unknown) => void;
+    reject: (error: unknown) => void;
+  } | null = null;
+
+  const closed = new Promise<void>((resolve) => {
+    child.once("close", () => {
+      open = false;
+      resolve();
+    });
+  });
+
+  const kill = () => {
+    if (options.end) options.end();
+    else if (open) stopProcessTree(child);
+  };
+
+  if (!child.stdin || !child.stdout) {
+    kill();
+    throw new Error(`${agent} input or output is unavailable.`);
+  }
+  const stdin = child.stdin;
+  const stdout = child.stdout;
+  child.stderr?.resume();
+
+  const detachActive = () => {
+    const current = active;
+    if (!current) return null;
+    active = null;
+    if (current.watch !== undefined) clearInterval(current.watch);
+    current.turn.signal.removeEventListener("abort", current.onAbort);
+    return current;
+  };
+
+  const close = (): Promise<void> => {
+    if (closing !== null) return closing;
+    closing = (async () => {
+      const current = detachActive();
+      stdout.removeListener("data", onData);
+      kill();
+      await drained(child, closed, agent);
+      child.removeListener("error", onChildError);
+      stdin.removeListener("error", onStdinError);
+      notifyDead();
+      if (current) {
+        current.reject(
+          current.turn.signal.aborted
+            ? current.turn.signal.reason
+            : new Error(`${agent} could not complete the request.`),
+        );
+      }
+    })();
+    return closing;
+  };
+
+  const failActive = (error: unknown) => {
+    const current = detachActive();
+    void close().finally(() => {
+      current?.reject(error);
+    });
+  };
+
+  const onChildError = (error: unknown) => {
+    if (active) failActive(error);
+    else void close();
+  };
+  const onStdinError = () => {
+    if (active) failActive(new Error(`${agent} could not complete the request.`));
+    else void close();
+  };
+
+  child.on("error", onChildError);
+  stdin.on("error", onStdinError);
+  void closed.then(() => {
+    if (active) {
+      failActive(
+        active.turn.signal.aborted
+          ? active.turn.signal.reason
+          : new Error(`${agent} could not complete the request.`),
+      );
+    } else if (closing === null) {
+      stdout.removeListener("data", onData);
+      child.removeListener("error", onChildError);
+      stdin.removeListener("error", onStdinError);
+      if (options.end) options.end();
+      notifyDead();
+    }
+  });
+
+  const decoder = new StringDecoder("utf8");
+  let buffered = "";
+  let partialBytes = 0;
+
+  const handleLine = (rawLine: string) => {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    const current = active;
+    if (!current) {
+      if (line === "") return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = object(JSON.parse(line));
+      } catch {
+        void close();
+        return;
+      }
+      try {
+        onIdleMessage?.(parsed, stdin);
+      } catch {
+        void close();
+      }
+      return;
+    }
+
+    if (current.turn.signal.aborted) {
+      failActive(current.turn.signal.reason);
+      return;
+    }
+    const lineBytes = Buffer.byteLength(line);
+    if (lineBytes > current.turn.lineMaxBytes) {
+      failActive(new OutputTooLargeError(agent));
+      return;
+    }
+    let message: Record<string, unknown>;
+    try {
+      message = object(JSON.parse(line));
+    } catch {
+      current.turn.unreadable?.(line);
+      failActive(new UnreadableLineError(agent));
+      return;
+    }
+    let result: unknown;
+    try {
+      if (current.turn.progressed?.(message) ?? true) current.heard = performance.now();
+      if (current.turn.startsRequest?.(message)) current.turn.kept.reset();
+      result = current.turn.kept.read(
+        (current.turn.counted?.(message) ?? true) ? lineBytes : null,
+        () => current.turn.onMessage(message, stdin),
+      );
+    } catch (error) {
+      failActive(error);
+      return;
+    }
+    if (current.turn.kept.over) {
+      failActive(new OutputTooLargeError(agent));
+      return;
+    }
+    if (result !== undefined) {
+      const finished = detachActive();
+      finished?.resolve(result);
+    }
+  };
+
+  const onData = (chunk: Buffer) => {
+    const maxLine = active?.turn.lineMaxBytes ?? DEFAULT_IDLE_MAX_LINE_BYTES;
+    const nl = chunk.lastIndexOf(0x0a);
+    partialBytes = nl === -1 ? partialBytes + chunk.length : chunk.length - nl - 1;
+    if (partialBytes > maxLine) {
+      if (active) failActive(new OutputTooLargeError(agent));
+      else void close();
+      return;
+    }
+    buffered += decoder.write(chunk);
+    for (let idx = buffered.indexOf("\n"); idx !== -1; idx = buffered.indexOf("\n")) {
+      const line = buffered.slice(0, idx);
+      buffered = buffered.slice(idx + 1);
+      handleLine(line);
+      if (closing !== null) break;
+    }
+  };
+
+  stdout.on("data", onData);
+
+  return {
+    child,
+    stdin,
+    closed,
+    alive: () => open && closing === null,
+    runTurn<T>(turn: PersistentJsonTurn<T>): Promise<T> {
+      if (!open || closing !== null) {
+        return Promise.reject(new Error(`${agent} could not complete the request.`));
+      }
+      if (active !== null) {
+        return Promise.reject(new Error(`${agent} already has an active turn.`));
+      }
+      if (turn.signal.aborted) {
+        return close().then(() => {
+          throw turn.signal.reason;
+        });
+      }
+      return new Promise<T>((resolve, reject) => {
+        const onAbort = () => {
+          failActive(turn.signal.reason);
+        };
+        const entry = {
+          turn: turn as PersistentJsonTurn<unknown>,
+          heard: performance.now(),
+          watch: undefined as ReturnType<typeof setInterval> | undefined,
+          onAbort,
+          resolve: resolve as (value: unknown) => void,
+          reject,
+        };
+        if (turn.stallMs !== undefined) {
+          const stallMs = turn.stallMs;
+          entry.watch = setInterval(
+            () => {
+              if (active !== entry) return;
+              if (turn.busy?.()) entry.heard = performance.now();
+              if (performance.now() - entry.heard <= stallMs) return;
+              failActive(new StalledError(agent));
+            },
+            Math.min(5_000, stallMs / 4),
+          );
+          entry.watch.unref?.();
+        }
+        active = entry;
+        turn.signal.addEventListener("abort", onAbort, { once: true });
+        try {
+          turn.begin?.(stdin);
+        } catch (error) {
+          failActive(error);
+        }
+      });
+    },
+    close,
+  };
 }

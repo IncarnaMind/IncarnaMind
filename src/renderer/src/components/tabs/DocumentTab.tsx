@@ -4,9 +4,12 @@ import { citedTextKept } from "../../../../shared/citations";
 import { useAnnotations, useDocumentAnnotations } from "../../annotations";
 import { useViewerHandle, ViewerTabContext } from "../../commands/handles";
 import { AnnotationsPanel } from "../../components/AnnotationsPanel";
+import { ReadOnlyVersionView } from "../../components/versions/ReadOnlyVersionView";
+import { useVersionView } from "../../components/versions/useVersions";
 import { useT } from "../../i18n";
 import { useNoAiConnected } from "../../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../../store";
+import { takeContentFocus } from "../../tabFocus";
 import { AnnotationAreas } from "../../viewer/AnnotationAreas";
 import { AnnotationExportLine } from "../../viewer/AnnotationExportLine";
 import { AreaModeContext, AreaOverlay, RegionHighlight } from "../../viewer/areaSelection";
@@ -217,6 +220,10 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   // A reader is a function: kept as one, not called as an update.
   const lendReader = useCallback((lent: SelectionReader | null) => setReader(() => lent), []);
   useKeepOnReading(section, tab.id, tab.preview);
+  useEffect(() => {
+    if (!section) return;
+    return takeContentFocus(tab.id, () => section.focus({ preventScroll: true }));
+  }, [section, tab.id]);
   // Below 760 the list takes the page's place; a pane that a resize narrows past it closes, keeping the page.
   const wide = useRef(false);
   useEffect(() => {
@@ -294,6 +301,20 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
     requestAnimationFrame(() => section?.focus());
   };
 
+  const viewing = useVersionView((state) => state.byTab[tab.id] ?? null);
+  const viewingVersion =
+    document !== undefined &&
+    viewing !== null &&
+    viewing.target.kind === "document" &&
+    viewing.target.id === document.id
+      ? viewing
+      : null;
+
+  const showingCited =
+    citedVersion !== null &&
+    document !== undefined &&
+    document.contentHash !== citedVersion &&
+    !editedHere;
   return (
     <section
       ref={setSection}
@@ -314,13 +335,25 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                     inPlace ? "h-9 flex-1 shrink-0 overflow-hidden" : "flex-1"
                   }`}
                 >
-                  <DocumentToolbar key={documentId}>
+                  <DocumentToolbar key={documentId} showingCited={showingCited}>
                     {!document ? (
                       <DocumentRemoved quote={target.quote} unlinked={unlinked} />
+                    ) : viewingVersion ? (
+                      <ReadOnlyVersionView
+                        target={viewingVersion.target}
+                        version={viewingVersion.version}
+                        numbered={viewingVersion.numbered}
+                        totalVersions={viewingVersion.totalVersions}
+                        comparing={viewingVersion.comparing}
+                        document={document}
+                        viewerTarget={target}
+                        onToggleCompare={() => useVersionView.getState().toggleCompare(tab.id)}
+                        onBack={() => useVersionView.getState().close(tab.id)}
+                      />
                     ) : (
                       <Suspense key={fileKey} fallback={null}>
                         <SelectionReaderContext.Provider value={lendReader}>
-                          {citedVersion && document.contentHash !== citedVersion && !editedHere ? (
+                          {showingCited ? (
                             <CitedVersionView document={document} target={target} />
                           ) : (
                             <DocumentView document={document} target={target} />

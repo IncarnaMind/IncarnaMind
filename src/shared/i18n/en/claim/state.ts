@@ -1,0 +1,18 @@
+export const messages = {
+  "claim.state.checking": "Checking…",
+  "claim.state.contradicted": "Needs a look · Contradicted",
+  "claim.state.likely.contradicted": "Likely contradicted",
+  "claim.state.likely.supported": "Likely supported",
+  "claim.state.needs-recheck": "Needs a look · Needs re-check",
+  "claim.state.not-checked": "Not checked",
+  "claim.state.notFound": "Needs a look · Not found",
+  "claim.state.notYetCited": "Supported, not yet cited",
+  "claim.state.overstated": "Needs a look · Overstated",
+  "claim.state.own-view": "Writer’s own view",
+  "claim.state.partly-supported": "Needs a look · Partly supported",
+  "claim.state.recordCite": "Needs a look · Record cite",
+  "claim.state.supported": "Supported",
+  "claim.state.unitsMayDiffer": "Needs a look · Units may differ",
+  "claim.state.unsupported": "Needs a look · Unsupported",
+  "claim.state.workedOut": "Supported · worked out",
+} as const satisfies Record<string, string>;

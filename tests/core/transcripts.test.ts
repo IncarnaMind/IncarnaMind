@@ -12,16 +12,20 @@ import {
 import { askAndFinish, citingModel, onlyCitation, type ShownPassage } from "../helpers/citations";
 import { createTempDataFolder, nextTurn, startCore } from "../helpers/core";
 import { startModelServer } from "../helpers/embedding";
+import { heldClock } from "../helpers/heldClock";
 import { recordingLog } from "../helpers/log";
 import { connectToMind } from "../helpers/mindClient";
 import {
   NO_TRANSCRIPTION_FILES,
   transcribingCore,
+  transcriptFileLines,
   transcriptOf,
   until,
 } from "../helpers/transcription";
 
 const SECOND = 1000;
+/** How long a recording call's Transcript goes between reads while it is short. */
+const INDEX_SPACING = 20 * SECOND;
 
 async function documentOf(core: Core, documentId: string) {
   const document = (await core.listDocuments()).find((each) => each.id === documentId);
@@ -33,7 +37,9 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
   test("a recorded stream gives a Transcript Document from its first line; a Question cites a time, and the check finds it", async () => {
     const dataDir = await createTempDataFolder();
     const quote = FAKE_LINES[1] as string;
+    const clock = heldClock();
     const { core, record } = await transcribingCore(dataDir, {
+      paceTimers: clock.timers,
       model: citingModel({
         query: "launch",
         records: (passages: ShownPassage[]) => [
@@ -69,7 +75,10 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     );
     expect(vtt.cues.length).toBe(said("Me").length + said("Them").length);
 
-    // Searchable and citable while the Meeting records, though other Documents wait.
+    // Searchable and citable while the Meeting records, though other Documents wait. The first
+    // read of the file may have come before its second line, and the next one is spaced a while
+    // after it: the test ends that wait, rather than wait for the spacing to pass.
+    clock.advance(INDEX_SPACING);
     await vi.waitFor(
       async () => {
         const found = await core.searchPassages("eighteenth of November", { mode: "keyword" });
@@ -138,6 +147,81 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     expect(
       final.cues.some((cue) => cue.startMs >= (gap?.fromMs ?? 0) && cue.startMs < (gap?.toMs ?? 0)),
     ).toBe(true);
+  });
+
+  test("speech model progress and retry are available without making a Meeting", async () => {
+    const server = await startModelServer({ "first.onnx": 400, "second.onnx": 600 });
+    server.behave("second.onnx", { held: true, corrupt: true });
+    const { core } = await transcribingCore(await createTempDataFolder(), {
+      transcriptionModelSource: { ...NO_TRANSCRIPTION_FILES, model: server.source },
+    });
+    expect((await core.getSettings()).localTranscription).toBe(true);
+    const progress: number[] = [];
+    core.on("transcriptionModel.status", (status) => progress.push(status.downloadedBytes));
+    expect(await core.getTranscriptionModel()).toMatchObject({
+      state: "not-downloaded",
+      downloadedBytes: 0,
+      totalBytes: 1000,
+    });
+    await Promise.all([core.downloadTranscriptionModel(), core.downloadTranscriptionModel()]);
+    await vi.waitFor(() => expect(progress).toContain(400));
+    expect(await core.getTranscriptionModel()).toMatchObject({
+      state: "downloading",
+      downloadedBytes: 400,
+      totalBytes: 1000,
+    });
+    expect(server.requests.filter((request) => request.path === "first.onnx")).toHaveLength(1);
+    server.release();
+    await vi.waitFor(async () =>
+      expect(await core.getTranscriptionModel()).toMatchObject({ state: "failed" }),
+    );
+
+    server.behave("second.onnx", {});
+    await core.downloadTranscriptionModel();
+    await vi.waitFor(async () =>
+      expect(await core.getTranscriptionModel()).toMatchObject({
+        state: "ready",
+        downloadedBytes: 1000,
+        error: null,
+      }),
+    );
+    expect(await core.listMeetings()).toEqual([]);
+    expect(server.requests.filter((request) => request.path === "first.onnx")).toHaveLength(1);
+  });
+
+  test("a long first download gives way to live lines and earlier speech is transcribed after Stop", async () => {
+    const server = await startModelServer({ "model.onnx": 1000 });
+    server.behave("model.onnx", { held: true });
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await transcribingCore(dataDir, {
+      transcriptionModelSource: { ...NO_TRANSCRIPTION_FILES, model: server.source },
+    });
+    await core.downloadTranscriptionModel();
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    record(44 * SECOND);
+    expect(await transcriptOf(core, meeting.id)).toMatchObject({
+      state: "preparing",
+      lines: 0,
+      model: { state: "downloading" },
+    });
+
+    server.release();
+    await until(core, meeting.id, (transcript) => transcript.state === "live");
+    record(6 * SECOND);
+    const live = await until(core, meeting.id, (transcript) => transcript.lines > 0);
+    expect(live).toMatchObject({ state: "live", problem: null });
+    const during = transcriptFileLines(dataDir, meeting.id);
+    expect(during[0]?.startMs).toBeGreaterThanOrEqual(41 * SECOND);
+    expect(await core.listMeetings()).toContainEqual(
+      expect.objectContaining({ status: "recording" }),
+    );
+
+    await core.stopMeeting(meeting.id);
+    await until(core, meeting.id, (transcript) => transcript.state === "saved");
+    const final = transcriptFileLines(dataDir, meeting.id);
+    expect(final[0]?.startMs).toBe(0);
+    expect(final.at(-1)?.endMs).toBeGreaterThanOrEqual(48 * SECOND);
   });
 
   test.each([
@@ -944,5 +1028,53 @@ describe("Pausing my microphone, in the Transcript", { timeout: 60_000 }, () => 
     await vi.waitFor(() => expect(order).toContain("saved"));
     expect(order).toContain("ready");
     expect(order.indexOf("saved")).toBeGreaterThan(order.lastIndexOf("ready"));
+  });
+
+  test("sleeping mid-meeting writes a sleep gap to the saved Transcript WebVTT (#4226)", async () => {
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await transcribingCore(dataDir);
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 2);
+
+    core.systemSleeping();
+    core.systemAwake();
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+
+    await core.stopMeeting(meeting.id);
+    const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
+    const vtt = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(vtt.gaps).toContainEqual({ fromMs: 9 * SECOND, toMs: 9 * SECOND, reason: "sleep" });
+  });
+
+  test("recovering and resuming after an abrupt close writes an interrupted gap to the saved Transcript WebVTT (#4226)", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = await transcribingCore(dataDir);
+    const meeting = await first.core.createMeeting();
+    await first.core.startMeeting({ meetingId: meeting.id });
+    first.record(10 * SECOND);
+    await until(first.core, meeting.id, (transcript) => transcript.lines >= 2);
+    // Close without stopping to simulate an abrupt exit during recording.
+    first.core.close();
+
+    const second = await transcribingCore(dataDir);
+    const recovered = (await second.core.listMeetings()).find((each) => each.id === meeting.id);
+    expect(recovered).toMatchObject({ status: "paused", pausedBy: "interrupted" });
+    await second.core.resumeMeeting(meeting.id);
+    second.record(9 * SECOND);
+    await until(second.core, meeting.id, (transcript) => transcript.lines >= 4);
+
+    await second.core.stopMeeting(meeting.id);
+    const saved = await until(
+      second.core,
+      meeting.id,
+      (transcript) => transcript.state === "saved",
+    );
+    const vtt = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(vtt.gaps.some((gap) => gap.reason === "interrupted" && gap.fromMs === gap.toMs)).toBe(
+      true,
+    );
   });
 });

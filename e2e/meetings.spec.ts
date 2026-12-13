@@ -2,22 +2,19 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
-import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { readVtt } from "../src/core/documents/formats/vtt";
 import type { FakeCapture } from "../src/core/meetings/fakeCapture";
 import type { TestHooks } from "../src/shared/testHooks";
+import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
-  askInAssistant,
   boxBottom,
   boxOf,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
-  emit,
   enterContent,
   expectSheetFootOneRow,
-  firstTranscriptLine,
   forceQuit,
   frontMindName,
   launchApp,
@@ -37,9 +34,9 @@ import {
   stopMeeting,
   transcriptSaved,
   turnOf,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /**
  * Recording a Meeting (#135), with the fake capture every smoke test gets: a
@@ -95,9 +92,10 @@ const fakeAudio = (app: ElectronApplication) =>
     return { settingsOpened: [...fake.settingsOpened], running: fake.running };
   });
 
-test("a meeting records at once from the + menu, the first time too, turning nothing else on: the control, the sheet's line, ⌘⇧P, Stop and Delete audio, from the line and from ⌘K", async () => {
+test("a meeting records from the + menu, after one sheet the first time, turning nothing else on: the control, the sheet's line, ⌘⇧P, Stop and Delete audio, from the line and from ⌘K", async () => {
   const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await useOutputLocation(window, sources);
   // From the first run: the + menu offers "Record a meeting" at its top level, with nothing to
   // turn on first (#763).
@@ -118,8 +116,8 @@ test("a meeting records at once from the + menu, the first time too, turning not
     );
   const before = await device();
 
-  // The first recording on this device starts at once, recording both sides, with no card to
-  // read and no start block (#3762).
+  // The first recording on this device starts from its one sheet, recording both sides, with no
+  // start block (#3762, #1252).
   const control = await recordMeeting(window);
   await expect(frontMindName(window)).toHaveText(/^Meeting, \d{1,2} [A-Z][a-z]+$/);
   await expect(window.getByTestId("end-hint")).toHaveText(
@@ -146,7 +144,7 @@ test("a meeting records at once from the + menu, the first time too, turning not
   await expect(time.locator(".recording-dot")).toHaveCSS("background-color", "rgb(180, 35, 24)");
   await shot(window, "meeting-sheet-en");
   await setLanguage(window, "zh-CN");
-  await expect(tell).toHaveText("告诉所有人你正在录音。");
+  await expect(tell).toHaveText("告诉所有人你正在录制。");
   expect(await tell.textContent()).not.toMatch(/[。：] /);
   await setLanguage(window, "en");
   // Esc folds it back to the chevron it rose from.
@@ -167,7 +165,7 @@ test("a meeting records at once from the + menu, the first time too, turning not
   expect(controls.y).toBeGreaterThanOrEqual(scroller.y + scroller.height - 1);
   expect(controls.x).toBeGreaterThanOrEqual(page.x - 1);
   expect(controls.x + controls.width).toBeLessThanOrEqual(page.x + page.width + 1);
-  await expect(window.getByTestId("composer")).not.toContainText("Recording");
+  await expect(window.getByTestId("composer")).toHaveCount(0);
   // The tab shows the recording: a red dot and the meeting's time.
   const tab = window.getByTestId("mind-tab").filter({ hasText: "Meeting" });
   await expect(tab.getByTestId("mind-tab-recording")).toHaveAttribute("data-status", "recording");
@@ -204,8 +202,7 @@ test("a meeting records at once from the + menu, the first time too, turning not
     if (!hooks) throw new Error("Test hooks are off.");
     await hooks.addPaths([path]);
   }, file);
-  const agenda = window.getByTestId("document-list-item").filter({ hasText: "Agenda" });
-  await expect(agenda).toHaveAttribute("data-status", "queued");
+  await expectDocumentStatus(window, "Agenda", "queued");
   await expect(window.getByTestId("reading-paused")).toBeVisible();
 
   // ⌘⇧P (Ctrl+Shift+P) is the "Pause recording" command, bound in the window's one keymap:
@@ -257,9 +254,7 @@ test("a meeting records at once from the + menu, the first time too, turning not
   const audio = details.getByTestId("meeting-audio");
   await expect(audio).toContainText(/^Recorded 0:\d\d · Audio kept until /);
   // Stopped, the Document is read.
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Agenda" }),
-  ).toHaveAttribute("data-status", "ready");
+  await expectDocumentStatus(window, "Agenda", "ready");
   await shot(window, "meeting-stopped-en");
 
   // It can't be undone, so the line asks first; Esc keeps it, and only the question closes.
@@ -321,6 +316,7 @@ test("the first Record waits for macOS: the page says so with no timer or meter,
   const { app, window } = await launchApp(dataDir, { microphone: "waiting" });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await useOutputLocation(window, sources);
   const control = await recordMeeting(window);
   const [meeting] = await bridge(window);
@@ -392,9 +388,12 @@ test("the first Record waits for macOS: the page says so with no timer or meter,
 
 test("an engine that can't start says so in plain words, never in its JavaScript error, in English and Chinese", async () => {
   const error = "Cannot read properties of undefined (reading 'createAsync')";
-  const { app, window } = await launchApp(dataDir, { transcriber: { failToLoad: error } });
+  const { app, window } = await launchApp(dataDir, {
+    transcriber: { failToLoad: error },
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   // Its audio is kept until it is deleted, so the line after Stop names no time of day.
   await window.evaluate(() =>
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
@@ -405,11 +404,14 @@ test("an engine that can't start says so in plain words, never in its JavaScript
 
   // Over the meeting's control, as a card of its own.
   const line = window.locator(".meeting-foot-over").getByTestId("meeting-transcript-line");
-  await expect(line).toHaveText("Transcription stopped. · Try again", { timeout: 30_000 });
+  await expect(line).toHaveText(
+    "Transcription stopped — still recording. Try again transcribes what was missed. · Try again",
+    { timeout: 30_000 },
+  );
   await expect(line).not.toContainText("createAsync");
   await shot(window, "meeting-transcript-engine-stopped-en");
   await setLanguage(window, "zh-CN");
-  await expect(line).toHaveText("转写已停止。· 重试");
+  await expect(line).toHaveText("转写已停止，仍在录制。重试会从录音补全漏掉的部分。· 重试");
   await shot(window, "meeting-transcript-engine-stopped-zh");
   const [meeting] = await bridge(window);
   expect(meeting?.status).toBe("recording");
@@ -421,13 +423,15 @@ test("an engine that can't start says so in plain words, never in its JavaScript
     .poll(async () => (await bridge(window))[0]?.audio)
     .toMatchObject({ kept: true, keptUntilDeleted: true });
   const stopped = window.locator('[data-testid="meeting-transcript-line"]:visible');
-  await expect(stopped).toHaveText("转写中途停止，录音已保留。· 重试");
+  await expect(stopped).toHaveText(
+    "转写中途停止，录制已结束且保留了录音。重试会补全漏掉的部分。· 重试",
+  );
   await expect(stopped).toHaveCount(1);
   await expect(line).toHaveCount(0);
   await shot(window, "meeting-transcript-stopped-before-end-zh");
   await setLanguage(window, "en");
   await expect(stopped).toHaveText(
-    "Transcription stopped before the end. Your recording is kept. · Try again",
+    "Transcription stopped; recording ended and audio is kept. Try again finishes it. · Try again",
   );
   await expect(stopped).not.toContainText("createAsync");
   await shot(window, "meeting-transcript-stopped-before-end-en");
@@ -439,13 +443,16 @@ test("an engine that can't start says so in plain words, never in its JavaScript
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.deleteMeetingAudio(id),
     meetingId,
   );
-  await expect(stopped).toHaveText("Transcription stopped. · Try again");
+  await expect(stopped).toHaveText(
+    "Transcription stopped and recording ended; audio wasn’t kept. · Try again",
+  );
 });
 
 test("Open beside opens the live Transcript next to the meeting, closing its tab hides it, and at Stop it is saved", async () => {
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   // No Output location chosen: the Transcript goes to the default, Documents › IncarnaMind.
   const control = await recordMeeting(window);
 
@@ -468,6 +475,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   await expect(speakers.first()).toHaveText("Me");
   await expect(speakers.filter({ hasText: /^Them$/ }).first()).toBeVisible({ timeout: 20_000 });
   // As the board draws a turn: the time in a column of its own, the label above the words, in a grey that isn't a colour.
+  await motionSettled(window);
   const row = transcript.getByTestId("transcript-turn").first();
   const [timeBox, labelBox, wordsBox] = await Promise.all([
     row.locator(".transcript-time").boundingBox(),
@@ -476,7 +484,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   ]);
   expect((timeBox?.x ?? 0) + (timeBox?.width ?? 0)).toBeLessThanOrEqual(labelBox?.x ?? 0);
   expect((labelBox?.y ?? 0) + (labelBox?.height ?? 0)).toBeLessThanOrEqual(wordsBox?.y ?? 0);
-  expect(wordsBox?.x).toBe(labelBox?.x);
+  expect(wordsBox?.x).toBeCloseTo(labelBox?.x ?? -1, 0);
   const label = await row.getByTestId("transcript-speaker").evaluate((element) => {
     const style = getComputedStyle(element);
     const [red = 0, green = 0, blue = 0] = style.color.match(/\d+/g)?.map(Number) ?? [];
@@ -488,12 +496,12 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   });
   expect(label).toMatchObject({ size: "12px", weight: "400" });
   expect(label.spread).toBeLessThan(24);
-  // A tab of its own in the group beside the meeting's Mind, which stays where it was.
+  // A tab of its own in the group left of the meeting's Mind, which stays where it was.
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
-  const mindGroup = await window.getByTestId("tab-group").first().boundingBox();
+  const mindGroup = await window.getByTestId("tab-group").nth(1).boundingBox();
   const transcriptBox = await transcript.boundingBox();
   if (!mindGroup || !transcriptBox) throw new Error("The groups aren't drawn.");
-  expect(transcriptBox.x).toBeGreaterThanOrEqual(mindGroup.x + mindGroup.width - 1);
+  expect(transcriptBox.x + transcriptBox.width).toBeLessThanOrEqual(mindGroup.x + 1);
   await expect(control).toHaveAttribute("data-status", "recording");
   await shot(window, "meeting-transcript-wide-en");
   // A narrow window shows its groups merged: the Transcript is the tab after the Mind's.
@@ -553,6 +561,7 @@ test("Open beside opens the live Transcript next to the meeting, closing its tab
   await transcriptTab.click();
   await expect(transcript).toBeVisible();
   // At the narrowest, a label fits its turn.
+  await motionSettled(window);
   const firstTurn = transcript.getByTestId("transcript-turn").first();
   const [narrowLine, narrowLabel] = await Promise.all([
     firstTurn.boundingBox(),
@@ -612,6 +621,7 @@ test("notes during the call: typed lines get their time, Mark (⌘D) and Add to 
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   // No Output location chosen: the Transcript goes to the default, Documents › IncarnaMind.
   const control = await recordMeeting(window);
   await openTranscriptBeside(window);
@@ -776,8 +786,11 @@ test("notes during the call: typed lines get their time, Mark (⌘D) and Add to 
 
 // protects=with the computer's sound denied, the line saying only the microphone is recorded shows over the meeting's control with the sheet folded, once, with the way to System Settings, and in the sheet instead while it is up (#3762); fails_when=the folded control says nothing of it, the line shows twice, or its action opens nothing
 test("with the computer's sound denied, a line says so and opens System Settings; the microphone records on", async () => {
-  const { app, window } = await launchApp(dataDir, { computerSound: "denied" });
+  const { app, window } = await launchApp(dataDir, {
+    computerSound: "denied",
+  });
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const control = await recordMeeting(window);
 
   // With the sheet folded, the line stands over the control, with the way to System Settings.
@@ -851,6 +864,7 @@ test("with the computer's sound denied, a line says so and opens System Settings
 test("a microphone that gives nothing but silence says so after 15 seconds, with the way to its settings", async () => {
   const { app, window } = await launchApp(dataDir, { microphone: "silent" });
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const control = await recordMeeting(window);
 
   // Over the control, a card says it in short, with the way to its settings.
@@ -888,6 +902,7 @@ test("a microphone that gives nothing but silence says so after 15 seconds, with
 test("a microphone that opens and gives no audio at all says so after 15 seconds", async () => {
   const { app, window } = await launchApp(dataDir, { microphone: "nothing" });
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const control = await recordMeeting(window);
 
   const card = window.getByTestId("meeting-foot-problem");
@@ -921,6 +936,7 @@ test("a microphone that opens and gives no audio at all says so after 15 seconds
 test("a device change keeps recording, the new microphone's audio at the right time", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const control = await recordMeeting(window);
   const sheet = await openMeetingSheet(window);
   const time = sheet.getByTestId("meeting-sheet-time").getByRole("timer");
@@ -945,6 +961,7 @@ test("a device change keeps recording, the new microphone's audio at the right t
 test("killed mid-recording, IncarnaMind recovers the audio up to the last part and marks the gap", async () => {
   const first = await launchApp(dataDir);
   await dismissChatSetup(first.window);
+  await assertNoBuiltInChatModel(first.window);
   await recordMeeting(first.window);
   const [meeting] = await bridge(first.window);
   const meetingId = meeting?.id ?? "";
@@ -1013,6 +1030,7 @@ test("recording details: a slow engine, a fallback and a part that can't be save
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await useOutputLocation(window, sources);
   await recordMeeting(window);
   const [meeting] = await bridge(window);
@@ -1130,6 +1148,7 @@ test("with the sheet folded, audio that can't be saved is said over the control,
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const control = await recordMeeting(window);
   const [meeting] = await bridge(window);
   const meetingId = meeting?.id ?? "";
@@ -1167,320 +1186,10 @@ test("with the sheet folded, audio that can't be saved is said over the control,
   await stopMeeting(window);
 });
 
-test("asking during the call: the assistant listens to the live transcript, its Answer cites a time that opens the transcript there, quick asks start a conversation, and after Stop it is in the meeting's Folder", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await setWindowSize(app, window, 1440, 900);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await useOutputLocation(window, sources);
-  await recordMeeting(window);
-  const [meeting] = await bridge(window);
-  if (!meeting) throw new Error("No Meeting.");
-  // The meeting's Mind is in a Folder, where its conversations go.
-  const folderId = await window.evaluate(async (mindId) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const folder = await core.createLibraryGroup({ name: "Launch", description: "" });
-    await core.moveToFolder({ mindIds: [mindId], folderId: folder.id });
-    return folder.id;
-  }, meeting.mindId);
-  await firstTranscriptLine(window);
-  await window.getByTestId("mind-editor").click();
-
-  // A new conversation says it listens, and offers the quick asks.
-  const reads = window.getByTestId("assistant-reads");
-  await expect(reads).toHaveText(/^Reads “Meeting, .+” · listening to the live transcript$/);
-  const starters = window.getByTestId("meeting-starter");
-  await expect(starters).toHaveText([
-    "Recap the last 5 minutes",
-    "What should I ask next?",
-    "Action items so far",
-  ]);
-  await motionSettled(window);
-  await shot(window, "meeting-ask-starters-en");
-
-  // A Question about the call: its Answer cites a time in the transcript, the note untouched.
-  const answer = await askInAssistant(window, "When does the launch move to?");
-  await expect(answer.getByTestId("answer-steps")).toContainText("Listened to the live transcript");
-  const chip = answer.getByTestId("citation-chip").first();
-  await expect(chip).toHaveAttribute(
-    "aria-label",
-    /^Citation 1: Transcript · Meeting, .+, (?:Me|Them) · \d+:\d{2}/,
-  );
-  await expect(window.getByTestId("mind-editor")).toHaveText("");
-  await motionSettled(window);
-  await shot(window, "meeting-ask-answer-en");
-
-  // The transcript is still being written: let it move on from the version the Answer cited, so
-  // the Citation opens the version it was made from, as any Citation whose Document changed does
-  // (#2159), and its one action takes the live transcript at the same time.
-  const citedHash = await answer.getByTestId("assistant-answer-text").evaluate((dom) => {
-    const found: string[] = [];
-    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
-      if (node.type.name === "citation" && typeof node.attrs.contentHash === "string") {
-        found.push(node.attrs.contentHash);
-      }
-    });
-    return found[0] ?? null;
-  });
-  if (citedHash === null) throw new Error("The Citation stores no version.");
-  const transcriptHash = () =>
-    window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const transcript = (await core.listDocuments()).find((each) => each.kind === "transcript");
-      return transcript?.contentHash ?? null;
-    });
-  await expect.poll(transcriptHash, { timeout: 30_000 }).not.toBe(citedHash);
-
-  // The Citation opens the version it was made from, the transcript hidden till now, beside the meeting's Mind.
-  await expect(window.getByTestId("viewer-transcript")).toHaveCount(0);
-  await pointAndClick(window, chip);
-  const card = window.getByTestId("citation-card");
-  if (await card.isVisible()) await card.getByTestId("citation-open").click();
-  const viewer = window.getByTestId("viewer");
-  await expect(viewer.getByTestId("viewer-as-cited")).toBeVisible();
-  await expect(
-    viewer.getByTestId("viewer-cited").locator("[data-quote-highlight]").first(),
-  ).toBeInViewport();
-  await pointAndClick(window, viewer.getByTestId("viewer-open-current"));
-  await expect(viewer.getByTestId("viewer-as-cited")).toHaveCount(0);
-  const transcript = window.getByTestId("viewer-transcript");
-  await expect(transcript).toBeVisible();
-  await expect(transcript.locator("[data-quote-highlight]").first()).toBeInViewport();
-  await expect(window.getByTestId("mind-pane")).toBeVisible();
-  await shot(window, "meeting-ask-citation-en");
-
-  // A quick ask, in a new conversation, in Chinese.
-  await window.evaluate(async () =>
-    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-      user: { language: "zh-CN" },
-    }),
-  );
-  await window.getByTestId("assistant-new-chat").click();
-  await window.getByTestId("mind-editor").click();
-  await expect(reads).toHaveText(/^读“.+” · 正在听：实时转写$/);
-  await expect(starters).toHaveText(["回顾最近 5 分钟", "接下来该问什么？", "目前的待办事项"]);
-  await shot(window, "meeting-ask-starters-zh");
-  await pointAndClick(window, starters.first());
-  const asked = window.getByTestId("assistant").getByTestId("assistant-question").last();
-  await expect(asked).toContainText("回顾最近 5 分钟");
-  await expect(
-    window.getByTestId("assistant").getByTestId("assistant-answer").last(),
-  ).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-
-  // After Stop, both conversations are the meeting's Folder's.
-  await stopMeeting(window);
-  const titles = await window.evaluate(async (folder) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return (await core.listConversations({ folderId: folder })).map((each) => each.title);
-  }, folderId);
-  expect(titles).toHaveLength(2);
-  await app.close();
-});
-
-/** A slide, as the window someone shares in a call shows it (ADR-0031): its lines, a table's cells apart. */
-const SLIDE = `<!doctype html><html><head><meta charset="utf-8"><title>Q3 review · slides</title>
-<style>body{margin:0;background:#1f2430;color:#fff;font:28px sans-serif}main{padding:48px}td{padding:6px 24px}</style>
-</head><body><main><h1>Launch budget</h1><table>
-<tr><td>Budget</td><td>£1.2m</td></tr><tr><td>Spent to date</td><td>£640k</td></tr>
-<tr><td>Contingency left</td><td>£90k</td></tr></table></main></body></html>`;
-
-/** What the fake text recognition reads on the first screen read: the slide's lines. */
-const SLIDE_READ = {
-  pages: {
-    "1": {
-      lines: [
-        { text: "Launch budget", quad: [0.04, 0.13, 0.34, 0.13, 0.34, 0.21, 0.04, 0.21] },
-        { text: "Budget £1.2m", quad: [0.055, 0.28, 0.34, 0.28, 0.34, 0.33, 0.055, 0.33] },
-        { text: "Spent to date £640k", quad: [0.055, 0.35, 0.34, 0.35, 0.34, 0.4, 0.055, 0.4] },
-        { text: "Contingency left £90k", quad: [0.055, 0.42, 0.34, 0.42, 0.34, 0.47, 0.055, 0.47] },
-      ],
-    },
-  },
-};
-
-const screenOf = async (window: Page) => (await bridge(window))[0]?.screen ?? null;
-
-type ChooseSeen = { starting: boolean; left: number; top: number };
-
-/**
- * The shared screen's Choose window… holds still over the control, frame by frame, from the line
- * saying the Transcript starts shown over the control until the Transcript's first line has come
- * and that line has gone: a press aimed at it while the Transcript starts lands on it.
- */
-async function screenLineHoldsAsTranscriptStarts(
-  app: ElectronApplication,
-  window: Page,
-): Promise<void> {
-  await window.evaluate(() => {
-    const seen: ChooseSeen[] = [];
-    const scope = globalThis as unknown as { chooseSeen?: ChooseSeen[] };
-    scope.chooseSeen = seen;
-    const tick = () => {
-      if (scope.chooseSeen !== seen) return;
-      const over = document.querySelector(".meeting-foot-over");
-      const choose = over?.querySelector('[data-testid="meeting-screen-choose"]');
-      if (choose) {
-        const box = choose.getBoundingClientRect();
-        seen.push({
-          starting: Boolean(over?.querySelector('[data-testid="meeting-transcript-line"]')),
-          left: Math.round(box.left),
-          top: Math.round(box.top),
-        });
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  const seen = () =>
-    window.evaluate(
-      () => (globalThis as unknown as { chooseSeen?: ChooseSeen[] }).chooseSeen ?? [],
-    );
-  // The engine may have loaded already: the line saying it starts is shown as the core shows it,
-  // until the core's next update says the Transcript is live.
-  const starting = (await bridge(window)).map((meeting) => ({
-    ...meeting,
-    transcript: {
-      documentId: null,
-      lines: 0,
-      partials: [],
-      model: null,
-      cloud: null,
-      fellBack: null,
-      savedPath: null,
-      ...meeting.transcript,
-      state: "preparing",
-      problem: null,
-    },
-  }));
-  await expect
-    .poll(async () => {
-      await emit(app, "meetings.changed", starting);
-      return (await seen()).some((each) => each.starting);
-    })
-    .toBe(true);
-  await firstTranscriptLine(window);
-  await expect(
-    window.locator(".meeting-foot-over").getByTestId("meeting-transcript-line"),
-  ).toHaveCount(0);
-  const frames = await window.evaluate(() => {
-    const scope = globalThis as unknown as { chooseSeen?: ChooseSeen[] };
-    const all = scope.chooseSeen ?? [];
-    scope.chooseSeen = undefined;
-    return all;
-  });
-  expect(frames.some((each) => !each.starting)).toBe(true);
-  const places = new Set(frames.map((each) => `${each.left},${each.top}`));
-  const seenAt = new Set(
-    frames.map((each) => `${each.starting ? "starting" : "started"} at ${each.left},${each.top}`),
-  );
-  expect(places.size, [...seenAt].join("; ")).toBe(1);
-}
-
-test("the shared screen: one line over the control asks at the start, one chosen window is read, an Answer cites it, and after Stop the Citation says it was deleted; Not this time reads nothing, and the sheet offers it later", async () => {
-  const slide = join(sources, "slide.html");
-  await writeFile(slide, SLIDE);
-  const scans = join(sources, "slide-read.json");
-  await writeFile(scans, JSON.stringify(SLIDE_READ));
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, sharedWindow: slide, scans });
-  await setWindowSize(app, window, 1440, 900);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await useOutputLocation(window, sources);
-  const control = await recordMeeting(window);
-
-  // Asked over the meeting's control as recording starts: one line, not a dialog.
-  const line = window.locator(".meeting-foot-over").getByTestId("meeting-screen-line");
-  await expect(line).toHaveAttribute("data-state", "ask");
-  await expect(line).toHaveText(
-    /^Read a shared screen\? When you ask, .*Ollama.* gets its text, or a picture if needed\. · Choose window… · Not this time$/,
-  );
-  const lineBox = await line.boundingBox();
-  const footBox = await control.boundingBox();
-  expect((lineBox?.y ?? 0) + (lineBox?.height ?? 0)).toBeLessThanOrEqual((footBox?.y ?? 0) + 1);
-  await motionSettled(window);
-  await shot(window, "screen-ask-en");
-
-  // The line saying the Transcript starts stands farther out: its going moves nothing pressed.
-  await screenLineHoldsAsTranscriptStarts(app, window);
-
-  // Choose window…: IncarnaMind's picker lists the one window there is to read.
-  await pointAndClick(window, line.getByTestId("meeting-screen-choose"));
-  const picker = window.getByTestId("screen-picker");
-  await expect(picker).toBeVisible();
-  await expect(picker.getByTestId("screen-picker-window")).toHaveText(["Q3 review · slides"]);
-  await shot(window, "screen-picker-en");
-  await pointAndClick(window, picker.getByTestId("screen-picker-read"));
-  await expect(picker).toBeHidden();
-  await expect(line).toHaveText("Reading the “Q3 review · slides” window · Stop");
-  // Read once it has settled, on this computer.
-  await expect.poll(async () => (await screenOf(window))?.screens, { timeout: 20_000 }).toBe(1);
-
-  // A Question about the slide: its Answer cites the shared screen, the card shows the screen.
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "How much has been spent, as the slide shows?");
-  await expect(answer.getByTestId("answer-steps")).toContainText("Used the screen text");
-  const chip = answer.getByTestId("citation-chip").first();
-  await expect(chip).toHaveAttribute("aria-label", /^Citation 1: Shared screen \d{1,2}:\d{2}.*$/);
-  await pointAndClick(window, chip);
-  const card = window.getByTestId("screen-citation-card");
-  await expect(card).toBeVisible();
-  await expect(card.getByTestId("screen-citation-where")).toContainText(
-    "Q3 review · slides window",
-  );
-  await expect(card.getByTestId("screen-citation-quote")).toHaveText("Spent to date £640k");
-  await expect(card.getByTestId("screen-citation-picture")).toBeVisible();
-  await motionSettled(window);
-  await shot(window, "screen-reading-en");
-
-  // After Stop nothing of the screen is kept: the Citation says it was deleted, with nothing to open.
-  await window.keyboard.press("Escape");
-  await expect(card).toBeHidden();
-  await stopMeeting(window);
-  await expect(line).toHaveCount(0);
-  await expect(chip).toHaveAttribute("data-check", "cant-check");
-  await pointAndClick(window, chip);
-  await expect(card).toHaveAttribute("data-gone", "true");
-  await expect(card.getByTestId("citation-badge")).toHaveText("Deleted after the meeting");
-  await expect(card.getByTestId("screen-citation-picture")).toHaveCount(0);
-  await expect(card.getByTestId("screen-citation-quote")).toHaveCount(0);
-  await motionSettled(window);
-  await shot(window, "screen-after-en");
-  await window.keyboard.press("Escape");
-  await expect(card).toBeHidden();
-
-  // In Chinese, Not this time: nothing is read, the line goes, and the sheet's Shared screen…
-  // offers it for later in the call.
-  await window.evaluate(async () =>
-    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-      user: { language: "zh-CN" },
-    }),
-  );
-  await recordMeeting(window);
-  const asked = window.locator(".meeting-foot-over").getByTestId("meeting-screen-line");
-  await expect(asked).toHaveText(
-    /^要读取共享屏幕吗？你提问时，.*Ollama.* 会收到屏幕文字，需要时收到一张画面。 · 选择窗口… · 这次不用$/,
-  );
-  await motionSettled(window);
-  await shot(window, "screen-ask-zh");
-  await pointAndClick(window, asked.getByTestId("meeting-screen-decline"));
-  await expect(asked).toHaveCount(0);
-  const later = (await openMeetingSheet(window)).getByTestId("meeting-sheet-screen");
-  await expect(later).toBeEnabled();
-  await expect(later).toHaveText("共享屏幕…");
-  await pointAndClick(window, window.getByTestId("meeting-sheet-hide"));
-  await expect(window.getByTestId("meeting-sheet")).toBeHidden();
-  await window.getByTestId("assistant-new-chat").click();
-  await window.getByTestId("mind-editor").click();
-  const plain = await askInAssistant(window, "屏幕上的预算花了多少？");
-  await expect(plain.getByTestId("answer-steps")).not.toContainText("共享屏幕");
-  const meetings = await bridge(window);
-  expect(meetings[0]?.screen).toMatchObject({ state: "off", screens: 0 });
-  await app.close();
-});
-
 test("a stopped Transcript has no row of its own: from its Note, Get info names that Note, with no .vtt path and no file actions, in English and Chinese (#763, #2528)", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await recordMeeting(window);
   await expect
@@ -1492,11 +1201,9 @@ test("a stopped Transcript has no row of its own: from its Note, Get info names 
     /vtt|Documents › IncarnaMind|Change folder/i,
   );
 
-  // The Library has no row for it: the meeting is its Note, where its Transcript is reached.
-  await pointAndClick(window, window.getByTestId("open-library"));
-  const library = window.getByTestId("library");
-  await expect(library).toBeVisible();
-  await expect(library.getByTestId("library-document")).toHaveCount(0);
+  // All has no Document for it: the meeting is its Note, where its Transcript is reached.
+  await openAll(window);
+  await expect(documentsInAll(window)).toHaveCount(0);
   await pointAndClick(window, window.getByTestId("mind-tab").first());
   // It opens over its Note, in its own tab, with no file of the User's to act on: its file is
   // IncarnaMind's.

@@ -260,6 +260,30 @@ describe("the line that names what checked a sentence", () => {
     expect(await lineOf(verdict({ modelId: null }))).toBeNull();
     expect(await lineOf(verdict({ checkedAt: "" }))).toBeNull();
   });
+
+  // protects=own-AI check cards show the program name and optional model without duplicating the program name when no model was reported (#4303 B3/M9g); fails_when=CheckedByLine drops the model or prints "Claude Code (Claude Code)"
+  test("names the User's own AI program and optional model without duplicating program name", async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const withModel = await lineOf(
+        verdict({ providerId: null, modelId: "claude-sonnet-5-5[1m]", agent: "Claude Code" }),
+        "supported",
+        language,
+      );
+      expect(withModel).toContain(
+        language === "zh-CN"
+          ? "Claude Sonnet 5.5（Claude Code）"
+          : "Claude Sonnet 5.5 (Claude Code)",
+      );
+      const withoutModel = await lineOf(
+        verdict({ providerId: null, modelId: null, agent: "Claude Code" }),
+        "supported",
+        language,
+      );
+      expect(withoutModel).toContain("Claude Code");
+      expect(withoutModel).not.toContain("Claude Code (Claude Code)");
+      expect(withoutModel).not.toContain("Claude Code（Claude Code）");
+    }
+  });
 });
 
 describe("a language that puts the time first", () => {

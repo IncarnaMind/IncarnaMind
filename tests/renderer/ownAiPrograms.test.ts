@@ -1,0 +1,353 @@
+/**
+ * Settings › AI found/not-found command-line AI programs UI: tick to use (with one-line consent
+ * text), optional expandable external setup, not-found install links, and Refresh, in EN and zh-CN.
+ */
+import { DOMParser } from "linkedom";
+import type { ComponentType } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { AgentClient, AgentPairing, AgentSettings } from "../../src/core/api";
+
+const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+Object.defineProperty(page, "styleSheets", { value: [] });
+const view = page.defaultView;
+
+const setOwnAiProgram = vi.fn();
+const listAgentsToAsk = vi.fn(
+  async (_mindId: string | null, _docId?: string) => [] as AgentPairing[],
+);
+const listNoteAgents = vi.fn(async (_mindId: string | null) => [] as AgentPairing[]);
+const ownAiRunsHere = vi.fn(async () => ["claude-code", "codex", "kimi-code"] as string[]);
+const bridge = {
+  on: () => () => undefined,
+  getAgents: async () => ({ pairings: [] as AgentPairing[] }),
+  setOwnAiProgram,
+  listAgentsToAsk,
+  listNoteAgents,
+  ownAiRunsHere,
+  listApprovalRequests: async () => [],
+  listUserQuestions: async () => [],
+  agentNeedsRepair: async () => false,
+  previewAgentSetup: async () => null,
+};
+const methods = new Proxy(bridge, {
+  get: (each, name) =>
+    name in each ? each[name as keyof typeof each] : () => Promise.resolve(undefined),
+});
+Object.assign(view, { incarnamind: methods, incarnamindFiles: methods });
+const globals: Record<string, unknown> = {
+  document: page,
+  window: view,
+  HTMLElement: view.HTMLElement,
+  Element: view.Element,
+  Event: view.Event,
+  Node: view.Node,
+  MutationObserver: view.MutationObserver,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => undefined,
+  ResizeObserver: class {
+    observe() {}
+    disconnect() {}
+  },
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+vi.stubGlobal("navigator", { userAgent: "node" });
+Object.assign(view.HTMLElement.prototype, { scrollIntoView: () => undefined });
+
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { useAppStore } = await import("../../src/renderer/src/store");
+const { agentsToAsk, preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
+const { backgroundAgentNow } = await import("../../src/renderer/src/ownAiInNote");
+const yourAiPath = "../../src/renderer/src/components/agents/YourAiSection.tsx";
+const {
+  YourAiSection,
+}: {
+  YourAiSection: ComponentType<{
+    settings: AgentSettings | null;
+    failed: boolean;
+    clients: readonly AgentClient[] | null;
+    clientsFailed: boolean;
+    switchShown: boolean;
+    setSettings(settings: AgentSettings): void;
+    retry(): void;
+    refreshing?: boolean;
+    refreshClients?(): void;
+  }>;
+} = await import(yourAiPath);
+
+const CLIENTS: AgentClient[] = [
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    otherNames: [],
+    chat: false,
+    installed: true,
+    setup: "file",
+    skillPath: "~/.agents/skills/incarnamind/SKILL.md",
+    noteConversation: true,
+    noteConversationReady: true,
+    installUrl: "https://code.claude.com/docs/en/setup",
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    otherNames: [],
+    chat: false,
+    installed: true,
+    setup: "command",
+    skillPath: "~/.agents/skills/incarnamind/SKILL.md",
+    noteConversation: true,
+    noteConversationReady: true,
+    installUrl: "https://opencode.ai/docs/",
+  },
+  {
+    id: "codex",
+    name: "ChatGPT",
+    otherNames: ["Codex"],
+    chat: true,
+    installed: false,
+    setup: "file",
+    skillPath: "~/.agents/skills/incarnamind/SKILL.md",
+    noteConversation: true,
+    noteConversationReady: false,
+    installUrl: "https://learn.chatgpt.com/docs/",
+  },
+];
+
+let roots: ReturnType<typeof createRoot>[] = [];
+
+beforeEach(() => {
+  setOwnAiProgram.mockReset();
+  roots = [];
+});
+
+afterEach(async () => {
+  for (const root of roots) {
+    await act(async () => root.unmount());
+  }
+  page.body.innerHTML = "";
+});
+
+async function renderSection(
+  settings: AgentSettings,
+  language: "en" | "zh-CN" = "en",
+  refreshClients = vi.fn(),
+) {
+  useAppStore.setState({
+    chatReadiness: { ready: false, reason: "no-provider" },
+    connectorsOn: false,
+    settings: { language, user: {}, device: {} },
+  } as never);
+  const container = page.createElement("div", {});
+  page.body.append(container);
+  const root = createRoot(container);
+  roots.push(root);
+  await act(async () => {
+    root.render(
+      createElement(YourAiSection, {
+        settings,
+        failed: false,
+        clients: CLIENTS,
+        clientsFailed: false,
+        switchShown: false,
+        setSettings: () => undefined,
+        retry: () => undefined,
+        refreshClients,
+      }),
+    );
+  });
+  return { container: container as unknown as HTMLElement, refreshClients };
+}
+
+describe("OwnAiProgramsSection in Settings › AI", () => {
+  // protects=found programs render with one tick and their one-line consent text, ticked programs reveal the optional external step, missing programs show install links, and Refresh re-probes without restart; fails_when=consent text is missing, ticking doesn't call setOwnAiProgram, or not-found programs lack install links
+  test("renders found programs with one tick, optional external disclosure, not-found install links, and Chinese copy", async () => {
+    const claudePairing: AgentPairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: ["all"],
+      client: "claude-code",
+      propose: true,
+      lastUsedAt: null,
+      createdAt: "2026-12-04T00:00:00.000Z",
+    };
+    const settings: AgentSettings = {
+      enabled: true,
+      paused: null,
+      pairings: [claudePairing],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: ["claude-code"],
+      tickedOnly: ["p-claude"],
+    };
+    setOwnAiProgram.mockResolvedValue({
+      ...settings,
+      hostedEnabled: ["claude-code", "opencode"],
+    });
+
+    const { container, refreshClients } = await renderSection(settings, "en");
+    const foundRows = container.querySelectorAll('[data-testid="agent-program"]');
+    expect(foundRows).toHaveLength(2);
+    expect(foundRows[0]?.getAttribute("data-client")).toBe("claude-code");
+    expect(foundRows[0]?.getAttribute("data-ticked")).toBe("true");
+    expect(foundRows[0]?.textContent).toContain(
+      "Checks and note requests run Claude Code in the background",
+    );
+    expect(foundRows[1]?.getAttribute("data-client")).toBe("opencode");
+    expect(foundRows[1]?.getAttribute("data-ticked")).toBe("false");
+
+    // Optional step starts collapsed for ticked-only program and opens on click.
+    expect(container.querySelector('[data-testid="agent-external-panel"]')).toBeNull();
+    const externalToggle = foundRows[0]?.querySelector('[data-testid="agent-external-toggle"]') as
+      | (Element & { click(): void })
+      | null;
+    expect(externalToggle?.textContent).toContain("Also use IncarnaMind from Claude Code itself");
+    await act(async () => externalToggle?.click());
+    expect(container.querySelector('[data-testid="agent-external-setup"]')?.textContent).toContain(
+      "Set up in Claude Code…",
+    );
+
+    // Ticking unticked OpenCode calls core.setOwnAiProgram("opencode", true).
+    const opencodeSwitch = foundRows[1]?.querySelector('[data-testid="agent-program-toggle"]') as
+      | (Element & { click(): void })
+      | null;
+    await act(async () => opencodeSwitch?.click());
+    expect(setOwnAiProgram).toHaveBeenCalledWith("opencode", true);
+
+    // Not-found section shows Codex with install link.
+    const missingRows = container.querySelectorAll('[data-testid="agent-program-missing"]');
+    expect(missingRows).toHaveLength(1);
+    expect(missingRows[0]?.textContent).toContain("Not found on this computer.");
+    expect(
+      missingRows[0]?.querySelector('[data-testid="agent-program-install"]')?.getAttribute("href"),
+    ).toBe("https://learn.chatgpt.com/docs/");
+
+    // Refresh button triggers re-scan.
+    const refreshBtn = container.querySelector('[data-testid="agents-programs-refresh"]') as
+      | (Element & { click(): void })
+      | null;
+    await act(async () => refreshBtn?.click());
+    expect(refreshClients).toHaveBeenCalledTimes(1);
+
+    // Chinese copy renders cleanly.
+    const zh = await renderSection(settings, "zh-CN");
+    expect(zh.container.textContent).toContain("本机已安装");
+    expect(zh.container.textContent).toContain("也在 Claude Code 中直接使用 IncarnaMind");
+    expect(zh.container.textContent).toContain("未在这台电脑上找到。");
+  });
+
+  // protects=a legacy check-only Codex setup renders switch Off with "Used for checks" (EN) / "仅用于核对" (ZH); fails_when=legacy check-only Codex appears ticked on or omits its checks-only label
+  test("renders legacy check-only Codex with switch Off and checks-only wording in EN and ZH (#4088 #5)", async () => {
+    const codexPairing: AgentPairing = {
+      id: "p-codex",
+      name: "Codex",
+      folderIds: ["all"],
+      client: "codex",
+      propose: true,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const settings: AgentSettings = {
+      enabled: true,
+      paused: null,
+      pairings: [codexPairing],
+      skills: [],
+      skillsOutOfDate: [],
+      awaitingInstall: [],
+      shimsOutOfDate: [],
+      hostedEnabled: [],
+      checksOnly: ["codex"],
+      tickedOnly: [],
+    };
+    const clientsWithCodex = CLIENTS.map((c) =>
+      c.id === "codex" ? { ...c, installed: true, noteConversationReady: true } : c,
+    );
+    const renderWith = async (language: "en" | "zh-CN") => {
+      useAppStore.setState({
+        chatReadiness: { ready: false, reason: "no-provider" },
+        connectorsOn: false,
+        settings: { language, user: {}, device: {} },
+      } as never);
+      const container = page.createElement("div", {});
+      page.body.append(container);
+      const root = createRoot(container);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          createElement(YourAiSection, {
+            settings,
+            failed: false,
+            clients: clientsWithCodex,
+            clientsFailed: false,
+            switchShown: false,
+            setSettings: () => undefined,
+            retry: () => undefined,
+          }),
+        );
+      });
+      return container as unknown as HTMLElement;
+    };
+
+    const enDom = await renderWith("en");
+    const codexRowEn = enDom.querySelector('[data-testid="agent-program"][data-client="codex"]');
+    expect(codexRowEn?.getAttribute("data-ticked")).toBe("false");
+    expect(codexRowEn?.textContent).toContain("Used for checks");
+
+    const zhDom = await renderWith("zh-CN");
+    const codexRowZh = zhDom.querySelector('[data-testid="agent-program"][data-client="codex"]');
+    expect(codexRowZh?.getAttribute("data-ticked")).toBe("false");
+    expect(codexRowZh?.textContent).toContain("仅用于核对");
+  });
+
+  // protects=the Note composer picks its background agent from listNoteAgents (switched-on hosted selection) rather than passing an unticked external Codex from the outside list, and hosted-only Kimi stays out of Document Ask; fails_when=composer selects unticked Codex or Document Ask offers hosted-only Kimi
+  test("Note composer uses hosted Note candidates instead of unticked external Codex and keeps hosted-only Kimi out of Document Ask (#4088 re-review #3/#4)", async () => {
+    useAppStore.setState({
+      chatReadiness: { ready: false, reason: "no-provider" },
+      connectorsOn: false,
+      settings: { language: "en", user: {}, device: {} },
+    } as never);
+    const claudePairing: AgentPairing = {
+      id: "p-claude",
+      name: "Claude Code",
+      folderIds: ["all"],
+      client: "claude-code",
+      propose: true,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const untickedCodex: AgentPairing = {
+      id: "p-codex",
+      name: "Codex",
+      folderIds: ["all"],
+      client: "codex",
+      propose: true,
+      createdAt: "2026-12-02T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+    const kimiPairing: AgentPairing = {
+      id: "p-kimi",
+      name: "Kimi Code",
+      folderIds: ["all"],
+      client: "kimi-code",
+      propose: true,
+      createdAt: "2026-12-03T00:00:00.000Z",
+      lastUsedAt: null,
+    };
+
+    listAgentsToAsk.mockResolvedValue([untickedCodex, claudePairing]);
+    listNoteAgents.mockResolvedValue([claudePairing]);
+    await preloadAgentsToAsk("mind-mixed");
+    expect(backgroundAgentNow("mind-mixed")?.id).toBe("p-claude");
+
+    listAgentsToAsk.mockResolvedValue([]);
+    listNoteAgents.mockResolvedValue([kimiPairing]);
+    ownAiRunsHere.mockResolvedValue([]);
+    await preloadAgentsToAsk("mind-kimi");
+    await preloadAgentsToAsk(null, "doc-1");
+    expect(backgroundAgentNow("mind-kimi")?.id).toBe("p-kimi");
+    expect(agentsToAsk(null, "doc-1")).toEqual([]);
+  });
+});

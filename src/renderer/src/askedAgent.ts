@@ -25,6 +25,7 @@ import {
   type OwnAiCheckEnd,
   type OwnAiCheckProblem,
   type OwnAiCheckProgress,
+  type OwnAiCheckStart,
   type OwnAiCheckStarted,
 } from "../../core/api";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
@@ -355,22 +356,21 @@ export function installAskedAgent(): void {
 }
 
 /**
- * Checks the Note on the User's own command-line AI in the background, on `pairingId` or the first
- * that can (#3606): true when it started, or when that AI can't run it now and the line says why;
- * false when none can, for the check to ask by the link.
+ * A check started on the User's own command-line AI in the background (#3606), on a Note or a
+ * file's check (`targetId`, #4170): its line says how it goes until its marks land. True when it
+ * started, or when that AI can't run it now and the line says why; false when none can, for the
+ * check to ask by the link.
  */
-export async function checkInBackground(mindId: string, pairingId?: string): Promise<boolean> {
-  const at = new Date().toISOString();
-  const started = await core.checkWithOwnAi(mindId, pairingId);
+export function heardOwnAiStart(targetId: string, started: OwnAiCheckStart): boolean {
   if (started.kind === "link") return false;
   if (started.kind === "stopped") return true;
   listen();
   const asked: AgentAsked = {
     agent: started.pairing,
-    for: { kind: "check", mindId },
+    for: { kind: "check", mindId: targetId },
     copied: false,
     state: started.kind === "started" ? "working" : "failed",
-    at,
+    at: new Date().toISOString(),
     seen: true,
     background: true,
     ...(started.kind === "problem" && {
@@ -383,9 +383,6 @@ export async function checkInBackground(mindId: string, pairingId?: string): Pro
   put(keyOf(asked.for), asked);
   return true;
 }
-
-/** Stops the check running in the background on the Note, if one is: nothing of it lands. */
-export const stopBackgroundCheck = (mindId: string): Promise<void> => core.stopOwnAiCheck(mindId);
 
 /** The request went to `agent`: the place it is about says so from now. */
 export function rememberAsked(

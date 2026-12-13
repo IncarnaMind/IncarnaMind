@@ -4,7 +4,7 @@ import {
   SIGN_IN_ROUTES,
   wayBackLabel,
 } from "../../../../core/providers/signInRoutes";
-import { useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
+import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { signInAgain } from "../../chatGptSignIn";
 import { useClaudeCodeInstallAvailability } from "../../claudeCodeInstall";
 import { useLanguage, useT } from "../../i18n";
@@ -210,7 +210,7 @@ export function ChatReadinessNotice({ mindId }: { mindId: string }) {
   const t = useT();
   const readiness = useAppStore((state) => state.chatReadiness);
   useReadAgentsToAsk(mindId);
-  const agents = useAgentsToAskRead(mindId);
+  const agents = useConnectedAgentsRead(mindId);
   const installAvailability = useClaudeCodeInstallAvailability();
   if (!readiness || readiness.ready) return null;
   // Local mode's refusal is said once, in the composer where the Question was asked (#1511): a

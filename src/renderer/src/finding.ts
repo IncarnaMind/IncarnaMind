@@ -76,3 +76,40 @@ export const findable = {
   /** Changes whenever any kind's objects may have. */
   version: () => version,
 };
+
+function matchesEdge(longer: string, shorter: string): boolean {
+  return longer.startsWith(shorter) || longer.endsWith(shorter);
+}
+
+/**
+ * Whether async search results from `previousQuery` may stay shown while `nextQuery` loads:
+ * yes while extending or trimming the same query from either edge (whole unspaced words such as
+ * Chinese queries included) or by keeping a subset of its words, no after switching to an
+ * unrelated one.
+ */
+export function keepsPreviousFound(previousQuery: string, nextQuery: string): boolean {
+  const prev = previousQuery.trim().toLowerCase();
+  const next = nextQuery.trim().toLowerCase();
+  if (prev === "" || next === "") return false;
+  if (matchesEdge(next, prev) || matchesEdge(prev, next)) return true;
+  const prevWords = prev.split(/\s+/);
+  const nextWords = next.split(/\s+/);
+  return (
+    nextWords.every((word) => prevWords.some((each) => matchesEdge(each, word))) ||
+    prevWords.every((word) => nextWords.some((each) => matchesEdge(each, word)))
+  );
+}
+
+const ASYNC_KINDS = ["note", "passage", "annotation", "said"] as const;
+
+/** Predicate for async palette item kinds whose results still belong to an earlier query. */
+export function staleFound(
+  text: string,
+  results: readonly ({ query: string } | null)[],
+): (item: { kind: string }) => boolean {
+  return (item) => {
+    const index = (ASYNC_KINDS as readonly string[]).indexOf(item.kind);
+    const entry = index === -1 ? null : results[index];
+    return entry !== undefined && entry !== null && entry.query !== text;
+  };
+}

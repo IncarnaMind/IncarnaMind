@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { buildPdf } from "../tests/helpers/pdf";
 import { PNG } from "../tests/helpers/word";
+import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
   addDocuments,
   coreOf,
@@ -52,10 +53,7 @@ async function addFile(window: Page, folder: string, file: string) {
     case "Tides.png":
       await writeFile(path, PNG);
       await window.getByTestId("add-documents-input").setInputFiles(path);
-      await expect(window.getByTestId("document-list-item")).toHaveAttribute(
-        "data-status",
-        "no-text",
-      );
+      await expectDocumentStatus(window, undefined, "no-text");
       return;
     case "Tides.vtt":
       await writeFile(path, "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nTide notes.\n");
@@ -104,7 +102,7 @@ async function whileOpening(
     await setLanguage(window, language);
     await addFile(window, files, view.file);
     const load = await holdViewer(app, view.module);
-    await window.getByTestId("document-list-item").getByTestId("open-document").click();
+    await openDocumentFromAll(window, /./);
     await expect.poll(() => load.evaluate((gate) => gate.held())).toBeGreaterThan(0);
     const viewer = window.getByTestId("viewer");
     const content = viewer.getByTestId(view.content);

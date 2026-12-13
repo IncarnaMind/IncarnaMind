@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   agentsToConnect,
@@ -115,10 +116,7 @@ test("a tab an agent adds lands at once with its first paragraph, and ⌘Z takes
       { text: "Two ferries were refitted over the winter." },
     ]);
     // Open before it moves into the Folder, as the User has their Note open.
-    await pointAndClick(
-      window,
-      window.getByTestId("mind-list-item").filter({ hasText: "Harbourline Ferries" }),
-    );
+    await openFromAll(window, "Harbourline Ferries", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor).toBeVisible();
     await window.evaluate(

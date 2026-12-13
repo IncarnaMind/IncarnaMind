@@ -381,8 +381,8 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     expect(steps.every((step) => step.done === false && step.handed === undefined)).toBe(true);
   });
 
-  // protects=a workbook over 1,000 typed-in numbers and a corrupt PDF are kept in Library with mindId null and plain-words why on both Tool result and NoteStep.handed (#3963); fails_when=Document is lost, mindId is non-null, or why omits that the check was not made and why
-  it("keeps a workbook over 1,000 typed numbers and a corrupt PDF with mindId null and plain-words why (#3963)", async () => {
+  // protects=a workbook over 1,000 typed-in numbers is accepted for sheet-by-sheet checking while a corrupt PDF is kept in Library with mindId null and plain-words why on both Tool result and NoteStep.handed (#3963, #4170); fails_when=a large workbook is refused, a corrupt PDF's Document is lost or gets a non-null mindId, or why omits why it could not be read
+  it("accepts a workbook over 1,000 typed numbers and keeps a corrupt PDF with mindId null and plain-words why (#3963, #4170)", async () => {
     let wbResult: Record<string, unknown> = {};
     let badResult: Record<string, unknown> = {};
     const { core, mindId, ended } = await setup(async (agent, _req, folder) => {
@@ -403,10 +403,9 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     const turn = await ended();
     expect(wbResult).toMatchObject({
       title: "Large model",
-      mindId: null,
       status: "not-checked",
-      why: "The workbook holds 1005 typed-in numbers, more than the 1000 one check reads: hand over a smaller one.",
     });
+    expect(String(wbResult.mindId)).toMatch(/^file:/);
 
     expect(badResult).toMatchObject({
       title: "Broken",
@@ -419,10 +418,9 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     expect(steps).toHaveLength(2);
     expect(steps[0]?.handed).toMatchObject({
       fileId: wbResult.fileId,
-      mindId: null,
+      mindId: wbResult.mindId,
       kind: "xlsx",
       status: "not-checked",
-      why: "Not checked: more than 1,000 typed numbers.",
     });
     expect(steps[0]?.handed?.documentId).toBeTruthy();
     expect(steps[1]?.handed).toMatchObject({
@@ -630,7 +628,7 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     expect(handedStepsOf(turn)).toHaveLength(0);
   });
 
-  // protects=Stop during v2 check reverts v2 cleanly back to v1 without harming v1's Document or check Note; fails_when=v2 stays orphaned or v1 is deleted
+  // protects=Stop during v2 check reverts v2 cleanly back to v1 without harming v1's Document or its check; fails_when=v2 stays orphaned or v1 is deleted
   it("reverts v2 cleanly to v1 when Stop fires during v2 check", async () => {
     const atV2Check = gate();
     let v1MindId = "";
@@ -676,10 +674,8 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     await toolDone;
 
     await vi.waitFor(async () => {
-      const minds = await core.listMinds();
-      expect(minds.map((each) => each.id).sort()).toEqual([mindId, v1MindId].sort());
-      const v1Note = minds.find((each) => each.id === v1MindId);
-      expect(v1Note?.title).not.toContain("version 1");
+      expect((await core.listMinds()).map((each) => each.id)).toEqual([mindId]);
+      expect((await core.handedFileOf(v1MindId))?.versions).toHaveLength(1);
     });
     atV2Check.open();
     const docs = await core.listDocuments();

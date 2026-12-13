@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task1>",
-      "how": "#648cce2c52f2b41d (16843)",
+      "how": "#de4d3c0b91680c08 (16128)",
       "frames": [
         {
           "id": 1,
@@ -80,7 +80,7 @@
       "unreported": [],
       "next": "#4552716e14665b68 (578)",
       "task": "<task2>",
-      "how": "#1d94cd5ead3ac94d (17262)",
+      "how": "#f079242b603c2d23 (16547)",
       "frames": [
         {
           "id": 1,
@@ -113,7 +113,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides happen twice a month.",
           "evidence": {
             "pageFrom": 1,
@@ -195,7 +196,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -210,7 +212,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "2",
           "evidence": {
             "pageFrom": 1,
@@ -292,7 +295,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -307,7 +311,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "2",
           "evidence": {
             "pageFrom": 1,
@@ -389,7 +394,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -404,7 +410,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "2",
           "evidence": {
             "pageFrom": 1,
@@ -486,7 +493,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -514,7 +522,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#853f04b2ba67add3 (17422)",
+      "how": "#c43b68ff759193cb (16707)",
       "frames": [
         {
           "id": 1,
@@ -543,7 +551,7 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.\nEvery result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
+      "next": "#9d42ef099dd6144d (463)",
       "counts": {
         "supported": 0,
         "needLook": 0,
@@ -567,7 +575,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides happen twice a month.",
           "evidence": {
             "pageFrom": 1,
@@ -649,7 +658,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -664,7 +674,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "2",
           "evidence": {
             "pageFrom": 1,
@@ -746,7 +757,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -761,7 +773,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "3",
           "evidence": {
             "pageFrom": 1,
@@ -843,7 +856,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -858,7 +872,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "2",
           "evidence": {
             "pageFrom": 1,
@@ -940,7 +955,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -955,7 +971,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "2",
           "evidence": {
             "pageFrom": 1,
@@ -1037,7 +1054,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1071,7 +1089,7 @@
       "how": "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
       "checked": {
         "models": [
-          "Claude Code (Not recorded), 5 sentence checks"
+          "Claude Code, 5 sentence checks"
         ],
         "supported": 0,
         "needLook": 0,

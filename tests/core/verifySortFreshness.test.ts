@@ -1,7 +1,5 @@
 import { describe, expect, test } from "vitest";
-import * as Y from "yjs";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { verificationOf } from "../../src/shared/verification";
 import {
   checkGenerate,
   checkReply,
@@ -13,9 +11,9 @@ import {
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { checkFile } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
-import { failingModel, type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
+import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 
 const CASES = [
@@ -25,7 +23,6 @@ const CASES = [
 
 async function setUp(example: (typeof CASES)[number]) {
   const original = `${example.cash} — 2025: 3,820; 2024: 3,145`;
-  const edited = `${example.cash} — 2025: 3,821; 2024: 3,145`;
   const otherRow = `${example.receivables} — 2025: 2,610; 2024: 2,290`;
   const tableSorts: string[][] = [];
   const calls: ModelCall[] = [];
@@ -69,116 +66,28 @@ async function setUp(example: (typeof CASES)[number]) {
       },
     ]),
   );
-  const verified = await core.verifyDocument({ path });
-  if (!verified.ok) throw new Error(`The report wasn't verified: ${verified.reason}`);
-  const { mind } = verified;
-  const client = await connectToMind(core, mind.id);
-  await client.settled();
-  expect(readMind(client).content.content.map((block) => block.type.name)).toEqual(["table"]);
-  const request = () => ({ requestId: crypto.randomUUID(), mindId: mind.id });
+  const [document] = await addAndProcess(core, [path]);
+  if (!document) throw new Error("The report wasn't added.");
   const checked = () => calls.filter((call) => isCheckRun(call) && call.fresh).map(sentenceOf);
-  return { core, client, model, tableSorts, original, edited, request, checked };
-}
-
-async function editValue(client: MindClient) {
-  const value = [...client.blocks.createTreeWalker(() => true)].find(
-    (node): node is Y.XmlText => node instanceof Y.XmlText && node.toString() === "3,820",
-  );
-  if (!value) throw new Error("The table value is absent.");
-  client.doc.transact(() => {
-    value.delete(0, value.length);
-    value.insert(0, "3,821");
-  });
-  await client.settled();
+  return { core, documentId: document.id, tableSorts, original, checked };
 }
 
 for (const example of CASES)
   describe(`Verify sorting freshness, ${example.language}`, () => {
     test("an unchanged full table row reuses its completed sort", async () => {
       const setup = await setUp(example);
-      expect(await setup.core.findClaims(setup.request())).toEqual({ kind: "found", claims: 1 });
-      expect(await setup.core.verifyClaims(setup.request())).toMatchObject({
-        kind: "checked",
-        claims: 1,
-        checked: 1,
+      const { start, client } = await checkFile(setup.core, setup.documentId);
+      if (!client) throw new Error("The report's check wasn't made.");
+      expect(start).toMatchObject({
+        kind: "app",
+        result: { kind: "checked", claims: 1, checked: 1 },
       });
-      await setup.client.settled();
+      expect(readMind(client).content.content.map((block) => block.type.name)).toEqual(["table"]);
       expect(setup.tableSorts).toHaveLength(1);
       expect(setup.tableSorts[0]).toContain(setup.original);
       expect(setup.checked()).toEqual([setup.original]);
-      expect(claimSpans(readMind(setup.client), null).map((span) => span.sentence.text)).toEqual([
+      expect(claimSpans(readMind(client), null).map((span) => span.sentence.text)).toEqual([
         example.cash,
       ]);
-    });
-
-    test("a changed numeric cell is sorted again although the first-cell words are unchanged", async () => {
-      const setup = await setUp(example);
-      expect(await setup.core.findClaims(setup.request())).toEqual({ kind: "found", claims: 1 });
-      await setup.client.settled();
-      const before = verificationOf(setup.client.doc);
-      expect(before?.claims?.map((claim) => claim.text)).toEqual([example.cash]);
-      await editValue(setup.client);
-      expect(await setup.core.verifyClaims(setup.request())).toEqual({ kind: "nothing" });
-      await setup.client.settled();
-      expect(setup.tableSorts).toHaveLength(2);
-      expect(setup.tableSorts[1]).toContain(setup.edited);
-      expect(setup.tableSorts[1]).not.toContain(setup.original);
-      expect(verificationOf(setup.client.doc)?.sortedText).not.toBe(before?.sortedText);
-      expect(setup.checked()).toEqual([]);
-      expect(claimSpans(readMind(setup.client), null)).toEqual([]);
-    });
-
-    test("an edit during sorting cancels that Verify without checking new words or retrying", async () => {
-      const setup = await setUp(example);
-      let enter = () => {};
-      let release = () => {};
-      const entered = new Promise<void>((resolve) => {
-        enter = resolve;
-      });
-      const held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const generate = setup.model.doGenerate.bind(setup.model);
-      let first = true;
-      setup.model.doGenerate = async (options) => {
-        if (first) {
-          first = false;
-          enter();
-          await held;
-        }
-        return generate(options);
-      };
-      const running = setup.core.verifyClaims(setup.request());
-      await entered;
-      try {
-        await editValue(setup.client);
-      } finally {
-        release();
-      }
-      expect(await running).toEqual({ kind: "cancelled" });
-      await setup.client.settled();
-      expect(setup.tableSorts).toHaveLength(1);
-      expect(setup.tableSorts[0]).toContain(setup.original);
-      expect(setup.checked()).toEqual([]);
-      expect(claimSpans(readMind(setup.client), null)).toEqual([]);
-      expect(await setup.core.verifyClaims(setup.request())).toEqual({ kind: "nothing" });
-      expect(setup.tableSorts).toHaveLength(2);
-      expect(setup.tableSorts[1]).toContain(setup.edited);
-      expect(setup.checked()).toEqual([]);
-    });
-
-    test("a failed sorting refresh returns its provider problem without creating a Check", async () => {
-      const setup = await setUp(example);
-      expect(await setup.core.findClaims(setup.request())).toEqual({ kind: "found", claims: 1 });
-      await editValue(setup.client);
-      const failure = failingModel(400, "The sorter is unavailable.");
-      setup.model.doGenerate = failure.doGenerate.bind(failure);
-      expect(await setup.core.verifyClaims(setup.request())).toMatchObject({
-        kind: "failed",
-        error: { message: "The sorter is unavailable." },
-      });
-      await setup.client.settled();
-      expect(setup.checked()).toEqual([]);
-      expect(claimSpans(readMind(setup.client), null)).toEqual([]);
     });
   });

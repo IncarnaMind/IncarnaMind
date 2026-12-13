@@ -159,7 +159,7 @@ interface UndoState {
   offer(change: Undoable): void;
   /** ⌘Z and ⇧⌘Z pass over a change on the stacks, or reach it again. */
   setAside(change: Undoable, aside: boolean): void;
-  /** Shows a line that isn't a change, in place of what shows, as after a tab closes. */
+  /** Shows a notice in the undo line's place. */
   tell(line: ToldLine): void;
   undo(change?: Undoable): Promise<void>;
   redo(change?: Undoable): Promise<void>;

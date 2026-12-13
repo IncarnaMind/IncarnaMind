@@ -23,9 +23,10 @@ export interface KeptBytes {
   hold(key: string, bytes: number): void;
   /**
    * What the conversation keeps of a step (`ownAiConversations`): a step of words, which words
-   * that go on from the last step's only grow; a step of the AI's own work, once for its id; a
-   * call of IncarnaMind's server, as `called`; the models offered, in place of those before.
-   * Of the rest it keeps one at a time, or nothing.
+   * that go on from the last step's only grow; a step of the AI's own work, once for its id, with
+   * its output counted once by its id (replacing an earlier count for that id); a thought's text,
+   * likewise by its id; a call of IncarnaMind's server, as `called`; the models offered, in place
+   * of those before. Of the rest it keeps one at a time, or nothing.
    */
   told(step: OwnAiProgress): void;
   /**
@@ -46,10 +47,23 @@ export function keptBytes(max: number): KeptBytes {
   // The words of the last step, while it is one of words, and what their pieces counted.
   let words: string | null = null;
   let wordsCounted = 0;
-  const steps = new Set<string>();
+  const wholeSteps = new Set<string>();
+  const keyed = new Map<string, number>();
   const draftBytes = new Map<string, number>();
   const add = (piece: string) => {
     if (!whole) bytes += bytesOf(piece) + ENTRY_BYTES;
+  };
+  const replace = (key: string, text: string, overhead = 0) => {
+    const before = keyed.get(key) ?? 0;
+    if (whole) {
+      bytes -= before;
+      keyed.delete(key);
+      return;
+    }
+    const after = text === "" ? 0 : bytesOf(text) + overhead;
+    bytes += after - before;
+    if (after === 0) keyed.delete(key);
+    else keyed.set(key, after);
   };
   const hold = (key: string, now: number) => {
     const after = now > 0 ? now + bytesOf(key) + ENTRY_BYTES : 0;
@@ -90,9 +104,19 @@ export function keptBytes(max: number): KeptBytes {
           return;
         case "own":
           words = null;
-          if (steps.has(step.id)) return;
-          steps.add(step.id);
-          add(`${step.id}${JSON.stringify(step.action)}`);
+          if (step.state === "dropped") {
+            wholeSteps.delete(step.id);
+            replace(`step ${step.id}`, "");
+            replace(`output ${step.id}`, "");
+            return;
+          }
+          if (whole) {
+            wholeSteps.add(step.id);
+            replace(`step ${step.id}`, "");
+          } else if (!wholeSteps.has(step.id)) {
+            replace(`step ${step.id}`, `${step.id}${JSON.stringify(step.action)}`, ENTRY_BYTES);
+          }
+          if (step.output !== undefined) replace(`output ${step.id}`, step.output);
           return;
         case "tool":
           called(step.input);
@@ -114,10 +138,15 @@ export function keptBytes(max: number): KeptBytes {
           draftBytes.delete(step.callId);
           hold(`draft ${step.callId}`, 0);
           return;
+        case "thinking":
+          if (step.id !== undefined) {
+            words = null;
+            if (step.text !== undefined) replace(`thought ${step.id}`, step.text, ENTRY_BYTES);
+          }
+          return;
         case "heard":
         case "compacting":
         case "compacted":
-        case "thinking":
         case "writing":
         case "quoting":
         case "model":
@@ -134,7 +163,8 @@ export function keptBytes(max: number): KeptBytes {
     },
     reset() {
       bytes = [...held.values()].reduce((sum, each) => sum + each, 0);
-      steps.clear();
+      wholeSteps.clear();
+      keyed.clear();
       words = null;
       wordsCounted = 0;
     },

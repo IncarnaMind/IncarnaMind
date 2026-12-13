@@ -627,9 +627,13 @@ describe("a check of a reply in the Note's conversation, written in another lang
     await expect.poll(() => turns.some((each) => each.state !== "working")).toBe(true);
     const turn = turns.find((each) => each.state !== "working");
     expect(turn?.citations).toHaveLength(2);
-    await core.checkReplyWithOwnAi(turn?.turnId ?? "");
+    // The reply's Check is the one press every item has (#4170).
+    const reply = { kind: "reply", turnId: turn?.turnId ?? "" } as const;
+    expect(await core.checkStates([reply])).toMatchObject([{ kind: "not-checked" }]);
+    await core.checkItem({ item: reply });
     await expect.poll(() => ends.length).toBe(1);
     expect(ends[0]?.outcome).toBe("landed");
+    expect(await core.checkStates([reply])).toMatchObject([{ kind: "checked", total: 2, look: 0 }]);
 
     expect(reports[0]).toMatchObject({
       marked: 2,

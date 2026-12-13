@@ -12,7 +12,10 @@ import {
   sheetNameOfHeader,
 } from "../../shared/workbookTable";
 import { estimateTokens } from "../answers/context";
+import { firstUncoveredOffset } from "./checkSheetContext";
 import { RESULT_BYTES, RESULT_TOKENS } from "./resultBound";
+
+export { firstUncoveredOffset };
 
 /** The Tool result bound every connected program takes (#3941, #3970). */
 export const SHEET_RESULT_MAX_TOKENS = RESULT_TOKENS;
@@ -357,31 +360,6 @@ export function addCoveredRange(
   }
   covered.splice(0, covered.length, ...merged);
   return covered;
-}
-
-/**
- * Returns the lowest offset inside `required` ranges that is NOT covered by `covered`, or `null`
- * when every required range is fully covered (#3974).
- */
-export function firstUncoveredOffset(
-  covered: readonly (readonly [number, number])[],
-  required: readonly (readonly [number, number])[],
-): number | null {
-  let lowest: number | null = null;
-  for (const [reqStart, reqEnd] of required) {
-    if (reqEnd <= reqStart) continue;
-    let cursor = reqStart;
-    for (const [covStart, covEnd] of covered) {
-      if (covEnd <= cursor) continue;
-      if (covStart > cursor) break;
-      cursor = Math.max(cursor, covEnd);
-      if (cursor >= reqEnd) break;
-    }
-    if (cursor < reqEnd && (lowest === null || cursor < lowest)) {
-      lowest = cursor;
-    }
-  }
-  return lowest;
 }
 
 export interface PackedWorkbookSheets {

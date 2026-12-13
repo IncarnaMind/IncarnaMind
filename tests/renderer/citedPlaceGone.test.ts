@@ -149,7 +149,9 @@ async function openAt(format: Format, language: Language, unit: number, version:
   const document = documentOf(format);
   const { useAppStore } = await import("../../src/renderer/src/store");
   const { useMeetings } = await import("../../src/renderer/src/meetings");
+  const { useConversations } = await import("../../src/renderer/src/conversations");
   await act(() => {
+    useConversations.setState({ list: [], openId: null } as never);
     useAppStore.setState({
       status: { kind: "ready" },
       documents: [document],

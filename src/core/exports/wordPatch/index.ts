@@ -15,6 +15,7 @@
 import { deflateRawSync } from "node:zlib";
 import * as Y from "yjs";
 import type { NodeJSON } from "../../../shared/blockJson";
+import { isWorkbookTextFigure } from "../../../shared/calculatedFigures";
 import type { ResolvedCitationStyle } from "../../../shared/citationStyles";
 import type { PrintedMarks } from "../../../shared/exportMarks";
 import { proposalRequestOf } from "../../../shared/proposals";
@@ -22,6 +23,7 @@ import type { SourceContext } from "../../../shared/sources";
 import { readWordAtom, wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import { wordLookOf } from "../../../shared/wordLook";
 import {
+  CALCULATED_FIGURE_NODE,
   CITATION_NODE,
   type CitationFormatRequest,
   FOOTNOTE_NODE,
@@ -58,7 +60,9 @@ import {
   readBlocks,
   readInlineNodes,
 } from "../../mindText";
+import { withholdWalledTextFigures } from "../citations";
 import { type ContentsEntry, DocxWriter } from "../docx";
+import { figureWithheldText } from "../figures";
 import type { ExportLabels } from "../labels";
 import { noteChecks } from "../noteChecks";
 import { checkWellFormed, PackagePartError, PackageWriter } from "../packagePatch/package";
@@ -122,6 +126,7 @@ export interface WordPatchInput {
   bibliographyHeading: string;
   sources: SourceContext;
   formatCitations(request: CitationFormatRequest): Promise<FormattedCitations>;
+  figures?: import("../figures").FigureWriting;
   /** Blocks with their charts' pictures drawn, as the native export draws them. */
   withPictures(blocks: Block[]): Promise<Block[]>;
   /** What the file says for review (#107). */
@@ -140,6 +145,7 @@ export interface WordPatchResult {
   checkComments: number;
   /** The footnotes the finished document refers to, the ones the file already had included (#2193). */
   footnotes: number;
+  aiTextMarked: boolean;
 }
 
 /** The text width a section leaves, in twips, for new tables and pictures: US Letter's with 1 inch margins if it doesn't say. */
@@ -365,9 +371,22 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       ? read
       : [{ kind: "footnote" as const, content: [] }];
   };
+  const figureWriting = input.figures ?? { footnote: options.footnote, labels: input.labels };
   const textOf = (node: NodeJSON) => {
     const element = yOf.get(node);
-    return element ? plainText(element) : "";
+    if (!element) return "";
+    if (
+      node.type === CALCULATED_FIGURE_NODE &&
+      figureWriting.gate &&
+      !figureWriting.gate.seesAllDocuments
+    ) {
+      const read = readInlineNodes([element], options)[0];
+      if (read?.kind === "figure" && isWorkbookTextFigure(read.figure)) {
+        const withheld = figureWithheldText(read, figureWriting);
+        if (withheld !== null) return withheld;
+      }
+    }
+    return plainText(element);
   };
   const written = new Map<NodeJSON, Written>();
   /** Every paragraph's text now, read once, so what reads it twice sees the same tokens. */
@@ -415,9 +434,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     sources: input.sources,
     format: input.formatCitations,
     unverified: input.labels.unverified,
-    figures: { footnote: options.footnote, labels: input.labels },
+    figures: figureWriting,
   });
-  for (const each of order) if (each.blocks) each.blocks = await input.withPictures(each.blocks);
+  for (const each of order) {
+    if (each.blocks) {
+      each.blocks = await input.withPictures(withholdWalledTextFigures(each.blocks, figureWriting));
+    }
+  }
 
   const patch = new DocumentPatch({
     base,
@@ -490,6 +513,10 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       const source = typeof id === "string" ? wordSourceOf(doc, id) : null;
       const element = yOf.get(footnote);
       return !source || !element || wordFingerprint(element) !== source.f;
+    },
+    withheld: (footnote) => {
+      const element = yOf.get(footnote);
+      return element ? (options.withheldFootnote?.(element) ?? null) : null;
     },
     // A note kept as is can't be a note inside a note: its text goes in.
     tokensOf: (content) =>
@@ -570,6 +597,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     commented: review.commentedSentences(),
     checkComments: review.checkComments(),
     footnotes: docxWriter.footnoteCount,
+    aiTextMarked: review.hasAiTextMarks(),
   };
 }
 

@@ -1,4 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
 import { useAskedState } from "../../askedChanges";
 import { files } from "../../core";
@@ -10,7 +12,9 @@ import {
   type ReviewShown,
   WordPageContext,
 } from "../../editor/mindContext";
+import { mindEditor } from "../../editor/openEditors";
 import { useDraftScrollFollow } from "../../editor/useDraftScrollFollow";
+import { stopEditing } from "../../editWithAi";
 import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
 import { useWritingProperties } from "../../mindStyles";
@@ -31,10 +35,18 @@ import { MakeSkillCard } from "../MakeSkillCard";
 import { MeetingInMind } from "../MeetingInMind";
 import { MindEditor } from "../MindEditor";
 import { EventBar } from "../meetings/EventBar";
-import { MeetingFoot, MeetingSheet, useMeetingFootShown } from "../meetings/MeetingFoot";
+import {
+  MeetingFoot,
+  MeetingSheet,
+  useMeetingFootShown,
+  useSheetOpen,
+} from "../meetings/MeetingFoot";
 import { ChatReadinessNotice } from "../providers/ChatReadinessNotice";
 import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
+import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
+import { useVersionView } from "../versions/useVersions";
+import { VersionMoreMenu } from "../versions/VersionMoreMenu";
 import { useNoteControls } from "./noteControls";
 import { useTabPlace } from "./tabItems";
 
@@ -53,6 +65,8 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [ask, setAsk] = useState<HTMLElement | null>(null);
   const [sheetSlot, setSheetSlot] = useState<HTMLElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const [foot, setFoot] = useState<HTMLDivElement | null>(null);
+  const [fade, setFade] = useState<HTMLDivElement | null>(null);
   const scrollbar = useScrollbarRoom(scroller);
   const { showGoToWriting, goToWriting } = useDraftScrollFollow(scroller, mindId);
   const t = useT();
@@ -71,6 +85,7 @@ export function MindTab({ mindId }: { mindId: string }) {
   const writing = useWritingProperties(mindId);
   const ownAiOnly = useOwnAiOnly();
   const meetingFoot = useMeetingFootShown(mindId);
+  const meetingSheetOpen = useSheetOpen(tabId, mindId);
   // The page fades out above the Ask pill a quiet assistant floats over it. Above the way to ask at
   // the Note's own foot, the foot fades it, and only while something stands there (styles.css). A
   // call's control at the foot puts the pill away (AskPill).
@@ -86,14 +101,72 @@ export function MindTab({ mindId }: { mindId: string }) {
   const askTurnId = askTurn?.mindId === mindId ? (askTurn.turnId ?? "") : "";
   const askUndo = useAskedState(askTurnId, mindId) === "can-undo";
   const reviewShown = review.shown;
+  const viewing = useVersionView((state) => (tabId ? (state.byTab[tabId] ?? null) : null));
+  const viewingThis =
+    tabId !== undefined &&
+    viewing !== null &&
+    viewing.target.kind === "mind" &&
+    viewing.target.id === mindId;
+  useEffect(() => {
+    if (!viewingThis) return;
+    const editor = mindEditor(mindId);
+    if (editor && !editor.isDestroyed) stopEditing(editor, mindId);
+  }, [viewingThis, mindId]);
+  // Keep `.ask-pill-fade`'s state synced from `.note-ask-foot` without a `:has()` on `.mind-tab-sheet` (#4240).
+  useLayoutEffect(() => {
+    if (!foot || !fade) return;
+    const hasChild = (parent: Element | null, cls: string) =>
+      parent ? Array.from(parent.children).some((el) => el.classList.contains(cls)) : false;
+    const sync = () => {
+      const next = hasChild(ask, "note-ask")
+        ? "input"
+        : hasChild(foot, "note-foot-ask")
+          ? "foot"
+          : "";
+      if (next) {
+        if (fade.dataset.footFade !== next) fade.dataset.footFade = next;
+      } else if ("footFade" in fade.dataset) {
+        delete fade.dataset.footFade;
+      }
+    };
+    sync();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(sync);
+    observer.observe(foot, { childList: true });
+    if (ask) observer.observe(ask, { childList: true });
+    return () => observer.disconnect();
+  }, [foot, ask, fade]);
   if (!mind) return null;
 
   return (
     <div className="relative flex min-h-0 flex-grow flex-col">
+      {viewingThis &&
+        viewing &&
+        tabId &&
+        placed?.more &&
+        createPortal(
+          <VersionMoreMenu
+            tabId={tabId}
+            viewing={viewing}
+            label={t("mind.more", { title: mindName(mind) || t("mind.untitled") })}
+          />,
+          placed.more,
+        )}
+      {viewingThis && viewing && tabId && (
+        <ReadOnlyVersionView
+          target={viewing.target}
+          version={viewing.version}
+          numbered={viewing.numbered}
+          totalVersions={viewing.totalVersions}
+          comparing={viewing.comparing}
+          onToggleCompare={() => useVersionView.getState().toggleCompare(tabId)}
+          onBack={() => useVersionView.getState().close(tabId)}
+        />
+      )}
       <div
         ref={review.setRow}
         data-review={reviewShown}
-        className="mind-tab-row relative flex min-h-0 flex-grow"
+        className={`mind-tab-row relative min-h-0 flex-grow ${viewingThis ? "hidden" : "flex"}`}
       >
         <div ref={setOutlineButton} className="note-outline-button-slot" />
         <div ref={setOutline} className="contents" />
@@ -104,7 +177,10 @@ export function MindTab({ mindId }: { mindId: string }) {
         >
           {askUndo && <style>{`${saidInConversation(askTurnId)}{display:none}`}</style>}
           {/* The page's own corners and foot stand above the input at its foot (#3627). */}
-          <div className="mind-tab-sheet relative flex min-h-0 flex-grow flex-col">
+          <div
+            data-meeting-sheet-open={meetingFoot && meetingSheetOpen ? "" : undefined}
+            className="mind-tab-sheet relative flex min-h-0 flex-grow flex-col"
+          >
             {/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target, in the capture phase because the note's own handlers accept every drag over the text; "Import a Word file…" does it without dragging. */}
             <div
               ref={setScroller}
@@ -135,15 +211,17 @@ export function MindTab({ mindId }: { mindId: string }) {
                     <PageSlotsContext.Provider
                       value={{
                         top,
-                        menu: placed?.controls ?? null,
-                        more: placed?.more ?? null,
+                        menu: viewingThis ? null : (placed?.controls ?? null),
+                        more: viewingThis ? null : (placed?.more ?? null),
                         count,
-                        badge,
+                        badge: viewingThis ? null : badge,
                         review: review.slot,
                         reviewShown,
                         outlineButton,
                         outline,
                         ask,
+                        suspended: viewingThis,
+                        front: read,
                       }}
                     >
                       <CompareSheetSlotContext.Provider value={sheetSlot}>
@@ -157,6 +235,7 @@ export function MindTab({ mindId }: { mindId: string }) {
                 </div>
               </article>
               <div
+                ref={setFade}
                 aria-hidden="true"
                 data-testid="ask-pill-fade"
                 data-pill={floatingPill || undefined}
@@ -184,6 +263,7 @@ export function MindTab({ mindId }: { mindId: string }) {
           </div>
           {/* The input where the User asks their own AI to change the Note stays at the page's foot (#3627). */}
           <div
+            ref={setFoot}
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
             style={{ paddingRight: scrollbar }}
           >

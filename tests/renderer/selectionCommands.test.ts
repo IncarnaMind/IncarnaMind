@@ -54,6 +54,7 @@ beforeAll(async () => {
   (globalThis as unknown as { window: unknown }).window = {
     incarnamind: bridge,
     incarnamindFiles: bridge,
+    location: { search: "?testAssistantPanel=1" },
   };
   await import("../../src/renderer/src/commands/app");
   const { useAppStore } = await import("../../src/renderer/src/store");
@@ -70,7 +71,7 @@ describe("a selection of Documents", () => {
   test("is offered what applies to every one, and not what opens or renames one", () => {
     const ids = idsIn(buildMenu("document", { ...ctx, here }));
     expect(ids).toEqual(
-      expect.arrayContaining(["document.ask", "document.startMind", "document.tags"]),
+      expect.arrayContaining(["document.ask", "document.startMind", "document.delete"]),
     );
     for (const one of [
       "document.open",

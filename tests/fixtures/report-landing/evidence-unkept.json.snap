@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task1>",
-      "how": "#e20239e9a17335cf (16550)",
+      "how": "#ec97c6577294b1e4 (15835)",
       "sentences": [
         {
           "n": 1,
@@ -28,7 +28,7 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
       "counts": {
         "supported": 0,
         "needLook": 0,
@@ -52,7 +52,8 @@
           "reason": "evidence-unkept",
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Penguins nest on the cliffs above the harbour.",
           "evidence": null,
           "says": null,
@@ -92,7 +93,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -107,7 +109,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -189,7 +192,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -217,7 +221,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#e20239e9a17335cf (16550)",
+      "how": "#ec97c6577294b1e4 (15835)",
       "sentences": [
         {
           "n": 1,
@@ -235,7 +239,7 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
       "counts": {
         "supported": 0,
         "needLook": 0,
@@ -259,7 +263,8 @@
           "reason": "evidence-unkept",
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Penguins nest on the cliffs above the harbour.",
           "evidence": null,
           "says": null,
@@ -299,7 +304,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -314,7 +320,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -396,7 +403,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -424,7 +432,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#e20239e9a17335cf (16550)",
+      "how": "#ec97c6577294b1e4 (15835)",
       "sentences": [
         {
           "n": 1,
@@ -442,7 +450,7 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.\nThis check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
       "counts": {
         "supported": 0,
         "needLook": 0,
@@ -466,7 +474,8 @@
           "reason": "evidence-unkept",
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Penguins nest on the cliffs above the harbour.",
           "evidence": null,
           "says": null,
@@ -506,7 +515,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -521,7 +531,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -603,7 +614,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -631,7 +643,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#e20239e9a17335cf (16550)",
+      "how": "#ec97c6577294b1e4 (15835)",
       "sentences": [
         {
           "n": 1,

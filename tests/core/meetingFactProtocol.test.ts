@@ -7,6 +7,7 @@ import { parseFactReply } from "../../src/core/meetings/factProtocol";
 import { textOf } from "../../src/core/meetings/fillPrompt";
 import { asGenerated } from "../../src/shared/aiText";
 import { citationNode, type NodeJSON, withCitations } from "../../src/shared/blockJson";
+import { placeCitationsInBlocks } from "../../src/shared/citationStop";
 
 const receipt: MarkedCitation = {
   marker: 1,
@@ -35,10 +36,12 @@ function answer(
     markdown,
     citations,
     blocks: asGenerated(
-      withCitations(markdownToBlocks(markdown), (marker) => {
-        const found = citations.find((each) => each.marker === marker);
-        return found ? checkedNode(found) : null;
-      }),
+      placeCitationsInBlocks(
+        withCitations(markdownToBlocks(markdown), (marker) => {
+          const found = citations.find((each) => each.marker === marker);
+          return found ? checkedNode(found) : null;
+        }),
+      ).blocks,
     ),
   };
 }
@@ -76,7 +79,7 @@ describe("Meeting fact protocol (#2306)", () => {
     {
       topic: "review delivery",
       body: "Them and Alex will send the review by Friday. [^1]",
-      text: "Them and Alex will send the review by Friday. ",
+      text: "Them and Alex will send the review by Friday.",
     },
     {
       topic: "评审交接",
@@ -110,7 +113,7 @@ describe("Meeting fact protocol (#2306)", () => {
     });
     expect(parsed.overview?.body.type).toBe("paragraph");
     expect(textOf(parsed.overview?.body ?? { type: "paragraph" })).toBe(
-      "The call covered the review handover. ",
+      "The call covered the review handover.",
     );
   });
 
@@ -130,7 +133,7 @@ describe("Meeting fact protocol (#2306)", () => {
       supersedes: ["P0_prior", "F1"],
     });
     expect(textOf(parsed.facts[0]?.body ?? { type: "paragraph" })).toBe(
-      "Them and Alex will send Config/A by Friday. ",
+      "Them and Alex will send Config/A by Friday.",
     );
     expect(parsed.facts[0]?.body.content?.[0]?.marks?.some((mark) => mark.type === "bold")).toBe(
       true,

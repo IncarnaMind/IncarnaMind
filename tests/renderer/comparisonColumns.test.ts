@@ -764,6 +764,15 @@ describe("Comparison cells", () => {
 
   test("copy uses the selected cells and the Notes clipboard's Sources", async () => {
     cellStateForTest();
+    useAppStore.setState({
+      library: {
+        groups: [],
+        deletedGroups: [],
+        assignments: [],
+        documentWalls: {},
+      } as unknown as ReturnType<typeof useAppStore.getState>["library"],
+    });
+    onTestFinished(() => useAppStore.setState({ library: null }));
     const { editor } = await boundTable();
     const handle = cellHandle(editor);
     const selected = [

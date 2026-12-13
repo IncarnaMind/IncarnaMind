@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { plainDeck } from "../tests/helpers/pptx";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -17,7 +18,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -64,13 +64,9 @@ async function captureStill(window: Page, name: string) {
   await window.screenshot({ path: join(STILLS_DIR, `${name}.png`), animations: "disabled" });
 }
 
-function largeWorkbook(typedNumbers: number): Buffer {
+function emptyWorkbook(): Buffer {
   const book = new WorkbookBuilder();
-  const sheet = book.sheet("Model");
-  sheet.text("A1", "Row").text("B1", "Value");
-  for (let row = 2; row <= typedNumbers + 1; row += 1) {
-    sheet.text(`A${row}`, `R${row}`).number(`B${row}`, row);
-  }
+  book.sheet("Model").text("A1", "Prepared by the finance team.");
   return book.xlsx();
 }
 
@@ -82,10 +78,11 @@ const WORDS = {
     ask: "Save the Word brief and hand over the deck and workbook",
     reply: "I saved your note as a Word file and added the deck and workbook to your Library.",
     deckTitle: "Board review",
+    deckKind: "PowerPoint · Version 2",
     wbTitle: "Large model",
     open: "Open",
     check: "Check",
-    whyExact: "Not checked: more than 1,000 typed numbers.",
+    whyExact: "IncarnaMind kept the file but found nothing in it to check.",
   },
   "zh-CN": {
     folder: "港口",
@@ -94,10 +91,11 @@ const WORDS = {
     ask: "保存 Word 简报，并把演示文稿和工作簿加入资料库",
     reply: "已把这篇笔记保存为 Word 文件，并将演示文稿和工作簿加入了资料库。",
     deckTitle: "董事会汇报",
+    deckKind: "PowerPoint · 第 2 版",
     wbTitle: "财务模型",
     open: "打开",
     check: "核对",
-    whyExact: "未核对：手动输入的数字超过 1,000 个。",
+    whyExact: "IncarnaMind 已保留文件，但其中没有可核对的内容。",
   },
 } as const;
 
@@ -145,14 +143,7 @@ for (const language of ["en", "zh-CN"] as const) {
         words.lines.map((text) => ({ text })),
         { folderId },
       );
-      const folderRow = sidebarFolder(window, words.folder).getByTestId("folder-row");
-      if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-        await pointAndClick(window, folderRow);
-      }
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${mindId}`);
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 
       // Prepare deck (v1 then v2 on the same filename to verify deduplication!) and large workbook.
@@ -167,7 +158,7 @@ for (const language of ["en", "zh-CN"] as const) {
         deckV2,
         plainDeck([{ title: words.deckTitle }, { lines: ["The north quay holds 42 boats."] }]),
       );
-      await writeFile(wbSrc, largeWorkbook(1005));
+      await writeFile(wbSrc, emptyWorkbook());
 
       await writeFile(join(bin, "mode"), "hand-over-cards");
       await writeFile(join(bin, "mode.reply"), words.reply);
@@ -212,14 +203,16 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(wordCard.locator(".note-column-made-title")).toHaveText(words.title);
       await expect(wordCard.locator(".note-column-made-title")).not.toContainText(".docx");
       await expect(wordCard.getByTestId("note-column-saved-kind")).toHaveText("Word");
-      await expect(wordCard.getByTestId("note-column-saved-show")).toBeVisible();
-      await expect(wordCard.getByTestId("note-column-saved-show")).toHaveText("");
+      await expect(wordCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
+      await expect(wordCard.getByTestId("note-column-saved-check")).toHaveText(words.check);
+      await expect(wordCard.getByTestId("note-column-saved-more")).toBeVisible();
 
       const deckCard = cards.nth(1);
       await expect(deckCard).toContainText(words.deckTitle);
-      await expect(deckCard.getByTestId("note-column-saved-kind")).toHaveText("PowerPoint");
+      await expect(deckCard.getByTestId("note-column-saved-kind")).toHaveText(words.deckKind);
       await expect(deckCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
       await expect(deckCard.getByTestId("note-column-saved-check")).toHaveText(words.check);
+      await expect(deckCard.getByTestId("note-column-saved-more")).toBeVisible();
       await expect(deckCard.getByTestId("note-column-saved-why")).toHaveCount(0);
 
       const wbCard = cards.nth(2);
@@ -227,6 +220,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(wbCard.getByTestId("note-column-saved-kind")).toHaveText("Excel");
       await expect(wbCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
       await expect(wbCard.getByTestId("note-column-saved-check")).toHaveCount(0);
+      await expect(wbCard.getByTestId("note-column-saved-more")).toBeVisible();
       await expect(wbCard.getByTestId("note-column-saved-why")).toHaveText(words.whyExact);
 
       // Every card keeps its actions on the title's row in the 360px column.
@@ -265,13 +259,14 @@ for (const language of ["en", "zh-CN"] as const) {
         await setWindowSize(app, window, 1440, 900);
       }
 
-      // Clicking Check on the handed-over deck opens its Check Note tab.
+      // Clicking Check on the handed-over deck opens the file with its Check (#4170).
       const deckCheck = window
         .getByTestId("note-column-saved")
         .nth(1)
         .getByTestId("note-column-saved-check");
       await pointAndClick(window, deckCheck);
-      await expect(frontMind(window)).not.toHaveAttribute("data-mind-id", mindId);
+      await expect(window.getByTestId("viewer")).toBeVisible();
+      await expect(window.getByTestId("file-check")).toBeVisible();
 
       // Return to the original Note tab, then click Open on the handed-over deck to open the Library Document.
       await pointAndClick(
@@ -331,14 +326,7 @@ test("short, 60-character, and Chinese file names keep one single-row card shape
       [{ text: "The north quay holds 42 boats." }],
       { folderId },
     );
-    const folderRow = sidebarFolder(window, "Harbour").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await pointAndClick(window, folderRow);
-    }
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 
     const shortDeck = join(sources, `${shortName}.pptx`);

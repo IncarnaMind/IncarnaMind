@@ -73,7 +73,7 @@ async function selectWords(window: Page, line: Locator, words: string, more = 0)
 
 test("Shorten applies at once and the line names the paragraph it changed; ⌘Z takes it back; the Citation is still checked", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { window } = await launchApp(dataDir, { fakeChat: true });
+  const { window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -135,7 +135,7 @@ test("Shorten applies at once and the line names the paragraph it changed; ⌘Z 
 
 test("a whole Mind restructured with ⌘A and ⌘J keeps its headings, lists and Citation, applied at once, and Undo takes it back in one step (#703)", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { window } = await launchApp(dataDir, { fakeChat: true });
+  const { window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -250,7 +250,7 @@ test("a whole Mind restructured with ⌘A and ⌘J keeps its headings, lists and
 });
 
 test("⌘J with text selected says what to change in the selection menu's field, in Chinese; the change applies at once, ⌘Z takes it back, and the line fits a narrow window", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -316,7 +316,7 @@ test("⌘J with text selected says what to change in the selection menu's field,
 });
 
 test("⌘J's change streams in and applies paragraph by paragraph, with Writing… on the next; the line says why; Stop keeps what is finished (#202)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1280, 820);

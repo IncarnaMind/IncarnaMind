@@ -16,6 +16,7 @@ export const inChange = (citation: Citation, inside: boolean): boolean =>
 /** A Citation's footnote subject, as the writers name it. */
 export const subjectOf = (citation: Citation): FootnoteSubject => ({
   documentId: citation.work.documentId,
+  documentName: citation.work.documentName ?? null,
   contentHash: citation.work.contentHash ?? null,
   location: citation.work.location,
   unverified: citation.footnote.unverified,

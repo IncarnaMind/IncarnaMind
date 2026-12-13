@@ -5,10 +5,10 @@ import { part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   exportFromMenu,
-  launchApp,
   nameMind,
   newMind,
   openExportOptions,
@@ -16,10 +16,9 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * What a file holds of the sentences whose check isn't good, and what the line
@@ -49,23 +48,20 @@ const WRONG = "Harbours publish the times of high water every 6 months.";
 test("a Contradicted sentence goes into a Word file as a comment and the line says so; a PDF, or Word with the option off, says it went out unmarked, in English and Chinese", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchWithOwnAi(dataDir, { home: sources });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await newMind(window);
   await nameMind(window, "Memo");
   const editor = window.getByTestId("mind-editor");
   await editor.click();
   await window.keyboard.type(WRONG);
-  const line = editor.locator(":scope > p").first();
-  await slideSelect(window, line, "Harbours", { line, words: "months." });
-  await pointAndClick(
-    window,
-    window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
-  );
-  await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted");
+  await checkNote(window);
+  await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted", {
+    timeout: 30_000,
+  });
   await useOutputLocation(window, out);
 
   // Word: a comment on the sentence, counted on the line.
@@ -73,8 +69,11 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await exportFromMenu(window, "docx");
   const comments = result.getByTestId("export-comments");
   await expect(comments).toHaveText("1 check comment");
-  // The last part before Change.
-  await expect(result.getByTestId("export-done")).toContainText(/1 check comment\s*·\s*Change$/);
+  // The last part before Change on the saved line, with the note's check state below it.
+  await expect(
+    result.getByTestId("export-done").locator(":scope > div > span").first(),
+  ).toContainText(/1 check comment\s*·\s*Change$/);
+  await expect(result.getByTestId("export-unchecked")).toHaveText("1 needs a look");
   await expect(result.getByTestId("export-tracked")).toHaveCount(0);
   await expect(result.getByTestId("export-unmarked")).toHaveCount(0);
   const word = unzip(await readFile(join(out, "Memo.docx")));

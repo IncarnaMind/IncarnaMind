@@ -42,7 +42,7 @@ test.afterEach(async () => {
 });
 
 test("the chip, its menu, Settings › AI and the steps show a model's name with its id on hover, and the menu's search finds it by either, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);

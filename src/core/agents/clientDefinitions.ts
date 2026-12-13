@@ -3,18 +3,27 @@
  * derived `NoteConversationClientId` and `SealedCheckClientId` types; #351, ADR-0019, #4049).
  */
 import type { AgentClientId, AgentLaunch, AgentSetupKind } from "../api";
+import {
+  type ClientPlatform,
+  claudeCodeCommand,
+  commandWords,
+  cursorLink,
+  envFlags,
+  mcpServersSnippet,
+  quote,
+  SERVER_KEY,
+  serverEntry,
+  typedSnippet,
+} from "./clientCommands";
 
-export type ClientPlatform = "darwin" | "win32" | "linux" | (string & {});
-
-function toBase64(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
-/** The name IncarnaMind has in every agent's settings. */
-export const SERVER_KEY = "incarnamind";
+export {
+  type ClientPlatform,
+  claudeCodeCommand,
+  cursorLink,
+  mcpServersSnippet,
+  SERVER_KEY,
+  serverEntry,
+};
 
 export type SettingsFormat = "mcp-servers-json" | "codex-toml";
 
@@ -47,6 +56,8 @@ export interface ClientDefinition {
   installs?: Partial<Record<"darwin" | "win32" | "linux", readonly (readonly string[])[]>>;
   /** The commands it puts on the PATH. */
   commands?: readonly string[];
+  /** Subset of `commands` that can run Note conversations when others launch an IDE (#4049). */
+  noteCommands?: readonly string[];
   /** Its program under the home folder, where its installer puts it off the PATH. */
   homePrograms?: readonly (readonly string[])[];
   /** Its id as an extension of a code editor (`publisher.name`). */
@@ -97,6 +108,12 @@ export interface ClientDefinition {
    * because its ACP session opens while MCP tool discovery connects asynchronously (#4049).
    */
   waitsForToolsListed?: true;
+  /**
+   * Accepts MCP 2026-07-28 `server/discover` as initial session readiness before prompting
+   * (Goose 1.61.1 defers `tools/list` until `session/prompt`), while still requiring that first
+   * request's `tools/list` to succeed with at least one Tool (#4049).
+   */
+  acceptsDiscoverAsReady?: true;
   /** Where the User gets this command-line AI when it isn't installed on this computer. */
   installUrl?: string;
 }
@@ -270,6 +287,8 @@ const CLIENT_DEFINITIONS = [
     name: "OpenCode",
     setup: "command",
     noteConversation: true,
+    sealedCheck: true,
+    waitsForToolsListed: true,
     installUrl: "https://opencode.ai/docs/",
     command: (launch, platform) =>
       [
@@ -315,6 +334,8 @@ const CLIENT_DEFINITIONS = [
     name: "Antigravity",
     otherNames: ["Google Antigravity", "Gemini"],
     setup: "file",
+    noteConversation: true,
+    installUrl: "https://www.antigravity.google/",
     installs: {
       darwin: [["Antigravity.app"], ["Antigravity IDE.app"]],
       win32: [
@@ -322,7 +343,12 @@ const CLIENT_DEFINITIONS = [
         ["antigravity", "Antigravity.exe"],
       ],
     },
-    commands: ["antigravity-ide", "agy-ide"],
+    commands: ["agy", "antigravity-ide", "agy-ide"],
+    noteCommands: ["agy"],
+    homePrograms: [
+      [".local", "bin", "agy"],
+      [".local", "bin", "agy.exe"],
+    ],
     files: [{ path: [".gemini", "config", "mcp_config.json"], format: "mcp-servers-json" }],
     // https://www.antigravity.google/docs/skills (global skills, Antigravity 2.0 and the IDE).
     skills: [[".gemini", "config", "skills"]],
@@ -333,6 +359,8 @@ const CLIENT_DEFINITIONS = [
     name: "Gemini CLI",
     otherNames: ["Gemini"],
     setup: "command",
+    noteConversation: true,
+    installUrl: "https://github.com/google-gemini/gemini-cli",
     command: (launch, platform) =>
       [
         "gemini mcp add -s user",
@@ -341,7 +369,10 @@ const CLIENT_DEFINITIONS = [
         ...commandWords(launch, platform),
       ].join(" "),
     commands: ["gemini"],
-    homePrograms: [[".local", "bin", "gemini"]],
+    homePrograms: [
+      [".local", "bin", "gemini"],
+      [".local", "bin", "gemini.exe"],
+    ],
     // https://geminicli.com/docs/cli/skills/ (user skills; the shared alias comes first).
     skills: [SHARED_SKILLS, [".gemini", "skills"]],
   },
@@ -505,6 +536,21 @@ const CLIENT_DEFINITIONS = [
     skills: [SHARED_SKILLS, [".kimi-code", "skills"]],
   },
   {
+    // https://block.github.io/goose/docs/getting-started/using-extensions: interactive `goose configure`
+    // or Desktop Extensions screen; Note conversations pass our server per session over ACP v1 (#4049).
+    id: "goose",
+    name: "Goose",
+    setup: "manual",
+    noteConversation: true,
+    acceptsDiscoverAsReady: true,
+    installUrl: "https://block.github.io/goose/",
+    commands: ["goose"],
+    homePrograms: [
+      [".local", "bin", "goose"],
+      [".local", "bin", "goose.exe"],
+    ],
+  },
+  {
     // https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide
     // gives ~/.workbuddy/mcp.json for every project.
     id: "workbuddy",
@@ -538,6 +584,7 @@ const CLIENT_DEFINITIONS = [
       [".minimax-code", "mcode.cmd"],
     ],
   },
+  { id: "custom-acp", name: "", setup: "manual", noteConversation: true },
   { id: "other", name: "", setup: "manual" },
 ] as const satisfies readonly ClientDefinition[];
 
@@ -551,17 +598,28 @@ export type NoteConversationClientId = Extract<
 
 /** Every client whose definition enables direct Note conversations, in catalog order. */
 export const NOTE_CONVERSATION_CLIENTS: readonly NoteConversationClientId[] =
-  CLIENT_DEFINITIONS.flatMap((client) =>
-    "noteConversation" in client && client.noteConversation === true ? [client.id] : [],
-  );
+  CLIENT_DEFINITIONS.flatMap((c) => ("noteConversation" in c && c.noteConversation ? [c.id] : []));
+
+const flagSet = (flag: "noteConversation" | "sealedCheck" | "waitsForToolsListed") =>
+  new Set<string>(AGENT_CLIENT_DEFINITIONS.flatMap((c) => (c[flag] ? [c.id] : [])));
 
 const NOTE_CONVERSATION_CLIENT_SET: ReadonlySet<string> = new Set(NOTE_CONVERSATION_CLIENTS);
+const SEALED_CHECK_CLIENT_SET: ReadonlySet<string> = flagSet("sealedCheck");
+const WAITS_FOR_TOOLS_LISTED_SET: ReadonlySet<string> = flagSet("waitsForToolsListed");
+const COMMAND_LINE_PROGRAM_SET: ReadonlySet<string> = new Set(
+  CLIENT_DEFINITIONS.flatMap((c) =>
+    !("chat" in c && c.chat) &&
+    (("commands" in c && c.commands.length > 0) ||
+      ("homePrograms" in c && c.homePrograms.length > 0))
+      ? [c.id]
+      : [],
+  ),
+);
 
 /** Whether `client` is a command-line AI whose definition enables direct Note conversations. */
 export const isNoteConversationClient = (
-  client: string | null | undefined,
-): client is NoteConversationClientId =>
-  typeof client === "string" && NOTE_CONVERSATION_CLIENT_SET.has(client);
+  c: string | null | undefined,
+): c is NoteConversationClientId => typeof c === "string" && NOTE_CONVERSATION_CLIENT_SET.has(c);
 
 /** Command-line AIs whose definitions support sealed background Checks. */
 export type SealedCheckClientId = Extract<
@@ -569,96 +627,22 @@ export type SealedCheckClientId = Extract<
   { readonly sealedCheck: true }
 >["id"];
 
-const SEALED_CHECK_CLIENT_SET: ReadonlySet<string> = new Set(
-  CLIENT_DEFINITIONS.flatMap((client) =>
-    "sealedCheck" in client && client.sealedCheck === true ? [client.id] : [],
-  ),
-);
-
 /** Whether `client` is a command-line AI whose definition supports sealed background Checks. */
-export const isSealedCheckClient = (
-  client: string | null | undefined,
-): client is SealedCheckClientId =>
-  typeof client === "string" && SEALED_CHECK_CLIENT_SET.has(client);
-
-const WAITS_FOR_TOOLS_LISTED_SET: ReadonlySet<string> = new Set(
-  CLIENT_DEFINITIONS.flatMap((client) =>
-    "waitsForToolsListed" in client && client.waitsForToolsListed === true ? [client.id] : [],
-  ),
-);
+export const isSealedCheckClient = (c: string | null | undefined): c is SealedCheckClientId =>
+  typeof c === "string" && SEALED_CHECK_CLIENT_SET.has(c);
 
 /** Whether sealed Checks on `client` wait for our MCP server's initial `tools/list`. */
-export const clientWaitsForToolsListed = (client: string | null | undefined): boolean =>
-  typeof client === "string" && WAITS_FOR_TOOLS_LISTED_SET.has(client);
-
-const COMMAND_LINE_PROGRAM_SET: ReadonlySet<string> = new Set(
-  CLIENT_DEFINITIONS.flatMap((client) => {
-    const isChat = "chat" in client && client.chat === true;
-    const hasCli =
-      ("commands" in client && client.commands.length > 0) ||
-      ("homePrograms" in client && client.homePrograms.length > 0);
-    return !isChat && hasCli ? [client.id] : [];
-  }),
-);
+export const clientWaitsForToolsListed = (c: string | null | undefined): boolean =>
+  typeof c === "string" && WAITS_FOR_TOOLS_LISTED_SET.has(c);
 
 /** Non-chat programs with a command line (not desktop chat apps like Claude Desktop). */
-export const isCommandLineProgram = (client: string | null | undefined): boolean =>
-  typeof client === "string" && COMMAND_LINE_PROGRAM_SET.has(client);
+export const isCommandLineProgram = (c: string | null | undefined): boolean =>
+  typeof c === "string" && COMMAND_LINE_PROGRAM_SET.has(c);
 
-/**
- * Whether the Note's foot should tell the User to ask `client` in its own window: true only for
- * non-chat programs whose definition does not run in a Note's conversation (#4049).
- */
-export const asksOutsideNote = (client: string | null | undefined): boolean =>
-  isCommandLineProgram(client) && !isNoteConversationClient(client);
-
-/** The server's entry, as most agents' `mcpServers` settings take it. */
-export const serverEntry = (launch: AgentLaunch) => ({
-  command: launch.command,
-  args: launch.args,
-  env: launch.env,
-});
-
-/** Settings to paste: `{ "mcpServers": { "incarnamind": … } }`. */
-export const mcpServersSnippet = (launch: AgentLaunch) =>
-  `${JSON.stringify({ mcpServers: { [SERVER_KEY]: serverEntry(launch) } }, null, 2)}\n`;
-
-/** Settings to paste where the agent's screen asks for the server's `type`. */
-const typedSnippet = (launch: AgentLaunch) =>
-  `${JSON.stringify({ mcpServers: { [SERVER_KEY]: { type: "stdio", ...serverEntry(launch) } } }, null, 2)}\n`;
-
-/** A word quoted for the User's shell: Windows' (PowerShell) or a POSIX one. */
-function quote(word: string, platform: ClientPlatform): string {
-  if (platform === "win32") return `"${word.replaceAll('"', '`"')}"`;
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
-}
-
-/** The server's environment as a command's flags: `--env NAME=value` for each. */
-function envFlags(flag: string, launch: AgentLaunch, platform: ClientPlatform): string[] {
-  return Object.entries(launch.env).flatMap(([name, value]) => [
-    flag,
-    quote(`${name}=${value}`, platform),
-  ]);
-}
-
-/** The server's command and its arguments, quoted for the User's shell. */
-const commandWords = (launch: AgentLaunch, platform: ClientPlatform) =>
-  [launch.command, ...launch.args].map((word) => quote(word, platform));
-
-/** The line that adds IncarnaMind to Claude Code, for every project. */
-export function claudeCodeCommand(launch: AgentLaunch, platform: ClientPlatform): string {
-  return [
-    "claude mcp add --scope user",
-    // Claude Code's variadic --env consumes a server name placed after it (#1998).
-    SERVER_KEY,
-    ...envFlags("--env", launch, platform),
-    "--",
-    ...commandWords(launch, platform),
-  ].join(" ");
-}
-
-/** Cursor's install link: it shows the server and asks the User to install it. */
-export function cursorLink(launch: AgentLaunch): string {
-  const config = toBase64(JSON.stringify(serverEntry(launch)));
-  return `cursor://anysphere.cursor-deeplink/mcp/install?name=${SERVER_KEY}&config=${encodeURIComponent(config)}`;
+/** Whether a connection needs the Note's handoff line (#4049). */
+export function asksOutsideNote(c: string | null | undefined): boolean {
+  if (c === undefined || isNoteConversationClient(c)) return false;
+  return (
+    c === "other" || isCommandLineProgram(c) || !AGENT_CLIENT_DEFINITIONS.some((d) => d.id === c)
+  );
 }

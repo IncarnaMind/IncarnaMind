@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { countFor, countText } from "../src/shared/wordCount";
+import { allItems, openAll, openAllItemMenu } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -17,9 +18,9 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
   WORD_KEY,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A Mind's page holds only its text (#908; DESIGN.md › A Mind's page: only its
@@ -84,9 +85,9 @@ const menuItemIds = (menu: Locator) =>
     .evaluateAll((items) => items.map((item) => item.getAttribute("data-testid") ?? ""));
 
 test("the page starts with its text; the ⋯ in its tab strip opens by click and by keyboard, in the sidebar row's order, with the counts first", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await newMind(window);
   await enterContent(window);
@@ -119,30 +120,36 @@ test("the page starts with its text; the ⋯ in its tab strip opens by click and
     "mind.check",
     "mind.tieOut",
     "mind.exportMenu",
-    "mind.history",
     "page-more",
     "—",
     "mind.moveTo",
     "mind.rename",
     "page-style",
+    "page-versions",
+    "page-split",
     "—",
     "mind.delete",
   ]);
   await window.keyboard.press("Escape");
   await expect(menu).toBeHidden();
-  const row = window.getByTestId("mind-row");
-  await row.hover();
-  await row.getByTestId("mind-menu").click();
-  const rowItems = await menuItemIds(row.getByTestId("mind-actions"));
+  await openAll(window);
+  const rowItems = await menuItemIds(await openAllItemMenu(window, allItems(window).first()));
   await window.keyboard.press("Escape");
+  await window.getByTestId("mind-tab").first().click();
   expect(pageItems.length).toBeGreaterThan(5);
-  // Minus what only the row offers (opening a Mind that is open), with Style before Delete, which
-  // is last: about ten rows (#3766). The More row is the page's own.
+  // Minus what only the row offers (opening a Mind that is open), with Style and Split view before
+  // Delete, which is last: about ten rows (#3766, #4189). The More row is the page's own.
   const shared = rowItems
     .filter((id) => !["mind.open", "mind.openTab"].includes(id))
     .map((id) => (id === "mind-more" ? "page-more" : id));
-  expect(pageItems).toEqual([...shared.slice(0, -1), "page-style", "mind.delete"]);
-  expect(pageItems).toHaveLength(10);
+  expect(pageItems).toEqual([
+    ...shared.slice(0, -1),
+    "page-style",
+    "page-versions",
+    "page-split",
+    "mind.delete",
+  ]);
+  expect(pageItems).toHaveLength(11);
   // What the menu no longer holds is in ⌘K, each once.
   for (const [id, words] of [
     ["mind.citationStyle", "Citation style"],
@@ -211,9 +218,9 @@ for (const language of ["en", "zh-CN"] as const) {
   // The window's narrowest, 900px, leaves the page about 600px beside the sidebar and the assistant.
   for (const width of [1100, 900]) {
     test(`the page and its ⋯ hold at ${width}px in ${language}, the counts in the language's words`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir);
+      await assertNoBuiltInChatModel(window);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, width, 760);
       await newMind(window);
@@ -269,9 +276,9 @@ for (const language of ["en", "zh-CN"] as const) {
 }
 
 test("Style › in the page's ⋯ opens its choices beside it by pointer and by keyboard; a choice shows on the page at once, and Other fonts… opens the list", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await newMind(window);
   await enterContent(window);

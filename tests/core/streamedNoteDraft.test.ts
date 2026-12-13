@@ -23,6 +23,7 @@ import { createOwnAi } from "../../src/main/ownAi";
 import { buildAgentShim, connectModernAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { part, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, readMind, writeMind } from "../helpers/minds";
 
@@ -179,6 +180,19 @@ describe("Streamed Note drafts through Core (#4046 Part 2)", () => {
     );
     const fullTable = complete.find((b) => b.type === "table");
     expect(fullTable?.content).toHaveLength(3);
+
+    const partialFullWidth = markdownToBlocks(
+      "｜ 港口 ｜ 班次 ｜\n｜ --- ｜ --- ｜\n｜ 北港 ｜ 900 ｜\n｜ 南港 ｜",
+      { streaming: true, completeTableRows: true },
+    );
+    const fwTable = partialFullWidth.find((b) => b.type === "table");
+    expect(fwTable?.content).toHaveLength(2);
+
+    const completeFullWidth = markdownToBlocks(
+      "｜ 港口 ｜ 班次 ｜\n｜ --- ｜ --- ｜\n｜ 北港 ｜ 900 ｜\n｜ 南港 ｜ 800 ｜\n",
+      { streaming: true, completeTableRows: true },
+    );
+    expect(completeFullWidth.find((b) => b.type === "table")?.content).toHaveLength(3);
   });
 
   // protects=Stop mid-write clears the live draft immediately and leaves Yjs, SQLite, and Word (.docx) export free of streamed text (#4046); fails_when=streamed text leaks into Word export mid-write or survives Stop
@@ -232,8 +246,9 @@ describe("Streamed Note drafts through Core (#4046 Part 2)", () => {
     const midExport = await core.exportMind(mindId, { format: "markdown" });
     expect(new TextDecoder().decode(midExport.data)).not.toContain("SECRET_UNLANDED_DRAFT_TEXT");
     const midDocx = await core.exportMind(mindId, { format: "docx" });
-    expect(midDocx.data.byteLength).toBeGreaterThan(0);
-    expect(new TextDecoder().decode(midDocx.data)).not.toContain("SECRET_UNLANDED_DRAFT_TEXT");
+    const midWordXml = part(unzip(midDocx.data), "word/document.xml");
+    expect(midWordXml).toContain("Opening paragraph.");
+    expect(midWordXml).not.toContain("SECRET_UNLANDED_DRAFT_TEXT");
 
     // Stop mid-write clears immediately and leaves Note untouched.
     await core.stopInNote(convOf(start));
@@ -626,7 +641,7 @@ rl.on("line", (line) => {
     });
 
     const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
-    const emptyMind = await core.createMind({ title: "Blank note", folderId: harbourId });
+    const emptyMind = await core.createMind({ folderId: harbourId });
     emptyMindId = emptyMind.id;
     const blockAId = String(readMind(mindClient).child(0).attrs.id ?? "");
     const blockSecondId = String(readMind(mindClient).child(1).attrs.id ?? "");
@@ -770,7 +785,7 @@ rl.on("line", (line) => {
     });
 
     const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
-    const emptyMind = await core.createMind({ title: "Empty target", folderId: harbourId });
+    const emptyMind = await core.createMind({ folderId: harbourId });
     emptyMindId = emptyMind.id;
     writeMind(mindClient, [
       note("Keep before. Old middle. Keep after."),
@@ -1823,5 +1838,303 @@ rl.on("line", (line) => {
       "[cite:abc\ncontinuation",
       "[cite:abc\ncontinuation]",
     ]);
+  });
+
+  // protects=a versionless ¶0+ propose_changes into an untitled or titled empty Note streams live and lands without read_mind, while a Note holding a non-prose Block (codeBlock) does not stream as emptyNote (#4033, #4046, #4161); fails_when=versionless empty-Note stream stalls waiting for version or a non-empty Note streams as empty
+  it("streams versionless ¶0+ into untitled and titled empty Notes and does not treat a code-block-only Note as empty", async () => {
+    const emptyMid = gate();
+    const emptyRelease = gate();
+    const titledMid = gate();
+    const titledRelease = gate();
+    const storedMid = gate();
+    const storedRelease = gate();
+    const codeMid = gate();
+    const codeRelease = gate();
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (
+        request.prompt.includes("write empty draft") ||
+        request.prompt.includes("heading only") ||
+        request.prompt.includes("stored title")
+      ) {
+        const isTitled = request.prompt.includes("heading only");
+        const isStored = request.prompt.includes("stored title");
+        const callId = isTitled ? "c-titled" : isStored ? "c-stored" : "c-empty";
+        const mid = isTitled ? titledMid : isStored ? storedMid : emptyMid;
+        const release = isTitled ? titledRelease : isStored ? storedRelease : emptyRelease;
+        request.progress?.({ kind: "tool", name: "propose_changes" });
+        request.progress?.({
+          kind: "draft",
+          callId,
+          mindId: targetId,
+          changes: [{ index: 0, paragraph: "¶0+", textDelta: "Direct streamed opening." }],
+        });
+        mid.reached();
+        await release.shut;
+        const res = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              changes: [{ paragraph: "¶0+", text: "Direct streamed opening." }],
+            },
+          }),
+        );
+        expect(res.status).toBe("applied");
+        return { kind: "finished", reply: "Wrote opening." };
+      }
+      request.progress?.({ kind: "tool", name: "propose_changes" });
+      request.progress?.({
+        kind: "draft",
+        callId: "c-code-nonempty",
+        mindId: targetId,
+        changes: [{ index: 0, paragraph: "¶0+", textDelta: "Should stay held without version." }],
+      });
+      codeMid.reached();
+      await codeRelease.shut;
+      const denied = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          changes: [{ paragraph: "¶0+", text: "Should stay held without version." }],
+        },
+      })) as { isError?: boolean };
+      expect(denied.isError).toBe(true);
+      return { kind: "finished", reply: "Refused as non-empty." };
+    });
+
+    const { core, harbourId, drafts, ended } = await setupEnv(run);
+
+    const empty = await core.createMind({ folderId: harbourId });
+    const emptyClient = await connectToMind(core, empty.id);
+    await writeMind(emptyClient, [note("")]);
+    onTestFinished(() => emptyClient.doc.destroy());
+
+    await core.askInNote({ mindId: empty.id, words: "write empty draft" });
+    await emptyMid.at;
+    const emptySnaps = await core.noteDrafts();
+    expect(emptySnaps).toHaveLength(1);
+    expect(emptySnaps[0]).toMatchObject({
+      mindId: empty.id,
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "top" }, text: "Direct streamed opening." }],
+    });
+    emptyRelease.open();
+    await ended(1);
+    expect(drafts.some((e) => e.kind === "landing" && e.mindId === empty.id)).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+
+    const titledOnly = await core.createMind({ folderId: harbourId, title: "Q3 Review" });
+    const titledClient = await connectToMind(core, titledOnly.id);
+    await writeMind(titledClient, [
+      {
+        type: "heading",
+        attrs: { id: "draft-heading-1", level: 1 },
+        content: [{ type: "text", text: "Q3 Review" }],
+      },
+      note(""),
+    ]);
+    onTestFinished(() => titledClient.doc.destroy());
+
+    await core.askInNote({ mindId: titledOnly.id, words: "try versionless on heading only" });
+    await titledMid.at;
+    const titledSnaps = await core.noteDrafts();
+    expect(titledSnaps).toHaveLength(1);
+    expect(titledSnaps[0]).toMatchObject({
+      mindId: titledOnly.id,
+      mode: "apply",
+      parts: [
+        {
+          index: 0,
+          anchor: { kind: "after", blockId: "draft-heading-1" },
+          text: "Direct streamed opening.",
+        },
+      ],
+    });
+    titledRelease.open();
+    await ended(2);
+    expect(drafts.some((e) => e.kind === "landing" && e.mindId === titledOnly.id)).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+
+    const storedTitle = await core.createMind({ folderId: harbourId, title: "Q3 Review" });
+    const storedClient = await connectToMind(core, storedTitle.id);
+    await writeMind(storedClient, [note("")]);
+    onTestFinished(() => storedClient.doc.destroy());
+
+    await core.askInNote({ mindId: storedTitle.id, words: "try versionless on stored title" });
+    await storedMid.at;
+    const storedSnaps = await core.noteDrafts();
+    expect(storedSnaps).toHaveLength(1);
+    expect(storedSnaps[0]).toMatchObject({
+      mindId: storedTitle.id,
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "top" }, text: "Direct streamed opening." }],
+    });
+    storedRelease.open();
+    await ended(3);
+    expect(drafts.some((e) => e.kind === "landing" && e.mindId === storedTitle.id)).toBe(true);
+    expect(await core.noteDrafts()).toEqual([]);
+
+    const codeOnly = await core.createMind({ folderId: harbourId });
+    const codeClient = await connectToMind(core, codeOnly.id);
+    await writeMind(codeClient, [
+      {
+        type: "codeBlock",
+        attrs: { id: "draft-code-1", language: "ts" },
+        content: [{ type: "text", text: "const x = 1;" }],
+      },
+    ]);
+    onTestFinished(() => codeClient.doc.destroy());
+
+    await core.askInNote({ mindId: codeOnly.id, words: "try versionless on code block" });
+    await codeMid.at;
+    expect(await core.noteDrafts()).toEqual([]);
+    codeRelease.open();
+    await ended(4);
+    expect(drafts.some((e) => e.mindId === codeOnly.id)).toBe(false);
+  });
+
+  // protects=a streamed Claude Code call cut off mid-word, mid-escape (\\, \\u00, lone high surrogate), or mid-table (ASCII | and full-width ｜) through core.askInNote decodes only complete characters, leaks nothing to Word/Markdown export, and clears cleanly on core.stopInNote (#4046); fails_when=partial escapes/surrogates leak, exports include draft text, or Stop leaves a draft behind
+  it("handles streamed calls cut off mid-word, mid-escape, and mid-table through core.askInNote (#4046)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "own-ai-cutoff-core-"));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const bin = join(dir, "bin");
+    const conversations = join(dir, "conv");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(conversations, { recursive: true });
+
+    const scriptPath = join(bin, "fake-claude-cutoff.mjs");
+    await writeFile(
+      scriptPath,
+      `import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("2.1.330 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth" || args[0] === "purge") process.exit(0);
+const say = (v) => process.stdout.write(JSON.stringify(v) + "\\n");
+const part = (event) => say({ type: "stream_event", event });
+const CUTOFFS = {
+  "cut-mid-word": ['"text":"North Harbor winter ', 'cross'],
+  "cut-mid-escape": ['"text":"Line 1 \\\\"ok\\\\"\\\\nLine 2 \\\\u00e9 ', '\\\\', 'u00'],
+  "cut-mid-surrogate": ['"text":"Ferry ', '\\\\uD83D'],
+  "cut-mid-table-ascii": ['"text":"| Port | Trips |\\\\n| --- | --- |\\\\n| North | 900 |\\\\n| South |'],
+  "cut-mid-table-fw": ['"text":"｜ 港口 ｜ 班次 ｜\\\\n｜ --- ｜ --- ｜\\\\n｜ 北港 ｜ 900 ｜\\\\n｜ 南港 ｜'],
+};
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+rl.on("line", (line) => {
+  const v = JSON.parse(line);
+  if (v.type === "control_request") {
+    if (v.request?.subtype === "interrupt") { process.exit(0); }
+    say({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: { models: [], current_permission_mode: "default", hooks_applied: true, hook_on_failure_supported: true } } });
+    return;
+  }
+  if (v.type !== "user") return;
+  say({ ...v, isReplay: true });
+  const rawContent = v.message?.content;
+  const text = typeof rawContent === "string"
+    ? rawContent
+    : Array.isArray(rawContent)
+      ? rawContent.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\\n")
+      : "";
+  const mindId = text.match(/mindId: ([^)]+)\\)/)?.[1] ?? "";
+  const key = Object.keys(CUTOFFS).find((k) => text.includes(k)) ?? "cut-mid-word";
+  say({ type: "system", subtype: "init", session_id: "sess-" + key, tools: ["mcp__incarnamind__propose_changes"], mcp_servers: [{ name: "incarnamind", status: "connected" }], model: "claude-sonnet-5-5" });
+  part({ type: "message_start", message: {} });
+  part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_" + key, name: "mcp__incarnamind__propose_changes", input: {} } });
+  const pieces = ['{"mindId":"' + mindId + '","changes":[{"paragraph":"¶end+",', ...CUTOFFS[key]];
+  for (const piece of pieces) {
+    part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: piece } });
+  }
+  // Hold open until core.stopInNote aborts the child process (call cut off mid-stream).
+});
+`,
+    );
+
+    const command = process.platform === "win32" ? join(bin, "claude.cmd") : join(bin, "claude");
+    if (process.platform === "win32") {
+      await writeFile(command, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`);
+    } else {
+      await writeFile(command, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`);
+      await chmod(command, 0o755);
+    }
+
+    const ownAi = createOwnAi({ conversations, command });
+    const { core, mindId, mindClient, drafts, ended } = await setupEnv(ownAi);
+
+    const cases: {
+      tag: string;
+      expectedDraft: string;
+      leakNeedle: string;
+      tableRows?: number;
+    }[] = [
+      {
+        tag: "cut-mid-word",
+        expectedDraft: "North Harbor winter cross",
+        leakNeedle: "North Harbor winter cross",
+      },
+      {
+        tag: "cut-mid-escape",
+        expectedDraft: 'Line 1 "ok"\nLine 2 é ',
+        leakNeedle: "Line 1",
+      },
+      {
+        tag: "cut-mid-surrogate",
+        expectedDraft: "Ferry ",
+        leakNeedle: "Ferry",
+      },
+      {
+        tag: "cut-mid-table-ascii",
+        expectedDraft: "| Port | Trips |\n| --- | --- |\n| North | 900 |\n| South |",
+        leakNeedle: "South",
+        tableRows: 2,
+      },
+      {
+        tag: "cut-mid-table-fw",
+        expectedDraft: "｜ 港口 ｜ 班次 ｜\n｜ --- ｜ --- ｜\n｜ 北港 ｜ 900 ｜\n｜ 南港 ｜",
+        leakNeedle: "南港",
+        tableRows: 2,
+      },
+    ];
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const c = cases[i];
+      if (!c) continue;
+      const beforeDraftEvents = drafts.length;
+      const start = await core.askInNote({ mindId, words: `stream ${c.tag}` });
+      await expect
+        .poll(async () => (await core.noteDrafts())[0]?.parts[0]?.text ?? "")
+        .toBe(c.expectedDraft);
+
+      const snap = (await core.noteDrafts())[0];
+      expect(snap?.mindId).toBe(mindId);
+      expect(snap?.parts[0]?.text).not.toMatch(/\\u00|\uD83D/);
+      if (c.tableRows !== undefined) {
+        const blocks = markdownToBlocks(snap?.parts[0]?.text ?? "", {
+          streaming: true,
+          completeTableRows: true,
+        });
+        expect(blocks.find((b) => b.type === "table")?.content).toHaveLength(c.tableRows);
+      }
+
+      // Neither Markdown nor Word (.docx) export leaks any cut-off draft text.
+      const md = new TextDecoder().decode(
+        (await core.exportMind(mindId, { format: "markdown" })).data,
+      );
+      const docx = await core.exportMind(mindId, { format: "docx" });
+      const wordXml = part(unzip(docx.data), "word/document.xml");
+      expect(md).not.toContain(c.leakNeedle);
+      expect(wordXml).toContain("Opening paragraph.");
+      expect(wordXml).not.toContain(c.leakNeedle);
+
+      await core.stopInNote(convOf(start));
+      await ended(i + 1);
+
+      expect(await core.noteDrafts()).toEqual([]);
+      expect(drafts.slice(beforeDraftEvents).some((e) => e.kind === "clear")).toBe(true);
+      expect(readMind(mindClient).textContent).not.toContain(c.leakNeedle);
+      const turns = await core.noteConversation(convOf(start));
+      expect(turns.at(-1)).toMatchObject({ outcome: "stopped", changedCount: 0 });
+    }
   });
 });

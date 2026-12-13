@@ -1,0 +1,27 @@
+import type { messages as english } from "../../en/claim/library";
+
+export const messages = {
+  "claim.library.documents": "{count} 个文档",
+  "claim.library.documents.one": "1 个文档",
+  "claim.library.folder": "“{folder}”中有 {count} 个文档",
+  "claim.library.folder.one": "“{folder}”中有 1 个文档",
+  "claim.library.folders": "{count} 个文件夹",
+  "claim.library.folders.one": "1 个文件夹",
+  "claim.library.name": "{count} 个文档名为“{name}”",
+  "claim.library.name.one": "1 个文档名为“{name}”",
+  "claim.library.note": "笔记“{name}”",
+  "claim.library.notes": "另有 {count} 篇笔记",
+  "claim.library.notes.one": "另有 1 篇笔记",
+  "claim.library.row": "{source}：{fact}",
+  "claim.library.shared": "{count} 个名称由多个文档共用",
+  "claim.library.shared.one": "1 个名称由多个文档共用",
+  "claim.library.source.library": "你的资料库",
+  "claim.library.source.scope": "“{name}”",
+  "claim.library.source.scope.more": "“{name}”等 {total} 项",
+  "claim.library.tag": "{count} 个文档带有标签“{tag}”",
+  "claim.library.tag.one": "1 个文档带有标签“{tag}”",
+  "claim.library.tags": "{count} 个标签",
+  "claim.library.tags.one": "1 个标签",
+  "claim.library.unfiled": "{count} 个文档不在文件夹中",
+  "claim.library.unfiled.one": "1 个文档不在文件夹中",
+} satisfies Record<keyof typeof english, string>;

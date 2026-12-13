@@ -447,12 +447,12 @@ describe("Edit with AI", () => {
     {
       language: "en",
       before: "Spring tides happen at new moon and at full moon ",
-      twice: "[1] Spring tides occur at new and full moon [1].",
+      twice: "Spring tides occur at new moon [1]. They also occur at full moon [1].",
     },
     {
       language: "zh-CN",
       before: "大潮出现在新月和满月前后",
-      twice: "[1] 大潮在新月和满月时出现 [1]。",
+      twice: "大潮出现在新月时 [1]。满月时也会出现 [1]。",
     },
   ])(
     "a rewrite that cites a marked Citation twice writes it once and a copy ($language)",

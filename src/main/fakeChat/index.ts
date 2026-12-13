@@ -30,7 +30,7 @@ import type { ChatModelFactory, MeetingSummaryItem } from "../../core";
 import { searchParts } from "./answers";
 import { isCell } from "./cells";
 import { CHECK_RUN, fakeRestate, fakeSentenceBatch, thinksPastItsRoom } from "./checks";
-import { fakeBrief, fakeClaims, findsClaims } from "./claims";
+import { fakeClaims, findsClaims } from "./claims";
 import { fakeRecordJudgement } from "./confirm";
 import { editParts, fakeEdit } from "./edit";
 import { asksForCitations, helpModelParts, holdsHelp } from "./meetingHelp";
@@ -273,7 +273,6 @@ const GENERATE_HANDLERS: readonly ((options: GenerateOptions) => string | null)[
   fakeRestate,
   fakePlan,
   fakeResearchTags,
-  fakeBrief,
   fakeClaims,
   fakeRecordJudgement,
   fakeSkillDraft,

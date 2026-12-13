@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, DocumentStatus } from "../src/core/api";
 import { MAX_ROWS } from "../src/core/documents/formats/grid";
@@ -8,31 +8,26 @@ import { parseCsv } from "../tests/helpers/csv";
 import { lockedPdf } from "../tests/helpers/lockedPdf";
 import { xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
   askInAssistant,
   checkCard,
   useLocalChatModel as connectLocalChatModel,
-  copyFrom,
   coreOf,
   createDataFolder,
   dismissChatSetup,
-  expectDotsBetweenParts,
   exportFromMenu,
-  interceptOpenDialog,
   launchApp,
   nameMind,
   newMind,
   openExportMore,
   openExportOptions,
-  openLinkedFolder,
   pointAndClick,
   removeDataFolder,
   savedLine,
-  setGroupBeside,
   setLanguage,
   useOutputLocation as setOutputLocation,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
 } from "./app";
 
@@ -83,6 +78,7 @@ async function start(
     fakeChat: true,
     home: library,
     ...(scans && { scans }),
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -108,8 +104,6 @@ async function start(
       { timeout: 60_000 },
     )
     .toBe(true);
-  // Its files are in its Folder, open to their rows (#3613).
-  await openLinkedFolder(window, basename(library));
   await newMind(window);
   return { app, window };
 }
@@ -123,10 +117,6 @@ const WORDS = {
       ["Locked.pdf", /Locked with a password/],
       ["Scan.pdf", /A scan with no text that could be recognized/],
     ],
-    library: {
-      locked: "Password-protected: remove it in its app, then add the copy",
-      scan: "A scan with no text yet",
-    },
     checkRecord: "What couldn’t be read",
   },
   "zh-CN": {
@@ -137,10 +127,6 @@ const WORDS = {
       ["Locked.pdf", /已加密/],
       ["Scan.pdf", /扫描件，未识别出文字/],
     ],
-    library: {
-      locked: "文件设有密码：在它的应用中去掉密码，再添加副本",
-      scan: "这是扫描件，暂时没有文字",
-    },
     checkRecord: "未能读取的文件",
   },
 } as const;
@@ -182,29 +168,19 @@ for (const language of ["en", "zh-CN"] as const) {
 
     await screenshot(window, `answer-unread-${language}`);
 
-    // The Library shows the file in a format not read, with the same reason, and each Document
-    // that couldn't be read with its own.
-    await setGroupBeside(window, true);
-    const unread = window.getByTestId("library-unread");
-    await expect(unread).toContainText(
-      language === "en" ? "1 file couldn’t be read" : "1 个文件未能读取",
-    );
-    await unread.getByTestId("library-unread-show").click();
-    await expect(unread.getByTestId("unread-file")).toHaveText(
-      language === "en" ? /Contract\.doc: Format not read yet/ : /Contract\.doc：暂不支持此格式/,
-    );
-    const libraryRow = (name: string) =>
-      window.getByTestId("library-document").filter({ hasText: name });
-    await expect(libraryRow("Locked").getByTestId("library-fix-reason")).toHaveText(
-      WORDS[language].library.locked,
-    );
-    await expect(libraryRow("Scan").getByTestId("library-fix-reason")).toHaveText(
-      WORDS[language].library.scan,
-    );
-    await screenshot(window, `library-unread-${language}`);
-
-    // Clicking a Document's name opens it.
-    await rows.filter({ hasText: "Scan.pdf" }).getByTestId("unread-file-open").click();
+    // All says the same of everything the User has: each file with why, and a Document's name
+    // opens it.
+    await openAll(window);
+    const unread = window.getByTestId("all-unread");
+    await expect(unread).toContainText(WORDS[language].count);
+    await unread.getByTestId("all-unread-show").click();
+    const listed = unread.getByTestId("unread-file");
+    await expect(listed).toHaveCount(3);
+    for (const [name, reason] of WORDS[language].reasons) {
+      await expect(listed.filter({ hasText: name })).toHaveText(reason);
+    }
+    await screenshot(window, `all-unread-${language}`);
+    await listed.filter({ hasText: "Scan.pdf" }).getByTestId("unread-file-open").click();
     await expect(window.getByTestId("viewer-title")).toHaveText("Scan");
     await app.close();
   });
@@ -240,7 +216,15 @@ for (const language of ["en", "zh-CN"] as const) {
       return folder.id;
     });
     await file("Lamps", harbour);
-    await expect(sidebarFolder(window, "Harbour")).toHaveAttribute("data-count", "1");
+    await expect
+      .poll(() =>
+        bridge.evaluate(async (core, folderId) => {
+          const { assignments } = await core.getLibrary();
+          return assignments.filter((each) => each.groupId === folderId).length;
+        }, harbour),
+      )
+      .toBe(1);
+    await expect(window.getByTestId("assistant-reads")).toContainText("Harbour");
 
     const answer = await askInAssistant(window, "What do tides do?");
     const line = answer.getByTestId("unread-files");
@@ -317,83 +301,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, unread.getByTestId("checks-unread-show"));
     await expectReasons(unread, card, language, app, window, "check");
     await app.close();
-  });
-}
-
-for (const language of ["en", "zh-CN"] as const) {
-  test(`a Verify run says which files in its scope couldn't be read, and why (${language})`, async () => {
-    test.setTimeout(120_000);
-    const outside = await createDataFolder();
-    try {
-      const report = join(outside, "Harbour report.pdf");
-      await writeFile(report, buildPdf([{ lines: ["Harbour report", SENTENCE] }]));
-      const { app, window } = await start(language);
-      await interceptOpenDialog(app, report);
-      await pointAndClick(window, window.getByTestId("plus-menu"));
-      await pointAndClick(window, window.getByTestId("plus-more"));
-      await pointAndClick(window, window.getByTestId("plus-verify-document"));
-      await expect(window.getByTestId("check-card").getByTestId("verify-ask")).toBeVisible();
-      const card = await checkCard(window);
-      await pointAndClick(window, card.getByTestId("verify-check"));
-      await expect(card.getByTestId("verify-done")).toContainText(
-        language === "en" ? "Checked 1 claim" : "已核对 1 条说法",
-      );
-
-      const unread = card.getByTestId("verify-unread");
-      await expect(unread).toContainText(WORDS[language].count);
-      await pointAndClick(window, unread.getByTestId("verify-unread-show"));
-      await expectReasons(unread, card, language, app, window, "verify");
-      await app.close();
-    } finally {
-      await removeDataFolder(outside);
-    }
-  });
-}
-
-for (const language of ["en", "zh-CN"] as const) {
-  test(`beside its PDF, each line of the Verify card wraps only between its parts and none starts or ends with a dot (${language})`, async () => {
-    test.setTimeout(120_000);
-    const outside = await createDataFolder();
-    try {
-      const report = join(
-        outside,
-        "Harbour trade statistics report for the second half of 2026.pdf",
-      );
-      await writeFile(report, buildPdf([{ lines: ["Harbour report", SENTENCE] }]));
-      const { app, window } = await start(language);
-      await interceptOpenDialog(app, report);
-      await pointAndClick(window, window.getByTestId("plus-menu"));
-      await pointAndClick(window, window.getByTestId("plus-more"));
-      await pointAndClick(window, window.getByTestId("plus-verify-document"));
-      await expect(window.getByTestId("check-card").getByTestId("verify-ask")).toBeVisible();
-      const card = await checkCard(window);
-      await pointAndClick(window, card.getByTestId("verify-check"));
-      await expect(card.getByTestId("verify-done")).toContainText(
-        language === "en" ? "Checked 1 claim" : "已核对 1 条说法",
-      );
-      const unread = card.getByTestId("verify-unread");
-      await expect(unread).toContainText(WORDS[language].count);
-
-      // The PDF is open beside the Mind, so the Mind's column is half the window.
-      await setWindowSize(app, window, 1440, 900);
-      await expect(window.getByTestId("viewer")).toBeVisible();
-      await screenshot(window, `verify-wrap-${language}`);
-      // The card is 360px wherever it opens, so its short lines fit; metaLines.spec.ts wraps a long one there.
-      const lines = await card.locator(".meta-line").all();
-      expect(lines.length).toBeGreaterThan(0);
-      for (const row of lines) await expectDotsBetweenParts(row);
-
-      // Copied across its parts, a line reads as one line, "A · B", and within a part the browser copies it.
-      const whole = unread.locator(".meta-line").first();
-      const across = await copyFrom(whole);
-      expect(across.taken).toBe(true);
-      expect(across.text).not.toContain("\n");
-      expect(across.text.split(" · ")).toHaveLength(2);
-      expect((await copyFrom(whole, ".meta-part")).taken).toBe(false);
-      await app.close();
-    } finally {
-      await removeDataFolder(outside);
-    }
   });
 }
 
@@ -594,7 +501,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await screenshot(window, `answer-workbook-${language}`);
 
     // The Document's menu reads it again with the hidden sheets, and the line says only the rows.
-    const document = window.getByTestId("document-list-item").filter({ hasText: "Budget 2026" });
+    await openAll(window);
+    const document = documentInAll(window, "Budget 2026");
+    await document.hover();
     await pointAndClick(window, document.getByTestId("document-file-menu"));
     const menu = window.getByTestId("document-file-actions").filter({ visible: true });
     await expect(menu.getByTestId("document.readHiddenSheets")).toBeVisible();
@@ -615,7 +524,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await screenshot(window, `answer-workbook-hidden-read-${language}`);
 
     // The viewer shows the sheets that were hidden too, so their cells can be cited and read.
-    await pointAndClick(window, document.getByTestId("open-document"));
+    await openDocumentFromAll(window, "Budget 2026");
     await expect(
       window.getByTestId("viewer-sheet-tab").filter({ hasText: "Q3 raw" }),
     ).toBeVisible();

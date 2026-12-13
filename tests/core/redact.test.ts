@@ -1,5 +1,24 @@
 import { describe, expect, test } from "vitest";
-import { redactMessage } from "../../src/core/redact";
+import { redactMessage, redactSecrets } from "../../src/core/redact";
+
+test.each(["eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.fixture", "abc.defghijklmnop"])(
+  "removes the whole dotted bearer value",
+  (token) => {
+    expect(redactSecrets(`Bearer ${token}, next`)).toBe("Bearer [redacted], next");
+  },
+);
+
+test.each([
+  ["$'harbour tide secret'", "$'[redacted]'"],
+  ['$"码头 潮汐 一览"', '$"[redacted]"'],
+  ["$'harbour\\'s tide secret'", "$'[redacted]'"],
+  ['$"harbour \\"tide\\" secret"', '$"[redacted]"'],
+  ["harbour\\ tide\\ secret", "[redacted]"],
+  ["'harbour tide secret'", "'[redacted]'"],
+  ['"harbour tide secret"', '"[redacted]"'],
+])("removes the whole shell assignment value", (value, expected) => {
+  expect(redactSecrets(`PASSWORD=${value} next`)).toBe(`PASSWORD=${expected} next`);
+});
 
 describe("What a log keeps of a message", () => {
   test("is its first line, without what is quoted or shaped like a key", () => {

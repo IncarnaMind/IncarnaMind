@@ -1,15 +1,14 @@
 /**
- * Verify (#97): a PDF someone else wrote becomes a Mind of its text, its
- * claims are found, and each is checked against the User's Documents, the
- * PDF and its copies never evidence, with marks that go "needs re-check" as
- * Check against Documents' do (#96).
+ * A file's Check (#97, #4170): one press on a PDF someone else wrote reads its text into the
+ * check kept with its version, finds its claims and checks each against the User's Documents, the
+ * PDF and its copies never evidence.
  */
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import type { Core, VerifyClaimsInput } from "../../src/core";
+import type { Core } from "../../src/core";
 import type { SortWord } from "../../src/core/answers/checks/claims";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
@@ -30,8 +29,12 @@ import { shownPassages } from "../helpers/citations";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { textOf, unzip } from "../helpers/docx";
-import { connectToMind, type MindClient, typeInto } from "../helpers/mindClient";
+import {
+  appResult,
+  checkFile,
+  connectToFileCheck,
+  type FileCheckClient,
+} from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
@@ -86,23 +89,17 @@ async function setUp(model = checkingModel(PLANS)) {
   return { core, sources, report, tides };
 }
 
-/** Verifies the report: its Mind, with a client. */
-async function verified(core: Core, path: string) {
-  const result = await core.verifyDocument({ path });
-  if (!result.ok) throw new Error(`The report wasn't verified: ${result.reason}`);
-  const client = await connectToMind(core, result.mind.id);
-  await client.settled();
-  return { ...result, client };
+/** Adds the file to the Library and presses its Check: what the run ended with, and its check. */
+async function checked(core: Core, path: string, more: Parameters<typeof checkFile>[2] = {}) {
+  const [document] = await addAndProcess(core, [path]);
+  if (!document) throw new Error(`${path} wasn't added.`);
+  const { start, client } = await checkFile(core, document.id, more);
+  if (!client) throw new Error(`The file's check wasn't made: ${JSON.stringify(start)}`);
+  return { documentId: document.id, result: appResult(start), client, start };
 }
 
-const request = (mindId: string, more: Partial<VerifyClaimsInput> = {}): VerifyClaimsInput => ({
-  requestId: crypto.randomUUID(),
-  mindId,
-  ...more,
-});
-
 /** Each claim's mark, as the editor shows it now. */
-async function shownChecks(core: Core, client: MindClient) {
+async function shownChecks(core: Core, client: FileCheckClient) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
   return claimSpans(readMind(client), null).map((span) => ({
@@ -119,7 +116,7 @@ async function shownChecks(core: Core, client: MindClient) {
 }
 
 /** What each check's mark keeps as what its result was judged with, as the Note holds it. */
-function storedRecords(client: MindClient): unknown[] {
+function storedRecords(client: FileCheckClient): unknown[] {
   const kept = new Map<unknown, unknown>();
   const walk = (node: Y.XmlFragment | Y.XmlElement): void => {
     for (const child of node.toArray()) {
@@ -139,10 +136,10 @@ function storedRecords(client: MindClient): unknown[] {
  * Each claim's mark as the Note's page shows it: each result read with what the core says it
  * stands on now, as the window reads it (#3455).
  */
-async function pageShows(core: Core, mindId: string, client: MindClient) {
+async function pageShows(core: Core, client: FileCheckClient) {
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  const { lines } = await core.judgedWithNow(mindId);
+  const { lines } = await core.judgedWithNow(client.targetId);
   return claimsOf(readMind(client), {
     footing: "not-yet-known",
     versions,
@@ -152,99 +149,12 @@ async function pageShows(core: Core, mindId: string, client: MindClient) {
   }).claims.map((claim) => claim.shown);
 }
 
-/** Writes `to` over the first `from` in the Mind's text, wherever it is, as the User would. */
-function retype(client: MindClient, from: string, to: string) {
-  const texts = (node: Y.XmlFragment | Y.XmlElement): Y.XmlText[] =>
-    node
-      .toArray()
-      .flatMap((child) =>
-        child instanceof Y.XmlText ? [child] : child instanceof Y.XmlElement ? texts(child) : [],
-      );
-  // Its words alone: `toString` writes a mark's attributes into the text.
-  const plain = (text: Y.XmlText) =>
-    text
-      .toDelta()
-      .map((op: { insert?: unknown }) => (typeof op.insert === "string" ? op.insert : ""))
-      .join("");
-  const text = texts(client.blocks).find((each) => plain(each).includes(from));
-  if (!text) throw new Error(`Nothing in the Mind reads ${from}.`);
-  const at = plain(text).indexOf(from);
-  text.delete(at, from.length);
-  text.insert(at, to);
-}
-
-/**
- * A memo with a line above its title, sections that open with a line, a lead-in and its list, a
- * paragraph of three sentences, and two tables, each with its caption, the first with section
- * labels.
- */
-const MEMO = [
-  "Draft for the harbour board.",
-  "",
-  "# Harbour review",
-  "",
-  "All amounts below are in thousands.",
-  "",
-  "## North",
-  "",
-  "The north figures are for 2025.",
-  "",
-  "### Quays",
-  "",
-  "The north quay holds 42 boats.",
-  "",
-  "The north harbour has:",
-  "",
-  "- A fuel berth takes 12 boats.",
-  "- A crane lifts 40 tonnes.",
-  "",
-  "The office opens at seven. It closes at six. It shuts on Sundays.",
-  "",
-  "Berths by basin",
-  "",
-  "| Quay | Boats |",
-  "| --- | --- |",
-  "| Inner basin: | |",
-  "| West quay | 30 |",
-  "| Outer basin: | |",
-  "| East quay | 12 |",
-  "",
-  "Mooring fees",
-  "",
-  "| Quay | Fees |",
-  "| --- | --- |",
-  "| West quay | 310 |",
-  "",
-  "## South",
-  "",
-  "The south figures are for 2024.",
-  "",
-  "### Quays",
-  "",
-  "The south quay holds 19 boats.",
-].join("\n");
-
-const MEMO_CLAIMS = [
-  "The north quay holds 42 boats.",
-  "A fuel berth takes 12 boats.",
-  "A crane lifts 40 tonnes.",
-  "The office opens at seven.",
-  "It closes at six.",
-  "It shuts on Sundays.",
-  "West quay — Boats: 30",
-  "East quay — Boats: 12",
-  "West quay — Fees: 310",
-  "The south quay holds 19 boats.",
-] as const;
-
-const NORTH_CLAIMS = MEMO_CLAIMS.filter((claim) => !claim.includes("south"));
-
-describe("Verify a document", () => {
-  test("its text becomes a Mind, a paragraph or numbered heading to a Block with its page; its claims are found, then checked", async () => {
+describe("Check a file", () => {
+  test("its text is read into its check, a paragraph or numbered heading to a Block with its page; one press finds its claims and checks them", async () => {
     const { core, report, tides } = await setUp();
-    const { mind, documentId, client } = await verified(core, report);
+    const { documentId, result, client } = await checked(core, report);
 
-    expect(mind.title).toBe("Checking: Harbour report");
+    expect(result).toEqual({ kind: "checked", claims: 3, checked: 3, stop: null });
     const paragraphs: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(paragraphs.map((block) => [block.type, block.content?.[0]?.text])).toEqual([
       ["paragraph", "Harbour report"],
@@ -256,32 +166,23 @@ describe("Verify a document", () => {
       ["paragraph", THANKS],
     ]);
     const ids = paragraphs.map((block) => String(block.attrs?.id));
-    expect(verificationOf(client.doc)).toEqual({
+    expect(verificationOf(client.doc)).toMatchObject({
       documentId,
       documentName: "Harbour report",
       pages: Object.fromEntries(ids.map((id, index) => [id, index < 4 ? 1 : 2])),
-      claims: null,
-      comments: false,
     });
-    // Someone else wrote it: a Run that reads it is third-party (#78).
-    expect(ids.map((id) => textOriginOf(client.doc, id))).toEqual(
-      ids.map(() => "checked-document"),
-    );
-
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "found", claims: 3 });
-    await client.settled();
     expect(verificationOf(client.doc)?.claims?.map((claim) => claim.text)).toEqual([
       SUPPORTED,
       CONTRADICTED,
       UNSUPPORTED,
     ]);
+    // Someone else wrote it: a Run that reads it is third-party (#78).
+    expect(ids.map((id) => textOriginOf(client.doc, id))).toEqual(
+      ids.map(() => "checked-document"),
+    );
+    // No Note is made for it (#4170).
+    expect(await core.listMinds()).toEqual([]);
 
-    expect(await core.verifyClaims(request(mind.id))).toEqual({
-      kind: "checked",
-      claims: 3,
-      checked: 3,
-      stop: null,
-    });
     const checks = await shownChecks(core, client);
     expect(checks.map((each) => [each.sentence, each.shown])).toEqual([
       [SUPPORTED, { state: "supported" }],
@@ -293,6 +194,15 @@ describe("Verify a document", () => {
       says: "Tides says harbours publish them every year, not every week.",
       evidence: { documentId: tides?.id, quote: PLANS[CONTRADICTED]?.quote, check: "found" },
     });
+    expect(
+      await core.checkStates([
+        { kind: "file", documentId },
+        { kind: "file", documentId: tides?.id ?? "" },
+      ]),
+    ).toMatchObject([
+      { kind: "checked", look: 2, targetId: client.targetId },
+      { kind: "not-checked", targetId: null },
+    ]);
   });
 
   test("a sentence no reply decides, even asked again, is checked as a claim (#1682)", async () => {
@@ -318,11 +228,10 @@ describe("Verify a document", () => {
       },
     });
     const { core, report } = await setUp(model);
-    const { mind, client } = await verified(core, report);
+    const { result, client } = await checked(core, report);
 
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "found", claims: 3 });
+    expect(result).toMatchObject({ kind: "checked", claims: 3 });
     expect(sorts).toHaveLength(2);
-    await client.settled();
     expect(verificationOf(client.doc)?.claims?.map((claim) => claim.text)).toEqual([
       SUPPORTED,
       CONTRADICTED,
@@ -337,10 +246,7 @@ describe("Verify a document", () => {
     await writeSourceFile(sources, "Copies/.keep", "");
     await copyFile(report, copy);
     await addAndProcess(core, [copy]);
-    const { mind } = await verified(core, report);
-
-    await core.findClaims(request(mind.id));
-    await core.verifyClaims(request(mind.id));
+    await checked(core, report);
 
     const searched = calls.flatMap((call) =>
       call.results
@@ -351,13 +257,11 @@ describe("Verify a document", () => {
     expect(new Set(searched)).toEqual(new Set(["Tides"]));
   });
 
-  test("a memo opened through Verify is marked Don't cite: its claims stay Unsupported, and turning the mark off lets it support them in a check of its own", async () => {
+  test("a file is never its own evidence: its claims stay Unsupported, and checking it leaves it cited", async () => {
     const DREDGING = "The harbour dredging finished in March 2024.";
     const COST = "The channel dredging cost 4.2 million.";
-    const calls: ModelCall[] = [];
     const supportsWhatItSees = scriptedModel(
       (call) => {
-        calls.push(call);
         const sentence = sentenceOf(call);
         const searches = call.results.filter((result) => result.tool === "search_documents");
         if (searches.length === 0) {
@@ -393,43 +297,19 @@ describe("Verify a document", () => {
       "Dredging memo.pdf",
       buildPdf([{ lines: ["Dredging memo", DREDGING, COST] }]),
     );
-    const { mind, documentId, client } = await verified(core, memo);
-    const kept = () =>
-      core.listDocuments().then((all) => all.find((each) => each.id === documentId));
-    expect(await kept()).toMatchObject({ name: "Dredging memo", notCited: true });
+    const { documentId, client } = await checked(core, memo);
 
-    await core.findClaims(request(mind.id));
-    await core.verifyClaims(request(mind.id));
-    const first = await shownChecks(core, client);
-    expect(first.map((each) => each.shown)).toEqual([
-      { state: "unsupported" },
-      { state: "unsupported" },
-    ]);
-
-    expect(await core.checkClaim({ claim: DREDGING })).toMatchObject({
-      verdict: "unsupported",
-      excluded: [{ documentId, reason: "own-workings" }],
-    });
-
-    await core.setNotCited(documentId, false);
-    expect(await core.checkClaim({ claim: DREDGING })).toMatchObject({
-      verdict: "supported",
-      evidence: { documentId, documentName: "Dredging memo" },
-    });
-    await core.verifyClaims(request(mind.id));
     expect((await shownChecks(core, client)).map((each) => each.shown)).toEqual([
       { state: "unsupported" },
       { state: "unsupported" },
     ]);
-  });
-
-  test("a file the Library already had keeps the User's choice when Verify opens it", async () => {
-    const { core, report } = await setUp();
-    await addAndProcess(core, [report]);
-    const { documentId } = await verified(core, report);
     expect((await core.listDocuments()).find((each) => each.id === documentId)?.notCited).toBe(
       false,
     );
+    expect(await core.checkClaim({ claim: DREDGING })).toMatchObject({
+      verdict: "supported",
+      evidence: { documentId, documentName: "Dredging memo" },
+    });
   });
 
   test("a claim the model fails on says “not checked”, and the others are checked", async () => {
@@ -438,10 +318,9 @@ describe("Verify a document", () => {
       [UNSUPPORTED]: { reply: { error: { status: 500, message: "The model fell over." } } },
     };
     const { core, report } = await setUp(checkingModel(plans));
-    const { mind, client } = await verified(core, report);
-    await core.findClaims(request(mind.id));
+    const { result, client } = await checked(core, report);
 
-    expect(await core.verifyClaims(request(mind.id))).toMatchObject({ claims: 3, checked: 2 });
+    expect(result).toMatchObject({ claims: 3, checked: 2 });
     expect((await shownChecks(core, client)).map((each) => each.shown)).toEqual([
       { state: "supported" },
       { state: "contradicted" },
@@ -449,7 +328,7 @@ describe("Verify a document", () => {
     ]);
   });
 
-  test("the monthly cap stops the run: the claims left say “not checked: cost cap”, and nothing is sent", async () => {
+  test("the monthly cap stops the run before anything is sent, and says so", async () => {
     const calls: ModelCall[] = [];
     const model = checkingModel(PLANS, calls);
     const core = startCore(await createTempDataFolder(), {
@@ -464,187 +343,15 @@ describe("Verify a document", () => {
     });
     const sources = await createTempDataFolder();
     await addAndProcess(core, [await writeSourceFile(sources, TIDES.name, TIDES.contents)]);
-    const { mind, client } = await verified(
+    await core.updateSettings({ user: { monthlyCap: { amount: 0, currency: "USD" } } });
+    const { result, client } = await checked(
       core,
       await writeSourceFile(sources, "Harbour report.pdf", REPORT),
     );
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "found", claims: 3 });
 
-    await core.updateSettings({ user: { monthlyCap: { amount: 0, currency: "USD" } } });
-    expect(await core.verifyClaims(request(mind.id))).toEqual({
-      kind: "checked",
-      claims: 3,
-      checked: 0,
-      stop: { reason: "cost-cap" },
-    });
-    expect((await shownChecks(core, client)).map((each) => each.shown)).toEqual(
-      [SUPPORTED, CONTRADICTED, UNSUPPORTED].map(() => ({
-        state: "not-checked",
-        reason: "cost-cap",
-      })),
-    );
+    expect(result).toMatchObject({ kind: "failed", error: { kind: "cost-cap" } });
     expect(calls).toEqual([]);
-  });
-
-  // protects=editing one claim of a checked file re-checks that claim alone, on the Note's page as in the core: the results after it stand on their own words and the headings they are under, so a Contradicted and an Unsupported below it, under its heading or under none, still need a look (#3455); fails_when=an edit turns every result after it within the lines a check reads above a claim to Needs re-check, hiding their findings
-  test.each([
-    ["under a heading", REPORT, 2],
-    [
-      "under none",
-      buildPdf([
-        { lines: ["Harbour report", SUPPORTED, CONTRADICTED] },
-        { lines: [UNSUPPORTED, THANKS] },
-      ]),
-      1,
-    ],
-  ])(
-    "results go “needs re-check” as Check against Documents' do: an edited claim alone, %s",
-    async (_, pdf, edited) => {
-      const { core, sources } = await setUp();
-      const { mind, client } = await verified(
-        core,
-        await writeSourceFile(sources, "Harbour notes.pdf", pdf),
-      );
-      await core.findClaims(request(mind.id));
-      await core.verifyClaims(request(mind.id));
-
-      typeInto(client, edited, 0, "Not all ");
-
-      expect(await pageShows(core, mind.id, client)).toEqual([
-        { state: "needs-recheck", why: "edited" },
-        { state: "contradicted" },
-        { state: "unsupported" },
-      ]);
-    },
-  );
-
-  // protects=a result stands on what frames its line by the Note's structure (#3455): its table's caption and section label, the opening lines of each section it is in, its list's lead-in and what its paragraph says before it, so one edit re-checks the lines it frames and only those; fails_when=an edit leaves standing a line it frames, so a result stands for a subject, unit or period its check never judged, or re-checks a line it doesn't frame (a later line, another section, another table), hiding that line's finding
-  test.each([
-    ["a claim on its own line", "holds 42", "holds 40", ["The north quay holds 42 boats."]],
-    ["the line above the Note's title", "harbour board", "harbour council", [...MEMO_CLAIMS]],
-    ["the Note's opening line", "in thousands", "in millions", [...MEMO_CLAIMS]],
-    [
-      "its section's opening line",
-      "north figures are for 2025",
-      "north figures are for 2024",
-      NORTH_CLAIMS,
-    ],
-    [
-      "another section's opening line",
-      "south figures are for 2024",
-      "south figures are for 2023",
-      ["The south quay holds 19 boats."],
-    ],
-    [
-      "a list's lead-in",
-      "north harbour has",
-      "north marina has",
-      ["A fuel berth takes 12 boats.", "A crane lifts 40 tonnes."],
-    ],
-    [
-      "a paragraph's second sentence",
-      "closes at six",
-      "closes at five",
-      ["It closes at six.", "It shuts on Sundays."],
-    ],
-    [
-      "a table's caption",
-      "Berths by basin",
-      "Berths by quay",
-      ["West quay — Boats: 30", "East quay — Boats: 12"],
-    ],
-    ["a table's section label", "Inner basin:", "Inner harbour:", ["West quay — Boats: 30"]],
-  ])("editing %s re-checks the lines it frames, and no other", async (_, from, to, rechecked) => {
-    const { core, sources } = await setUp(
-      checkingModel(
-        Object.fromEntries(
-          MEMO_CLAIMS.map((claim) => [claim, { verdict: "unsupported" as const }]),
-        ),
-      ),
-    );
-    const { mind, client } = await verified(
-      core,
-      await writeSourceFile(sources, "Harbour review.md", MEMO),
-    );
-    await core.findClaims(request(mind.id));
-    await core.verifyClaims(request(mind.id));
-    expect(await pageShows(core, mind.id, client)).toEqual(
-      MEMO_CLAIMS.map(() => ({ state: "unsupported" })),
-    );
-
-    retype(client, from, to);
-
-    const edited = (claim: string) => claim.includes(from);
-    expect(await pageShows(core, mind.id, client)).toEqual(
-      MEMO_CLAIMS.map((claim) =>
-        !(rechecked as readonly string[]).includes(claim)
-          ? { state: "unsupported" }
-          : { state: "needs-recheck", why: edited(claim) ? "edited" : "context" },
-      ),
-    );
-  });
-
-  // protects=a table row's result stands on its table's caption and its section label, which say what the row is of, beside the headings above (#3455, from #3554's review); fails_when=a caption or a section label changed with the same claim and headings above leaves the row's result standing for a different subject
-  test.each([
-    ["its table's caption", "(in thousands)", "(in millions)", ["Cash", "Fixed assets"]],
-    ["its section label", "Current assets:", "Liquid assets:", ["Cash"]],
-  ])("a table row is checked again when %s changes", async (_, from, to, rechecked) => {
-    const CASH = "Cash — 2025: 3,820; 2024: 3,145";
-    const FIXED = "Fixed assets — 2025: 9,470; 2024: 8,860";
-    const { core, sources } = await setUp(
-      checkingModel({ [CASH]: { verdict: "unsupported" }, [FIXED]: { verdict: "unsupported" } }),
-    );
-    const row = (y: number, cells: readonly string[]) =>
-      cells.map((text, column) => ({ text, x: [72, 260, 340][column] ?? 72, y }));
-    const balance = await writeSourceFile(
-      sources,
-      "Balance sheet.pdf",
-      buildPdf([
-        {
-          lines: ["Balance sheet at 31 December (in thousands)"],
-          placed: [
-            ...row(720, ["Item", "2025", "2024"]),
-            ...row(706, ["Current assets:"]),
-            ...row(692, ["Cash", "3,820", "3,145"]),
-            ...row(678, ["Non-current assets:"]),
-            ...row(664, ["Fixed assets", "9,470", "8,860"]),
-          ],
-        },
-      ]),
-    );
-    const { mind, client } = await verified(core, balance);
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "found", claims: 2 });
-    await core.verifyClaims(request(mind.id));
-    expect(await pageShows(core, mind.id, client)).toEqual([
-      { state: "unsupported" },
-      { state: "unsupported" },
-    ]);
-
-    retype(client, from, to);
-
-    expect(await pageShows(core, mind.id, client)).toEqual(
-      ["Cash", "Fixed assets"].map((label) =>
-        (rechecked as readonly string[]).includes(label)
-          ? { state: "needs-recheck", why: "context" }
-          : { state: "unsupported" },
-      ),
-    );
-  });
-
-  // protects=a result stands on the headings it is under: renaming a heading re-checks the claims under it and leaves those under another heading standing (#3412, #3455); fails_when=a claim keeps a result made under a heading that now says otherwise, or the rename re-checks every claim of the Note
-  test("a heading renamed re-checks the claims under it, not those under another heading", async () => {
-    const { core, report } = await setUp();
-    const { mind, client } = await verified(core, report);
-    await core.findClaims(request(mind.id));
-    await core.verifyClaims(request(mind.id));
-
-    typeInto(client, 1, 2, "Spring ");
-
-    expect(await pageShows(core, mind.id, client)).toEqual([
-      { state: "needs-recheck", why: "context" },
-      { state: "needs-recheck", why: "context" },
-      { state: "unsupported" },
-    ]);
+    expect(await shownChecks(core, client)).toEqual([]);
   });
 
   // protects=results checked before an upgrade still stand after it: a line framed by no more than its headings keeps the fingerprint the app stored before a table's caption, a section's opening lines, a list's lead-in and a paragraph's earlier sentences were added to what a result stands on (#3455), and a result the last release stored, which keeps none, reads as checked; a result this build stores keeps the plain string the last release wrote, so going back to it loses none (#3986); fails_when=a change to what a result stands on, or to how it is hashed, puts results already checked behind Needs re-check after an upgrade, or a file's result is stored in a form the last release can't read
@@ -682,9 +389,7 @@ describe("Verify a document", () => {
     "results checked before an upgrade still stand after it: %s",
     async (_, name, file, stored) => {
       const { core, sources } = await setUp();
-      const { mind, client } = await verified(core, await writeSourceFile(sources, name, file));
-      await core.findClaims(request(mind.id));
-      await core.verifyClaims(request(mind.id));
+      const { client } = await checked(core, await writeSourceFile(sources, name, file));
 
       const checks = await shownChecks(core, client);
       expect(checks.map(({ check }) => check.judgedWith)).toEqual(stored.map((file) => ({ file })));
@@ -694,7 +399,7 @@ describe("Verify a document", () => {
         { state: "contradicted" },
         { state: "unsupported" },
       ];
-      expect(await pageShows(core, mind.id, client)).toEqual(verdicts);
+      expect(await pageShows(core, client)).toEqual(verdicts);
 
       const versions = new Map(
         (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
@@ -716,17 +421,14 @@ describe("Verify a document", () => {
 
   test("empty states: no claims found, and nothing to check against", async () => {
     const { core, report } = await setUp(checkingModel({}));
-    const { mind } = await verified(core, report);
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "found", claims: 0 });
-    expect(await core.verifyClaims(request(mind.id))).toEqual({ kind: "nothing" });
+    expect((await checked(core, report)).result).toEqual({ kind: "nothing" });
 
     const alone = startCore(await createTempDataFolder(), {
       createChatModel: scriptedModels(checkingModel(PLANS)).createChatModel,
     });
     await alone.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const lonely = await verified(alone, report);
     // The PDF is the only Document, and it is never its own evidence.
-    expect(await alone.findClaims(request(lonely.mind.id))).toEqual({
+    expect((await checked(alone, report)).result).toEqual({
       kind: "no-documents",
       folderId: null,
     });
@@ -751,7 +453,7 @@ describe("Verify a document", () => {
         },
       ]),
     );
-    const { client } = await verified(core, progress);
+    const { client } = await checked(core, progress);
 
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => [block.type, block.content?.[0]?.text])).toEqual([
@@ -766,8 +468,8 @@ describe("Verify a document", () => {
     ]);
   });
 
-  // protects=a verified PDF's tables keep their rows and columns, and each row is checked as one claim with its label and headings (#1368); fails_when=a table is flattened into a paragraph, a figure runs into the next label, or a row's claim reaches the model without its label and headings; no_claim=tables in scanned pages.
-  test("a PDF's tables are tables in its Mind, and each row is a claim said with its columns' headings", async () => {
+  // protects=a checked PDF's tables keep their rows and columns, and each row is checked as one claim with its label and headings (#1368); fails_when=a table is flattened into a paragraph, a figure runs into the next label, or a row's claim reaches the model without its label and headings; no_claim=tables in scanned pages.
+  test("a PDF's tables are tables in its check, and each row is a claim said with its columns' headings", async () => {
     const FIXED_ASSETS = "固定资产 — 期末余额: 9,470; 期初余额: 8,860";
     const NET_PROFIT = "净利润 — 本年金额: 1,620; 上年金额: 1,215";
     const LEDGER = "Fleet ledger.md";
@@ -792,7 +494,7 @@ describe("Verify a document", () => {
     ]);
     const statement = join(sources, "2025年度财务报表.pdf");
     await copyFile(join(__dirname, "../fixtures/organize/files/2025年度财务报表.pdf"), statement);
-    const { mind, client } = await verified(core, statement);
+    const { result, client } = await checked(core, statement);
 
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => block.type)).toEqual([
@@ -830,8 +532,7 @@ describe("Verify a document", () => {
     expect(balance).toHaveLength(9);
     expect(blocks[4]?.content?.[0]?.text).toBe("二、利润表（2025 年度）");
 
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "found", claims: 2 });
-    await client.settled();
+    expect(result).toMatchObject({ kind: "checked", claims: 2 });
     expect(verificationOf(client.doc)?.claims?.map((claim) => claim.text)).toEqual([
       "固定资产",
       "净利润",
@@ -841,8 +542,6 @@ describe("Verify a document", () => {
     for (const claim of verificationOf(client.doc)?.claims ?? []) {
       expect(pages[claim.blockId]).toBe(1);
     }
-
-    expect(await core.verifyClaims(request(mind.id))).toMatchObject({ kind: "checked", claims: 2 });
     const checks = await shownChecks(core, client);
     expect(checks.map((each) => [each.sentence, each.shown])).toEqual([
       ["固定资产", { state: "supported" }],
@@ -850,19 +549,6 @@ describe("Verify a document", () => {
     ]);
     const asked = calls.filter(isCheckRun).map(sentenceOf);
     expect(new Set(asked)).toEqual(new Set([FIXED_ASSETS, NET_PROFIT]));
-
-    // Asked for in Word, the contradicted row's comment covers the whole row (#110).
-    await core.setCheckComments(mind.id, true);
-    const { data } = await core.exportMind(mind.id, { format: "docx", commentFailedChecks: true });
-    const files = unzip(data);
-    const document = files.get("word/document.xml")?.toString("utf8") ?? "";
-    const id = /<w:comment w:id="(\d+)"/.exec(
-      files.get("word/comments.xml")?.toString("utf8") ?? "",
-    )?.[1];
-    const range = new RegExp(
-      `<w:commentRangeStart w:id="${id}"/>([\\s\\S]*?)<w:commentRangeEnd w:id="${id}"/>`,
-    ).exec(document);
-    expect(textOf(range?.[1] ?? "")).toBe("净利润1,6201,215");
   });
 
   // protects=a table that goes on over the page is one table with its headings, each row with its page, and a section's name and the caption are what a row's claim refers to (#1368); fails_when=the second page's rows lose their headings, carry the first page's, or a table is taken for a caption; no_claim=tables with a running head between them.
@@ -901,7 +587,7 @@ describe("Verify a document", () => {
         },
       ]),
     );
-    const { mind, client } = await verified(core, balance);
+    const { result, client } = await checked(core, balance);
 
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => block.type)).toEqual(["paragraph", "table"]);
@@ -923,13 +609,11 @@ describe("Verify a document", () => {
       pages[String(blocks[1]?.content?.[index]?.content?.[0]?.content?.[0]?.attrs?.id)];
     expect([pageOfRow(2), pageOfRow(5), pageOfRow(7)]).toEqual([1, 2, 2]);
 
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "found", claims: 2 });
-    await client.settled();
+    expect(result).toMatchObject({ kind: "checked", claims: 2 });
     expect(verificationOf(client.doc)?.claims?.map((claim) => claim.text)).toEqual([
       "Cash",
       "Fixed assets",
     ]);
-    await core.verifyClaims(request(mind.id));
     const promptOf = (claim: string) =>
       calls.find((call) => sentenceOf(call) === claim)?.prompt ?? "";
     expect(promptOf(CASH)).toContain("Current assets:");
@@ -938,17 +622,23 @@ describe("Verify a document", () => {
     expect(promptOf(FIXED)).not.toContain("\uFFFC");
   });
 
-  test("a PDF with no text, or one that can't be read, makes no Mind and says why", async () => {
+  test("a PDF with no text, or one that can't be read, makes no check and says why", async () => {
     const { core, sources } = await setUp();
-    const blank = await writeSourceFile(sources, "Blank.pdf", buildPdf([{ lines: [] }]));
-    const broken = await writeSourceFile(sources, "Broken.pdf", "This is no PDF.");
+    const [blank, broken] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Blank.pdf", buildPdf([{ lines: [] }])),
+      await writeSourceFile(sources, "Broken.pdf", "This is no PDF."),
+    ]);
 
-    expect(await core.verifyDocument({ path: blank })).toEqual({ ok: false, reason: "no-text" });
-    expect(await core.verifyDocument({ path: broken })).toEqual({
-      ok: false,
-      reason: "unreadable",
+    expect((await checkFile(core, blank?.id ?? "")).start).toEqual({
+      kind: "refused",
+      made: { ok: false, reason: "no-text" },
     });
-    expect((await core.listMinds()).map((mind) => mind.title)).toEqual([]);
+    expect((await checkFile(core, broken?.id ?? "")).start).toEqual({
+      kind: "refused",
+      made: { ok: false, reason: "unreadable" },
+    });
+    expect(await core.readCheckDoc({ kind: "file", documentId: blank?.id ?? "" })).toBeNull();
+    expect(await core.listMinds()).toEqual([]);
   });
 
   // protects=a Markdown file checked as it is keeps its shape, its heading a heading rather than "#" in a paragraph (#2771); fails_when=the heading's marks show as text; no_claim=other Markdown marks, which the Answers' own reader already draws.
@@ -960,10 +650,7 @@ describe("Verify a document", () => {
       ["# Estuary memo", "", "First sales in spring.", "", "- one", "- two"].join("\n"),
     );
 
-    const result = await core.verifyDocument({ path: memo });
-    if (!result.ok) throw new Error(`The memo wasn't verified: ${result.reason}`);
-    const client = await connectToMind(core, result.mind.id);
-    await client.settled();
+    const { client } = await checked(core, memo);
     const blocks: JSONContent[] = readMind(client).toJSON().content ?? [];
     expect(blocks.map((block) => block.type)).toEqual(["heading", "paragraph", "bulletList"]);
     expect(blocks[0]?.attrs?.level).toBe(1);
@@ -973,7 +660,7 @@ describe("Verify a document", () => {
     expect(pages[String(blocks[0]?.attrs?.id)]).toBe(1);
   });
 
-  test("one run at a time: another asked for while one runs says which Mind it is in", async () => {
+  test("one run at a time: another asked for while one runs says it is running, and Stop keeps what is done", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -987,19 +674,25 @@ describe("Verify a document", () => {
       },
     );
     const { core, report } = await setUp(model);
-    const { mind, client } = await verified(core, report);
-    await core.findClaims(request(mind.id));
-    const first = request(mind.id);
-    const running = core.verifyClaims(first);
-    await vi.waitFor(async () => expect(await shownChecks(core, client)).toHaveLength(3));
+    const [document] = await addAndProcess(core, [report]);
+    const documentId = document?.id ?? "";
+    const item = { kind: "file", documentId } as const;
+    const running = core.checkItem({ item });
+    let client: FileCheckClient | null = null;
+    await vi.waitFor(async () => {
+      client = await connectToFileCheck(core, documentId);
+      expect(await shownChecks(core, client)).toHaveLength(3);
+    });
+    expect(await core.checkStates([item])).toMatchObject([{ kind: "checking" }]);
 
-    expect(await core.verifyClaims(request(mind.id))).toEqual({ kind: "busy", mindId: mind.id });
-    expect(await core.findClaims(request(mind.id))).toEqual({ kind: "busy", mindId: mind.id });
+    const again = await core.checkItem({ item });
+    expect(again).toMatchObject({ kind: "app", result: { kind: "busy" } });
 
-    await core.cancelCheck(first.requestId);
+    await core.stopItemCheck(item);
     release();
-    expect(await running).toEqual({ kind: "cancelled" });
-    expect((await shownChecks(core, client)).map((each) => each.shown)).toEqual(
+    expect(await running).toMatchObject({ kind: "app", result: { kind: "cancelled" } });
+    const stopped = await connectToFileCheck(core, documentId);
+    expect((await shownChecks(core, stopped)).map((each) => each.shown)).toEqual(
       [1, 2, 3].map(() => ({ state: "not-checked", reason: "stopped" })),
     );
   });

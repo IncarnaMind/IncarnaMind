@@ -82,15 +82,20 @@ const keyRow = (settings: Locator, route: CloudTranscriptionRoute) =>
     .locator(`[data-testid="transcription-key-row"][data-host="${route}"]`);
 
 /**
- * Records a meeting on the cloud service chosen in Settings › AI, at once, the first time too
- * (#3762): nothing over the meeting's control says it is transcribed on this computer.
+ * Records a meeting on the cloud service chosen in Settings › AI (#3762): the first time's sheet
+ * only says to tell everyone (#1252), and nothing says it is transcribed on this computer.
  */
 async function recordOnCloud(window: Page): Promise<void> {
-  await recordMeeting(window);
+  await pointAndClick(window, window.getByTestId("plus-menu"));
+  await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+  const sheet = window.getByTestId("first-recording");
+  await expect(sheet).toContainText("Tell everyone you’re recording.");
+  await expect(sheet).not.toContainText("on this computer");
+  await expect(sheet.getByTestId("first-recording-model")).toHaveCount(0);
+  await pointAndClick(window, sheet.getByTestId("first-recording-start"));
+  await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
   await firstTranscriptLine(window);
-  await expect(
-    window.getByTestId("meeting-foot-tip").filter({ hasText: "on this computer" }),
-  ).toHaveCount(0);
+  await expect(window.locator(".meeting-foot-over")).not.toContainText("on this computer");
 }
 
 let dataDir: string;

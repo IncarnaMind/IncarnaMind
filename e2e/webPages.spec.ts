@@ -4,20 +4,24 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { allItem, openAll, openAllItemMenu, openFolderInAll } from "./all";
 import {
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   interceptOpenExternal,
   launchApp,
   newMind,
-  openDocumentMenu,
   removeDataFolder,
   setLanguage,
-  sidebarFolder,
   urlsOpened,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * Web pages saved as Documents (#261), from a local test server: added from
@@ -32,6 +36,8 @@ const TITLE = "Tea - The Open Encyclopedia";
 
 let dataDir: string;
 let home: string;
+let bin: string;
+let scenario: string;
 let server: Server;
 let site: string;
 /** The server's port: it stands in for the web too, so a page's pictures are asked of it (#756). */
@@ -41,6 +47,8 @@ let hits: string[];
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await createDataFolder();
+  bin = await createDataFolder();
+  scenario = await createDataFolder();
   hits = [];
   server = createServer((request, response) => {
     hits.push(decodeURIComponent(request.url ?? ""));
@@ -61,6 +69,8 @@ test.afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
+  await removeDataFolder(bin);
+  await removeDataFolder(scenario);
 });
 
 async function screenshot(target: Page | Locator, name: string): Promise<void> {
@@ -68,7 +78,7 @@ async function screenshot(target: Page | Locator, name: string): Promise<void> {
   await target.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
-/** "Add a web page…" from the sidebar's "+", with these addresses, one per line. Returns the dialog. */
+/** "Add a web page…" from the "+" menu, with these addresses, one per line. Returns the dialog. */
 async function addWebPages(window: Page, addresses: string[]): Promise<Locator> {
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-more").click();
@@ -92,6 +102,25 @@ const paste = (window: Page, text: string) =>
     (document.activeElement ?? document.body).dispatchEvent(event);
   }, text);
 
+/** A Document's status, by its name, as the core has it. */
+const statusOf = (window: Page, name: string) =>
+  window.evaluate(
+    async (documentName) =>
+      (
+        await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
+      ).find((each) => each.name === documentName)?.status ?? null,
+    name,
+  );
+
+/** How many Documents a Folder holds, by its name, as the core has it. */
+const documentsIn = (window: Page, name: string) =>
+  window.evaluate(async (folderName) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const library = await bridge.getLibrary();
+    const folder = library.groups.find((group) => group.name === folderName);
+    return library.assignments.filter((each) => each.groupId === folder?.id).length;
+  }, name);
+
 /** Drags a link from a browser over the element, as the system does, and drops it unless `drop` is false. */
 const dragLink = (target: Locator, address: string, drop = true) =>
   target.evaluate(
@@ -114,6 +143,7 @@ const dragLink = (target: Locator, address: string, drop = true) =>
 test("a web page added from the + menu is a Document named by its title, opened as its snapshot; one that can't be fetched says why", async () => {
   const { app, window } = await launchApp(dataDir, { home, web: port });
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await interceptOpenExternal(app);
 
   const dialog = await addWebPages(window, [`${site}/tea`, `${site}/gone`]);
@@ -129,12 +159,12 @@ test("a web page added from the + menu is a Document named by its title, opened 
   await expect(dialog).toBeHidden();
   await expect(window.locator('[data-testid^="web-page-problem"]')).toHaveCount(0);
 
-  const row = window.getByTestId("document-list-item").filter({ hasText: TITLE });
-  await expect(row).toHaveAttribute("data-status", "ready");
-  await expect(row.getByTestId("open-document")).toHaveAttribute("title", `${TITLE}\n${site}/tea`);
+  await expect.poll(() => statusOf(window, TITLE)).toBe("ready");
+  const row = allItem(window, TITLE);
 
   // It opens as a clean reading page, its title over the article, when it was fetched above.
-  await row.getByTestId("open-document").click();
+  await openAll(window);
+  await row.getByTestId("all-open").click();
   const viewer = window.getByTestId("viewer");
   await expect(viewer.getByTestId("viewer-web-title")).toHaveText(TITLE);
   await expect(viewer.getByTestId("viewer-web-fetched")).toHaveText(
@@ -150,8 +180,8 @@ test("a web page added from the + menu is a Document named by its title, opened 
 
   // The header opens the live page; the menu fetches it again, opens it and copies its address.
   await viewer.getByTestId("viewer-open-externally").click();
-  await openDocumentMenu(row);
-  const menu = window.getByTestId("document-file-actions");
+  await openAll(window);
+  const menu = await openAllItemMenu(window, row);
   await expect(menu.getByTestId("document.fetchAgain")).toBeVisible();
   await expect(menu.getByTestId("document.showInFolder")).toHaveCount(0);
   await menu.getByTestId("document.openLivePage").click();
@@ -159,7 +189,7 @@ test("a web page added from the + menu is a Document named by its title, opened 
   await app.close();
 });
 
-test("a link pasted or dropped on a Folder in the sidebar is saved there; one that can't be fetched says why below", async () => {
+test("a link pasted or dropped on a Folder in All is saved there; one that can't be fetched says why below", async () => {
   const { app, window } = await launchApp(dataDir, { home, web: port });
   await dismissChatSetup(window);
   await window.evaluate(() =>
@@ -168,15 +198,12 @@ test("a link pasted or dropped on a Folder in the sidebar is saved there; one th
       description: "",
     }),
   );
-  const folder = sidebarFolder(window, "Reading");
-  const row = folder.getByTestId("folder-row");
-  await row.click();
-  await expect(folder).toHaveAttribute("data-expanded", "true");
-
-  await row.focus();
+  const folder = await openFolderInAll(window, "Reading");
+  const row = folder;
+  await folder.getByTestId("folder-menu").focus();
   await paste(window, `${site}/tea-again`);
-  await expect(folder).toHaveAttribute("data-count", "1");
-  await expect(folder.getByTestId("document-list-item")).toContainText(TITLE);
+  await expect.poll(() => documentsIn(window, "Reading")).toBe(1);
+  await expect(allItem(window, TITLE)).toBeVisible();
 
   // Over the card, it lights with the page's words; over a Folder only the Folder lights and the
   // card's overlay is quiet, so the Folder being aimed at stays in sight; dropped on it, it is
@@ -189,12 +216,12 @@ test("a link pasted or dropped on a Folder in the sidebar is saved there; one th
   await expect(window.getByTestId("drop-label")).toHaveText("Add the web page to Reading");
   await screenshot(window, "web-page-drag");
   await dragLink(row, `${site}/tea-dropped`);
-  await expect(folder).toHaveAttribute("data-count", "2");
+  await expect.poll(() => documentsIn(window, "Reading")).toBe(2);
 
   // The browser's own cancel (Esc) sends the page no dragleave: the first pointer move after it
   // ends the drag, so the Folder goes dark (#229).
   const rowBox = await row.boundingBox();
-  if (!rowBox) throw new Error("The Folder row isn't showing.");
+  if (!rowBox) throw new Error("The Folder's line isn't showing.");
   const point = {
     x: Math.round(rowBox.x + rowBox.width / 2),
     y: Math.round(rowBox.y + rowBox.height / 2),
@@ -217,6 +244,7 @@ test("a link pasted or dropped on a Folder in the sidebar is saved there; one th
     await session.detach();
   }
 
+  await folder.getByTestId("folder-menu").focus();
   await paste(window, `${site}/gone`);
   const problem = window.locator('[data-testid^="web-page-problem"]');
   await expect(problem).toContainText("Couldn’t fetch: the page doesn’t exist");
@@ -225,7 +253,7 @@ test("a link pasted or dropped on a Folder in the sidebar is saved there; one th
   await app.close();
 });
 
-test("with “Keep everything on this computer” on, a link pasted in the sidebar isn't fetched either: the status says so, in both languages, and Fetch this page once adds it", async () => {
+test("with “Keep everything on this computer” on, a link pasted in All isn't fetched either: the status says so, in both languages, and Fetch this page once adds it", async () => {
   const { app, window } = await launchApp(dataDir, { home, web: port });
   await dismissChatSetup(window);
   await window.evaluate(async () => {
@@ -233,9 +261,8 @@ test("with “Keep everything on this computer” on, a link pasted in the sideb
     await bridge.setLocalOnly(true);
     await bridge.createLibraryGroup({ name: "Reading", description: "" });
   });
-  const folder = sidebarFolder(window, "Reading");
-  await folder.getByTestId("folder-row").click();
-  await folder.getByTestId("folder-row").focus();
+  const folder = await openFolderInAll(window, "Reading");
+  await folder.getByTestId("folder-menu").focus();
 
   await paste(window, `${site}/tea-pasted`);
   const problem = window.locator('[data-testid^="web-page-problem"]');
@@ -250,32 +277,47 @@ test("with “Keep everything on this computer” on, a link pasted in the sideb
   await setLanguage(window, "en");
 
   await problem.getByTestId("web-page-fetch-once").click();
-  await expect(folder).toHaveAttribute("data-count", "1");
+  await expect.poll(() => documentsIn(window, "Reading")).toBe(1);
   await expect(problem).toHaveCount(0);
   await app.close();
 });
 
-test("an Answer cites a web page by section and paragraph; its card says the site and when it was fetched, and opens the snapshot at the quote", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, web: port });
+test("an own-AI reply cites a web page by section and paragraph; its card says the site and when it was fetched, and opens the snapshot at the quote", async () => {
+  const claudeBin = await installOwnAiDriverShim(bin);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    web: port,
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await interceptOpenExternal(app);
   await expect(await addWebPages(window, [`${site}/tea`])).toBeHidden();
-  await expect(window.getByTestId("document-list-item").filter({ hasText: TITLE })).toHaveAttribute(
-    "data-status",
-    "ready",
-  );
+  await expect.poll(() => statusOf(window, TITLE)).toBe("ready");
+  const webDocId = await window.evaluate(async (title) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listDocuments()).find((each) => each.name === title)?.id;
+  }, TITLE);
+  expect(webDocId).toBeTruthy();
 
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId: webDocId,
+        quoteMatch: "Dutch East India Company",
+        citeQuote:
+          "In the early 17th century, a ship of the Dutch East India Company brought the first green tea leaves to Amsterdam from China.",
+        text: "A ship of the Dutch East India Company brought the first green tea leaves to Amsterdam {{H}}.",
+      },
+    ],
+  });
   await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("Who first brought tea to Amsterdam?");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
+  await askNoteOwnAi(window, "Who first brought tea to Amsterdam?");
 
-  const citation = answer.getByTestId("citation");
+  const citation = window.getByTestId("mind-editor").getByTestId("citation").first();
   await expect(citation).toHaveAttribute("data-check", "found");
   await citation.getByTestId("citation-chip").click();
   const card = window.getByTestId("citation-card");
@@ -316,10 +358,7 @@ test("with “Keep everything on this computer” on, a web page by address isn'
 
   await problem.getByTestId("add-web-page-fetch-once").click();
   await expect(dialog).toBeHidden();
-  await expect(window.getByTestId("document-list-item").filter({ hasText: TITLE })).toHaveAttribute(
-    "data-status",
-    "ready",
-  );
+  await expect.poll(() => statusOf(window, TITLE)).toBe("ready");
   expect(hits.filter((url) => url === "/tea/茶")).toHaveLength(1);
   expect(
     await window.evaluate(async () => {

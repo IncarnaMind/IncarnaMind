@@ -50,6 +50,8 @@ import { mindName } from "../../shared/naming";
 import { filingFolder } from "../../shared/searchScope";
 import { tagLinks } from "../../shared/tagLinks";
 import { showOpened } from "./agentOpened";
+import { showJustLinked } from "./allLinked";
+import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
 import { attentionOrder } from "./attention";
 import { canvasOf, loadCanvases } from "./canvases";
@@ -69,6 +71,7 @@ import { describeError, errorMessage } from "./errors";
 import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
 import { languageNow, translateNow } from "./i18n";
 import {
+  activeTabOf,
   createLayoutSlice,
   currentMindIdOf,
   focusedGroupOf,
@@ -108,7 +111,7 @@ import {
   type SettingsTarget,
 } from "./settingsPages";
 import { sortOf, useSort } from "./sortChoices";
-import { returnFocusAfterTabClose } from "./tabFocus";
+import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
 import { recordUsage } from "./usage";
@@ -149,6 +152,8 @@ export interface OpenDocumentHow {
   keep?: boolean;
   /** "citation": a tab of its own, not a preview the next Citation opened replaces; the focus stays. */
   stay?: boolean;
+  /** Move layout and keyboard focus to the opened Document, returning focus on close. */
+  focus?: boolean;
 }
 
 /** A file an add skipped: its name, and its path where it was on this computer. */
@@ -223,30 +228,22 @@ export interface AppState extends LayoutSlice {
   tagsDialogOpen: boolean;
   library: LibrarySnapshot | null;
   /**
-   * What the Library was asked to show: "all"; a Folder's id, "unsorted" or
-   * `LIBRARY_DELETED`, whose section the page brings into view (then "all"
-   * again); or "starters", the starter Folders at its top.
-   */
-  libraryFilter: string;
-  /** The Document the sidebar's Review asked the Library to show: its row, once the page is ready. */
-  reviewTarget: string | null;
-  /**
    * The Documents needing attention the User has already been taken to, so the
    * sidebar's status counts the rest and goes once every one was seen (#2308).
    */
   reviewedAttention: ReadonlySet<string>;
-  /** The Folder the Library is open on, for a Question's Folder in front (#2529); null: none. */
+  /** The one Folder All is filtered to, for a Question's Folder in front (#2529); null: none. */
   libraryFolderId: string | null;
   refreshLibrary(): Promise<void>;
   /**
-   * Shows the Library (one tab per window), at a Folder's section if given:
-   * its tab where it is open, else a new tab in the focused group, to the side,
-   * or behind the one shown.
+   * Shows All (one tab per window), filtered to a Folder if one is given, or with Recently deleted
+   * open (`LIBRARY_DELETED`): its tab where it is open, else a new tab in the focused group, to
+   * the side, or behind the one shown.
    */
   openLibrary(filter?: string, options?: { side?: boolean; behind?: boolean }): void;
   /**
-   * Takes the User to the first Document needing attention the Library hasn't
-   * shown them yet, its row in view with its problem's line and action (#2308).
+   * Takes the User to the first Document needing attention they haven't been
+   * shown yet, opened where its problem is said with its action (#2308).
    */
   reviewAttention(): void;
   /** Keeps only the reviewed Documents that still need attention, so a new failure shows again. */
@@ -982,14 +979,10 @@ export const useAppStore = create<AppState>()((set, get) => {
     return change;
   };
 
-  /** Closes a tab, then says so with Reopen. */
   const closeTabWith = async (tab: LayoutTab) => {
     const returnFocus = returnFocusAfterTabClose(tab.id, get().layout);
     const next = await get().changeLayout({ type: "close", tabId: tab.id });
-    if (next) {
-      returnFocus(next);
-      get().showTabNotice({ kind: "closed", item: tab.item, count: 1 });
-    }
+    if (next) returnFocus(next);
   };
 
   /**
@@ -1145,8 +1138,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     tagFilter: [],
     tagsDialogOpen: false,
     library: null,
-    libraryFilter: "all",
-    reviewTarget: null,
     reviewedAttention: new Set(),
     libraryFolderId: null,
     refreshLibrary: async () => {
@@ -1157,10 +1148,6 @@ export const useAppStore = create<AppState>()((set, get) => {
       documentUpdates.flush();
       set({
         library,
-        ...(!["all", "unsorted", "starters", LIBRARY_DELETED].includes(get().libraryFilter) &&
-        !library.groups.some((g) => g.id === get().libraryFilter)
-          ? { libraryFilter: "all" }
-          : {}),
         ...(get().libraryFolderId !== null &&
         !library.groups.some((g) => g.id === get().libraryFolderId)
           ? { libraryFolderId: null }
@@ -1187,9 +1174,11 @@ export const useAppStore = create<AppState>()((set, get) => {
             : { in: "place" },
       });
     },
-    openLibrary: (filter = "all", options) => {
+    openLibrary: (filter, options) => {
       const folder = get().library?.groups.some((group) => group.id === filter) ?? false;
-      set({ libraryFilter: filter, libraryFolderId: folder ? filter : null });
+      if (filter !== undefined && folder) showAllOf(filter);
+      if (filter === "all") showAllOf(null);
+      if (filter === LIBRARY_DELETED) useAllView.setState({ deletedOpen: true });
       void get().changeLayout({
         type: "open",
         item: { kind: "library" },
@@ -1199,12 +1188,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
     reviewAttention: () => {
       const state = get();
-      // The Library takes its target once the layout has answered: a press before then, as a
-      // double click's second, would count the first Document seen without showing it.
-      if (state.reviewTarget !== null) {
-        get().openLibrary();
-        return;
-      }
       const library = state.library;
       const own = state.documents.filter((document) => isOwnDocument(document, allExamples(state)));
       const order = attentionOrder(
@@ -1216,8 +1199,16 @@ export const useAppStore = create<AppState>()((set, get) => {
       );
       const next = order.find((id) => !state.reviewedAttention.has(id));
       if (next === undefined) return;
-      set({ reviewTarget: next, reviewedAttention: new Set([...state.reviewedAttention, next]) });
-      get().openLibrary();
+      set({ reviewedAttention: new Set([...state.reviewedAttention, next]) });
+      // The Document itself, where its problem is said with what to do about it (#4169).
+      void get()
+        .changeLayout({
+          type: "open",
+          item: { kind: "document", documentId: next },
+          preview: false,
+          where: { in: "place" },
+        })
+        .catch(get().reportError);
     },
     keepReviewedAttention: (live) => {
       const reviewed = get().reviewedAttention;
@@ -1536,7 +1527,12 @@ export const useAppStore = create<AppState>()((set, get) => {
         const step = stepNamed(name);
         justMade = { id: folder.id, step, stepNamed };
         push(step);
-        if (!named?.trim()) useRequests.getState().ask({ nameFolder: folder.id });
+        if (!named?.trim()) {
+          // All shows the new Folder with its name to type, as its row in the sidebar did (#4169).
+          showAllOf(folder.id);
+          get().openLibrary();
+          useRequests.getState().ask({ nameFolder: folder.id });
+        }
         madeId = folder.id;
       });
       return madeId;
@@ -1794,18 +1790,12 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     reopenTab() {
       if (!get().layout?.reopenable) return;
-      const line = useUndo.getState().line;
-      if (line?.told?.action?.testId === "tab-notice-reopen") useUndo.getState().dismiss();
       void get().changeLayout({ type: "reopen" });
     },
 
     showTabNotice(notice) {
       const says: WordsInLine = (t) => {
         switch (notice.kind) {
-          case "closed":
-            return notice.count > 1
-              ? t("tabs.notice.closedMany", { count: notice.count })
-              : t("tabs.notice.closed", { title: tabTitle(get(), notice.item, t) });
           case "pinned":
             return t("tabs.notice.pinned", { title: tabTitle(get(), notice.item, t) });
           case "noGroup":
@@ -1818,17 +1808,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             return t("assistant.narrow");
         }
       };
-      useUndo.getState().tell({
-        says,
-        ...(notice.kind === "closed" && {
-          action: {
-            label: (t) => t("tabs.notice.reopen"),
-            shortcut: "tab.reopen",
-            testId: "tab-notice-reopen",
-            run: () => get().reopenTab(),
-          },
-        }),
-      });
+      useUndo.getState().tell({ says });
     },
 
     // The list follows the core's "minds.changed" event, which arrives before these calls return.
@@ -1885,6 +1865,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       const { documentId, ...place } = location;
       const item = { kind: "document", documentId } as const;
       const at = Object.keys(place).length > 0 ? { place } : {};
+      const focusViewer = how.focus === true;
+      const origin = focusViewer ? document.activeElement : null;
       // A merged window shows one group: what opens to the side comes to the front.
       const merged = groupsMerged();
       const keep = how.keep ? { keep: true } : {};
@@ -1898,7 +1880,14 @@ export const useAppStore = create<AppState>()((set, get) => {
               where: { in: "group", ...(how.from && { groupId: how.from }) },
             }
           : how.as === "list"
-            ? { type: "open", item, ...at, preview: true, where: { in: "beside" }, focus: merged }
+            ? {
+                type: "open",
+                item,
+                ...at,
+                preview: true,
+                where: { in: "beside" },
+                focus: focusViewer || merged,
+              }
             : {
                 type: "open",
                 item,
@@ -1906,9 +1895,17 @@ export const useAppStore = create<AppState>()((set, get) => {
                 ...keep,
                 preview: !how.stay,
                 where: { in: "side", ...(how.from && { from: how.from }) },
-                focus: merged && !how.stay,
+                focus: focusViewer || (merged && !how.stay),
               };
-      return get().changeLayout(change);
+      const next = await get().changeLayout(change);
+      if (focusViewer && next) {
+        const tab = activeTabOf(focusedGroupOf(next));
+        if (tab?.item.kind === "document" && tab.item.documentId === documentId) {
+          rememberTabReturn(tab.id, origin);
+          focusTabContent(tab.id);
+        }
+      }
+      return next;
     },
 
     openSettings(page, at) {
@@ -2583,11 +2580,17 @@ core.on("answer.finished", ({ answerId, status }) => {
   }
 });
 
-// A request kept for the User's own AI, or a turn of it in a Note, is their ask of it, as an Answer
-// is of the assistant's: the first open ends with it (#3791).
-const askedOwnAi = () => useAppStore.getState().updateGettingStarted({ askedOwn: true });
+// A request kept for the User's own AI, or a landed turn of it in a Note, is their ask of it,
+// as a finished Answer is of the assistant's: the first open ends with it (#3791), and a failed
+// or stopped turn never counts (#766, #4256).
+const askedOwnAi = () => {
+  useAppStore.getState().updateGettingStarted({ askedOwn: true });
+  useAppStore.setState({ ownAnswerArrived: true });
+};
 core.on("agents.request", askedOwnAi);
-core.on("agents.noteTurn", askedOwnAi);
+core.on("agents.noteTurn", ({ state }) => {
+  if (state === "landed") askedOwnAi();
+});
 
 core.on("chatReadiness.changed", (chatReadiness) => {
   pushed("chatReadiness");
@@ -2678,4 +2681,20 @@ core.on("library.changed", () => {
     .getState()
     .refreshLibrary()
     .catch((error) => useAppStore.getState().reportError(error));
+});
+
+// The Folder All is filtered to is the one a question, Find sources or an import is about (#2529).
+useAllView.subscribe((view) => {
+  const libraryFolderId = onlyFolderOf(view);
+  if (useAppStore.getState().libraryFolderId !== libraryFolderId) {
+    useAppStore.setState({ libraryFolderId });
+  }
+});
+
+// A folder just linked: All shows it, its Documents arriving as they are read (#763).
+useRequests.subscribe((requests) => {
+  const linkedId = requests.showLinked;
+  if (linkedId === null) return;
+  useRequests.getState().clear("showLinked");
+  void showJustLinked(linkedId).catch((error) => useAppStore.getState().reportError(error));
 });

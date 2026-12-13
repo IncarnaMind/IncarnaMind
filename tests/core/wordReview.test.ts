@@ -773,3 +773,18 @@ describe("tracked changes as Word writes them", () => {
     );
   });
 });
+
+describe("AI text marked export status", () => {
+  test("reports markAiText only when the exported Word file holds AI text marks", async () => {
+    const core = startCore(await createTempDataFolder());
+    const manual = await mindWith(core, [paragraph(text("The north quay holds 42 boats."))]);
+
+    const manualExport = await core.exportMind(manual.id, { format: "docx", markAiText: true });
+    expect(manualExport.markAiText).toBeNull();
+
+    const aiMind = await mindWith(core, [paragraph(text("The south quay holds 19 boats.", ai))]);
+
+    const aiExport = await core.exportMind(aiMind.id, { format: "docx", markAiText: true });
+    expect(aiExport.markAiText).toBe(true);
+  });
+});

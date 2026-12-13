@@ -14,8 +14,9 @@ import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
 import { markAnnotationsInDom, unmarkAnnotationsInDom } from "./annotationMarks";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone } from "./citedPlace";
-import { loadDocumentPicture } from "./documentPicture";
+import { loadDocumentPicture, picturePlaceholder } from "./documentPicture";
 import { markQuote, textNodes, unmarkQuote } from "./domQuote";
+import { FileCheckMarks } from "./FileCheckMarks";
 import { FileStates } from "./FileStates";
 import { PdfView } from "./PdfView";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
@@ -83,21 +84,6 @@ interface DrawContext {
 /** The page the viewer draws into (the name `Document` is the Library's). */
 type Page = HTMLElement["ownerDocument"];
 
-/** A labelled box for a picture that isn't shown: its description, and why. */
-function placeholder(owner: Page, alt: string, note: string, t: DrawContext["t"]): HTMLElement {
-  const element = owner.createElement("span");
-  element.className = "document-image-placeholder";
-  element.dataset.quoteSkip = "";
-  const label = owner.createElement("span");
-  label.className = "document-image-placeholder-label";
-  label.textContent = alt || t("viewer.markdown.image");
-  const why = owner.createElement("span");
-  why.className = "document-image-placeholder-note";
-  why.textContent = note;
-  element.append(label, why);
-  return element;
-}
-
 /**
  * A picture saved with the page, read from its file once drawn; a box of its
  * size meanwhile, so the page doesn't move as it comes in.
@@ -141,7 +127,7 @@ function savedPicture(
     () => {
       if (context.signal.aborted) return;
       button.replaceWith(
-        placeholder(owner, alt, context.t("viewer.markdown.imageMissing"), context.t),
+        picturePlaceholder(owner, alt, context.t("viewer.markdown.imageMissing"), context.t),
       );
     },
   );
@@ -181,7 +167,7 @@ function draw(
               { width: count(node.attrs.width, 20_000), height: count(node.attrs.height, 20_000) },
               context,
             )
-          : placeholder(owner, alt, context.t("viewer.web.pictureNotSaved"), context.t),
+          : picturePlaceholder(owner, alt, context.t("viewer.web.pictureNotSaved"), context.t),
       );
       continue;
     }
@@ -494,6 +480,7 @@ function WebPageContent({
                   style={{ top: markTop, left: "calc(100% + 12px)" }}
                 />
               )}
+              <FileCheckMarks documentId={document.id} root={host} layer={column} drawn={page} />
             </div>
           </article>
           <AnnotationNoteLayer

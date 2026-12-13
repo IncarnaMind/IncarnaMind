@@ -5,7 +5,7 @@ import { openDatabase } from "../../src/core/storage";
 import { type Migration, migrations } from "../../src/core/storage/migrations";
 import { citationState } from "../../src/shared/citations";
 import { askAndFinish, citationsIn, citingModel } from "../helpers/citations";
-import { createTempDataFolder } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { classifierModel, proposedFor } from "../helpers/library";
 import { connectToMind } from "../helpers/mindClient";
@@ -19,6 +19,8 @@ import {
   transcriptRead,
   until,
 } from "../helpers/transcription";
+
+enableBackgroundTaggingForTests();
 
 /*
  * One meeting is one item (#2528): a Meeting's Transcript belongs to its Note. It has no Folder,

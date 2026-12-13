@@ -1,11 +1,13 @@
 import { type Editor, useEditorState } from "@tiptap/react";
+import { useContext } from "react";
 import type * as Y from "yjs";
 import type { CalculatedFigureAttributes } from "../../../core/api";
-import { copyText } from "../copied";
+import { copyCalculatedFormula } from "../clipboard";
 import { useAppStore } from "../store";
 import { CalculatedFigureCard } from "./CalculatedFigureCard";
 import { useFigureEvidence, useFigureSignOff } from "./calculatedFigureState";
 import { figureShownIn } from "./claimChecks";
+import { MindIdContext } from "./mindContext";
 import "./calculatedFigure.css";
 
 /**
@@ -21,6 +23,7 @@ export function ChartValueFigure({
   editor: Editor;
   doc: Y.Doc | null;
 }) {
+  const mindId = useContext(MindIdContext);
   const evidence = useFigureEvidence(attributes, doc);
   const shown = useEditorState({
     editor,
@@ -43,7 +46,9 @@ export function ChartValueFigure({
         sources={evidence?.sources ?? null}
         problem={!!evidence?.error}
         onCopyFormula={() =>
-          void copyText(figure.formula).catch(useAppStore.getState().reportError)
+          void copyCalculatedFormula(attributes, doc, mindId).catch(
+            useAppStore.getState().reportError,
+          )
         }
         signOff={signOff?.now ?? null}
         onSignOff={canSignOff ? toggle : null}

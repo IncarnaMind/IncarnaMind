@@ -7,5 +7,6 @@
  * it here as `openDatabase`. Nothing else in the core imports a driver.
  */
 export type { Database, SqlValue } from "./database";
-export { migrate, migrations } from "./migrations";
+export { migrate } from "./migrate";
+export { migrations } from "./migrations";
 export { heldByAnotherProcess, openNodeSqlite as openDatabase } from "./node-sqlite";

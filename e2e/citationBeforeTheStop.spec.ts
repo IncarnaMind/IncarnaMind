@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
   launchApp,
   motionSettled,
-  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -157,10 +157,7 @@ for (const language of ["en", "zh-CN"] as const) {
           title: words.title,
           markdown: `${words.first}${words.space}${one}${two}${words.stop}${words.space}${words.second}${words.space}${three}${words.stop}`,
         });
-        await pointAndClick(
-          window,
-          window.getByTestId("mind-list-item").filter({ hasText: words.title }),
-        );
+        await openFromAll(window, words.title, false);
         await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(3);
         await shot(window, `${language}-1-written`);
         asWritten = await written(window);

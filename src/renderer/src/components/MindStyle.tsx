@@ -8,7 +8,6 @@ import {
   type LineSpacing,
   lineSpacingOf,
   sameFont,
-  sameStyle,
   TEXT_SIZES,
 } from "../../../shared/mindStyle";
 import { CustomSpacing } from "../editor/FormatMenu";
@@ -21,22 +20,14 @@ import {
   chooseSize,
   installedFamilies,
   lineSpacingLabel,
-  makeDefaultForNewMinds,
   SIZE_LABELS,
   useFontInstalled,
   useMindStyle,
-  useNewMindStyle,
 } from "../mindStyles";
 import { CheckLineIcon } from "./icons";
+import { MindStyleFoot } from "./MindStyleFoot";
 import { SearchPicker } from "./SearchPicker";
-import {
-  menuClass,
-  menuItemClass,
-  menuItemUnavailableClass,
-  menuRuleClass,
-  menuTitleClass,
-  tallMenuItemClass,
-} from "./ui";
+import { menuClass, menuItemClass, menuRuleClass, menuTitleClass, tallMenuItemClass } from "./ui";
 import { usePopoverMenu } from "./usePopoverMenu";
 
 const PRESET_LABELS = {
@@ -147,8 +138,8 @@ export function useStyleValue(mindId: string): string {
 }
 
 /**
- * What Style offers, as menu items: the three fonts, the other fonts, the text size, and the
- * default for new Minds. A choice of font or size shows on the Mind's page at once and stays
+ * What Style offers, as menu items: the three fonts, the other fonts, the text size, the
+ * default for new Minds, and whether every Note shows its citation numbers. A choice of font or size shows on the Mind's page at once and stays
  * open for the next; `close` is for what is done with.
  */
 export function MindStyleChoices({
@@ -170,7 +161,7 @@ export function MindStyleChoices({
       <div className={menuRuleClass} />
       <LineSpacingChoice mindId={mindId} onCustom={onCustomLineSpacing} />
       <div className={menuRuleClass} />
-      <MakeDefault mindId={mindId} close={close} />
+      <MindStyleFoot mindId={mindId} close={close} />
     </>
   );
 }
@@ -368,29 +359,6 @@ function CustomLineSpacing({
         if (anchor.isConnected) anchor.focus();
       }}
     />
-  );
-}
-
-function MakeDefault({ mindId, close }: { mindId: string; close(): void }) {
-  const t = useT();
-  const style = useMindStyle(mindId);
-  const already = sameStyle(style, useNewMindStyle());
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      aria-disabled={already || undefined}
-      data-testid="mind-style-make-default"
-      title={already ? t("mindStyle.makeDefault.already") : undefined}
-      onClick={() => {
-        if (already) return;
-        close();
-        void makeDefaultForNewMinds(style);
-      }}
-      className={`${menuItemClass} ${menuItemUnavailableClass} px-2`}
-    >
-      <span className="min-w-0 flex-1 truncate">{t("mindStyle.makeDefault")}</span>
-    </button>
   );
 }
 

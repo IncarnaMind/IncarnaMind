@@ -24,18 +24,15 @@ import { buttonStyle, noticeClass } from "../ui";
 import { AgentFinder } from "./AgentFinder";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
-import {
-  DisconnectAll,
-  type LeftBehind,
-  RepairAll,
-  useAgentsNeedingRepair,
-} from "./AllAgentsActions";
+import { DisconnectAll, RepairAll, useAgentsNeedingRepair } from "./AllAgentsActions";
 import { clientName, kindWords } from "./agentWords";
 import { ClaudeCodeInstallRow } from "./ClaudeCodeInstallRow";
 import { ConnectAgentDialog } from "./ConnectAgentDialog";
 import { type AgentChoice, useAgentConnection } from "./ConnectAgentFields";
 import { ConnectManyDialog } from "./ConnectManyDialog";
 import { type ManyAgentsChoice, useManyAgentConnection } from "./ConnectManyFields";
+import { leftBehindBy } from "./leftBehind";
+import { OwnAiProgramsSection } from "./OwnAiProgramsSection";
 
 /** One empty list for every read before the Library is: a new one each time would redraw forever. */
 const NO_FOLDERS: readonly LibraryGroup[] = [];
@@ -57,6 +54,10 @@ export interface AgentsRead {
   setSettings(settings: AgentSettings): void;
   /** Reads again what couldn't be read. */
   retry(): void;
+  /** Whether the list of installed programs is currently refreshing. */
+  refreshing?: boolean;
+  /** Re-scans PATH and login-shell PATH for installed programs without restarting. */
+  refreshClients?(): void;
 }
 
 /** What Your AI shows, read with the rest of Settings › AI and kept as it changes. */
@@ -65,8 +66,14 @@ export function useAgentsRead(): AgentsRead {
   const [failed, setFailed] = useState(false);
   const [clients, setClients] = useState<readonly AgentClient[] | null>(null);
   const [clientsFailed, setClientsFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [switchShown, setSwitchShown] = useState(false);
-  if (!switchShown && settings && !settings.enabled && settings.pairings.length > 0) {
+  if (
+    !switchShown &&
+    settings &&
+    !settings.enabled &&
+    settings.pairings.some((each) => !(settings.tickedOnly ?? []).includes(each.id))
+  ) {
     setSwitchShown(true);
   }
   // A failed read stays said until one succeeds: the page doesn't go blank while Try again waits.
@@ -83,15 +90,18 @@ export function useAgentsRead(): AgentsRead {
     );
   }, []);
   const list = useCallback(() => {
+    setRefreshing(true);
     core.listAgentClients().then(
       (next) => {
         setClients(next);
         setClientsFailed(false);
+        setRefreshing(false);
       },
       (failure: unknown) => {
         console.error("Couldn't list the agents to connect for Settings › AI:", failure);
         setClients((shown) => shown ?? []);
         setClientsFailed(true);
+        setRefreshing(false);
       },
     );
   }, []);
@@ -117,34 +127,18 @@ export function useAgentsRead(): AgentsRead {
     if (failed) read();
     if (clientsFailed) list();
   };
-  return { settings, failed, clients, clientsFailed, switchShown, setSettings, retry };
+  return {
+    settings,
+    failed,
+    clients,
+    clientsFailed,
+    switchShown,
+    setSettings,
+    retry,
+    refreshing,
+    refreshClients: list,
+  };
 }
-
-/**
- * What each Disconnect left, by the app that had it: the Skills the User changed, and the settings
- * files whose entry it couldn't take out.
- */
-const leftBehindBy = (left: readonly LeftBehind[]) =>
-  left.flatMap((each) => [
-    ...(each.left.skillsLeft.length > 0
-      ? [
-          {
-            agent: each.agent,
-            paths: each.left.skillsLeft.map((skill) => skill.shown),
-            words: "agents.settings.skillLeft" as const,
-          },
-        ]
-      : []),
-    ...(each.left.settingsLeft
-      ? [
-          {
-            agent: each.agent,
-            paths: each.left.settingsLeft.map((file) => file.shown),
-            words: "agents.settings.settingsLeft" as const,
-          },
-        ]
-      : []),
-  ]);
 
 /**
  * Settings › AI › Your AI (#351, #3645): the AI the User already uses (Claude Code, Codex, Claude's
@@ -165,6 +159,8 @@ export function YourAiSection({
   switchShown,
   setSettings,
   retry,
+  refreshing = false,
+  refreshClients,
 }: AgentsRead) {
   const t = useT();
   const language = useLanguage();
@@ -187,8 +183,15 @@ export function YourAiSection({
   const connected = settings?.pairings ?? NO_PAIRINGS;
   const repair = useAgentsNeedingRepair(connected);
   const hasClaudeCodePairing = connected.some((each) => each.client === "claude-code");
-  // Open while nothing at all is set up; otherwise one row unfolds it.
-  const listed = (connected.length === 0 && noModel) || addingAnother;
+  const foundPrograms = (clients ?? []).filter(
+    (c) => c.id !== "custom-acp" && c.noteConversation === true && c.noteConversationReady === true,
+  );
+  // Keep Your AI folded to a single row when a chat model is already set up and nothing is connected.
+  const showPrograms =
+    (foundPrograms.length > 0 || Boolean(settings?.customAcpCommand) || clients !== null) &&
+    (noModel || connected.length > 0 || addingAnother);
+  // Open while nothing at all is set up (and no local CLI programs were found); otherwise one row unfolds it.
+  const listed = (connected.length === 0 && foundPrograms.length === 0 && noModel) || addingAnother;
 
   const openClaudeCodeConnect = useCallback(() => {
     const claudeCode = clients?.find((each) => each.id === "claude-code");
@@ -283,10 +286,31 @@ export function YourAiSection({
   );
 
   const inUse = new Set(connected.map((pairing) => pairing.client));
+  const tickedOnly = new Set(settings.tickedOnly ?? []);
+  const foundProgramIds = new Set<string>(foundPrograms.map((client) => client.id));
+  const missingPrograms = (clients ?? []).filter(
+    (c) =>
+      c.id !== "custom-acp" &&
+      c.noteConversation === true &&
+      c.noteConversationReady !== true &&
+      !inUse.has(c.id) &&
+      !(showInstallRow && c.id === "claude-code"),
+  );
+  const missingProgramIds = new Set(missingPrograms.map((client) => client.id));
+  const otherConnected = connected.filter(
+    (p) => p.client !== "custom-acp" && !(p.client && foundProgramIds.has(p.client)),
+  );
+  const externalConnected = connected.filter((pairing) => !tickedOnly.has(pairing.id));
   const toConnect = (clients ?? []).filter(
-    (client) =>
-      client.id === "other" ||
-      (!inUse.has(client.id) && !(showInstallRow && client.id === "claude-code")),
+    (c) =>
+      c.id !== "custom-acp" &&
+      (c.id === "other" ||
+        (!inUse.has(c.id) &&
+          !(showInstallRow && c.id === "claude-code") &&
+          !(
+            foundPrograms.length > 0 &&
+            (foundProgramIds.has(c.id) || missingProgramIds.has(c.id))
+          ))),
   );
   const foundToConnect = toConnect.filter((client) => client.installed && client.id !== "other");
 
@@ -376,7 +400,7 @@ export function YourAiSection({
         title={t("setupPage.ai.title")}
         action={
           <RepairAll
-            ids={connected
+            ids={externalConnected
               .filter((pairing) => repair.needs?.has(pairing.id))
               .map((pairing) => pairing.id)}
             ready={repair.needs !== null}
@@ -385,7 +409,34 @@ export function YourAiSection({
         }
       >
         <div className="flex flex-col gap-3">
-          {(connected.length > 0 || !listed) && (
+          {showPrograms && (
+            <OwnAiProgramsSection
+              found={foundPrograms}
+              missing={missingPrograms}
+              settings={settings}
+              folders={folders}
+              repairNeeds={repair.needs}
+              justSetUp={justSetUp}
+              refreshing={refreshing}
+              onRefresh={() => (refreshClients ?? retry)()}
+              onSettingsChange={setSettings}
+              onSetUpExternal={(client) => {
+                connection.clearProblem();
+                setConnecting(client);
+              }}
+              onRepaired={() => void repair.read()}
+              onUndone={() => setJustSetUp(null)}
+              onInstallReopened={(pairingId, rotated) =>
+                setJustSetUp({
+                  pairingId,
+                  result: { kind: "opened", how: "bundle" },
+                  rotated,
+                })
+              }
+              onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
+            />
+          )}
+          {(otherConnected.length > 0 || (switchShown && connected.length > 0) || !listed) && (
             <SettingsGroup>
               {switchShown && connected.length > 0 && (
                 <SettingsSwitchRow
@@ -398,7 +449,7 @@ export function YourAiSection({
                   switchTestId="agents-enabled"
                 />
               )}
-              {connected.map((pairing) => (
+              {otherConnected.map((pairing) => (
                 <AgentPairingRow
                   key={pairing.id}
                   pairing={pairing}
@@ -441,7 +492,7 @@ export function YourAiSection({
                 <SettingsRowAction
                   testId="agents-connect-another"
                   label={t(
-                    connected.length > 0
+                    connected.length > 0 || showPrograms
                       ? "agents.settings.connectAnother"
                       : "agents.settings.connectFirst",
                   )}
@@ -451,18 +502,19 @@ export function YourAiSection({
             </SettingsGroup>
           )}
           <DisconnectAll
-            pairings={connected}
+            pairings={externalConnected}
             onDisconnected={(left) => setLeftBehind(leftBehindBy(left))}
           />
-          {!(connected.length > 0 || !listed) && showInstallRow && (
-            <SettingsGroup>
-              <ClaudeCodeInstallRow
-                pairings={connected}
-                onSignedIn={openClaudeCodeConnect}
-                onKeepDesktop={keepDesktop}
-              />
-            </SettingsGroup>
-          )}
+          {!(otherConnected.length > 0 || (switchShown && connected.length > 0) || !listed) &&
+            showInstallRow && (
+              <SettingsGroup>
+                <ClaudeCodeInstallRow
+                  pairings={connected}
+                  onSignedIn={openClaudeCodeConnect}
+                  onKeepDesktop={keepDesktop}
+                />
+              </SettingsGroup>
+            )}
           {listed && clientsFailed && (
             <ProblemLine
               testId="agents-list-failed"

@@ -228,10 +228,12 @@ test("Pause my mic: the Transcript sheet's button, ⌘K and the shortcut pause a
   const whilePaused: { microphone: number; system: number }[] = [];
   let pausedFrom = await mainNow(app);
   const line = sheet.getByTestId("meeting-line-microphone-paused");
-  await expect(line).toHaveText(/^My mic paused since \d+:\d\d · Resume$/);
+  const sheetRow = sheet.getByTestId("transcript-mic-paused");
+  await expect(wordsOf(sheetRow)).toHaveText(/^My mic paused since \d+:\d\d · Resume$/);
+  await expect(line).toHaveCount(0);
   const open = transcript.getByTestId("transcript-mic-paused");
-  await expect(wordsOf(open)).toHaveText(/^My mic paused since \d\d:\d\d · Resume$/);
-  const since = msOf(/(\d+:\d\d)/.exec((await line.textContent()) ?? "")?.[1] ?? "0:00");
+  await expect(wordsOf(open)).toHaveText(/^My mic paused since \d+:\d\d · Resume$/);
+  const since = msOf(/(\d+:\d\d)/.exec((await sheetRow.textContent()) ?? "")?.[1] ?? "0:00");
   await expect(control).toHaveAttribute("data-status", "recording");
   await shot(window, "mic-paused-en");
 
@@ -257,7 +259,7 @@ test("Pause my mic: the Transcript sheet's button, ⌘K and the shortcut pause a
   await expect(open).toBeHidden();
   await expect.poll(async () => (await capture(app)).microphoneOn).toBe(true);
   const span = transcript.locator('[data-testid="transcript-gap"][data-reason="muted"]');
-  await expect(wordsOf(span)).toHaveText(/^My mic paused \d\d:\d\d–\d\d:\d\d$/);
+  await expect(wordsOf(span)).toHaveText(/^My mic paused \d+:\d\d–\d+:\d\d$/);
   await shot(window, "mic-after-en");
 
   await pressHeldKeys(app, "mic");
@@ -356,12 +358,14 @@ test("Pause my mic in Chinese: the tooltips, the line, ⌘K and the mark in Chin
   await expect(mic).toHaveAccessibleName("暂停我的麦克风");
   await expect(mic).toHaveAttribute("title", `恢复我的麦克风（${MIC_LABEL}）`);
   const line = sheet.getByTestId("meeting-line-microphone-paused");
-  await expect(line).toHaveText(/^我的麦克风自 \d+:\d\d 起已暂停 · 恢复$/);
+  const sheetRow = sheet.getByTestId("transcript-mic-paused");
+  await expect(wordsOf(sheetRow)).toHaveText(/^我的麦克风自 \d+:\d\d 起已暂停 · 恢复$/);
+  await expect(line).toHaveCount(0);
   await window.mouse.move(1, 1);
   await expectSheetFootOneRow(sheet);
   await shot(sheet, "mic-sheet-paused-1100-zh");
   await setLanguage(window, "en");
-  await expect(line).toHaveText(/^My mic paused since \d+:\d\d · Resume$/);
+  await expect(wordsOf(sheetRow)).toHaveText(/^My mic paused since \d+:\d\d · Resume$/);
   await expectSheetFootOneRow(sheet);
   await shot(sheet, "mic-sheet-paused-1100-en");
   await setLanguage(window, "zh-CN");
@@ -372,7 +376,7 @@ test("Pause my mic in Chinese: the tooltips, the line, ⌘K and the mark in Chin
   await openMeetingSheet(window);
   const transcript = besideTranscript(window);
   const open = transcript.getByTestId("transcript-mic-paused");
-  await expect(wordsOf(open)).toHaveText(/^我的麦克风自 \d\d:\d\d 起已暂停 · 恢复$/);
+  await expect(wordsOf(open)).toHaveText(/^我的麦克风自 \d+:\d\d 起已暂停 · 恢复$/);
   const since = msOf(/(\d+:\d\d)/.exec((await open.textContent()) ?? "")?.[1] ?? "0:00");
   await expect
     .poll(async () => {
@@ -383,7 +387,7 @@ test("Pause my mic in Chinese: the tooltips, the line, ⌘K and the mark in Chin
   await fromPalette(window, "恢复我的麦克风");
   await expect(mic).toHaveAttribute("aria-pressed", "false");
   await expect(wordsOf(transcript.getByTestId("transcript-gap"))).toHaveText(
-    /^我的麦克风在 \d\d:\d\d–\d\d:\d\d 暂停$/,
+    /^我的麦克风在 \d+:\d\d–\d+:\d\d 暂停$/,
   );
   await expect(transcript.getByTestId("transcript-gap")).toHaveAttribute("data-reason", "muted");
   await shot(window, "mic-after-zh");

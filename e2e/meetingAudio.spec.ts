@@ -8,7 +8,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   interceptSaveDialog,
-  launchApp,
   motionSettled,
   openMeetingDetails,
   openPageMenu,
@@ -20,9 +19,9 @@ import {
   setWindowSize,
   showSettingsPage,
   stopMeeting,
-  useLocalChatModel,
 } from "./app";
 import { encode, film } from "./feel";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /**
  * A meeting's audio after the call (#687): kept a day, its line in the Transcript sheet's
@@ -59,7 +58,7 @@ async function recordOnClose(app: ElectronApplication, window: Page, name: strin
 
 const WORDS = {
   en: {
-    notice: "Audio stays on this computer; deleted within a day.",
+    notice: "Stays on this computer; deleted a day after the meeting ends.",
     settings: "Settings",
     recorded: /^Recorded \d+:\d\d$/,
     until: /^Audio kept until \d{1,2}:\d{2}( ?[ap]\.?m\.?)? tomorrow$/i,
@@ -74,7 +73,7 @@ const WORDS = {
     deletedReason: "This meeting’s audio was deleted",
   },
   "zh-CN": {
-    notice: "音频只存在这台电脑上，一天内删除。",
+    notice: "只存在这台电脑上，会议结束一天后删除。",
     settings: "设置",
     recorded: /^已录制 \d+:\d\d$/,
     until: /^音频保留到明天 (上午|下午)?\d{1,2}:\d{2}$/,
@@ -141,11 +140,12 @@ for (const language of ["en", "zh-CN"] as const) {
     // protects=Settings › Meetings says the audio is deleted within a day, and the first recording starts at once; after Stop the Transcript sheet's recording details say what was recorded and until when tomorrow the audio is kept, with Keep audio and Delete now, at 1,440 and 900 px, and nothing opens by itself; Keep audio makes it "Audio kept" with one Undo, and ⌘K reaches it; Save recording… from the Note's menu writes a playable WAV where the save dialog says; Delete now asks first and leaves "Audio deleted on" a date with no action, Save recording… then disabled with its reason; in English and Chinese; fails_when=a state reads otherwise, an action is offered where it can't act, Keep audio takes two Undos, the file isn't written, or the sheet is cut off; no_claim=the day's end itself, which the core tests cover with a fake clock.
     test("the audio line's three states, Keep audio, Save recording and Delete now", async () => {
       const words = WORDS[language];
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchWithOwnAi(dataDir);
       await setWindowSize(app, window, 1440, 900);
       await recordOnClose(app, window, `meeting-audio-${language}`);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
 
       // Settings › Meetings says how long the audio stays; the first recording starts at once.
@@ -169,8 +169,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await stopMeeting(window);
       await expect
         .poll(async () => (await meetingsOf(window))[0]?.fill?.state, { timeout: 30_000 })
-        .toBe("filled");
-      // The first fill opens nothing over the Note by itself (#3762).
+        .toBe("own-ai");
+      // Stopping opens nothing over the Note by itself (#3762).
       await expect(window.getByTestId("meeting-sheet")).toBeHidden();
 
       // What was recorded, kept until tomorrow, with Keep audio and Delete now.

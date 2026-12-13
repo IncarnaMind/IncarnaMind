@@ -53,6 +53,8 @@ export interface NotesPatchInput {
   plan: AtomPlan;
   /** Whether a footnote of the Note was edited since it was imported. */
   edited(footnote: NodeJSON): boolean;
+  /** Optional wall-gated replacement label for a footnote tied to a walled Citation (#4059). */
+  withheld?(footnote: NodeJSON): string | null;
   /** A note's text now. */
   tokensOf(content: readonly NodeJSON[]): Token[];
   /** What the native writer writes inside a note: a Citation as its source. */
@@ -114,8 +116,14 @@ export function notesSplices(input: NotesPatchInput): Record<NoteKind, Splice[]>
   for (const footnote of noteMarks(input.current)) {
     const source = sourceOf(footnote);
     if (footnote.type !== FOOTNOTE_NODE || !source) continue;
+    const withheld = input.withheld?.(footnote) ?? null;
     // Only the mark the document is written with: a copy is a new note.
-    if (!plan.writes(source, footnote, keptKindOf(footnote)) || !input.edited(footnote)) continue;
+    if (
+      !plan.writes(source, footnote, keptKindOf(footnote)) ||
+      (!input.edited(footnote) && withheld === null)
+    ) {
+      continue;
+    }
     const note = noteOf(base, source);
     const part = note ? base.notes[note.kind] : null;
     const found = note && part?.notes.get(note.id);
@@ -124,14 +132,17 @@ export function notesSplices(input: NotesPatchInput): Record<NoteKind, Splice[]>
     splices[note.kind].push({
       from: startOf(found.element),
       to: endOf(found.element),
-      text: noteXml(
-        input,
-        note.kind,
-        part,
-        found.element,
-        found.paragraphs,
-        footnote.content ?? [],
-      ),
+      text:
+        withheld !== null
+          ? withheldNoteXml(part, note.kind, found.element, found.paragraphs, withheld)
+          : noteXml(
+              input,
+              note.kind,
+              part,
+              found.element,
+              found.paragraphs,
+              footnote.content ?? [],
+            ),
     });
   }
   return splices;
@@ -147,6 +158,28 @@ function withLead(current: readonly Token[], base: readonly Token[], lead: numbe
   const tokens = [...current];
   tokens.splice(at < 0 ? tokens.length : at, 0, ...base.slice(from, from + lead));
   return tokens;
+}
+
+/**
+ * A footnote or endnote tied to a walled Citation: keeps its reference mark and style without
+ * writing any words from the original note body, even when tracked changes are enabled (#4059).
+ */
+function withheldNoteXml(
+  part: WordNotesPart,
+  kind: NoteKind,
+  note: XmlElement,
+  paragraphs: readonly NoteParagraph[],
+  withheld: string,
+): string {
+  const first = paragraphs[0]?.element;
+  const pPr = first ? child(first, "w:pPr") : undefined;
+  const refTag = kind === "endnote" ? "w:endnoteRef" : "w:footnoteRef";
+  const refRun = first
+    ? elements(first).find((el) => el.name === "w:r" && child(el, refTag) !== undefined)
+    : undefined;
+  const refXml = refRun ? sliceOf(part.text, refRun) : `<w:r><${refTag}/></w:r>`;
+  const pPrXml = pPr ? sliceOf(part.text, pPr) : "";
+  return `${openTag(part.text, note)}<w:p>${pPrXml}${refXml}<w:r><w:t xml:space="preserve"> ${escapeXml(withheld)}</w:t></w:r></w:p>${closeTag(note)}`;
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { ConversationAnswer, ConversationMessage, Mind } from "../../core/api";
+import type { CheckItemState, ConversationAnswer, ConversationMessage, Mind } from "../../core/api";
 import { answerBlocks, hasText } from "../../shared/answerBlocks";
 import type { NoteHealth } from "./editor/healthCounts";
 import type { NoteState } from "./noteState";
@@ -18,6 +18,15 @@ export interface HomeNote {
   problem?: boolean;
 }
 
+/** A file handed over to be checked, its check kept with it (#4170). */
+export interface HomeFile {
+  documentId: string;
+  name: string;
+  /** When it was handed over or last checked, ISO 8601 UTC. */
+  at: string;
+  state: CheckItemState;
+}
+
 export interface HomeSavedWord {
   mindId: string;
   path: string;
@@ -28,6 +37,7 @@ export type HomeNextStep =
   | { kind: "add" | "ask" }
   | { kind: "write"; answer: HomeAnswer }
   | { kind: "check" | "look" | "export"; note: HomeNote; count: number }
+  | { kind: "check" | "look"; file: HomeFile; count: number }
   | { kind: "exported"; saved: HomeSavedWord };
 
 export const isExampleAnswer = (
@@ -78,30 +88,47 @@ export function shownAnswer(
  * recently updated note. After the first export of a note of their own, only the note's check
  * states show, and an export this session stands in until it is opened.
  */
+/** A handed-over file's step: Check it, or look at what its check found; none while it runs. */
+function fileStepOf(file: HomeFile): HomeNextStep | null {
+  const { state } = file;
+  if (state.kind === "not-checked") return { kind: "check", file, count: 0 };
+  if (state.kind === "checked" && state.look > 0) return { kind: "look", file, count: state.look };
+  return null;
+}
+
 export function chooseHomeNextStep({
   hasDocuments,
   answers,
   note,
+  file = null,
   exported,
   saved,
 }: {
   hasDocuments: boolean;
   answers: readonly HomeAnswer[];
   note: HomeNote | null;
+  /** The file the User's AI handed over last, when there is one. */
+  file?: HomeFile | null;
   exported: boolean;
   saved: HomeSavedWord | null;
 }): HomeNextStep | null {
   if (saved) return { kind: "exported", saved };
+  const fileStep = file && fileStepOf(file);
   if (!exported) {
     const answer = answers.reduce<HomeAnswer | null>(
       (latest, each) => (!latest || each.updatedAt > latest.updatedAt ? each : latest),
       null,
     );
-    if (answer && (!note || answer.updatedAt > note.mind.updatedAt)) {
+    if (
+      answer &&
+      (!note || answer.updatedAt > note.mind.updatedAt) &&
+      (!fileStep || !file || answer.updatedAt > file.at)
+    ) {
       return { kind: "write", answer };
     }
-    if (!note) return { kind: hasDocuments ? "ask" : "add" };
   }
+  if (fileStep && file && (!note || file.at > note.mind.updatedAt)) return fileStep;
+  if (!exported && !note) return { kind: hasDocuments ? "ask" : "add" };
   if (!note) return null;
   // A run in flight, or one that gave no marks, has its own line in the note: Home would say it twice.
   if (note.busy || note.problem) return null;

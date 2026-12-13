@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { stubEditorDom } from "../helpers/editorDom";
 
 /*
- * ⌘Z and ⇧⌘Z in a Note's text, and Ctrl+Y off the Mac (#3115): the Note's own history first, and
- * with nothing of the Note's, the app's Undo and Redo. Read as on Linux, where ProseMirror's Mod is Ctrl and Ctrl+Y is a Redo key.
+ * ⌘Z and ⇧⌘Z in a Note's text, and Ctrl+Y off the Mac (#3115, #4166): the Note's own history
+ * (including IME compositions across pauses longer than Yjs's capture timeout) and core-applied
+ * changes belonging to that Note, never falling through to Library changes. Read as on Linux,
+ * where ProseMirror's Mod is Ctrl and Ctrl+Y is a Redo key.
  */
 
 vi.stubGlobal("navigator", {
@@ -22,7 +24,10 @@ const Y = await import("yjs");
 const { MIND_CONTENT_FIELD } = await import("../../src/core/api");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { NoteUndoKeys } = await import("../../src/renderer/src/editor/noteUndoKeys");
+const { forNote } = await import("../../src/renderer/src/editor/noteUndoOwners");
+const { undoStackOf } = await import("../../src/renderer/src/editor/editorUndo");
 const { registerMindEditor } = await import("../../src/renderer/src/editor/openEditors");
+const { noteHandle } = await import("../../src/renderer/src/commands/handles");
 const { pressesShortcut } = await import("../../src/renderer/src/commands/keymap");
 const { clearFieldUndoPending, editCommands, markFieldUndoPending, placeAt } = await import(
   "../../src/renderer/src/commands/edit"
@@ -80,58 +85,227 @@ function press(editor: InstanceType<typeof Editor>, key: "z" | "Z" | "y", shift 
   return Boolean(handled) || prevented;
 }
 
-/** One change of the app's on its Undo, which says each time it is taken back or done again. */
-function appChange(log: string[]) {
-  useUndo.getState().push({
-    said: (t) => t("aiText.markedAsMine"),
+/** One change on the app's Undo, either Library-wide (no `mindId`) or owned by a Note (`mindId`). */
+function appChange(log: string[], label: string, mindId?: string) {
+  const change = {
+    said: (t: (key: "aiText.markedAsMine") => string) => t("aiText.markedAsMine"),
     undo: async () => {
-      log.push("app undone");
+      log.push(`${label} undone`);
     },
     redo: async () => {
-      log.push("app redone");
+      log.push(`${label} redone`);
     },
-  });
+  };
+  useUndo.getState().push(mindId !== undefined ? forNote(mindId, change) : change);
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("Undo and Redo keys in a Note's text", () => {
-  // protects=⌘Z in a Note's text takes back the Note's own step first and, with nothing of the Note's left, the app's change; ⇧⌘Z does the Note's step again first and then the app's change, each once, none twice and none lost; a key with nothing to take back anywhere is still the Note's and does nothing (#3115); fails_when=⌘Z in the text stops at the Note's history, takes the app's change before the Note's, or a step is done twice or lost; no_claim=a Comparison's column changes, which tests/renderer/comparisonRows.test.ts holds.
+  // protects=⌘Z and ⇧⌘Z / Ctrl+Y in a Note stay in that Note and never fall through to Library changes when the Note has nothing left to undo or redo (#4166); fails_when=pressing Undo or Redo past the Note's own history undoes or redoes a Library change; no_claim=a Comparison's column changes, which tests/renderer/comparisonRows.test.ts holds.
   test.each(["English words", "中文的字"])(
-    "the Note's step first, then the app's change, both ways: %s",
+    "undoes and redoes the Note's step and never falls through to a Library change: %s",
     async (words) => {
       const log: string[] = [];
       const editor = noteWith(words);
-      appChange(log);
+      const unregister = registerMindEditor("mind-1", editor);
+      try {
+        appChange(log, "library");
 
+        expect(press(editor, "z")).toBe(true);
+        expect(editor.getText()).toBe("");
+        await settled();
+        expect(log).toEqual([]);
+
+        // Nothing left in the Note: extra Undo must do nothing, never touching the Library change.
+        expect(press(editor, "z")).toBe(true);
+        await settled();
+        expect(log).toEqual([]);
+
+        expect(press(editor, "Z", true)).toBe(true);
+        expect(editor.getText().trim()).toBe(words);
+        await settled();
+        expect(log).toEqual([]);
+
+        // Nothing left to redo in the Note: extra Redo must also leave the Library untouched.
+        expect(press(editor, "Z", true)).toBe(true);
+        expect(press(editor, "y")).toBe(true);
+        await settled();
+        expect(log).toEqual([]);
+
+        // Undo again, then Ctrl+Y redoes the Note step and still never touches the Library.
+        expect(press(editor, "z")).toBe(true);
+        expect(editor.getText()).toBe("");
+        expect(press(editor, "y")).toBe(true);
+        expect(editor.getText().trim()).toBe(words);
+        expect(press(editor, "y")).toBe(true);
+        await settled();
+        expect(log).toEqual([]);
+      } finally {
+        unregister();
+        editor.destroy();
+      }
+    },
+  );
+
+  // protects=a core-applied AI/agent change owned by this Note (`mindId`) still undoes and redoes from this Note once its Yjs stack is empty, while Library and other-Note changes are skipped (#3839, #4166); fails_when=Note-owned core changes are unreachable or another Note's / Library changes leak in.
+  test("reaches this Note's own core-backed change, never another Note's or a Library change", async () => {
+    const log: string[] = [];
+    const editor = noteWith("Seed");
+    const unregister = registerMindEditor("mind-1", editor);
+    try {
+      appChange(log, "library");
+      appChange(log, "other-note", "mind-2");
+      appChange(log, "this-note", "mind-1");
+
+      // First Undo takes back the Note's own Yjs step.
       expect(press(editor, "z")).toBe(true);
       expect(editor.getText()).toBe("");
       await settled();
       expect(log).toEqual([]);
-      expect(press(editor, "z")).toBe(true);
-      await vi.waitFor(() => expect(log).toEqual(["app undone"]));
 
-      expect(press(editor, "Z", true)).toBe(true);
-      expect(editor.getText().trim()).toBe(words);
+      // Second Undo reaches this Note's core-backed change.
+      expect(press(editor, "z")).toBe(true);
+      await vi.waitFor(() => expect(log).toEqual(["this-note undone"]));
+
+      // Third Undo must stop — neither other-note nor library may be undone from mind-1.
+      expect(press(editor, "z")).toBe(true);
       await settled();
-      expect(log).toEqual(["app undone"]);
-      expect(press(editor, "Z", true)).toBe(true);
-      await vi.waitFor(() => expect(log).toEqual(["app undone", "app redone"]));
+      expect(log).toEqual(["this-note undone"]);
 
+      // Redo brings back this Note's Yjs step first, then this Note's core-backed change.
       expect(press(editor, "Z", true)).toBe(true);
-      expect(press(editor, "z")).toBe(true);
-      expect(editor.getText()).toBe("");
-      expect(press(editor, "z")).toBe(true);
-      await vi.waitFor(() => expect(log).toEqual(["app undone", "app redone", "app undone"]));
-      expect(press(editor, "y")).toBe(true);
-      expect(editor.getText().trim()).toBe(words);
-      expect(press(editor, "y")).toBe(true);
-      await vi.waitFor(() =>
-        expect(log).toEqual(["app undone", "app redone", "app undone", "app redone"]),
-      );
+      expect(editor.getText().trim()).toBe("Seed");
+      expect(press(editor, "Z", true)).toBe(true);
+      await vi.waitFor(() => expect(log).toEqual(["this-note undone", "this-note redone"]));
+
+      // Further Redo does nothing.
+      expect(press(editor, "Z", true)).toBe(true);
+      await settled();
+      expect(log).toEqual(["this-note undone", "this-note redone"]);
+    } finally {
+      unregister();
       editor.destroy();
-    },
-  );
+    }
+  });
+
+  // protects=an IME composition spanning longer than Yjs's 500 ms captureTimeout lands as one step in the Note's history, so one Undo removes the committed Chinese text cleanly instead of reverting to raw pinyin preedit (#4166); fails_when=Undo after committing Chinese text restores intermediate preedit characters.
+  test("IME composition across pauses longer than captureTimeout undoes in one step", () => {
+    const editor = noteWith("港口公布高潮时间。");
+    const stack = undoStackOf(editor);
+    if (!stack) throw new Error("Missing Note undo stack.");
+    try {
+      stack.stopCapturing();
+      const base = editor.state.doc.content.size - 1;
+
+      // Step 1: preedit "mei" with composition id 7.
+      editor.view.dispatch(editor.state.tr.insertText("mei", base).setMeta("composition", 7));
+      expect(editor.getText()).toBe("港口公布高潮时间。mei");
+
+      // Simulate a 650 ms pause while picking pinyin / candidate (> 500 ms Yjs captureTimeout).
+      stack.lastChange = Date.now() - 650;
+      editor.view.dispatch(
+        editor.state.tr.insertText("meitian", base, base + 3).setMeta("composition", 7),
+      );
+      expect(editor.getText()).toBe("港口公布高潮时间。meitian");
+
+      // Another 650 ms pause before committing "每天".
+      stack.lastChange = Date.now() - 650;
+      editor.view.dispatch(
+        editor.state.tr.insertText("每天", base, base + 7).setMeta("composition", 7),
+      );
+      expect(editor.getText()).toBe("港口公布高潮时间。每天");
+
+      // One Undo must remove "每天" completely, never reverting to "meitian".
+      expect(press(editor, "z")).toBe(true);
+      expect(editor.getText()).toBe("港口公布高潮时间。");
+
+      // One Redo brings "每天" back.
+      expect(press(editor, "Z", true)).toBe(true);
+      expect(editor.getText()).toBe("港口公布高潮时间。每天");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  // protects=Undo stays routed to each focused text place (conversation input, rename field, search field, palette from a Note) without leaking to Library Undo, while Library focus still runs Library Undo (#4166); fails_when=any text input or Note-opened palette falls through to Library Undo, or Library Undo stops working outside text.
+  test("undo routing isolates text inputs and palette-from-Note while keeping Library Undo outside text", async () => {
+    const log: string[] = [];
+    const editor = noteWith("Hello");
+    const unregister = registerMindEditor("mind-1", editor);
+    const undoCommand = editCommands.find((command) => command.id === "edit.undo");
+    if (!undoCommand) throw new Error("Missing edit.undo command.");
+    const execCalls: string[] = [];
+    const previousExec = document.execCommand;
+    const previousActive = Object.getOwnPropertyDescriptor(document, "activeElement");
+    let active: Element | null = document.body;
+    Object.defineProperty(document, "activeElement", {
+      configurable: true,
+      get: () => active,
+    });
+    document.execCommand = ((command: string) => {
+      execCalls.push(command);
+      return true;
+    }) as typeof document.execCommand;
+
+    const composer = document.createElement("textarea");
+    const rename = document.createElement("input");
+    rename.type = "text";
+    const search = document.createElement("input");
+    search.type = "search";
+    const button = document.createElement("button");
+    document.body.append(composer, rename, search, button);
+    try {
+      appChange(log, "library");
+
+      // Conversation input, rename field, search field: routed to "field", never Library Undo.
+      for (const field of [composer, rename, search]) {
+        active = field;
+        expect(placeAt(field, "undo")).toBe("field");
+        await undoCommand.run({ focus: null, selection: [], surface: "mind" });
+      }
+      expect(execCalls).toEqual(["undo", "undo", "undo"]);
+      expect(log).toEqual([]);
+
+      // Command palette opened while a Note had focus: routes to the Note, never Library Undo.
+      active = search;
+      noteHandle.current = { editor, mindId: "mind-1", doc: new Y.Doc(), place: "note" };
+      try {
+        await undoCommand.run({ focus: null, selection: [], surface: "palette", place: "note" });
+        expect(editor.getText()).toBe("");
+        expect(log).toEqual([]);
+
+        // Second Undo from palette with Note empty: still does nothing, never Library Undo.
+        await undoCommand.run({ focus: null, selection: [], surface: "palette", place: "note" });
+        await settled();
+        expect(log).toEqual([]);
+
+        // Even with no noteHandle available, place === "note" never falls through to Library Undo.
+        noteHandle.current = null;
+        await undoCommand.run({ focus: null, selection: [], surface: "palette", place: "note" });
+        await settled();
+        expect(log).toEqual([]);
+      } finally {
+        noteHandle.current = null;
+      }
+
+      // Non-text focus (Library button / document.body): Library Undo runs as before.
+      active = button;
+      expect(placeAt(button, "undo")).toBeNull();
+      await undoCommand.run({ focus: null, selection: [], surface: "library" });
+      expect(log).toEqual(["library undone"]);
+    } finally {
+      document.execCommand = previousExec;
+      if (previousActive) Object.defineProperty(document, "activeElement", previousActive);
+      else Reflect.deleteProperty(document, "activeElement");
+      composer.remove();
+      rename.remove();
+      search.remove();
+      button.remove();
+      unregister();
+      editor.destroy();
+    }
+  });
 
   // protects=Ctrl+Y off Mac matches edit.redo in the shared shortcut helper, and an empty, non-composing Note input routes Edit menu Undo/Redo to its Note while typed or composing input keeps field Undo (#3839); fails_when=Ctrl+Y is missed in NoteAsk or Edit menu Undo leaves the empty Note input dead
   test("Ctrl+Y matches edit.redo off Mac, and empty Note input routes Edit commands to its Note", () => {

@@ -87,6 +87,7 @@ import { whileOpen } from "../whileOpen";
 import type { AudioPart } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
+import { addRange, type Range } from "./ranges";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
@@ -96,6 +97,7 @@ import type { MeetingWords } from "./words";
 export const BEHIND_MS = 30_000;
 /** While the engine starts, at most this much audio waits for it; older audio is transcribed after Stop. */
 const HELD_MS = 60_000;
+const LIVE_START_TAIL_MS = 2_000;
 /**
  * The Document is indexed again at most this often while lines come: every
  * 20 seconds at first, then less often as it grows, to two minutes, as each
@@ -122,12 +124,6 @@ const COUNTED_AHEAD_MS = 10_000;
 
 const SAMPLE_RATE_MS = 16;
 const WAV_HEADER_BYTES = 44;
-
-interface Range {
-  fromMs: number;
-  toMs: number;
-  source?: AudioSource;
-}
 
 /** What is kept in "<meeting>.json". */
 interface Saved {
@@ -200,6 +196,7 @@ interface Live {
   heardMs: number;
   /** Audio from here on isn't transcribed live: it is transcribed after Stop. Null while it is. */
   pendingFrom: number | null;
+  waitedForModel: boolean;
   /**
    * Where the audio that waited for the engine to start ends: until the engine
    * is done with it, only audio after it counts towards falling behind.
@@ -366,23 +363,6 @@ type Leaving = "dropped" | "refused" | "credit" | "cap" | "user" | "local-mode" 
 
 /** The engine couldn't start, or stopped, while what was left was being transcribed. */
 class EngineError extends Error {}
-
-/** Adds a stretch to a list of stretches, merging those it touches. */
-function addRange(ranges: Range[], range: Range): Range[] {
-  if (range.toMs <= range.fromMs) return ranges;
-  const all = [...ranges.filter((each) => each.source === range.source), range].sort(
-    (a, b) => a.fromMs - b.fromMs,
-  );
-  const merged: Range[] = [];
-  for (const each of all) {
-    const last = merged.at(-1);
-    if (last && each.fromMs <= last.toMs) last.toMs = Math.max(last.toMs, each.toMs);
-    else merged.push({ ...each });
-  }
-  return [...merged, ...ranges.filter((each) => each.source !== range.source)].sort(
-    (a, b) => a.fromMs - b.fromMs,
-  );
-}
 
 /** A part's samples, from our own WAV files. */
 async function samplesOf(part: AudioPart): Promise<Int16Array> {
@@ -1174,6 +1154,7 @@ export function createTranscripts(options: TranscriptsOptions) {
     // Ready too: a speech model from before #2662 gets its streaming model in the background.
     model.ensure();
     if (model.status().state !== "ready") {
+      live.waitedForModel = true;
       state.state = "preparing";
       return;
     }
@@ -1193,6 +1174,13 @@ export function createTranscripts(options: TranscriptsOptions) {
         live.started = true;
         state.state = "live";
         state.problem = null;
+        // Replay only the recent tail so old audio cannot monopolize the decoder as live text starts (#1252).
+        const last = live.held.at(-1);
+        if (last && live.waitedForModel) {
+          deferHeldAudio(state, live, last.atMs + last.lengthMs - LIVE_START_TAIL_MS);
+          persist(state);
+        }
+        live.waitedForModel = false;
         const held = live.held;
         live.held = [];
         for (const audio of held) pushTracks(state, live, audio);
@@ -1438,14 +1426,19 @@ export function createTranscripts(options: TranscriptsOptions) {
       startEngine(state);
     }
     // Audio that waited too long is transcribed after Stop: live text starts from what is left.
-    const newest = audio.atMs + audio.lengthMs;
-    while ((live.held[0]?.atMs ?? newest) < newest - HELD_MS) {
-      const old = live.held.shift() as TrackedAudio;
+    deferHeldAudio(state, live, audio.atMs + audio.lengthMs - HELD_MS);
+  }
+
+  function deferHeldAudio(state: State, live: Live, beforeMs: number): void {
+    let old = live.held[0];
+    while (old && old.atMs < beforeMs) {
+      live.held.shift();
       const end = old.atMs + old.lengthMs;
       state.pending = addRange(state.pending, { fromMs: old.atMs, toMs: end });
       live.doneMs = end;
       live.heardMs = live.doneMs;
       live.pushedMs = end;
+      old = live.held[0];
     }
   }
 
@@ -1474,6 +1467,15 @@ export function createTranscripts(options: TranscriptsOptions) {
     const toMs = Math.max(gap.toMs, ...overlapping.map((each) => each.toMs));
     state.gaps = state.gaps.filter((each) => !overlapping.includes(each));
     state.gaps.push({ fromMs, toMs, reason: gap.reason });
+  }
+
+  function recordGap(meetingId: string, gap: TranscriptGap): void {
+    const state = load(meetingId);
+    if (state.savedPath) return;
+    if (gap.reason === "muted") state.gaps.push(gap);
+    else addGap(state, gap);
+    writeLines(state, { now: true });
+    options.changed();
   }
 
   /** Ends a wait for the system's permission at `toMs`: the stretch it took is a gap that says so. */
@@ -2012,6 +2014,7 @@ export function createTranscripts(options: TranscriptsOptions) {
         doneMs: offsetMs,
         heardMs: offsetMs,
         pendingFrom: null,
+        waitedForModel: false,
         backlogEnd: offsetMs,
         callSound,
       };
@@ -2053,12 +2056,12 @@ export function createTranscripts(options: TranscriptsOptions) {
     },
 
     markMicrophonePause(meetingId: string, fromMs: number, toMs: number): void {
-      if (toMs <= fromMs) return;
-      const state = load(meetingId);
-      if (state.savedPath) return;
-      state.gaps.push({ fromMs, toMs, reason: "muted" });
-      writeLines(state, { now: true });
-      options.changed();
+      if (toMs > fromMs) recordGap(meetingId, { fromMs, toMs, reason: "muted" });
+    },
+
+    /** Marks a point in the Meeting's time where recording paused for sleep or an interruption. */
+    markInterruption(meetingId: string, atMs: number, reason: "sleep" | "interrupted"): void {
+      recordGap(meetingId, { fromMs: atMs, toMs: atMs, reason });
     },
 
     /** The capture began waiting for the system's permission at `atMs`: nothing is captured until it is answered. */
@@ -2078,11 +2081,9 @@ export function createTranscripts(options: TranscriptsOptions) {
      * stalled, and the gap says so rather than that the audio went.
      */
     captureStalled(meetingId: string, fromMs: number, toMs: number): void {
-      const state = states.get(meetingId);
-      if (!state || state.savedPath || toMs - fromMs < MIN_GAP_MS) return;
-      addGap(state, { fromMs, toMs, reason: "stalled" });
-      writeLines(state, { now: true });
-      options.changed();
+      if (states.has(meetingId) && toMs - fromMs >= MIN_GAP_MS) {
+        recordGap(meetingId, { fromMs, toMs, reason: "stalled" });
+      }
     },
 
     /** Audio stopped being captured, at `endMs` in the Meeting's time: paused, asleep or stopped. */

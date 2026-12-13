@@ -343,14 +343,13 @@ function parseTable(
   return { block: { type: "table", content: rows }, next: i };
 }
 
-/** Parses one complete table row line into its TipTap JSON row node (#4046). */
-export function parseTableRow(
+/** Parses one table row line into its TipTap JSON row node (#4046). */
+export const parseTableRow = (
   line: string,
   align: readonly TableAlign[],
   header = false,
-): NodeJSON {
-  return tableRow(line, align, header, false);
-}
+  open = false,
+): NodeJSON => tableRow(line, align, header, open);
 
 /**
  * A row's cells, each a paragraph, with their column's alignment and the
@@ -759,7 +758,7 @@ function tokenize(source: string, open: boolean): Token[] {
           continue;
         }
         if (holdBack(i)) break;
-      } else if (close === source.length - 1 && open) {
+      } else if (close === source.length - 1 && open && !source.startsWith("[cite:", i)) {
         break; // "[label]" may still get its "(url)".
       }
       text += char;

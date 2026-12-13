@@ -39,6 +39,7 @@ import type {
   RecheckResult,
   TranscriptSpeakers,
 } from "../api";
+import { gateCitation, type WallGate, withheldDocumentLabel } from "../checkRecord/wallGate";
 import { looksLikeHeader } from "../documents/formats/grid";
 import type { Language } from "../language";
 
@@ -99,6 +100,7 @@ export interface CardSources {
    */
   recheck(attributes: Partial<CitationAttributes>, documentId: string): RecheckResult | "failed";
   t: Translate;
+  gate?: WallGate;
 }
 
 /** Past this many characters, a paragraph is cut to `CONTEXT_CHARACTERS` on each side of its quote. */
@@ -110,17 +112,51 @@ const MAX_LINES = 6;
 
 export function citationCard(
   attributes: Partial<CitationAttributes>,
-  { language, documents, kept, units, recheck, t }: CardSources,
+  { language, documents, kept, units, recheck, t, gate }: CardSources,
 ): CitationCard {
   const state = knownCheck(citationState(attributes, documents, kept));
+  const gated = gate ? gateCitation(attributes, gate) : null;
+  const ownBlocked = gated?.ownBlocked === true;
   // A Transcript's version changes with every line a meeting records: only its current version,
   // read again, says whether the cited lines changed (#3762).
   const read =
+    !ownBlocked &&
     state.changedAfterCited &&
     state.documentId !== null &&
     isTranscriptLocation(citationLocation(attributes))
       ? recheck(attributes, state.documentId)
       : null;
+  if (ownBlocked) {
+    const withheld = withheldDocumentLabel(gated.own.walledFolder ?? "", t);
+    const heading =
+      state.check === "found"
+        ? t("aiStatement.citations.found")
+        : state.check === "not-found"
+          ? t("citation.badge.notFound.unknown")
+          : headingOf(
+              state,
+              {
+                ...attributes,
+                documentId: null,
+                documentName: null,
+                pageFrom: null,
+                pageTo: null,
+                location: null,
+              },
+              t,
+            );
+    return {
+      check: state.check,
+      heading,
+      source: withheld,
+      dated: state.check !== "checking" && state.check !== "cant-check",
+      verdict: null,
+      spoken: withheld,
+      quote: "",
+      changedAfterCited: false,
+      content: { kind: "missing", quote: "" },
+    };
+  }
   const quote = attributes.quote?.trim() ?? "";
   const name = citedName(
     {
@@ -140,7 +176,12 @@ export function citationCard(
     source:
       location && !placed ? t("export.citation.location", { document: name, location }) : name,
     dated: state.check !== "checking" && state.check !== "cant-check",
-    verdict: state.check === "contradicted" ? (attributes.verdict ?? null) : null,
+    verdict:
+      state.check === "contradicted"
+        ? gated
+          ? gated.verdict
+          : (attributes.verdict ?? null)
+        : null,
     spoken: spokenLocation
       ? t("export.citation.location", { document: name, location: spokenLocation })
       : name,

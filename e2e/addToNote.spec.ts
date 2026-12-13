@@ -66,7 +66,7 @@ const blocksOf = (editor: Locator) =>
   );
 
 async function start(language: "en" | "zh-CN", file: string, text: string) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await connectLocalChatModel(window);

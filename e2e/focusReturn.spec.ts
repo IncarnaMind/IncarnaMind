@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { allItems, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -8,10 +9,14 @@ import {
   motionSettled,
   newMind,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * Esc out of an overlay leaves the field behind it able to type (#2107).
@@ -22,11 +27,17 @@ import {
  */
 
 let dataDir: string;
+let binDir: string;
+let homeDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  binDir = await createDataFolder();
+  homeDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(binDir);
+  await removeDataFolder(homeDir);
 });
 
 test("Esc out of the editor's ⌘K still types: the whole word lands in the Note", async () => {
@@ -37,6 +48,7 @@ test("Esc out of the editor's ⌘K still types: the whole word lands in the Note
     const { app, window } = await launchApp(dataDir);
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await newMind(window);
     await enterContent(window);
     await window.keyboard.type("Alpha");
@@ -53,22 +65,22 @@ test("Esc out of the editor's ⌘K still types: the whole word lands in the Note
   }
 });
 
-test("Esc out of ⌘K leaves the composer able to type, with the caret it had", async () => {
+test("Esc out of ⌘K leaves the Note's own-AI input able to type, with the caret it had", async () => {
+  const shim = await installOwnAiDriverShim(binDir);
   for (const [language, word] of [
     ["en", "harvest"],
     ["zh-CN", "调查"],
   ] as const) {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { home: homeDir, ownAi: shim });
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await connectOwnAiStandIn(window);
     await newMind(window);
-    const composer = window.getByTestId("composer-input");
-    await composer.click();
+    const input = window.getByTestId("note-ask-input");
+    await input.click();
     await window.keyboard.type("first ");
     await window.keyboard.press("End");
-    await expect(composer).toHaveValue("first ");
+    await expect(input).toHaveValue("first ");
     if (language !== "en") await setLanguage(window, language);
 
     await window.keyboard.press("ControlOrMeta+k");
@@ -76,27 +88,32 @@ test("Esc out of ⌘K leaves the composer able to type, with the caret it had", 
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("palette")).toBeHidden();
     // The field looks focused, as it did before: what the keys do is the point.
-    await expect(composer).toBeFocused();
+    await expect(input).toBeFocused();
 
     await window.keyboard.type(word);
-    await expect(composer).toHaveValue(`first ${word}`);
+    await expect(input).toHaveValue(`first ${word}`);
     await app.close();
   }
 });
 
-test("Esc out of the popover with no chip in the band leaves the composer able to type", async () => {
+test("Esc out of the popover with no chip in the band leaves the Note's own-AI input able to type", async () => {
+  const shim = await installOwnAiDriverShim(binDir);
   for (const [language, command, word] of [
     ["en", "Show Tasks", "harvest"],
     ["zh-CN", "xianshi renwu", "调查"],
   ] as const) {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, scriptedTasks: true });
+    const { app, window } = await launchApp(dataDir, {
+      home: homeDir,
+      ownAi: shim,
+      scriptedTasks: true,
+    });
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await connectOwnAiStandIn(window);
     await newMind(window);
-    const composer = window.getByTestId("composer-input");
-    await composer.click();
-    await expect(composer).toBeFocused();
+    const input = window.getByTestId("note-ask-input");
+    await input.click();
+    await expect(input).toBeFocused();
     if (language !== "en") await setLanguage(window, language);
 
     // Show Tasks opens the popover even with nothing running, from the band's corner.
@@ -110,10 +127,10 @@ test("Esc out of the popover with no chip in the band leaves the composer able t
     await window.keyboard.press("Escape");
     await expect(popover).toBeHidden();
     await motionSettled(window);
-    await expect(composer).toBeFocused();
+    await expect(input).toBeFocused();
 
     await window.keyboard.type(word);
-    await expect(composer).toHaveValue(word);
+    await expect(input).toHaveValue(word);
     await app.close();
   }
 });
@@ -123,11 +140,13 @@ test("Esc out of a ⋯ menu gives the focus back to the row it was opened from, 
     const { app, window } = await launchApp(dataDir);
     await setWindowSize(app, window, 1280, 660);
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await newMind(window);
     if (language !== "en") await setLanguage(window, language);
 
-    const mind = window.getByTestId("mind-row").first();
-    const row = mind.getByTestId("mind-list-item");
+    await openAll(window);
+    const mind = allItems(window).first();
+    const row = mind.getByTestId("all-open");
     const menu = mind.getByTestId("mind-actions");
     await row.focus();
     await expect(row).toBeFocused();

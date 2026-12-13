@@ -116,6 +116,7 @@ test("the header, the thread, the Task tray and the composer share one left edge
     fakeChat: true,
     scriptedTasks: true,
     home: folder,
+    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

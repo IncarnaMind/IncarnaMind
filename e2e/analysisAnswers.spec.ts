@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { ConversationAnswer } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { xlsxOf } from "../tests/helpers/office";
+import { expectDocumentStatus } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -89,6 +90,7 @@ async function launchWithSheets(language: "en" | "zh-CN" = "en", width = 1600, s
     fakeChat: true,
     sandboxed,
     sandboxNotice: sandboxed ? undefined : "switch",
+    assistantPanel: true,
   });
   const { app, window } = launched;
   await setWindowSize(app, window, width, 660);
@@ -119,9 +121,7 @@ async function launchWithSheets(language: "en" | "zh-CN" = "en", width = 1600, s
     join(sources, "Marketing 2026.xlsx"),
   ]);
   for (const name of ["Sales 2026", "Regions", "Marketing 2026"]) {
-    await expect(
-      window.getByTestId("document-list-item").filter({ hasText: name }).first(),
-    ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, name, "ready", { timeout: 30_000 });
   }
   await newMind(window);
   return launched;
@@ -197,7 +197,11 @@ for (const language of ["en", "zh-CN"] as const) {
           await window.screenshot({ path: join(evidence, `${language}-${width}-after.png`) });
         await app.close();
         closed = true;
-        const reopened = await launchApp(dataDir, { fakeChat: true, sandboxed: true });
+        const reopened = await launchApp(dataDir, {
+          fakeChat: true,
+          sandboxed: true,
+          assistantPanel: true,
+        });
         try {
           await setWindowSize(reopened.app, reopened.window, width, 660);
           expect((await storedAnswer(reopened.window)).analyses).toEqual(stored.analyses);

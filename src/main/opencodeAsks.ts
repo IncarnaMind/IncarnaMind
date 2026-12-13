@@ -1,15 +1,25 @@
 /**
  * What the User's own OpenCode does and asks in a Note's conversation (#3653), read from its ACP
- * `session/update` tool calls and `session/request_permission` prompts. Offers Deny and Allow once
- * only (omitting opaque `allow_always`, which sends no pattern or scope), and maps code-mode
- * `execute` asks to the full untruncated `code`.
+ * `session/update` tool calls and `session/request_permission` prompts. Passes every permission
+ * option OpenCode offers through verbatim (#4049), and maps code-mode `execute` asks to the full
+ * untruncated `code`.
  */
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
+import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
 import { AGENT_TOOLS, type NoteAction, type NoteAnswer } from "../core/api";
+import {
+  type AcpDiffEntry,
+  diffsOf,
+  fileWriteAction,
+  locationPathsOf,
+  withCommandDiff,
+} from "./acpFileActions";
+import { withLastingScopes } from "./acpLastingScope";
+import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
+import { isQuestionAcpCall, QUESTION_TOOL_NAMES } from "./acpToolNames";
 import { object } from "./agentCommand";
-import { type agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
+import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
 const FILE_TOOL_NAMES = new Set([
@@ -33,12 +43,6 @@ const BUILTIN_TOOL_NAMES = new Set([
   "web_search",
   "skill",
   "execute",
-]);
-const ALLOWED_OPTION_KINDS = new Set([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
 ]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -130,14 +134,6 @@ export function directOurOpenCodeTool(
   return null;
 }
 
-/** Whether a direct tool name belongs to a known Tool on IncarnaMind's own run server (`incarnamind_note`). */
-export function isDirectOurOpenCodeServer(
-  toolCall: Record<string, unknown>,
-  server: string,
-): boolean {
-  return directOurOpenCodeTool(toolCall, server) !== null;
-}
-
 const FORBIDDEN_CODE_WORDS = [
   "globalThis",
   "window",
@@ -225,7 +221,7 @@ export function isOnlyOurOpenCodeServer(
   toolCall: Record<string, unknown>,
   server: string,
 ): boolean {
-  if (isDirectOurOpenCodeServer(toolCall, server)) return true;
+  if (directOurOpenCodeTool(toolCall, server) !== null) return true;
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
   if (name !== "execute" && !(name === "" && title === "execute")) return false;
@@ -253,16 +249,6 @@ export function isOnlyOurOpenCodeServer(
     if (skeleton[i] === "(" && !allowedParens.has(i)) return false;
   }
   return true;
-}
-
-function locationPathsOf(toolCall: Record<string, unknown>): string[] {
-  const locations = Array.isArray(toolCall.locations) ? toolCall.locations : [];
-  const paths: string[] = [];
-  for (const each of locations) {
-    const path = text(object(each).path);
-    if (path !== "" && !paths.includes(path)) paths.push(path);
-  }
-  return paths;
 }
 
 function firstLocationPath(toolCall: Record<string, unknown>): string {
@@ -305,51 +291,7 @@ function withExtraLocations(
   };
 }
 
-interface DiffEntry {
-  path: string;
-  oldText: string | null;
-  newText: string;
-}
-
-function diffsOf(toolCall: Record<string, unknown>): DiffEntry[] {
-  const content = Array.isArray(toolCall.content) ? toolCall.content : [];
-  const entries: DiffEntry[] = [];
-  for (const raw of content) {
-    const part = object(raw);
-    if (part.type !== "diff") continue;
-    const path = text(part.path);
-    if (path === "" || typeof part.newText !== "string") continue;
-    entries.push({
-      path,
-      oldText: typeof part.oldText === "string" ? part.oldText : null,
-      newText: part.newText,
-    });
-  }
-  return entries;
-}
-
-function fileWriteAction(
-  path: string,
-  content: string,
-  places: Places,
-  steering: Steering,
-): NoteAction {
-  const cwd = places.folders[0] ?? "";
-  const whole = resolve(cwd, path);
-  const marked = steering.mark(path, cwd);
-  const real = elsewhereOnWindows(whole) ? null : leadsTo(whole);
-  if (real === null) return { kind: "write", ...placeOf(path, places), content, ...marked };
-  const found = existsSync(real);
-  return {
-    kind: found ? "change" : "write",
-    ...placeOf(path, places),
-    size: { kind: found ? "whole" : "new", count: lines(content) },
-    content,
-    ...marked,
-  };
-}
-
-function singleDiffAction(diff: DiffEntry, places: Places, steering: Steering): NoteAction {
+function singleDiffAction(diff: AcpDiffEntry, places: Places, steering: Steering): NoteAction {
   const cwd = places.folders[0] ?? "";
   if (diff.oldText === null) return fileWriteAction(diff.path, diff.newText, places, steering);
   return {
@@ -363,6 +305,20 @@ function singleDiffAction(diff: DiffEntry, places: Places, steering: Steering): 
     change: changeOf([{ from: diff.oldText, to: diff.newText }]),
   };
 }
+
+const explicitCommandOf = (input: Record<string, unknown>) =>
+  text(input.command) || text(input.cmd) || text(input.CommandLine);
+
+const explicitFilePathOf = (toolCall: Record<string, unknown>, input: Record<string, unknown>) =>
+  text(input.path) ||
+  text(input.filePath) ||
+  text(input.filepath) ||
+  text(input.file_path) ||
+  text(input.dir_path) ||
+  text(input.target_file) ||
+  text(input.targetFile) ||
+  text(input.parentDir) ||
+  firstLocationPath(toolCall);
 
 function fileToolAction(
   name: string,
@@ -405,13 +361,7 @@ function fileToolAction(
       steering,
     );
   }
-  const path =
-    text(input.path) ||
-    text(input.filePath) ||
-    text(input.filepath) ||
-    text(input.file_path) ||
-    text(input.parentDir) ||
-    firstLocationPath(toolCall);
+  const path = explicitFilePathOf(toolCall, input);
   if (path === "") return null;
   const cwd = places.folders[0] ?? "";
   const marked = steering.mark(path, cwd);
@@ -450,7 +400,7 @@ function fileToolAction(
   return { kind: "change", ...placeOf(path, places), ...marked };
 }
 
-function mcpToolName(name: string): { server: string; tool: string } | null {
+function mcpToolName(name: string, ourServer: string): { server: string; tool: string } | null {
   if (name.startsWith("mcp__")) {
     const rest = name.slice("mcp__".length);
     const at = rest.indexOf("__");
@@ -459,6 +409,11 @@ function mcpToolName(name: string): { server: string; tool: string } | null {
       : null;
   }
   if (BUILTIN_TOOL_NAMES.has(name) || name === "external_directory") return null;
+  for (const sep of [":", ".", "_"]) {
+    if (name.startsWith(`${ourServer}${sep}`) && name.length > ourServer.length + 1) {
+      return { server: ourServer, tool: name.slice(ourServer.length + 1) };
+    }
+  }
   for (const sep of [":", ".", "_"]) {
     const at = name.indexOf(sep);
     if (at > 0 && at + 1 < name.length) {
@@ -492,6 +447,17 @@ function hasWriteOrCommandFields(
   );
 }
 
+const attachCommandDiff = (
+  action: NoteAction,
+  name: string,
+  toolCall: Record<string, unknown>,
+  places: Places,
+  steering: Steering,
+): NoteAction =>
+  diffsOf(toolCall).length === 0
+    ? action
+    : withCommandDiff(action, fileToolAction(name, toolCall, places, steering));
+
 /**
  * Maps an OpenCode ACP tool call to a `NoteAction` for the conversation step list or card.
  * `forCard`: returns `null` when essential fields are missing so an unreadable card is refused.
@@ -501,47 +467,82 @@ export function actionOfOpenCodeTool(
   places: Places,
   steering: Steering,
   server: string,
-  { forCard = false }: { forCard?: boolean } = {},
+  { forCard = false, isQuestion = false }: { forCard?: boolean; isQuestion?: boolean } = {},
 ): NoteAction | null {
   const name = toolNameOf(toolCall);
   const title = text(toolCall.title);
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
+  const directOwn = directOurOpenCodeTool(toolCall, server);
+  const rawMcp = directOwn === null ? mcpToolName(name, server) : null;
+
+  // An identified tool of another MCP server always keeps its server card with the whole input
+  // (never misread as a local file card when it takes a `path` parameter).
+  if (rawMcp && rawMcp.server !== server) {
+    return {
+      kind: "tool",
+      value: rawMcp.tool,
+      server: rawMcp.server,
+      input: inputEntriesOf(input),
+    };
+  }
 
   if (
-    (name === "execute" || title === "execute" || (forCard && kind === "other")) &&
+    (name === "execute" ||
+      title === "execute" ||
+      (forCard && directOwn === null && kind === "other")) &&
     typeof input.code === "string"
   ) {
     const code = input.code;
     if (code === "") return null;
     const description = text(input.description).trim();
-    return {
-      kind: "command",
-      value: code,
-      ...steering.commandMark(code),
-      ...(description !== "" && { description }),
-    };
+    return attachCommandDiff(
+      {
+        kind: "command",
+        value: code,
+        ...steering.commandMark(code),
+        ...(description !== "" && { description }),
+      },
+      name,
+      toolCall,
+      places,
+      steering,
+    );
   }
 
+  const explicitCommand = explicitCommandOf(input);
   if (
     name === "shell" ||
     name === "bash" ||
-    (kind === "execute" && typeof input.command === "string")
+    kind === "execute" ||
+    (forCard && explicitCommand !== "")
   ) {
-    const command = text(input.command);
-    if (command === "") return null;
+    if (explicitCommand === "") return null;
     const cwd = text(input.workdir) || text(input.cwd);
     const elsewhere =
       cwd !== "" && !places.folders.some((folder) => resolve(folder) === resolve(cwd));
     const description = text(input.description).trim();
-    return {
-      kind: "command",
-      value: command,
-      ...(elsewhere && { folder: placeOf(cwd, places).value }),
-      ...steering.commandMark(command),
-      ...(description !== "" && { description }),
-      ...(input.background === true && { background: true }),
-    };
+    return attachCommandDiff(
+      {
+        kind: "command",
+        value: explicitCommand,
+        ...(elsewhere && { folder: placeOf(cwd, places).value }),
+        ...steering.commandMark(explicitCommand),
+        ...(description !== "" && { description }),
+        ...(input.background === true && { background: true }),
+      },
+      name,
+      toolCall,
+      places,
+      steering,
+    );
+  }
+
+  // Under our own server's name, a known IncarnaMind Tool (e.g. `hand_over_file` or `cite` with a
+  // `path` parameter) keeps its tool card with the whole input once commands are ruled out above;
+  // an unknown name under our prefix (a lookalike) falls through to the file card branches below.
+  if (forCard && directOwn !== null) {
+    return { kind: "tool", value: directOwn, server, input: inputEntriesOf(input) };
   }
 
   // OpenCode 2.4.2 names an ask by its tool when one is attached; a standalone `external_directory`
@@ -552,15 +553,24 @@ export function actionOfOpenCodeTool(
     (name === "" &&
       kind === "other" &&
       (title === "external_directory" || locationPathsOf(toolCall).length > 0));
+  const filePath = explicitFilePathOf(toolCall, input);
+  const hasEdit = hasWriteOrCommandFields(toolCall, input);
 
   if (
     name === "write" ||
     name === "edit" ||
     name === "patch" ||
     name === "apply_patch" ||
-    ((kind === "edit" || kind === "delete" || kind === "move") && unattached)
+    ((kind === "edit" || kind === "delete" || kind === "move") &&
+      (unattached || filePath !== "" || hasEdit)) ||
+    (forCard && hasEdit && (diffsOf(toolCall).length > 0 || filePath !== ""))
   ) {
-    return fileToolAction(name, toolCall, places, steering);
+    return fileToolAction(
+      name === "external_directory" ? "edit" : name,
+      toolCall,
+      places,
+      steering,
+    );
   }
 
   if (name === "webfetch" || kind === "fetch") {
@@ -579,16 +589,9 @@ export function actionOfOpenCodeTool(
     return query === "" ? null : { kind: "search", value: query };
   }
 
-  const readByKind = unattached && !hasWriteOrCommandFields(toolCall, input);
-  if (name === "read" || (kind === "read" && readByKind)) {
-    const path =
-      text(input.path) ||
-      text(input.filePath) ||
-      text(input.filepath) ||
-      text(input.file_path) ||
-      text(input.parentDir) ||
-      firstLocationPath(toolCall);
-    return path === "" ? null : { kind: "read", ...placeOf(path, places) };
+  const readByKind = unattached && !hasEdit;
+  if (name === "read" || (kind === "read" && (readByKind || (forCard && filePath !== "")))) {
+    return filePath === "" ? null : { kind: "read", ...placeOf(filePath, places) };
   }
 
   if (
@@ -596,17 +599,10 @@ export function actionOfOpenCodeTool(
     name === "grep" ||
     name === "list" ||
     name === "ls" ||
-    (kind === "search" && readByKind)
+    (kind === "search" && (readByKind || (forCard && filePath !== "")))
   ) {
-    const path =
-      text(input.path) ||
-      text(input.filePath) ||
-      text(input.filepath) ||
-      text(input.file_path) ||
-      text(input.parentDir) ||
-      firstLocationPath(toolCall);
     const pattern = text(input.pattern) || text(input.query);
-    const where = path === "" ? { value: "", inFolder: true } : placeOf(path, places);
+    const where = filePath === "" ? { value: "", inFolder: true } : placeOf(filePath, places);
     const value = [where.value, pattern]
       .filter((part) => part !== "")
       .join(where.value === "" ? "" : " ");
@@ -618,29 +614,31 @@ export function actionOfOpenCodeTool(
     return skill === "" ? null : { kind: "skill", value: skill };
   }
 
-  if (externalDirectory) {
-    if (kind === "execute") return null;
+  if (externalDirectory || (forCard && filePath !== "")) {
     return fileToolAction("edit", toolCall, places, steering);
   }
 
-  const mcp = mcpToolName(name);
-  if (mcp && mcp.server !== server) {
+  if (forCard && rawMcp) {
     return {
       kind: "tool",
-      value: mcp.tool,
-      server: mcp.server,
+      value: rawMcp.tool,
+      server: rawMcp.server,
       input: inputEntriesOf(input),
     };
   }
 
   if (forCard) {
-    if (BUILTIN_TOOL_NAMES.has(name)) return null;
-    const label = name || title;
-    if (label === "") return null;
+    const question = isQuestion || isQuestionAcpCall(toolCall);
+    if (BUILTIN_TOOL_NAMES.has(name) && !question) return null;
+    const label = question
+      ? title || (QUESTION_TOOL_NAMES.has(name.toLowerCase()) ? "" : name)
+      : name || title;
+    if (label === "" && !question) return null;
     const content = Object.keys(input).length > 0 ? JSON.stringify(input, null, 2) : undefined;
     return {
       kind: "other",
       value: label,
+      ...(question && { question: true as const }),
       ...(content !== undefined && { content }),
     };
   }
@@ -666,20 +664,25 @@ export function refusalOfOpenCode(params: Record<string, unknown>): Record<strin
     : { outcome: { outcome: "cancelled" } };
 }
 
-/** OpenCode ACP's `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
+/** OpenCode ACP's plain `allow_once` payload for a direct IncarnaMind tool call; null if absent. */
 export function allowOnceOfOpenCode(
   params: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  const allowId = optionIdOf(options, "allow_once");
-  return allowId ? { outcome: { outcome: "selected", optionId: allowId } } : null;
+  const allow = plainAllowOnceOption(
+    options.map((each) => ({
+      id: text(each.optionId),
+      kind: text(each.kind),
+      name: text(each.name),
+    })),
+  );
+  return allow ? { outcome: { outcome: "selected", optionId: allow.id } } : null;
 }
 
 /**
- * Builds the card question for an OpenCode ACP `session/request_permission` request. Omits
- * `allow_always` completely (OpenCode sends no rule pattern or scope and writes a global rule
- * to `opencode.db`), offering Deny and Allow once only. Fails closed when `allow_once` is missing,
- * any option kind is unrecognized, or the tool has no identifiable name/title or required fields.
+ * Builds the card question for an OpenCode ACP `session/request_permission` request, passing every
+ * option OpenCode offers through verbatim in its own order (#4049). Fails closed when options are
+ * invalid, no allow option is offered, or the tool has no identifiable name/title or required fields.
  */
 export function questionOfOpenCode(
   params: Record<string, unknown>,
@@ -688,23 +691,20 @@ export function questionOfOpenCode(
   steering: Steering,
   server: string,
 ): OpenCodeQuestion | null {
-  const options = Array.isArray(params.options) ? params.options.map(object) : [];
-  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
-  const allowId = optionIdOf(options, "allow_once");
-  if (!allowId) return null;
-  const rejectId = optionIdOf(options, "reject_once");
-  const action = actionOfOpenCodeTool(mergedToolCall, places, steering, server, { forCard: true });
+  const options = offeredOptionsOfAcp(params);
+  if (!options) return null;
+  const action = actionOfOpenCodeTool(mergedToolCall, places, steering, server, {
+    forCard: true,
+    isQuestion: isQuestionAcpCall(mergedToolCall, text(params.kind)),
+  });
   if (!action) return null;
+  const scoped = withLastingScopes(options, "opencode", action);
   const step = text(mergedToolCall.toolCallId) || null;
   return {
     step,
     action,
     suggested: [],
-    answer: (given) =>
-      given === "once"
-        ? { outcome: { outcome: "selected", optionId: allowId } }
-        : rejectId
-          ? { outcome: { outcome: "selected", optionId: rejectId } }
-          : { outcome: { outcome: "cancelled" } },
+    options: scoped,
+    answer: (given) => answerOfferedOption(scoped, given),
   };
 }

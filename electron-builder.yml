@@ -77,6 +77,8 @@ extraResources:
     to: notices
     filter:
       - "**/*"
+  - from: NOTICE
+    to: notices/NOTICE
 
 # onnxruntime-node, which runs the built-in embedding model in a utility process, loads
 # native libraries with dlopen, which can't read inside app.asar. Each platform below

@@ -6,13 +6,13 @@ import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import {
   acceptPlainTextKeys,
-  agentsToConnect,
   catchCopies,
   claudeCodeInHome,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
   launchApp,
+  openAgentConnectDialog,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -127,10 +127,7 @@ async function openConnectDialog(window: Page, language: Language): Promise<Loca
   await setLanguage(window, language);
   await window.getByRole("button", { name: WORDS[language].settings }).last().click();
   const page = await showSettingsPage(window, "ai");
-  await (await agentsToConnect(page))
-    .locator('[data-client="claude-code"]')
-    .getByTestId("agent-connect")
-    .click();
+  await openAgentConnectDialog(page, "claude-code");
   const dialog = window.getByTestId("connect-agent-dialog");
   await expect(dialog).toContainText("Claude Code");
   return dialog;
@@ -236,11 +233,7 @@ for (const width of [900, 1280]) {
         // With Folders, all of it is the choice already made, and Allow connects with it.
         await addFolders(window, await writeNote("Reef", "The reef shelters young coral."));
         await expectReadyDocuments(window, 2);
-        await window
-          .getByTestId("agents-list")
-          .locator('[data-client="claude-code"]')
-          .getByTestId("agent-connect")
-          .click();
+        await openAgentConnectDialog(window.getByTestId("settings"), "claude-code");
         await expect(reads).toHaveText(words.readsFolders);
         const shareAll = dialog.getByTestId("agent-share-all");
         await expect(shareAll).toBeChecked();

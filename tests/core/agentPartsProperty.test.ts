@@ -437,7 +437,7 @@ async function run(
     calls += 1;
     if (calls > cap()) throw new Error(`no end after ${calls - 1} calls`);
     const result = await ask();
-    const bound = name.startsWith("read_passages part") ? setting.bound : DEFAULT_RESULT_BOUND;
+    const bound = name.startsWith("read_passages") ? setting.bound : DEFAULT_RESULT_BOUND;
     const size = resultSize(result, bound);
     if (size.bytes > bound.bytes || size.tokens > bound.tokens) {
       problems.push(`${name} over the bound: ${size.bytes} bytes, ${size.tokens} tokens`);

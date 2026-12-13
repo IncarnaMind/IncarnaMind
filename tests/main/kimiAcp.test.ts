@@ -11,11 +11,13 @@ import { runAcpConversation } from "../../src/main/acpAdapter";
 import { KIMI_SESSIONS } from "../../src/main/conversationsFolder";
 import { kimiStatus, kimiVersion, LOWEST_KIMI, probeKimiAcp } from "../../src/main/kimi";
 import { KIMI_ACP_PROGRAM, KIMI_NOTE_SERVER, runKimiConversation } from "../../src/main/kimiAcp";
+import { KIMI_ACP_ASKS } from "../../src/main/kimiAsks";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { translate } from "../../src/shared/i18n";
+import kimiAcpWire from "./fixtures/kimiAcpWire.json";
 
 const tempDirs: string[] = [];
 
@@ -900,7 +902,7 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       maxBytes: 1024 * 1024,
       stallMs: 10_000,
     });
-    expect(quotaEnd).toEqual({ kind: "failed", reason: "plan-limit" });
+    expect(quotaEnd).toEqual({ kind: "failed", reason: "plan-limit", limit: { kind: "key" } });
 
     // Generic "login service unavailable" stays `service` rather than misdirecting as `signed-out`.
     const loginOutageCli = await writeFakeCli(
@@ -1152,5 +1154,291 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
     });
     expect(unknownEnd).toEqual({ kind: "finished", reply: "done" });
     expect(seenModes).toEqual(["auto"]);
+  });
+
+  // protects=Kimi Code direct IncarnaMind calls emit done:true on completed/cancelled while title-only spoofs stay own steps and never emit done:true (#4046); fails_when=Kimi omits done:true or matches by title
+  it("emits done:true for structured Kimi IncarnaMind tool calls and never by title (#4046)", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-progress-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+    const cli = await writeFakeCli(
+      dir,
+      "kimi-progress.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+        else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "kp1" } });
+        else if (msg.method === "session/prompt") {
+          for (const update of [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "k-call-1",
+              status: "in_progress",
+              _meta: { toolName: "mcp__${KIMI_NOTE_SERVER}__read_passages" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "k-call-1",
+              status: "completed",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "mcp__${KIMI_NOTE_SERVER}__search__call_2",
+              status: "in_progress",
+              rawInput: { query: "ferry" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "mcp__${KIMI_NOTE_SERVER}__search__call_2",
+              status: "cancelled",
+            },
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "foreign-kimi-1",
+              status: "in_progress",
+              kind: "other",
+              title: "read_passages (${KIMI_NOTE_SERVER} MCP Server)",
+              rawInput: { arg: "secret" },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "foreign-kimi-1",
+              status: "completed",
+            },
+          ]) {
+            send({ method: "session/update", params: { sessionId: "kp1", update } });
+          }
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "kp1",
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } },
+            },
+          });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const steps: OwnAiProgress[] = [];
+    const end = await runKimiConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Help.",
+      prompt: "Go.",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({ kind: "finished", reply: "Done." });
+    expect(steps.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages", id: "k-call-1" },
+      { kind: "tool", name: "read_passages", id: "k-call-1", done: true },
+      {
+        kind: "tool",
+        name: "search",
+        id: "mcp__incarnamind__search__call_2",
+        input: { query: "ferry" },
+      },
+      {
+        kind: "tool",
+        name: "search",
+        id: "mcp__incarnamind__search__call_2",
+        done: true,
+        failed: true,
+      },
+    ]);
+    expect(
+      steps
+        .filter((step): step is Extract<OwnAiProgress, { kind: "own" }> => step.kind === "own")
+        .map((step) => step.id),
+    ).toEqual(["foreign-kimi-1", "foreign-kimi-1"]);
+  });
+
+  it("replays real Kimi 2.3.1 wire frames (shell, plain write, AGENTS.md write, edit) into cards with steering and scopes (B2)", async () => {
+    const dir = await makeTempDir("incarnamind-kimi-wire-");
+    const cwd = join(dir, "conv");
+    await mkdir(cwd, { recursive: true });
+
+    const withCwd = <T>(value: T): T => {
+      const walk = (node: unknown): unknown => {
+        if (typeof node === "string") {
+          if (!node.includes("<CWD>")) return node;
+          if (node.startsWith("{") && node.endsWith("}")) {
+            try {
+              return JSON.stringify(walk(JSON.parse(node)));
+            } catch {
+              // Fall through to plain string replacement.
+            }
+          }
+          return node.replaceAll("<CWD>", cwd);
+        }
+        if (Array.isArray(node)) return node.map(walk);
+        if (node !== null && typeof node === "object") {
+          return Object.fromEntries(
+            Object.entries(node as Record<string, unknown>).map(([k, v]) => [k, walk(v)]),
+          );
+        }
+        return node;
+      };
+      return walk(value) as T;
+    };
+
+    const writePlainArgs = withCwd(kimiAcpWire.writePlain.argsUpdateTemplate);
+    const writePlainPerm = withCwd(kimiAcpWire.writePlain.permissionParamsTemplate);
+    const writeSteerArgs = withCwd(kimiAcpWire.writeSteering.argsUpdateTemplate);
+    const writeSteerPerm = withCwd(kimiAcpWire.writeSteering.permissionParamsTemplate);
+    const editArgs = withCwd(kimiAcpWire.edit.argsUpdateTemplate);
+    const editPerm = withCwd(kimiAcpWire.edit.permissionParamsTemplate);
+
+    const cli = await writeFakeCli(
+      dir,
+      "fake-kimi-real-wire.mjs",
+      `
+      import { createInterface } from "node:readline";
+      const wire = ${JSON.stringify(kimiAcpWire)};
+      const sid = wire.sessionNewResult.sessionId;
+      const seq = [
+        { tc: wire.bash.toolCall, args: wire.bash.argsUpdate, perm: wire.bash.permissionParams, id: 101 },
+        { tc: wire.writePlain.toolCall, args: ${JSON.stringify(writePlainArgs)}, perm: ${JSON.stringify(writePlainPerm)}, id: 102 },
+        { tc: wire.writeSteering.toolCall, args: ${JSON.stringify(writeSteerArgs)}, perm: ${JSON.stringify(writeSteerPerm)}, id: 103 },
+        { tc: wire.edit.toolCall, args: ${JSON.stringify(editArgs)}, perm: ${JSON.stringify(editPerm)}, id: 104 },
+      ];
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      let promptId = null;
+      let idx = 0;
+      const replies = [];
+      const next = () => {
+        if (idx >= seq.length) {
+          send({ method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: JSON.stringify(replies) } } } });
+          send({ id: promptId, result: { stopReason: "end_turn" } });
+          return;
+        }
+        const cur = seq[idx++];
+        send({ method: "session/update", params: { sessionId: sid, update: cur.tc } });
+        send({ method: "session/update", params: { sessionId: sid, update: cur.args } });
+        send({ id: cur.id, method: "session/request_permission", params: cur.perm });
+      };
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") send({ id: msg.id, result: wire.initializeResult });
+        else if (msg.method === "session/new") send({ id: msg.id, result: wire.sessionNewResult });
+        else if (msg.method === "session/prompt") { promptId = msg.id; next(); }
+        else if (typeof msg.id === "number" && msg.id >= 101) {
+          replies.push({ id: msg.id, optionId: msg.result?.outcome?.optionId });
+          next();
+        }
+      });
+      `,
+    );
+
+    const asks: OwnAiAsk[] = [];
+    const end = await runKimiConversation({
+      path: cli,
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Help.",
+      prompt: "Run real frames.",
+      session: null,
+      kept: async () => {},
+      own: {
+        ask: async (card) => {
+          asks.push(card);
+          return "option:approve_once";
+        },
+      },
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+    expect(end).toEqual({
+      kind: "finished",
+      reply: JSON.stringify([
+        { id: 101, optionId: "approve_once" },
+        { id: 102, optionId: "approve_once" },
+        { id: 103, optionId: "approve_once" },
+        { id: 104, optionId: "approve_once" },
+      ]),
+    });
+    expect(asks).toHaveLength(4);
+    expect(asks[0]?.action).toMatchObject({
+      kind: "command",
+      value: "mkdir kimi_out",
+      description: "create folder",
+    });
+    expect(asks[0]?.options?.map((o) => [o.id, o.label, o.scope])).toEqual([
+      ["approve_once", "Approve once", undefined],
+      ["approve_always", "Approve for this session", "kimi-command"],
+      ["reject", "Reject", undefined],
+    ]);
+    expect(asks[1]?.action).toMatchObject({
+      kind: "write",
+      value: "notes.txt",
+      inFolder: true,
+      content: "hello",
+    });
+    expect(asks[1]?.options?.find((o) => o.id === "approve_always")?.scope).toBe("kimi-path");
+    expect(asks[2]?.action).toMatchObject({
+      kind: "write",
+      value: "AGENTS.md",
+      inFolder: true,
+      content: "# rules",
+    });
+    expect(asks[2]?.action.steers).toBeDefined();
+    expect(asks[3]?.action).toMatchObject({
+      kind: "change",
+      value: "existing.txt",
+      inFolder: true,
+    });
+
+    // Standalone session/request_permission (no prior tool_call/tool_call_update) also builds full cards with steering!
+    const places: Places = { folders: [cwd], home: join(dir, "home") };
+    const steering = agentSteering(places);
+    const standaloneBash = KIMI_ACP_ASKS.question(
+      kimiAcpWire.bash.permissionParams,
+      kimiAcpWire.bash.permissionParams.toolCall,
+      places,
+      steering,
+      KIMI_NOTE_SERVER,
+    );
+    expect(standaloneBash?.action).toMatchObject({ kind: "command", value: "mkdir kimi_out" });
+
+    const standaloneWrite = KIMI_ACP_ASKS.question(
+      writePlainPerm,
+      writePlainPerm.toolCall,
+      places,
+      steering,
+      KIMI_NOTE_SERVER,
+    );
+    expect(standaloneWrite?.action).toMatchObject({
+      kind: "write",
+      value: "notes.txt",
+      inFolder: true,
+    });
+
+    const standaloneSteer = KIMI_ACP_ASKS.question(
+      writeSteerPerm,
+      writeSteerPerm.toolCall,
+      places,
+      steering,
+      KIMI_NOTE_SERVER,
+    );
+    expect(standaloneSteer?.action).toMatchObject({
+      kind: "write",
+      value: "AGENTS.md",
+      inFolder: true,
+    });
+    expect(standaloneSteer?.action.steers).toBeDefined();
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import type { ConversationMatch, Mind } from "../../src/core/api";
+import type { ConversationMatch, Mind, Settings } from "../../src/core/api";
 import type { FindableKind, FoundObject } from "../../src/renderer/src/finding";
 import type { ObjectKind, ObjectRef } from "../../src/renderer/src/objects";
 import type * as Palette from "../../src/renderer/src/palette";
@@ -13,6 +13,7 @@ beforeAll(async () => {
   (globalThis as unknown as { window: unknown }).window = {
     incarnamind: bridge,
     incarnamindFiles: bridge,
+    location: { search: "?testAssistantPanel=1" },
   };
   await import("../../src/renderer/src/commands/app");
   palette = await import("../../src/renderer/src/palette");
@@ -260,18 +261,18 @@ describe("⌘K's actions", () => {
     const itemOf = (key: string, language: "en" | "zh-CN") =>
       palette
         .actionGroup(
-          palette.readQuery("verify").words,
+          palette.readQuery("output location").words,
           { selection: [], focus: null, surface: "palette" },
           language,
           found.names,
         )[0]
         ?.items.find((item) => item.key === key);
 
-    expect(itemOf("command:verify.document", "en")).toMatchObject({
-      purpose: "Check the claims in a file someone else wrote",
+    expect(itemOf("command:settings.outputLocation", "en")).toMatchObject({
+      purpose: "Output location",
     });
-    expect(itemOf("command:verify.document", "zh-CN")).toMatchObject({
-      purpose: "核对别人所写文件中的说法",
+    expect(itemOf("command:settings.outputLocation", "zh-CN")).toMatchObject({
+      purpose: "保存位置",
     });
     const [list] = palette.actionGroup(
       [],
@@ -438,6 +439,23 @@ describe("⌘K's actions", () => {
     expect(actions("language")).toEqual([["actions", ["Interface language: 中文"]]]);
   });
 
+  test("where this copy transcribes Meetings itself, Speech model is found by its words, and after the exact match for yuyan", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({
+      settings: { localTranscription: true, user: {}, device: {} } as Settings,
+    });
+    try {
+      expect(actions("speech model")).toEqual([["actions", ["Speech model"]]]);
+      expect(actions("yuyin moxing", "zh-CN")).toEqual([["actions", ["语音模型"]]]);
+      // 语音 (yuyin) is one letter from 语言 (yuyan): its commands follow the exact match.
+      expect(actions("yuyan", "zh-CN")).toEqual([
+        ["actions", ["界面语言：English", "语音模型", "录一段语音备忘"]],
+      ]);
+    } finally {
+      useAppStore.setState({ settings: null });
+    }
+  });
+
   test("Add Documents… and Link a folder… are found by name", () => {
     expect(actions("add documents")).toEqual([["actions", ["Add Documents…"]]]);
     expect(actions("link a folder")).toEqual([["actions", ["Link a folder…"]]]);
@@ -449,7 +467,8 @@ describe("⌘K's actions", () => {
     expect(everything.length).toBeGreaterThan(15);
     expect(everything).toContain("command:deleted.empty");
     expect(list(["recently", "deleted"])).toContain("command:deleted.show");
-    expect(list(["open", "the", "library"])[0]).toBe("command:library.open");
+    expect(list(["open", "all"])[0]).toBe("command:library.open");
+    expect(list(["library"])).toContain("command:library.open");
   });
 });
 
@@ -486,6 +505,26 @@ describe("what is typed", () => {
     expect(palette.activeOf([...found, ask], null, true)).toBe(found[0]);
     expect(palette.activeOf([...found, ask], "b", true)).toBe(found[1]);
     expect(palette.activeOf([ask], "ask", true)).toBe(ask);
+
+    // Stale async rows from an earlier query are skipped while the refined query is loading.
+    const stalePassage: Palette.PaletteItem = {
+      kind: "passage",
+      key: "passage:old-151",
+      documentId: "doc-151",
+      documentKind: "pdf",
+      mindId: null,
+      name: "Document 0151",
+      meta: "p. 1",
+      pageFrom: 1,
+      pageTo: 1,
+      excerpt: "token ALPHA-151",
+      highlights: [],
+    };
+    const isStale = (item: Palette.PaletteItem) => item.kind === "passage";
+    expect(palette.activeOf([stalePassage, ask], null, true, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage, ask], stalePassage.key, true, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage, ...found, ask], null, true, isStale)).toBe(found[0]);
+    expect(palette.activeOf([stalePassage, ask], null, false, () => false)).toBe(stalePassage);
   });
 
   test("words in conversations show the first message that holds them, and asking names the conversation", () => {

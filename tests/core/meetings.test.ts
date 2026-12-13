@@ -58,6 +58,8 @@ describe("Recording a Meeting", () => {
     const dataDir = await createTempDataFolder();
     const { core } = await meetingCore(dataDir);
     expect((await core.getSettings()).meetingAudio).toBe("both");
+    // No transcriber here: the Meeting records, and nothing says it is transcribed on this computer.
+    expect((await core.getSettings()).localTranscription).toBe(false);
 
     const meeting = await core.createMeeting();
     const mind = (await core.listMinds()).find((each) => each.id === meeting.mindId);

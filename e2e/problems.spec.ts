@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectDocumentCount, expectDocumentFileStatus, openDocumentFromAll } from "./all";
 import {
   addDocuments,
   assistantAnswers,
@@ -80,7 +81,11 @@ test("a failed Answer says so under itself with one action: the key's page in Se
   const model = await refusingServer();
   try {
     // Ollama is looked for at the test's server, not at one this computer may run.
-    const { app, window } = await launchApp(dataDir, { ollama: model.url, ollamaApp: "missing" });
+    const { app, window } = await launchApp(dataDir, {
+      ollama: model.url,
+      ollamaApp: "missing",
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await window.evaluate(async (baseUrl) => {
       await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveChatProvider({
@@ -175,7 +180,7 @@ test("a failed Answer says so under itself with one action: the key's page in Se
 });
 
 test("asking with no model and no AI says what it needs at the Note's foot, read as a status, and its action opens Settings › AI; nothing else offers to ask (#3767)", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
 
@@ -222,21 +227,19 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   const original = join(sources, "Amendment No. 2.md");
   const text = "# Amendment No. 2\n\nThe fee is due on 31 October 2026.\n";
   await writeFile(original, text);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
-  const item = window.getByTestId("document-list-item");
-  const documentId = await documentIdOf(window, "Amendment No. 2");
-  await item.getByTestId("open-document").click();
+  await openDocumentFromAll(window, "Amendment No. 2");
   await expect(window.getByTestId("viewer-text")).toContainText("The fee is due");
 
   // The file is moved away: opened again, the viewer says so, in place.
   await mkdir(join(sources, "Archive"));
   const moved = join(sources, "Archive", "Amendment 2 (signed).md");
   await rename(original, moved);
-  await expect(item).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
+  await expectDocumentFileStatus(window, "Amendment No. 2", "missing", { timeout: 15_000 });
   await window.getByTestId("document-tab").getByTestId("tab-close").click();
-  await item.getByTestId("open-document").click();
+  await openDocumentFromAll(window, "Amendment No. 2");
   const gone = window.getByTestId("viewer-removed");
   await expect(gone).toHaveAttribute("data-reason", "missing");
   const line = gone.getByTestId("viewer-problem");
@@ -255,7 +258,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   await window.keyboard.press("Enter");
   const result = gone.getByTestId("viewer-locate-result");
   await expect(result).toContainText("Not the file for “Amendment No. 2”");
-  await expect(item).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await expect(gone.getByTestId("viewer-locate-file")).toBeVisible();
   await screenshot(window, "viewer-file-not-this-en");
 
@@ -264,28 +267,24 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   await gone.getByTestId("viewer-locate-file").click();
   await expect(window.getByTestId("viewer-removed")).toHaveCount(0);
   await expect(window.getByTestId("viewer-text")).toContainText("The fee is due");
-  await expect(window.locator(`[data-document-id="${documentId}"]`).first()).toHaveAttribute(
-    "data-file-status",
-    "available",
-  );
+  await expectDocumentFileStatus(window, "Amendment No. 2", "available");
   // The same Document, not a new one: Citations to it still open.
-  await expect(item).toHaveCount(2);
+  await expectDocumentCount(window, 2);
   await app.close();
 });
 
 test("a Document that is gone says so in the viewer and in Chinese; one that can't be reached offers nothing to do", async () => {
   const original = join(sources, "Lease.md");
   await writeFile(original, "# Lease\n\nRent is due monthly.\n");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
-  const item = window.getByTestId("document-list-item");
   const documentId = await documentIdOf(window, "Lease");
   await bridge(window).settings("zh-CN");
 
   await rm(original);
-  await expect(item).toHaveAttribute("data-file-status", "missing", { timeout: 15_000 });
-  await item.getByTestId("open-document").click();
+  await expectDocumentFileStatus(window, "Lease", "missing", { timeout: 15_000 });
+  await openDocumentFromAll(window, "Lease");
   const line = window.getByTestId("viewer-removed").getByTestId("viewer-problem");
   await expect(line).toContainText("“Lease”的文件已不在原文件夹中");
   await expect(line.getByRole("button")).toHaveText("定位文件…");
@@ -309,7 +308,7 @@ test("a Document that is gone says so in the viewer and in Chinese; one that can
 });
 
 test("an export that can't be saved says why in the Mind, and Change output location… saves it elsewhere; then Saved … shows it in the file manager", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");

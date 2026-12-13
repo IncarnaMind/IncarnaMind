@@ -133,6 +133,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
 
   test("is a way to the User's own AI, which leads the page, so a new one has to say where it goes", () => {
     expect(naming(/(openSettings|showSettingsPage|showPage)\(\s*["']ai["']\s*\)/)).toEqual([
+      // Library/Viewer/Claim-card asks with no AI connected or paused: Connect your AI / Settings › AI (#4255, #4275).
+      "askScopeReach.ts",
       // One-press Claude Code install from empty states and ⌘K (#3638).
       "claudeCodeInstall.ts",
       // ⌘J with no AI app connected and no model leads to Connect your AI (#3819).
@@ -140,25 +142,38 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "commands/settings.ts",
       // The example's line, with no AI app connected and no model: Connect (#3791).
       "components/ExampleLine.tsx",
+      // A meeting's Fill-in line with no AI connected: Connect your AI.
+      "components/MeetingFillLine.tsx",
+      // A Note's foot or Home's foot with no AI connected or AI paused: Connect your AI / Settings › AI (#3764, #4292).
+      "components/NoAiLine.tsx",
       // A Note's foot or check card with no AI of theirs that reads it: Move to… / Settings › AI (#3536) or Connect your AI (#3764).
       "components/assistant/NoteCantReadLine.tsx",
-      "components/assistant/NoteFootAsk.tsx",
       // Home's input with no AI app connected, or none that reads a new note: Connect, Settings › AI (#3791).
       "components/home/HomeAsk.tsx",
-      // Organize, a meeting's notes and its summary, when the agent can't read what they need.
-      "components/library/OrganizeAsk.tsx",
+      // A meeting's notes and its summary, when the agent can't read what they need.
+      "components/meetings/HelpSettings.tsx",
       "components/meetings/MeetingAgentNotes.tsx",
       // A meeting's brief with no model and no AI: Connect your AI (#3767).
       "components/meetings/MeetingBrief.tsx",
+      "components/meetings/MeetingNotesAgentSetting.tsx",
       "components/meetings/MeetingSummaryProblem.tsx",
+      "components/meetings/MeetingSummarySetting.tsx",
+      // Quiet out-of-reach Search scope line in a Note's ask box: Settings › AI (#4292).
+      "components/noteAsk/NoteAskInput.tsx",
+      // A Note conversation hit its AI plan or API key limit: Change in Settings › AI.
+      "components/noteAsk/NoteAskPill.tsx",
       // A reply's Check button with no connected AI reachable: Settings › AI (#3889).
       "components/noteAsk/ReplyCheckButton.tsx",
       // Empty-state "Connect your AI" beside Install Claude Code (#3638).
       "components/providers/ChatReadinessNotice.tsx",
       // Empty-state "Connect your AI" on Checks (#3638).
       "editor/CheckNotReady.tsx",
+      // A sentence's own-AI check hit missing, unavailable, or beyond-reach Folders: Settings › AI (#4265).
+      "editor/ClaimOwnAiStatus.tsx",
       // A refused key: the page then opens that provider's own page.
       "keyRefusals.ts",
+      // A file's, a Canvas's or a reply's Check with no connected AI reachable: Settings › AI (#4170).
+      "viewer/ItemCheckButton.tsx",
     ]);
   });
 

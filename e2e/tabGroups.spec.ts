@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -15,6 +16,7 @@ import {
   expectFirstTabAtCardStart,
   frontMind,
   launchApp,
+  motionSettled,
   nameMind,
   openDocumentAt,
   pointAndClick,
@@ -141,7 +143,7 @@ test("a Citation opens its Document as a preview in the group to the right, the 
   const editor = window.getByTestId("mind-editor");
   await expect(editor).toBeFocused();
 
-  // A Citation: the Document opens in a new group on the right, at its quote, as a preview.
+  // A Citation: the Document opens in a new group on the left, at its quote, as a preview.
   await openDocumentAt(window, {
     documentId: ids.report,
     pageFrom: 3,
@@ -149,28 +151,29 @@ test("a Citation opens its Document as a preview in the group to the right, the 
     citation: { check: "found", number: 1 },
   });
   await expect(groupsOf(window)).toHaveCount(2);
-  const right = groupAt(window, 1);
-  const preview = right.getByTestId("document-tab");
+  const viewerGroup = groupAt(window, 0);
+  const mindGroup = groupAt(window, 1);
+  const preview = viewerGroup.getByTestId("document-tab");
   await expect(preview).toHaveAttribute("data-preview", "true");
-  await expect(right.getByTestId("tab-title")).toHaveText("Urban heat");
-  await expect(right.getByTestId("pdf-page-number")).toHaveValue("3");
+  await expect(viewerGroup.getByTestId("tab-title")).toHaveText("Urban heat");
+  await expect(viewerGroup.getByTestId("pdf-page-number")).toHaveValue("3");
   // Its title is in italics, and it says what a preview is.
   expect(
     await preview.getByTestId("tab-title").evaluate((title) => getComputedStyle(title).fontStyle),
   ).toBe("italic");
   await expect(preview).toHaveAttribute("title", /Preview/);
-  // The Mind stays on the left, shown, focused, with the cursor still in it.
-  await expect(groupAt(window, 0).getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
-  await expect(groupAt(window, 0)).toHaveAttribute("data-focused", "true");
+  // The Mind stays on the right, shown, focused, with the cursor still in it.
+  await expect(mindGroup.getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(mindGroup).toHaveAttribute("data-focused", "true");
   await expect(editor).toBeFocused();
-  await screenshot(window, "groups-citation-right");
+  await screenshot(window, "groups-citation-left");
 
   // Three Citations in a row leave one tab, showing the last.
   await openDocumentAt(window, { documentId: ids.paper, quote: "Parks were about 1 degree" });
   await openDocumentAt(window, { documentId: ids.notes, quote: "Northgate was cooler" });
-  await expect(right.getByRole("tab")).toHaveCount(1);
-  await expect(right.getByTestId("tab-title")).toHaveText("Field notes");
-  await expect(right.getByTestId("viewer-title")).toHaveText("Field notes");
+  await expect(viewerGroup.getByRole("tab")).toHaveCount(1);
+  await expect(viewerGroup.getByTestId("tab-title")).toHaveText("Field notes");
+  await expect(viewerGroup.getByTestId("viewer-title")).toHaveText("Field notes");
   await screenshot(window, "groups-three-citations-one-preview");
 
   // ⌘W closes the tab the User is in, the Mind's; ⇧⌘T reopens it.
@@ -180,30 +183,33 @@ test("a Citation opens its Document as a preview in the group to the right, the 
   await window.keyboard.press("ControlOrMeta+Shift+t");
   await expect(window.getByTestId("mind-tab")).toHaveCount(1);
   await expect(groupsOf(window)).toHaveCount(2);
-  await expect(groupAt(window, 0).getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
+  await expect(mindGroup.getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
 
   // A double-click on the preview's tab keeps it; the next Citation opens beside it.
-  const notesTab = right.getByTestId("document-tab");
+  const notesTab = viewerGroup.getByTestId("document-tab");
   await notesTab.getByTestId("tab-title").dblclick();
   await expect(notesTab).not.toHaveAttribute("data-preview");
-  // Back in the Mind (⌘1), as a Citation is clicked there.
-  await window.keyboard.press("ControlOrMeta+1");
+  // Back in the Mind (⌘2), as a Citation is clicked there.
+  await window.keyboard.press("ControlOrMeta+2");
   await openDocumentAt(window, { documentId: ids.paper, quote: "Parks were about 1 degree" });
-  await expect(titlesIn(right)).toHaveText(["Field notes", "Bowler 2010"]);
+  await expect(titlesIn(viewerGroup)).toHaveText(["Field notes", "Bowler 2010"]);
   // Keep open, in its toolbar, keeps it too.
-  await expect(right.getByTestId("document-tab").last()).toHaveAttribute("data-preview", "true");
-  await right.getByTestId("viewer-keep").click();
-  await expect(right.locator('[data-preview="true"]')).toHaveCount(0);
-  await expect(right.getByTestId("viewer-keep")).toHaveCount(0);
+  await expect(viewerGroup.getByTestId("document-tab").last()).toHaveAttribute(
+    "data-preview",
+    "true",
+  );
+  await viewerGroup.getByTestId("viewer-keep").click();
+  await expect(viewerGroup.locator('[data-preview="true"]')).toHaveCount(0);
+  await expect(viewerGroup.getByTestId("viewer-keep")).toHaveCount(0);
 
   // Scrolling a preview a page or so with the wheel keeps it; the jump to its quote doesn't.
-  await window.keyboard.press("ControlOrMeta+1");
+  await window.keyboard.press("ControlOrMeta+2");
   await openDocumentAt(window, { documentId: ids.report, pageFrom: 2, quote: "Eastgate peaked" });
-  const reportTab = right.getByTestId("document-tab").last();
+  const reportTab = viewerGroup.getByTestId("document-tab").last();
   await expect(reportTab).toHaveAttribute("data-preview", "true");
-  await expect(right.locator('[data-page-number="2"]')).toHaveAttribute("data-drawn", "true");
+  await expect(viewerGroup.locator('[data-page-number="2"]')).toHaveAttribute("data-drawn", "true");
   await expect(reportTab).toHaveAttribute("data-preview", "true");
-  const scroller = await boxOf(right.getByTestId("pdf-scroller"));
+  const scroller = await boxOf(viewerGroup.getByTestId("pdf-scroller"));
   await window.mouse.move(scroller.x + scroller.width / 2, scroller.y + scroller.height / 2, {
     steps: 6,
   });
@@ -211,15 +217,15 @@ test("a Citation opens its Document as a preview in the group to the right, the 
   await expect(reportTab).not.toHaveAttribute("data-preview");
 
   // Dragged, even within its strip, a preview is kept.
-  await window.keyboard.press("ControlOrMeta+1");
+  await window.keyboard.press("ControlOrMeta+2");
   await openDocumentAt(window, { documentId: ids.list, quote: "Oke 1982" });
-  const listTab = right.getByTestId("document-tab").filter({ hasText: "Reading list" });
+  const listTab = viewerGroup.getByTestId("document-tab").filter({ hasText: "Reading list" });
   await expect(listTab).toHaveAttribute("data-preview", "true");
   // The tabs keep the start of their names and the strip rests on whole tabs, so the first tabs
   // are out of sight: it moves a place left, onto the tab before it.
-  const before = await boxOf(right.getByRole("tab").nth(2));
+  const before = await boxOf(viewerGroup.getByRole("tab").nth(2));
   await dragTabTo(window, listTab, { x: before.x + 12, y: before.y + before.height / 2 });
-  await expect(titlesIn(right)).toHaveText([
+  await expect(titlesIn(viewerGroup)).toHaveText([
     "Field notes",
     "Bowler 2010",
     "Reading list",
@@ -228,16 +234,18 @@ test("a Citation opens its Document as a preview in the group to the right, the 
   await expect(listTab).not.toHaveAttribute("data-preview");
 
   // Selecting some of a preview's text keeps it too.
-  await right
+  await viewerGroup
     .getByTestId("document-tab")
     .filter({ hasText: "Bowler 2010" })
     .getByTestId("tab-close")
     .click();
-  await window.keyboard.press("ControlOrMeta+1");
+  await window.keyboard.press("ControlOrMeta+2");
   await openDocumentAt(window, { documentId: ids.paper, quote: "Parks were about 1 degree" });
-  const paperTab = right.getByTestId("document-tab").filter({ hasText: "Bowler 2010" });
+  const paperTab = viewerGroup.getByTestId("document-tab").filter({ hasText: "Bowler 2010" });
   await expect(paperTab).toHaveAttribute("data-preview", "true");
-  const words = await boxOf(right.getByTestId("viewer-text").getByText("cooler than streets"));
+  const words = await boxOf(
+    viewerGroup.getByTestId("viewer-text").getByText("cooler than streets"),
+  );
   await window.mouse.move(words.x + 2, words.y + words.height / 2, { steps: 6 });
   await window.mouse.down();
   await window.mouse.move(words.x + words.width - 2, words.y + words.height / 2, { steps: 8 });
@@ -300,8 +308,9 @@ test("tabs split off and move by dragging with the mouse, by the tab's menu and 
   await screenshot(window, "groups-three");
 
   // With three groups, a group's edge moves rather than splits, and says so. Delta's strip rests
-  // on the tab it shows, so Delta is shown from the sidebar first.
-  await window.getByTestId("mind-list-item").filter({ hasText: "Delta" }).click();
+  // on the tab it shows, so Delta is shown from All first, then All is closed so group 3 keeps its one tab.
+  await openFromAll(window, "Delta", false);
+  await window.getByTestId("library-tab").getByTestId("tab-close").click();
   await expect(groupAt(window, 1).getByRole("tab", { selected: true })).toHaveText("Delta");
   const firstBody = await boxOf(first.locator("[data-group-body]"));
   await dragTabTo(
@@ -549,30 +558,31 @@ test("groups, tabs, previews, pins, widths and the focused group come back after
   await chooseFromTabMenu(window, tabNamed(window, "Beta"), "Pin");
   await openDocumentAt(window, { documentId: ids.paper, quote: "Parks were about 1 degree" });
   await openDocumentAt(window, { documentId: ids.notes, quote: "Northgate" });
-  await expect(titlesIn(groupAt(window, 1))).toHaveText(["Field notes"]);
+  await expect(titlesIn(groupAt(window, 0))).toHaveText(["Field notes"]);
+  await motionSettled(window);
   const before = await widthOf(groupAt(window, 0));
   await dragBy(window, window.getByTestId("group-divider"), 120);
   await expect
     .poll(async () => Math.abs((await widthOf(groupAt(window, 0))) - (before + 120)))
     .toBeLessThanOrEqual(1);
-  await groupAt(window, 1).getByRole("tab").click();
-  await expect(groupAt(window, 1)).toHaveAttribute("data-focused", "true");
+  await groupAt(window, 0).getByRole("tab").click();
+  await expect(groupAt(window, 0)).toHaveAttribute("data-focused", "true");
   const widths = [await widthOf(groupAt(window, 0)), await widthOf(groupAt(window, 1))];
   await session.app.close();
 
   session = await launchApp(dataDir);
   window = session.window;
   await expect(groupsOf(window)).toHaveCount(2);
-  await expect(titlesIn(groupAt(window, 0))).toHaveText(["Beta", "Alpha"]);
+  await expect(titlesIn(groupAt(window, 0))).toHaveText(["Field notes"]);
+  await expect(titlesIn(groupAt(window, 1))).toHaveText(["Beta", "Alpha"]);
   await expect(tabNamed(window, "Beta")).toHaveAttribute("data-pinned", "true");
-  await expect(titlesIn(groupAt(window, 1))).toHaveText(["Field notes"]);
-  await expect(groupAt(window, 1).getByTestId("home-tab")).toHaveCount(0);
-  await expect(groupAt(window, 1)).toHaveAttribute("data-focused", "true");
-  await expect(groupAt(window, 1).getByTestId("document-tab")).toHaveAttribute(
+  await expect(groupAt(window, 0).getByTestId("home-tab")).toHaveCount(0);
+  await expect(groupAt(window, 0)).toHaveAttribute("data-focused", "true");
+  await expect(groupAt(window, 0).getByTestId("document-tab")).toHaveAttribute(
     "data-preview",
     "true",
   );
-  await expect(groupAt(window, 1).getByTestId("viewer-title")).toHaveText("Field notes");
+  await expect(groupAt(window, 0).getByTestId("viewer-title")).toHaveText("Field notes");
   await expect
     .poll(async () => Math.abs((await widthOf(groupAt(window, 0))) - (widths[0] ?? 0)))
     .toBeLessThanOrEqual(1);
@@ -591,11 +601,11 @@ test("below 1,000px the groups merge into one strip holding every tab, a Citatio
   await setWindowSize(app, window, 960, 660);
   await expect(groupsOf(window)).toHaveCount(1);
   await expect(window.getByTestId("tab-strip")).toHaveCount(1);
-  // Every tab, in group order; the sidebar stays.
+  // Every tab, in group order; the sidebar comes back once the groups merge.
   await expect(window.getByRole("tab").getByTestId("tab-title")).toHaveText([
+    "Bowler 2010",
     "Alpha",
     "Beta",
-    "Bowler 2010",
   ]);
   await expect(window.getByTestId("sidebar-panel")).not.toHaveAttribute("data-hidden");
   await expect(window.getByRole("tab", { selected: true })).toContainText("Beta");
@@ -607,8 +617,8 @@ test("below 1,000px the groups merge into one strip holding every tab, a Citatio
 
   await setWindowSize(app, window, WINDOW_SIZE.width, 660);
   await expect(groupsOf(window)).toHaveCount(2);
-  await expect(titlesIn(groupAt(window, 0))).toHaveText(["Alpha", "Beta"]);
-  await expect(titlesIn(groupAt(window, 1))).toHaveText(["Field notes"]);
+  await expect(titlesIn(groupAt(window, 0))).toHaveText(["Field notes"]);
+  await expect(titlesIn(groupAt(window, 1))).toHaveText(["Alpha", "Beta"]);
 });
 
 test("the groups, their buttons and the tab's menu are in Chinese too", async () => {
@@ -622,7 +632,6 @@ test("the groups, their buttons and the tab's menu are in Chinese too", async ()
   await window.keyboard.press("ControlOrMeta+Alt+Backslash");
   await expect(window.getByRole("tablist", { name: "第 1 栏" })).toBeVisible();
   await expect(window.getByRole("tablist", { name: "第 2 栏" })).toBeVisible();
-  await expect(window.getByTestId("split-group").first()).toHaveAttribute("title", /^向右拆分/);
   await expect(window.getByTestId("group-divider")).toHaveAccessibleName(/各栏等宽/);
   const tab = groupAt(window, 1).getByRole("tab");
   const box = await boxOf(tab);
@@ -712,7 +721,7 @@ test("a tab moves a place earlier or later in its group from its menu, its keys 
   await expect(window.getByRole("tab")).toHaveCount(14);
   const list = window.getByTestId("tab-list");
   expect(await list.evaluate((each) => each.scrollWidth > each.clientWidth)).toBe(true);
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: "Alpha" }));
+  await openFromAll(window, "Alpha", false);
   await expect(window.getByRole("tab", { selected: true })).toContainText("Alpha");
   const alphaId = await tabNamed(window, "Alpha").getAttribute("data-tab-id");
   const shown = window.getByRole("tab", { selected: true });

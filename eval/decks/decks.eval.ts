@@ -12,10 +12,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 import * as Y from "yjs";
-import { MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core";
+import { MIND_SETTINGS_FIELD } from "../../src/core";
 import { checkedSentences } from "../../src/core/answers/checks/sentences";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { readVerification } from "../../src/shared/verification";
+import { checkFile } from "../../tests/helpers/fileChecks";
 import { readConfig } from "../lib/config";
 import { createWorkerEmbedder } from "../lib/embedder";
 import { openLibrary } from "../lib/library";
@@ -133,19 +134,13 @@ test("decks: stat cards, two-period columns and bullets, checked whole", async (
         await writeFile(path, deckFile(deck, planted));
         tokens.take();
         const at = Date.now();
-        const made = await core.verifyDocument({ path });
-        if (!made.ok) throw new Error(`${deck.id}: not made, ${made.reason}`);
-        const mindId = made.mind.id;
-        const found = await core.findClaims({ requestId: crypto.randomUUID(), mindId });
-        if (found.kind === "found") {
-          await core.verifyClaims({ requestId: crypto.randomUUID(), mindId });
-        }
+        const [added] = (await core.addDocuments([path])).documents;
+        if (!added) throw new Error(`${deck.id}: not added`);
+        const { start, client } = await checkFile(core, added.id);
+        if (!client) throw new Error(`${deck.id}: not made, ${JSON.stringify(start)}`);
         const seconds = Math.round((Date.now() - at) / 1000);
         const requests = tokens.take();
-        const opened = await core.openMind(mindId);
-        const doc = new Y.Doc();
-        Y.applyUpdate(doc, opened.state);
-        const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+        const { doc, blocks: fragment } = client;
         const pages = readVerification(doc.getMap(MIND_SETTINGS_FIELD))?.pages ?? {};
         const versions = new Map(
           (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
@@ -174,7 +169,7 @@ test("decks: stat cards, two-period columns and bullets, checked whole", async (
           };
         });
         // A checked deck is no Document for the next one's lines.
-        await core.deleteDocuments([made.documentId]);
+        await core.deleteDocuments([added.id]);
         const sum = (field: "uncached" | "cacheRead" | "cacheWrite" | "output") =>
           requests.reduce((total, each) => total + each[field], 0);
         const run: DeckRun = {

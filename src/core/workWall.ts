@@ -76,10 +76,22 @@ export function createWorkWall(options: WorkWallOptions) {
     scope.documentIds.length === 0 &&
     scope.folderIds.length > 0 &&
     scope.folderIds.every((id) => library().wallOf(id) === wallId);
+  /** Whether a scope names only Documents inside `wallId` (#4275). */
+  const documentsInsideWall = (scope: SearchScope, wallId: string): boolean => {
+    if (scope.tagIds.length > 0 || scope.folderIds.length > 0 || scope.documentIds.length === 0) {
+      return false;
+    }
+    const inWall = new Set(library().treeDocumentIds(wallId));
+    return scope.documentIds.every((id) => inWall.has(id));
+  };
   const constrainedScope = (scope: SearchScope, mindId: string | null = null): SearchScope => {
     const own = folderOfNote(mindId);
     const ownWall = own === null ? null : library().wallOf(own);
-    if (ownWall !== null) return scopeInsideWall(scope, ownWall) ? scope : folderScope(ownWall);
+    if (ownWall !== null) {
+      return scopeInsideWall(scope, ownWall) || documentsInsideWall(scope, ownWall)
+        ? scope
+        : folderScope(ownWall);
+    }
     return { ...scope, folderIds: scope.folderIds.filter((id) => library().wallOf(id) === null) };
   };
   /** The ids of the live Documents a Search scope covers, read from `mindId`'s side of the walls; null with no Search scope (every Document). */

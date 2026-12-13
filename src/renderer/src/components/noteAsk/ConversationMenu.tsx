@@ -69,23 +69,32 @@ export function ConversationMenu({
   const summary = useNoteConversations((state) =>
     conversationId ? state.list.find((each) => each.id === conversationId) : undefined,
   );
-  // Not while the core holds a run of the conversation: a request working, its AI waiting on the
-  // User, or one sent meanwhile still to be answered.
-  const working = useNoteAsks((state) =>
-    isGoing(
-      conversationId !== null
-        ? state.byConversation[conversationId]
-        : ((pairingId ? state.pendingByPairing[pairingId] : undefined) ??
-            state.pendingByPairing[mindId]),
-    ),
+  const ask = useNoteAsks((state) =>
+    conversationId !== null
+      ? state.byConversation[conversationId]
+      : ((pairingId ? state.pendingByPairing[pairingId] : undefined) ??
+        state.pendingByPairing[mindId]),
   );
-  const title =
-    conversationId === null
-      ? t("noteColumn.new")
-      : summary
-        ? noteConversationTitle(summary, t("noteColumn.title"))
+  // Disable "+" on the Note whose own conversation is running; from any other Note it stays
+  // enabled so the User can start an independent conversation there (#4226).
+  const thisNoteRunning = useNoteAsks((state) => {
+    for (const entry of Object.values(state.byConversation)) {
+      if (entry.mindId === mindId && isGoing(entry)) return true;
+    }
+    const pending =
+      (pairingId ? state.pendingByPairing[pairingId] : undefined) ?? state.pendingByPairing[mindId];
+    return pending !== undefined && pending.mindId === mindId && isGoing(pending);
+  });
+  const working = isGoing(ask);
+  const liveTitle = working ? ask?.asked.words.trim() : "";
+  const title = summary
+    ? noteConversationTitle(summary, t("noteColumn.title"))
+    : liveTitle
+      ? liveTitle
+      : conversationId === null
+        ? t("noteColumn.new")
         : t("noteColumn.title");
-  const whyNotNew = working
+  const whyNotNew = thisNoteRunning
     ? t("noteColumn.newBusy")
     : conversationId === null || !pairingId
       ? t("noteColumn.newEmpty")
@@ -135,7 +144,7 @@ export function ConversationMenu({
               () => {
                 if (pairingId) startNewConversation(pairingId);
               },
-              working || !pairingId,
+              !pairingId || thisNoteRunning,
             )}
             <div className={menuRuleClass} />
             {place === "column" &&
@@ -195,7 +204,6 @@ export function ConversationMenu({
           mindId={mindId}
           pairingId={pairingId}
           activeId={conversationId}
-          working={working}
           place={place}
           openedBy={historyOpen}
           onClose={() => setHistoryOpen(false)}

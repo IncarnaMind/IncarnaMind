@@ -1,15 +1,16 @@
 /**
- * Per-cell marks and single-cell Accept change on an editable verified workbook (#3920): checked
- * through the real MCP own-AI path (`check_mind_yourself` + `report_check`, no in-app chat model)
- * across a 2nd-column wrong figure (`B2`), two wrong figures on one row beside a right cell
- * (`B3` & `D3`, `C3` right), a later-column wrong figure whose value repeats on its row (`E5`),
- * and a horizontal merged cell (`B6:D6`).
+ * A workbook's Check run by the User's own AI, cell by cell (#3920, #4170): one press asks Claude
+ * Code, which checks it through the real MCP path (`check_mind_yourself` + `report_check`, no
+ * in-app chat model), and the workbook's card lists each wrong cell by its row and column: a
+ * 2nd-column figure (`B2`), two on one row beside a right cell (`B3` & `D3`, `C3` right), a
+ * later-column figure whose value repeats on its row (`E5`), and a horizontal merged cell
+ * (`B6:D6`).
  */
 import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
@@ -19,14 +20,13 @@ import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
-  frontMind,
-  frontMindName,
-  interceptOpenDialog,
   launchApp,
   motionSettled,
+  openDocumentAt,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
+  urlsOpened,
 } from "./app";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
@@ -96,40 +96,8 @@ async function connectAgent(launch: AgentLaunch): Promise<Client> {
   return agent;
 }
 
-async function tableRows(window: Page): Promise<string[][]> {
-  return frontMind(window)
-    .locator("table tr")
-    .evaluateAll((rows) =>
-      rows.map((row) =>
-        [...row.querySelectorAll("th, td")].map((cell) => (cell.textContent ?? "").trim()),
-      ),
-    );
-}
-
-/** Opens the contradicted card whose explanation matches `reason`, returning the card and its mark id. */
-async function openCardByReason(
-  window: Page,
-  reason: string,
-): Promise<{ card: Locator; claimId: string }> {
-  const card = window.getByTestId("claim-card").filter({ visible: true });
-  const marks = frontMind(window).locator('[data-testid="claim-mark"][data-check="contradicted"]');
-  await expect(marks.first()).toBeVisible();
-  for (let i = 0; i < (await marks.count()); i++) {
-    const mark = marks.nth(i);
-    if (!(await mark.isVisible())) continue;
-    const claimId = (await mark.getAttribute("data-claim")) ?? "";
-    await pointAndClick(window, mark);
-    await expect(card).toBeVisible();
-    const why = (await card.textContent()) ?? "";
-    if (why.includes(reason)) return { card, claimId };
-    await window.keyboard.press("Escape");
-    await expect(card).toBeHidden();
-  }
-  throw new Error(`No contradicted card with reason “${reason}”.`);
-}
-
-// protects=own-AI workbook check marks each value cell independently on an editable verified workbook so changes land with zero not-once, CheckChangeView renders old -> new cell values, accepting B3 leaves sibling D3 standing and still offering Accept change, and repeated-value E5 and merged anchor B6 accept cleanly without touching neighbour cells (#3920); fails_when=a change is dropped with not-once, accepting one cell invalidates or edits a sibling cell on the same row, or merged/later-column accepts fail
-test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-value E5, and merged B6:D6 accept cleanly", async () => {
+// protects=own-AI workbook check reports each value cell on its own, with zero not-once, and the workbook's card lists each wrong cell by its row and column, the merged one by its anchor's (#3920, #4170); fails_when=a change is dropped with not-once, a cell's result lands on a sibling, or the card misses a wrong cell
+test("a workbook checked cell by cell by the User's own AI: B2, same-row B3 & D3, repeated-value E5, and merged B6:D6 are listed by cell", async () => {
   test.setTimeout(180_000);
   const sourcePath = join(sources, "Harbour Audit.md");
   const workbookPath = join(sources, "Schedule.xlsx");
@@ -141,43 +109,38 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
-    await addDocuments(window, [sourcePath]);
-    await interceptOpenDialog(app, workbookPath);
+    await addDocuments(window, [sourcePath, workbookPath]);
 
-    await pointAndClick(window, window.getByTestId("plus-menu"));
-    await pointAndClick(window, window.getByTestId("plus-more"));
-    await pointAndClick(window, window.getByTestId("plus-verify-document"));
-    const dialog = window.getByTestId("workbook-sheet-dialog");
-    await expect(dialog).toBeVisible();
-    await pointAndClick(window, dialog.getByTestId("workbook-check"));
-    await expect(dialog).toBeHidden();
-    await expect(frontMindName(window)).toHaveText("Checking: Schedule");
-    const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
-    expect(mindId).not.toBe("");
-
-    const launch = await window.evaluate(async (targetMindId) => {
+    const { launch, workbookId } = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const folder = await bridge.createLibraryGroup({ name: "Audit", description: "" });
       const docs = await bridge.listDocuments();
       await bridge.moveToFolder({
-        mindIds: [targetMindId],
+        mindIds: [],
         documentIds: docs.map((each) => each.id),
         folderId: folder.id,
       });
       await bridge.setAgentsEnabled(true);
-      const { pairing, launch } = await bridge.connectAgent({
+      const { launch } = await bridge.connectAgent({
         name: "Claude Code",
         client: "claude-code",
         folderIds: [folder.id],
         propose: true,
       });
-      await bridge.askAgent({
-        pairingId: pairing.id,
-        mindId: targetMindId,
-        ask: { kind: "check" },
-      });
-      return launch;
-    }, mindId);
+      return { launch, workbookId: docs.find((each) => each.name === "Schedule")?.id ?? "" };
+    });
+
+    // One press asks Claude Code; the check it is asked for is kept with the workbook.
+    await openDocumentAt(window, { documentId: workbookId });
+    const button = window.getByTestId("file-check").getByTestId("note-check");
+    await pointAndClick(window, button);
+    await expect.poll(() => urlsOpened(app)).toHaveLength(1);
+    const mindId = await window.evaluate(async (documentId) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const [state] = await bridge.checkStates([{ kind: "file", documentId }]);
+      return state?.targetId ?? "";
+    }, workbookId);
+    expect(mindId).not.toBe("");
 
     const agent = await connectAgent(launch);
     try {
@@ -331,86 +294,18 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
       await agent.close();
     }
 
+    await expect(button).toHaveAttribute("data-state", "look");
+    await pointAndClick(window, button);
+    const card = window.getByTestId("file-check-card");
+    const wrong = card
+      .getByTestId("file-check-item")
+      .and(window.locator('[data-state="contradicted"]'));
+    await expect(wrong).toHaveCount(5);
+    const places = await wrong.locator(".file-check-place").allInnerTexts();
+    expect(places.sort()).toEqual(
+      ["Rent · Q1", "Revenue · Q1", "Revenue · Q3", "Margin · Q4", "Tax rate · Q1"].sort(),
+    );
     await motionSettled(window);
-
-    // 1. B2 (2nd col): CheckChangeView shows 14000 -> 15000; Accept edits ONLY B2.
-    const b2Card = await openCardByReason(window, "Q1 rent is 15000.");
-    await expect(b2Card.card.getByTestId("claim-change")).toBeVisible();
-    await expect(b2Card.card.getByTestId("claim-change-was")).toContainText("14000");
-    await expect(b2Card.card.getByTestId("claim-change").locator("ins")).toHaveText("15000");
-    await pointAndClick(window, b2Card.card.getByTestId("claim-accept-change"));
-    await expect(b2Card.card).toBeHidden();
-    expect((await tableRows(window))[1]).toEqual(["Rent", "15000", "14000", "14000", "14000"]);
-
-    // 2. Same row B3 & D3 (with C3 right): record D3's mark id, accept B3, verify D3 stays
-    // contradicted (NOT needs-recheck) and still offers Accept change, then accept D3.
-    const d3Peek = await openCardByReason(window, "Q3 revenue is 220.");
-    const d3ClaimId = d3Peek.claimId;
-    await window.keyboard.press("Escape");
-    await expect(d3Peek.card).toBeHidden();
-
-    const b3Card = await openCardByReason(window, "Q1 revenue is 110.");
-    await expect(b3Card.card.getByTestId("claim-change-was")).toContainText("100");
-    await expect(b3Card.card.getByTestId("claim-change").locator("ins")).toHaveText("110");
-    await pointAndClick(window, b3Card.card.getByTestId("claim-accept-change"));
-    await expect(b3Card.card).toBeHidden();
-    expect((await tableRows(window))[2]).toEqual(["Revenue", "110", "150", "200", "250"]);
-
-    const b3Mark = frontMind(window).locator(
-      `[data-testid="claim-mark"][data-claim="${b3Card.claimId}"]`,
-    );
-    const d3Mark = frontMind(window).locator(
-      `[data-testid="claim-mark"][data-claim="${d3ClaimId}"]`,
-    );
-    await expect(b3Mark).toHaveAttribute("data-check", "needs-recheck");
-    await expect(d3Mark).toHaveAttribute("data-check", "contradicted");
-
-    // Undo after Accept on B3: reverts B3 back to "100", restores its contradicted mark & Accept
-    // card, and leaves sibling D3 intact (#3920).
-    await window.keyboard.press("ControlOrMeta+z");
-    await expect
-      .poll(async () => (await tableRows(window))[2])
-      .toEqual(["Revenue", "100", "150", "200", "250"]);
-    await expect(b3Mark).toHaveAttribute("data-check", "contradicted");
-    await expect(d3Mark).toHaveAttribute("data-check", "contradicted");
-
-    await pointAndClick(window, b3Mark);
-    const b3Restored = window.getByTestId("claim-card").filter({ visible: true });
-    await expect(b3Restored).toHaveAttribute("data-check", "contradicted");
-    await expect(b3Restored.getByTestId("claim-change-was")).toContainText("100");
-    await expect(b3Restored.getByTestId("claim-change").locator("ins")).toHaveText("110");
-    await expect(b3Restored.getByTestId("claim-accept-change")).toBeVisible();
-    await pointAndClick(window, b3Restored.getByTestId("claim-accept-change"));
-    await expect(b3Restored).toBeHidden();
-    expect((await tableRows(window))[2]).toEqual(["Revenue", "110", "150", "200", "250"]);
-    await expect(b3Mark).toHaveAttribute("data-check", "needs-recheck");
-    await expect(d3Mark).toHaveAttribute("data-check", "contradicted");
-
-    await pointAndClick(window, d3Mark);
-    const d3Card = window.getByTestId("claim-card").filter({ visible: true });
-    await expect(d3Card).toHaveAttribute("data-check", "contradicted");
-    await expect(d3Card.getByTestId("claim-change-was")).toContainText("200");
-    await expect(d3Card.getByTestId("claim-change").locator("ins")).toHaveText("220");
-    await expect(d3Card.getByTestId("claim-accept-change")).toBeVisible();
-    await pointAndClick(window, d3Card.getByTestId("claim-accept-change"));
-    await expect(d3Card).toBeHidden();
-    expect((await tableRows(window))[2]).toEqual(["Revenue", "110", "150", "220", "250"]);
-
-    // 3. E5 (later col with repeated "18%" in B5): Accept edits ONLY E5, leaving B5 untouched.
-    const e5Card = await openCardByReason(window, "Q4 margin is 15%.");
-    await expect(e5Card.card.getByTestId("claim-change-was")).toContainText("18%");
-    await expect(e5Card.card.getByTestId("claim-change").locator("ins")).toHaveText("15%");
-    await pointAndClick(window, e5Card.card.getByTestId("claim-accept-change"));
-    await expect(e5Card.card).toBeHidden();
-    expect((await tableRows(window))[4]).toEqual(["Margin", "18%", "12%", "14%", "15%"]);
-
-    // 4. B6:D6 horizontal merged cell: Accept edits ONLY anchor B6, leaving covered C6/D6 empty.
-    const b6Card = await openCardByReason(window, "Group tax rate is 21%.");
-    await expect(b6Card.card.getByTestId("claim-change-was")).toContainText("25%");
-    await expect(b6Card.card.getByTestId("claim-change").locator("ins")).toHaveText("21%");
-    await pointAndClick(window, b6Card.card.getByTestId("claim-accept-change"));
-    await expect(b6Card.card).toBeHidden();
-    expect((await tableRows(window))[5]).toEqual(["Tax rate", "21%", "", "", ""]);
   } finally {
     await app.close();
   }

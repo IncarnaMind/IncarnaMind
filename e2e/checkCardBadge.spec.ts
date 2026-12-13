@@ -17,8 +17,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A sentence's check card, reached with Next, stays clear of the Note's Check
@@ -97,9 +97,9 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(240_000);
     const words = SENTENCES[language];
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 900, 800);
     await addDocuments(window, [join(sources, "Tides.pdf")]);

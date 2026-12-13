@@ -21,11 +21,13 @@ import { xlsxOf } from "../helpers/office";
 import { type Agent, called, citeOf, mindIdOf, runner, written } from "../helpers/ownRunShared";
 import { noteNow, shapeOf, stable } from "../helpers/transcript";
 
-function transcript(client: MindClient, ended: () => unknown) {
+/** `ask`: what the User does before each check_mind_yourself, for a Note the agent didn't write. */
+function transcript(client: MindClient, ended: () => unknown, ask?: () => Promise<void>) {
   const steps: unknown[] = [];
   return {
     steps,
     async call(agent: Agent, name: string, args: Record<string, unknown>) {
+      if (name === "check_mind_yourself") await ask?.();
       const shaped = shapeOf(await agent.callTool({ name, arguments: args }));
       steps.push({ call: name, ...shaped });
       return shaped;
@@ -454,7 +456,7 @@ describe("what a report lands stays as it was (#3948)", () => {
     await core.assignDocumentGroup(doc.id, folder.id);
     await core.updateSettings({ user: { checkAssistantWrites: false } });
     await core.setAgentsEnabled(true);
-    const { launch } = await core.connectAgent({
+    const { pairing, launch } = await core.connectAgent({
       name: "Claude Code",
       folderIds: [folder.id],
       propose: true,
@@ -480,11 +482,23 @@ describe("what a report lands stays as it was (#3948)", () => {
         },
       ]),
     );
-    const { mindId } = shapeOf(
-      await agent.callTool({ name: "hand_over_file", arguments: { path } }),
-    ).given as { mindId: string };
+    const handed = shapeOf(await agent.callTool({ name: "hand_over_file", arguments: { path } }))
+      .given as { mindId: string };
+    // A check Note made before a file's check was kept with the file (#4170), as the User still has.
+    const made = await connectToMind(core, handed.mindId);
+    await made.settled();
+    const note = await core.createMind({ title: "Checking: paged", folderId: folder.id });
+    await core.applyMindUpdate(note.id, Y.encodeStateAsUpdate(made.doc));
+    const mindId = note.id;
     const client = await connectToMind(core, mindId);
-    const log = transcript(client, () => null);
+    await client.settled();
+    const log = transcript(
+      client,
+      () => null,
+      async () => {
+        await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+      },
+    );
     const { passages } = shapeOf(
       await agent.callTool({ name: "search", arguments: { query: "Revenue FY24" } }),
     ).given as { passages: { passageId: string }[] };

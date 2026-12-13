@@ -22,7 +22,6 @@ import {
   type ExportPreferences,
   type GettingStarted,
   MARK_AI_TEXT_CHOICES,
-  MAX_MONTHLY_CAP,
   type MarkAiTextChoice,
   MODEL_SOURCE_CHOICES,
   MOTION_PREFERENCES,
@@ -43,6 +42,7 @@ import {
 import { InvalidInputError, isRecord } from "./errors";
 import { isLanguagePreference, resolveLanguage } from "./language";
 import { isDecisionModelChoice } from "./providers/catalog/decisions";
+import { isMonthlyCap, isNonBlankText, isPaneWidth, isTipCounts } from "./settingValues";
 import type { Database } from "./storage";
 import { pickedWork } from "./workKinds";
 
@@ -57,19 +57,7 @@ interface Scope<T> {
   validators: { [K in keyof T]-?: (value: unknown) => value is T[K] };
 }
 
-const isPaneWidth = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000;
-
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
-
-const isTipCounts = (value: unknown): value is Record<string, number> =>
-  isRecord(value) &&
-  Object.values(value).every(
-    (count) => typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 100,
-  );
-
-const isNonBlankText = (value: unknown): value is string =>
-  typeof value === "string" && value.trim() !== "" && value.length <= 500;
 
 /** Checks the shape only; the core checks that the provider exists. */
 export const isChatModelChoice = (value: unknown): value is ChatModelChoice =>
@@ -162,16 +150,6 @@ const WORD_DEFAULTS: Omit<WordExportPreferences, "includeQuestions"> = {
   commentFailedChecks: true,
 };
 
-/** A cap of up to a million a month, in dollars or yuan. */
-const isMonthlyCap = (value: unknown): value is MonthlyCap =>
-  isRecord(value) &&
-  Object.keys(value).length === 2 &&
-  typeof value.amount === "number" &&
-  Number.isFinite(value.amount) &&
-  value.amount >= 0 &&
-  value.amount <= MAX_MONTHLY_CAP &&
-  (value.currency === "USD" || value.currency === "CNY");
-
 const userScope: Scope<UserSettings> = {
   name: "user",
   table: "user_settings",
@@ -197,6 +175,7 @@ const userScope: Scope<UserSettings> = {
     monthlyCap: null,
     webSearch: false,
     keepWebPageLook: false,
+    citationNumbers: false,
     taskNotifications: true,
     recentCitationStyles: [],
     newMindStyle: DEFAULT_MIND_STYLE,
@@ -219,6 +198,7 @@ const userScope: Scope<UserSettings> = {
     monthlyCap: (value): value is MonthlyCap | null => value === null || isMonthlyCap(value),
     webSearch: isBoolean,
     keepWebPageLook: isBoolean,
+    citationNumbers: isBoolean,
     taskNotifications: isBoolean,
     recentCitationStyles: isRecentStyles,
     newMindStyle: isMindStyle,
@@ -436,7 +416,8 @@ export type SettingsStore = ReturnType<typeof createSettings>;
 /**
  * `scriptSandbox`: the level of the Executor Skill scripts run on
  * (`Settings.scriptSandbox`); `meetingAudio`: what a Meeting can record here;
- * `sandboxProblem`: why the OS sandbox can't start here (`Settings.sandboxProblem`).
+ * `sandboxProblem`: why the OS sandbox can't start here (`Settings.sandboxProblem`);
+ * `localTranscription`: whether a Meeting can be transcribed here.
  */
 export function createSettings(
   db: Database,
@@ -446,6 +427,7 @@ export function createSettings(
   meetingAudio: Settings["meetingAudio"] = "none",
   systemUserName: () => string = () => "",
   sandboxProblem: SandboxProblem | null = null,
+  localTranscription = false,
 ) {
   const get = (): Settings => {
     const user = read(db, userScope);
@@ -477,6 +459,7 @@ export function createSettings(
       scriptSandbox,
       sandboxProblem,
       meetingAudio,
+      localTranscription,
       author,
       chineseScript,
     };
@@ -487,11 +470,8 @@ export function createSettings(
 
     update(patch: unknown): Settings {
       if (!isRecord(patch)) throw new InvalidInputError("updateSettings expects an object.");
-      for (const key of Object.keys(patch)) {
-        if (key !== "user" && key !== "device") {
-          throw new InvalidInputError(`Unknown settings group "${key}".`);
-        }
-      }
+      const unknown = Object.keys(patch).find((key) => key !== "user" && key !== "device");
+      if (unknown) throw new InvalidInputError(`Unknown settings group "${unknown}".`);
       // Validate everything before writing anything.
       const changes = [
         ...parsePatch(userScope, patch.user).map((change) => [userScope.table, ...change] as const),

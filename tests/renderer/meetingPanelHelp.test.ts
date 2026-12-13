@@ -790,8 +790,8 @@ describe("The Meeting's thread (#2925)", () => {
     expect(all("help-sources")).toHaveLength(1);
   });
 
-  // protects=a typed question shows as the question, its own heading, in its pending outline and once answered, with Open in assistant going on in the app's window at that Answer; a line names it by the question; fails_when=it shows under a button's name or none, or Open in assistant opens another conversation; no_claim=the main window's side.
-  test("a typed question shows as the question, with Open in assistant, and its earlier line names it", async () => {
+  // protects=a typed question shows as the question, its own heading, in its pending outline and once answered, with Open in assistant hidden by default (#4255) and shown only under the test-only panel switch; a line names it by the question; fails_when=it shows under a button's name or none, or Open in assistant shows without the switch or opens another conversation; no_claim=the main window's side.
+  test("a typed question shows as the question, with Open in assistant only under the test switch, and its earlier line names it", async () => {
     const { askQuestion } = await import("../../src/renderer/src/meetingHelp");
     await changed(null);
     await run(() => void askQuestion(meetingWith(null), "When is their audit?"));
@@ -804,8 +804,19 @@ describe("The Meeting's thread (#2925)", () => {
     expect(all("help-option").map((each) => each.textContent)).toEqual([
       expect.stringContaining("The audit is in June"),
     ]);
+    // With the old assistant panel retired (#4255), Open in assistant is not offered.
+    expect(all("help-open-assistant")).toHaveLength(0);
+
+    // Under the test-only panel switch, legacy specs still get Open in assistant.
+    Object.assign(window, { location: { search: "?testAssistantPanel=1" } });
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    await run(() =>
+      useAppStore.setState({ chatReadiness: { ready: false, reason: "no-provider" } } as never),
+    );
+    await run(() => useAppStore.setState({ chatReadiness: { ready: true } } as never));
     await click(all("help-open-assistant")[0]);
     expect(fake.opened).toEqual([{ conversationId: "help-chat", answerId: "answer-question" }]);
+    Object.assign(window, { location: { search: "" } });
 
     await helped(["sum", "answer-sum"]);
     expect(lines()).toEqual(["2:05·When is their audit?·The audit is in June"]);

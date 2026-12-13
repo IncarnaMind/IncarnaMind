@@ -1,0 +1,31 @@
+import type { messages as english } from "../en/mindStyle";
+
+export const messages = {
+  "mindStyle.command": "样式…",
+  "mindStyle.defaultSet": "新建的笔记将使用此样式",
+  "mindStyle.font": "字体",
+  "mindStyle.font.current": "此笔记当前的字体",
+  "mindStyle.font.default": "默认",
+  "mindStyle.font.loading": "正在查找字体…",
+  "mindStyle.font.missing": "此电脑未安装该字体",
+  "mindStyle.font.mono": "等宽",
+  "mindStyle.font.noMatch": "没有与“{query}”相符的字体。",
+  "mindStyle.font.none": "此电脑上没有找到其他字体。",
+  "mindStyle.font.other": "其他字体…",
+  "mindStyle.font.pickerTitle": "字体",
+  "mindStyle.font.search": "搜索字体…",
+  "mindStyle.font.serif": "衬线",
+  "mindStyle.fontChanged": "字体已改为“{font}”",
+  "mindStyle.keywords":
+    "字体、字号、文字大小、衬线、等宽、Source Serif、JetBrains Mono、小、大、新建笔记的默认样式",
+  "mindStyle.lineSpacing": "行距",
+  "mindStyle.lineSpacingChanged": "行距已改为“{spacing}”",
+  "mindStyle.makeDefault": "设为新建笔记的默认样式",
+  "mindStyle.makeDefault.already": "新建的笔记已使用此样式",
+  "mindStyle.size": "字号",
+  "mindStyle.size.default": "默认",
+  "mindStyle.size.large": "大",
+  "mindStyle.size.small": "小",
+  "mindStyle.sizeChanged": "字号已改为“{size}”",
+  "mindStyle.title": "样式",
+} satisfies Record<keyof typeof english, string>;

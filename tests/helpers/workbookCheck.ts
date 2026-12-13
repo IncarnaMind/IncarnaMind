@@ -5,7 +5,7 @@ import { WorkbookBuilder } from "./financeWorkbooks";
 import { structured } from "./handedFiles";
 
 /**
- * A workbook Note of `rows` rows of six cells whose check the User asked of Claude Code, and the
+ * A workbook of `rows` rows of six cells whose check the User asked of Claude Code, and the
  * Citation of the source that supports each of its figures; the core and Claude Code's pairing make
  * other Notes beside it.
  */
@@ -53,10 +53,14 @@ export async function workbookToCheck(rows: number) {
     sheet.text(`A${row}`, `Metric ${row}`);
     for (const column of ["B", "C", "D", "E", "F"]) sheet.text(`${column}${row}`, "42 units");
   }
-  const path = await writeSourceFile(sources, "Large.xlsx", book.xlsx());
-  const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Large" });
-  if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
-  const mindId = verified.mind.id;
+  const [large] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Large.xlsx", book.xlsx()),
+  ]);
+  if (!large) throw new Error("The workbook wasn't read.");
+  await core.assignDocumentGroup(large.id, folder.id);
+  const start = await core.checkItem({ item: { kind: "file", documentId: large.id } });
+  if (start.kind === "refused") throw new Error(`Not checked: ${start.made.reason}`);
+  const mindId = start.targetId;
   await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
   return { core, pairing, agent, mindId, cite };
 }

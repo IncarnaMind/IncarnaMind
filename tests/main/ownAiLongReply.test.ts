@@ -20,7 +20,6 @@ import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
   directOurOpenCodeTool,
-  isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
   questionOfOpenCode,
@@ -236,7 +235,6 @@ rl.on("line", (line) => {
       asks: {
         mergeToolCall: mergeOpenCodeToolCall,
         directOurTool: directOurOpenCodeTool,
-        isDirectOurServer: isDirectOurOpenCodeServer,
         isOnlyOurServer: isOnlyOurOpenCodeServer,
         actionOfTool: actionOfOpenCodeTool,
         allowOnce: allowOnceOfOpenCode,

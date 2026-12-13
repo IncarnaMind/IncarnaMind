@@ -31,8 +31,8 @@ interface Strip {
   /** The strip's controls, left to right, by name. */
   controls: string[];
   width: number;
-  /** Whether Export shows its word, not only its icon. */
-  label: boolean | null;
+  /** Whether Export shows its word, not only its icon (always false: icon-only, #4189). */
+  label: boolean;
 }
 
 const strips = (window: Page): Promise<Strip[]> =>
@@ -41,14 +41,14 @@ const strips = (window: Page): Promise<Strip[]> =>
       const strip = group.querySelector<HTMLElement>('[data-testid="tab-strip"]');
       const named = [
         ...(strip?.querySelectorAll<HTMLElement>(
-          '[data-testid="new-tab"], [data-testid="note-controls"], [data-testid="export-mind"], [data-testid="split-group"], [data-testid="page-menu"], [data-testid="group-menu"]',
+          '[data-testid="new-tab"], [data-testid="note-controls"], [data-testid="version-chip"], [data-testid="export-mind"], [data-testid="page-menu"], [data-testid="group-menu"]',
         ) ?? []),
       ];
       const export_ = strip?.querySelector<HTMLElement>('[data-testid="export-mind"] > span');
       return {
         controls: named.map((each) => each.dataset.testid ?? ""),
         width: Math.round(group.getBoundingClientRect().width),
-        label: export_?.checkVisibility() ?? null,
+        label: export_?.checkVisibility() ?? false,
       };
     }),
   );
@@ -69,40 +69,47 @@ for (const language of ["en", "zh-CN"] as const) {
       await nameMind(window, "Tides");
       await setGroupBeside(window, true);
 
-      // The Note's strip: its own controls, its Export and split, and its ⋯, which holds the
-      // group's. The Library's: its own ⋯, no Export and no split.
+      // The Note's strip: Check (note-controls), Version chip, icon-only Export, and ⋯ (#4189).
+      // The Library's: its own ⋯, no Export and no split.
+      await expect(window.getByTestId("version-chip").first()).toBeVisible();
       let [left, right] = await strips(window);
       expect(left?.controls).toEqual([
         "new-tab",
         "note-controls",
+        "version-chip",
         "export-mind",
-        "split-group",
         "page-menu",
       ]);
+      expect(left?.label).toBe(false);
       expect(right?.controls).toEqual(["new-tab", "group-menu"]);
+      await expect(window.getByTestId("export-mind").first()).toHaveAttribute(
+        "title",
+        language === "en" ? "Export" : "导出",
+      );
 
-      // The Note group's own width decides its Export label: the narrow one shows none.
+      // Export stays icon-only at every group width; narrow groups hide Export and Version chip under data-tight.
       await resize(window, 0.25);
       await expect
         .poll(async () => {
           [left, right] = await strips(window);
-          return left?.label;
+          return left?.width ?? 999;
         })
-        .toEqual(false);
-      expect(left?.width).toBeLessThan(420);
+        .toBeLessThan(420);
+      expect(left?.label).toBe(false);
 
       await resize(window, 0.75);
       await expect
         .poll(async () => {
           [left, right] = await strips(window);
-          return left?.label;
+          return left?.width ?? 0;
         })
-        .toEqual(true);
+        .toBeGreaterThan(600);
+      expect(left?.label).toBe(false);
       expect(left?.controls).toEqual([
         "new-tab",
         "note-controls",
+        "version-chip",
         "export-mind",
-        "split-group",
         "page-menu",
       ]);
       expect(right?.controls).toEqual(["new-tab", "group-menu"]);
@@ -126,7 +133,7 @@ for (const language of ["en", "zh-CN"] as const) {
         // neither Export nor split.
         await expect(window.getByTestId("tab-strip").getByTestId("page-menu")).toHaveCount(1);
         await expect(window.getByTestId("export-mind")).toHaveCount(1);
-        await expect(window.getByTestId("split-group")).toHaveCount(width === 900 ? 0 : 1);
+        await expect(window.getByTestId("split-group")).toHaveCount(0);
         // At 900 the strips merge into one, which shows the Note: its ⋯ is the strip's one.
         await expect(window.getByTestId("group-menu")).toHaveCount(width === 900 ? 0 : 1);
         // Each pane keeps its tab's Close.

@@ -7,7 +7,6 @@
  */
 import * as Y from "yjs";
 import { tableShownIn } from "../../shared/analysisTables";
-import { checkReadOf } from "../../shared/checkRead";
 import {
   citationAttributesOf,
   citationState,
@@ -21,17 +20,17 @@ import {
   type ClaimCheckShown,
   checkedSentence,
   checkJudges,
+  inheritJudgeIdentity,
   isUserLibraryCheck,
   type SentenceResult,
   sentenceResultOf,
   workedOutOf,
 } from "../../shared/claimChecks";
-import { partCitations, restsOnPassage } from "../../shared/claimParts";
+import { restsOnPassage } from "../../shared/claimParts";
 import {
   type HeadVerdictWord,
   headUnsupportedWord,
   type PartVerdictWord,
-  partQuotes,
   partReasonText,
   partVerdictKey,
   partVerdictWord,
@@ -42,7 +41,7 @@ import {
 import { keptBinding } from "../../shared/figureRuns";
 import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
-import { isLibraryDocumentId, versionsWithLibrary } from "../../shared/libraryFacts";
+import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
 import { mindCheckOf, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
@@ -100,21 +99,25 @@ import {
   type RecordCiteResult,
   type SignOffNow,
 } from "../api";
-import type { ModelDescription } from "../chatModelNames";
+import type { ModelDescription, ModelLookup } from "../chatModelNames";
 import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { layout } from "../proposals/write";
 import {
-  checkLevelReadRefs,
+  candidatesOfPart,
+  canShowPassage,
   createWallGate,
   type ExtraReadRef,
-  evaluateWall,
+  evaluateSentenceMarkWall,
   extraReadRefs,
+  gateCitation,
   gateOutsideScopeDetail,
-  isReportedOutside,
+  gateRecordCite,
   markReadSet,
   NO_READING_REASONS,
+  type PassageCandidate,
+  soleCandidates,
   visibleQuoteFallback,
   type WallGate,
   withheldDocumentLabel,
@@ -254,7 +257,7 @@ export interface RecordSources {
   /** The Mind's own title (`TITLE_FRAMES`). */
   title: string;
   t: Translate;
-  model(providerId: string | null, modelId: string | null): ModelDescription | null;
+  model: ModelLookup;
   readQuote(attributes: Partial<CitationAttributes>): string | null;
   /** The User, whose own check marks are theirs (#1933); null before they make one. */
   personId: string | null;
@@ -317,24 +320,6 @@ const passageKey = (citation: Partial<CitationAttributes>): string =>
     citation.location ?? null,
     citation.quote ?? null,
   ]);
-
-function canShowPassage(
-  citation: Partial<CitationAttributes>,
-  gate: WallGate,
-  staleForReach: boolean,
-): boolean {
-  if (staleForReach) return false;
-  const checked = gate.checkCitation(citation);
-  if (checked.walledFolder !== null || checked.outsideReach || checked.goneUnderWall) {
-    return false;
-  }
-  return checked.hasIdentity;
-}
-
-interface PassageCandidate {
-  citation: Partial<CitationAttributes>;
-  wholePassage: boolean;
-}
 
 const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
   name: withheldDocumentLabel(folder, t),
@@ -447,45 +432,6 @@ function resolvePassages(
   };
 }
 
-function candidatesOfPart(part: ClaimCheckPart): PassageCandidate[] {
-  const wholePassage = part.restsOnPassage === true;
-  const candidates: PassageCandidate[] = [];
-  for (const citation of partQuotes(part)) candidates.push({ citation, wholePassage });
-  if (part.unsupported?.quoted) {
-    candidates.push({ citation: part.unsupported.quoted, wholePassage });
-  }
-  for (const citation of partCitations(part)) {
-    candidates.push({ citation, wholePassage: false });
-  }
-  for (const choice of part.correction?.choices ?? []) {
-    candidates.push({ citation: choice.evidence, wholePassage: false });
-  }
-  return candidates;
-}
-
-function soleCandidates(
-  check: ClaimCheckAttributes,
-  solePart: ClaimCheckPart | null,
-): PassageCandidate[] {
-  const wholePassage = restsOnPassage(check) || solePart?.restsOnPassage === true;
-  const candidates: PassageCandidate[] = [];
-  if (check.evidence) candidates.push({ citation: check.evidence, wholePassage });
-  if (check.unsupported?.quoted) {
-    candidates.push({ citation: check.unsupported.quoted, wholePassage });
-  }
-  if (solePart) candidates.push(...candidatesOfPart(solePart));
-  for (const choice of check.correction?.choices ?? []) {
-    candidates.push({ citation: choice.evidence, wholePassage: false });
-  }
-  for (const input of check.calculation?.figure.inputs ?? []) {
-    candidates.push({ citation: input.citation, wholePassage: false });
-    if (input.unitStatement) {
-      candidates.push({ citation: input.unitStatement.citation, wholePassage: false });
-    }
-  }
-  return candidates;
-}
-
 function partCheckOf(
   part: ClaimCheckPart,
   check: ClaimCheckAttributes,
@@ -494,10 +440,9 @@ function partCheckOf(
   if (part.verdict === null || part.verdict === "not-checked" || part.verdict === "checking") {
     return null;
   }
-  const providerId = part.providerId !== undefined ? part.providerId : check.providerId;
-  const modelId = part.modelId !== undefined ? part.modelId : check.modelId;
+  const { providerId = null, modelId = null, agent } = inheritJudgeIdentity(part, check);
   const at = part.checkedAt ?? (check.checkedAt === "" ? null : check.checkedAt);
-  return { model: model(providerId, modelId), at };
+  return { model: model(providerId, modelId, agent), at };
 }
 
 /**
@@ -754,14 +699,14 @@ export function readRecord(sources: RecordSources): {
       blockOrigin(fragment, topOf(fragment, element)) ??
       (holdsAiText(element, from, to) ? "ai" : "user");
     const checked = {
-      model: model(check.providerId, check.modelId),
+      model: model(check.providerId, check.modelId, check.agent),
       at: check.checkedAt === "" ? null : check.checkedAt,
       scope: check.scope,
     };
     const judges = [
       ...new Map(
         checkJudges(check).map((judge) => [
-          `${judge.providerId}\u0000${judge.modelId}\u0000${judge.checkedAt}`,
+          `${judge.providerId}\u0000${judge.agent ?? ""}\u0000${judge.modelId ?? ""}\u0000${judge.checkedAt}`,
           judge,
         ]),
       ).values(),
@@ -787,30 +732,9 @@ export function readRecord(sources: RecordSources): {
         ? undefined
         : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
     const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
-    const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
     const fixedNoReading = shown.state === "not-checked" && NO_READING_REASONS.has(shown.reason);
-    const reportedOutside = isReportedOutside(check);
-    const reportedReadIds =
-      reportedOutside && !fixedNoReading ? checkReadOf(fragment.doc, check.request) : null;
-    const outsideReadRefs: ExtraReadRef[] =
-      reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
-    const outsideUnproven =
-      reportedOutside && !fixedNoReading && reportedReadIds === null && !gate.seesAllDocuments;
-    const fromAnswerUnproven =
-      check.fromAnswer !== undefined &&
-      check.readBeyondEvidence === undefined &&
-      !gate.seesAllDocuments;
-    const unproven = outsideUnproven || fromAnswerUnproven;
-    const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];
-    const markExtraRefs: ExtraReadRef[] = [
-      ...(check.parts ?? []).flatMap((part) => extraReadRefs(part)),
-      ...checkLevelExtraRefs,
-    ];
-    const allMarkCandidates = [
-      ...soleCandidates(check, solePart),
-      ...(check.parts ?? []).flatMap(candidatesOfPart),
-    ];
-    const markWall = evaluateWall(allMarkCandidates, gate, markExtraRefs);
+    const markWall = evaluateSentenceMarkWall(fragment.doc, check, gate, fixedNoReading);
+    const { solePart, unproven, checkLevelExtraRefs, markExtraRefs } = markWall;
     let evidence: RecordDocument | null = null;
     let judgedOn: Partial<CitationAttributes> | null = null;
     let moreEvidence: RecordDocument[] = [];
@@ -1003,36 +927,18 @@ export function readRecord(sources: RecordSources): {
             ? {
                 ...checked,
                 parts: judges.map((judge) => ({
-                  model: model(judge.providerId, judge.modelId),
+                  model: model(judge.providerId, judge.modelId, judge.agent),
                   at: judge.checkedAt,
                 })),
               }
             : checked,
     });
     for (const cite of check.recordCites ?? []) {
-      const citeId =
-        typeof cite.documentId === "string" &&
-        cite.documentId !== "" &&
-        !isLibraryDocumentId(cite.documentId)
-          ? cite.documentId
-          : null;
-      const citeOutcome = citeId !== null ? gate.checkId(citeId) : null;
-      const citeWalled = citeOutcome?.walledFolder ?? null;
-      const citeWithheld =
-        citeOutcome !== null &&
-        (citeOutcome.walledFolder !== null ||
-          citeOutcome.outsideReach ||
-          citeOutcome.goneUnderWall);
-      const visibleCandidates = (cite.candidates ?? [])
-        .filter((candidate) => {
-          if (isLibraryDocumentId(candidate.id)) return true;
-          const outcome = gate.checkId(candidate.id);
-          return outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall;
-        })
-        .map((candidate) => ({
-          id: candidate.id,
-          name: documents.find((each) => each.id === candidate.id)?.name ?? candidate.name,
-        }));
+      const {
+        walledFolder: citeWalled,
+        withheld: citeWithheld,
+        candidates: visibleCandidates,
+      } = gateRecordCite(cite, gate, documents);
       recordCites.push({
         kind: "record-cite",
         sentence: recordSentence(sentence),
@@ -1228,28 +1134,17 @@ function citationRecordFields(
   sources: RecordSources,
   gate: WallGate,
 ): { evidence: RecordDocument | null; says: string | null } {
-  const own = gate.checkCitation(citation);
-  if (own.walledFolder !== null || own.outsideReach || own.goneUnderWall) {
+  const gated = gateCitation(citation, gate);
+  if (gated.ownBlocked) {
     return {
       evidence:
-        own.walledFolder !== null && sources.reach == null
-          ? withheldDocument(own.walledFolder, sources.t)
+        gated.own.walledFolder !== null && sources.reach == null
+          ? withheldDocument(gated.own.walledFolder, sources.t)
           : null,
       says: null,
     };
   }
-  const evidence = documentOf(citation, sources);
-  const verdict = citation.verdict ?? null;
-  if (verdict === null) return { evidence, says: null };
-  const batchDocs = citation.verdictDocuments;
-  if (batchDocs && batchDocs.length > 0) {
-    const blocked = batchDocs.some((id) => {
-      const outcome = gate.checkId(id);
-      return outcome.walledFolder !== null || outcome.outsideReach || outcome.goneUnderWall;
-    });
-    return { evidence, says: blocked ? null : verdict };
-  }
-  return { evidence, says: gate.seesAllDocuments ? verdict : null };
+  return { evidence: documentOf(citation, sources), says: gated.verdict };
 }
 
 function citationsIn(

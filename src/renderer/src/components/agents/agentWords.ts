@@ -83,6 +83,7 @@ const PASTE_WORDS: Partial<Record<AgentClientId, PasteWordsEntry>> = {
   codebuddy: { key: "agents.done.paste.codebuddy" },
   "minimax-code": { key: "agents.done.paste.minimax-code" },
   "kilo-code": { key: "agents.done.paste.kilo-code", copiedPrefix: false },
+  goose: { key: "agents.done.paste.goose", copiedPrefix: false },
 };
 
 const pasteWords = (client: string | null): PasteWordsEntry | null =>
@@ -91,7 +92,8 @@ const pasteWords = (client: string | null): PasteWordsEntry | null =>
     : null;
 
 /** Whether the agent's screen asks for the command, arguments and environment one by one. */
-export const takesParts = (client: string | null) => client === "other" || client === "kilo-code";
+export const takesParts = (client: string | null) =>
+  client === "other" || client === "kilo-code" || client === "goose";
 
 /** How connecting an agent goes, in a line under its name. */
 export function setupWords(client: AgentClient, t: Translate): string {
@@ -191,7 +193,9 @@ export function activityWords(activity: AgentActivity, t: Translate): string {
       ? t("agents.activity.read_request.none")
       : t(`agents.activity.${activity.tool}`, { text });
   if (activity.outcome !== "done") {
-    const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
+    const reason = activity.writeProblem
+      ? t(`noteColumn.writeProblem.${activity.writeProblem}`)
+      : t(`agents.reason.${activity.problem ?? "failed"}`);
     return `${what} · ${t(
       activity.outcome === "refused" ? "agents.activity.refused" : "agents.activity.failed",
       { reason },
@@ -233,6 +237,8 @@ export function ownCheckProblemKey(
 ) {
   const { background = true, count } = options;
   const sealedApiKeyClient = client === "qwen-code";
+  const sealedAcpClient = client === "qwen-code" || client === "opencode";
+  if (problem === "missing") return "noteAsk.problem.missing" as const;
   if (problem === "signed-out") {
     if (sealedApiKeyClient) {
       return background
@@ -241,12 +247,12 @@ export function ownCheckProblemKey(
     }
     if (client !== "claude-code") return "agents.ownCheck.problem.signed-out.other" as const;
   }
-  if (problem === "service" && sealedApiKeyClient) {
+  if (problem === "service" && sealedAcpClient) {
     return background
       ? ("agents.ownCheck.problem.service.apiKey" as const)
       : ("agents.ownCheck.problem.failed" as const);
   }
-  if (problem === "isolation" && sealedApiKeyClient) {
+  if (problem === "isolation" && sealedAcpClient) {
     return background
       ? ("agents.ownCheck.problem.isolation.sealed" as const)
       : ("agents.asked.problem.isolation.apiKey" as const);

@@ -1,8 +1,8 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { allItemByKey, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -43,33 +43,30 @@ test.afterEach(async () => {
   await removeDataFolder(home);
 });
 
-test("a Canvas an agent publishes is listed where Notes are, and opens from its row", async () => {
+test("a Canvas an agent publishes is listed in All and under Made by AI, and opens from there", async () => {
   const { window } = await launchApp(dataDir, { home });
   await dismissChatSetup(window);
-  // Day one: no Canvas, so no Canvases heading.
-  await expect(window.getByTestId("canvases-section")).toHaveCount(0);
-  await shot(window, "sidebar-day-one-en");
   const agent = await connectCanvasAgent(window);
   try {
     const id = await publishCanvas(agent, "Tide chart", "<p>Spring tides follow the Moon.</p>");
 
-    // Until there is a Folder, a list of its own between Notes and Documents, counting its rows.
-    const section = window.getByTestId("canvases-section");
-    await expect(section.getByTestId("canvases-title")).toContainText("Canvases");
-    const row = section.locator(`[data-testid="canvas-row"][data-canvas-id="${id}"]`);
-    await expect(row).toHaveText("Tide chart");
-    await setLanguage(window, "zh-CN");
-    await expect(section.getByTestId("canvases-title")).toContainText("页面");
-    await setLanguage(window, "en");
-
-    // A Note in front, then a click on its row shows its tab, and the row lights, as a Note's does.
+    // All lists it with the Notes, and Made by AI keeps it.
     await newMind(window);
+    await openAll(window);
+    const item = allItemByKey(window, `canvas:${id}`);
+    await expect(item.getByTestId("all-open")).toHaveText("Tide chart");
+    await window.locator('[data-testid="all-filter"][data-value="ai"]').click();
+    await expect(item).toBeVisible();
+    await setLanguage(window, "zh-CN");
+    await expect(item.getByTestId("all-meta")).toContainText("页面");
+    await setLanguage(window, "en");
+    await shot(window, "canvas-in-all-en");
+
+    // A click on it shows its tab, as a Note's does.
     const tab = window.locator(`[data-testid="canvas-tab"][data-canvas-id="${id}"]`);
     await expect(tab).toHaveAttribute("aria-selected", "false");
-    await pointAndClick(window, row.getByTestId("canvas-list-item"));
+    await item.getByTestId("all-open").click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
-    await expect(row.getByTestId("canvas-list-item")).toHaveAttribute("aria-selected", "true");
-    await shot(window, "canvas-row-en");
 
     // Its tab's menu: the tab's own items, then its Delete, none of a Note's.
     await pointAndClick(window, tab, { button: "right" });
@@ -78,19 +75,6 @@ test("a Canvas an agent publishes is listed where Notes are, and opens from its 
     await expect(menu.locator('[data-testid^="mind."]')).toHaveCount(0);
     await shot(window, "canvas-tab-menu-en");
     await window.keyboard.press("Escape");
-
-    // Once there is a Folder, Not in a Folder holds it, after the Notes.
-    await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await core.createLibraryGroup({ name: "Coast", description: "" });
-    });
-    await expect(section).toHaveCount(0);
-    await expect(
-      window
-        .getByTestId("not-in-a-folder-section")
-        .locator(`[data-testid="canvas-row"][data-canvas-id="${id}"]`),
-    ).toBeVisible();
-    await shot(window, "canvas-not-in-a-folder-en");
   } finally {
     await agent.close();
   }

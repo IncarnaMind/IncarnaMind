@@ -17,10 +17,17 @@ import {
   FOOTNOTE_NODE,
   PROPOSAL_ATTRIBUTE,
 } from "../../../core/api";
+import {
+  gateCitation,
+  type WallGate,
+  withheldDocumentLabel,
+} from "../../../core/checkRecord/wallGate";
+import type { Language } from "../../../core/language";
 import { readChart } from "../../../shared/charts";
-import { citationSubject } from "../../../shared/citations";
+import { citationState, citationSubject } from "../../../shared/citations";
 import { FootnoteNumbering, type MarkRun, sharedMarkOf } from "../../../shared/footnoteNumbers";
 import { translate } from "../../../shared/i18n";
+import type { Translate } from "../../../shared/locations";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { type SourceContext, sourceText } from "../../../shared/sources";
 import { tableText } from "./tableText";
@@ -41,19 +48,82 @@ export function citationsIn(fragment: Fragment): Cited[] {
   return found;
 }
 
+function validWithheldLabelSet(
+  walledFolderNames: ReadonlySet<string> | undefined,
+  t: Translate,
+): ReadonlySet<string> {
+  if (!walledFolderNames || walledFolderNames.size === 0) return new Set();
+  return new Set([...walledFolderNames].map((folder) => withheldDocumentLabel(folder, t)));
+}
+
+function resolvedWithheldLabel(
+  citation: Cited,
+  walledFolder: string | null,
+  validLabels: ReadonlySet<string>,
+  t: Translate,
+): string {
+  if (walledFolder !== null && walledFolder.trim() !== "") {
+    return withheldDocumentLabel(walledFolder, t);
+  }
+  const rawDocId = typeof citation.documentId === "string" ? citation.documentId : "";
+  const rawDocName = typeof citation.documentName === "string" ? citation.documentName : "";
+  if (rawDocId === "" && validLabels.has(rawDocName)) return rawDocName;
+  return withheldDocumentLabel("", t);
+}
+
+function copiedSourceText(
+  citation: Cited,
+  context: SourceContext,
+  gate?: WallGate,
+  walledFolderNames?: ReadonlySet<string>,
+): { text: string; link: string | null } {
+  if (gate) {
+    const gated = gateCitation(citation, gate);
+    if (gated.ownBlocked) {
+      const t: Translate = (key, params) => translate(context.language, key, params);
+      const validLabels = validWithheldLabelSet(walledFolderNames, t);
+      return {
+        text: resolvedWithheldLabel(citation, gated.own.walledFolder, validLabels, t),
+        link: null,
+      };
+    }
+  }
+  return sourceText(citation, context);
+}
+
 /**
  * The number of each Citation's note: a source and place cited again has the first one's, and a
  * Citation a change still waiting adds or removes is a note of its own (#107), as every surface
  * numbers it (#2292).
  */
-export function noteNumbers(citations: readonly Cited[], context: SourceContext): number[] {
+export function noteNumbers(
+  citations: readonly Cited[],
+  context: SourceContext,
+  gate?: WallGate,
+  walledFolderNames?: ReadonlySet<string>,
+): number[] {
   const numbering = new FootnoteNumbering();
+  const t: Translate = (key, params) => translate(context.language, key, params);
+  const validLabels = validWithheldLabelSet(walledFolderNames, t);
   return citations.map((citation) => {
     const pending =
       readProposalAttribute((citation as Record<string, unknown>)[PROPOSAL_ATTRIBUTE]) !== null;
-    return pending
-      ? numbering.footnote()
-      : numbering.citation(citationSubject(citation, context)).number;
+    if (pending) return numbering.footnote();
+    if (gate) {
+      const gated = gateCitation(citation, gate);
+      if (gated.ownBlocked) {
+        const state = citationState(citation, context.documents, context.kept);
+        return numbering.citation({
+          documentId: null,
+          documentName: resolvedWithheldLabel(citation, gated.own.walledFolder, validLabels, t),
+          contentHash: null,
+          location: null,
+          unverified: state.check !== "found",
+          link: null,
+        }).number;
+      }
+    }
+    return numbering.citation(citationSubject(citation, context)).number;
   });
 }
 
@@ -173,12 +243,104 @@ function noteText(document: Document, text: string, link: string | null): Node[]
   ];
 }
 
+function citationAttrsFromSpan(span: HTMLElement): Cited {
+  const verdictDocsRaw = span.getAttribute("data-verdict-documents");
+  let verdictDocuments: string[] | undefined;
+  if (verdictDocsRaw !== null) {
+    try {
+      const parsed: unknown = JSON.parse(verdictDocsRaw);
+      if (Array.isArray(parsed) && parsed.every((id): id is string => typeof id === "string")) {
+        verdictDocuments = parsed;
+      }
+    } catch {
+      verdictDocuments = undefined;
+    }
+  }
+  const documentId = span.getAttribute("data-document-id") ?? undefined;
+  const contentHash = span.getAttribute("data-content-hash") ?? undefined;
+  const documentName = span.getAttribute("data-document-name") ?? undefined;
+  const verdict = span.getAttribute("data-verdict") ?? undefined;
+  return {
+    ...(documentId !== undefined && { documentId }),
+    ...(contentHash !== undefined && { contentHash }),
+    ...(documentName !== undefined && { documentName }),
+    ...(verdict !== undefined && { verdict }),
+    ...(verdictDocuments !== undefined && { verdictDocuments }),
+  };
+}
+
+/**
+ * Per-attribute DOM allowlist for a walled Citation `<span>` (#4059, R1): only non-source,
+ * non-model fixed-enum/boolean attributes survive in clipboard HTML. Every other attribute
+ * (including `data-citation-id`, `data-proposal`, `data-proposal-id`, `data-verdict`,
+ * `data-quote`, `data-kept-over`, `data-unsure`, `data-document-name`, etc. and any future
+ * attribute) is removed.
+ */
+export const WALLED_CITATION_DOM_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "data-type",
+  "data-check",
+  "data-page-checked",
+  "data-found-by-check",
+]);
+
+/**
+ * Strips non-allowlisted attributes from copied Citation HTML using the shared wall gate (#4059),
+ * so clipboard HTML never carries check output, source text, or source identity drawn from a
+ * kept-inside Folder. With no kept-inside Folder, every attribute stays as it was.
+ */
+export function gateCopiedCitations(
+  root: ParentNode,
+  fragment: Fragment,
+  gate: WallGate,
+  language: Language = "en",
+  walledFolderNames?: ReadonlySet<string>,
+): boolean {
+  const citations: Cited[] = [];
+  fragment.descendants((node) => {
+    if (node.type.name === CITATION_NODE) citations.push(node.attrs as Cited);
+    return true;
+  });
+  const spans = [...root.querySelectorAll<HTMLElement>(`span[data-type="${CITATION_NODE}"]`)];
+  if (spans.length === 0) return false;
+  const aligned = spans.length === citations.length;
+  const t: Translate = (key, params) => translate(language, key, params);
+  const validLabels = validWithheldLabelSet(walledFolderNames, t);
+  let modified = false;
+  spans.forEach((span, index) => {
+    const attrs = aligned ? (citations[index] ?? {}) : citationAttrsFromSpan(span);
+    const gated = gateCitation(attrs, gate);
+    if (gated.ownBlocked) {
+      modified = true;
+      for (const attr of [...span.attributes]) {
+        if (!WALLED_CITATION_DOM_ATTRIBUTES.has(attr.name)) span.removeAttribute(attr.name);
+      }
+      const label = resolvedWithheldLabel(attrs, gated.own.walledFolder, validLabels, t);
+      span.textContent = `[${label}]`;
+      return;
+    }
+    if (gated.verdict === null) {
+      if (span.hasAttribute("data-verdict") || span.hasAttribute("data-verdict-documents")) {
+        modified = true;
+      }
+      span.removeAttribute("data-verdict");
+      span.removeAttribute("data-verdict-documents");
+    }
+  });
+  return modified;
+}
+
 /**
  * Turns the Citations in serialized HTML into numbered footnote markers and adds the footnote
  * list after it. Each Citation keeps its own element and its data, so it pastes back as one.
  * `root` is `fragment` serialized.
  */
-export function addFootnotes(root: ParentNode, fragment: Fragment, context: SourceContext): void {
+export function addFootnotes(
+  root: ParentNode,
+  fragment: Fragment,
+  context: SourceContext,
+  gate?: WallGate,
+  walledFolderNames?: ReadonlySet<string>,
+): void {
   const citations = citationsIn(fragment);
   const spans = [
     ...root.querySelectorAll<HTMLElement>(`span[data-type="${CITATION_NODE}"]`),
@@ -188,7 +350,7 @@ export function addFootnotes(root: ParentNode, fragment: Fragment, context: Sour
   const list = document.createElement("div");
   list.setAttribute("style", "mso-element:footnote-list");
   list.setAttribute(NOTES_ATTRIBUTE, "");
-  const numbers = noteNumbers(citations, context);
+  const numbers = noteNumbers(citations, context, gate, walledFolderNames);
   const repeats = besideRepeats(fragment, numbers);
   let listed = 0;
   spans.forEach((span, index) => {
@@ -206,7 +368,7 @@ export function addFootnotes(root: ParentNode, fragment: Fragment, context: Sour
     listed = number;
     const citation = citations[index] ?? {};
     span.replaceChildren(marker(document, number, "reference"));
-    const { text, link } = sourceText(citation, context);
+    const { text, link } = copiedSourceText(citation, context, gate, walledFolderNames);
     const note = document.createElement("div");
     note.setAttribute("style", "mso-element:footnote");
     note.setAttribute("id", `ftn${number}`);
@@ -249,21 +411,99 @@ function withRowsAsTable(fragment: Fragment, schema: Schema): Fragment {
     : fragment;
 }
 
-/** "" when the copy holds no table and no Citation, so the editor's own text stands. */
-export function copiedText(copy: Fragment, schema: Schema, context: SourceContext): string {
+function hasBlockedFootnoteCitation(fragment: Fragment, gate: WallGate): boolean {
+  let blocked = false;
+  fragment.descendants((node) => {
+    if (blocked) return false;
+    if (node.type.name === FOOTNOTE_NODE) {
+      node.descendants((child) => {
+        if (blocked) return false;
+        if (
+          child.type.name === CITATION_NODE &&
+          gateCitation(child.attrs as Cited, gate).ownBlocked
+        ) {
+          blocked = true;
+          return false;
+        }
+        return true;
+      });
+      return false;
+    }
+    return true;
+  });
+  return blocked;
+}
+
+/** "" when the copy holds no table, no Citation, and no unsanitized walled footnote Citation. */
+export function copiedText(
+  copy: Fragment,
+  schema: Schema,
+  context: SourceContext,
+  gate?: WallGate,
+  walledFolderNames?: ReadonlySet<string>,
+): string {
   const fragment = withRowsAsTable(copy, schema);
   const citations = citationsIn(fragment);
   const tables = tablesIn(fragment);
-  if (citations.length === 0 && tables.size === 0) return "";
-  const numbers = noteNumbers(citations, context);
+  const needsFootnoteGate =
+    gate !== undefined && !gate.seesAllDocuments && hasBlockedFootnoteCitation(fragment, gate);
+  if (citations.length === 0 && tables.size === 0 && !needsFootnoteGate) return "";
+  const numbers = noteNumbers(citations, context, gate, walledFolderNames);
   const repeats = besideRepeats(fragment, numbers);
+  const t: Translate = (key, params) => translate(context.language, key, params);
+  const validLabels = validWithheldLabelSet(walledFolderNames, t);
   let next = 0;
+  const baseSerializers = getTextSerializersFromSchema(schema);
   const textSerializers: Record<string, TextSerializer> = {
-    ...getTextSerializersFromSchema(schema),
+    ...baseSerializers,
     [CITATION_NODE]: () => {
       const at = next++;
       return repeats.has(at) ? "" : `[${numbers[at]}]`;
     },
+    ...(gate && !gate.seesAllDocuments
+      ? {
+          [FOOTNOTE_NODE]: (props) => {
+            const { node } = props;
+            let hasBlocked = false;
+            node.descendants((child) => {
+              if (
+                child.type.name === CITATION_NODE &&
+                gateCitation(child.attrs as Cited, gate).ownBlocked
+              ) {
+                hasBlocked = true;
+                return false;
+              }
+              return true;
+            });
+            if (!hasBlocked) return baseSerializers[FOOTNOTE_NODE]?.(props) ?? "";
+            const inner = getTextBetween(
+              node,
+              { from: 0, to: node.content.size },
+              {
+                textSerializers: {
+                  ...baseSerializers,
+                  [CITATION_NODE]: ({ node: cite }) => {
+                    const gated = gateCitation(cite.attrs as Cited, gate);
+                    if (gated.ownBlocked) {
+                      return `[${resolvedWithheldLabel(cite.attrs as Cited, gated.own.walledFolder, validLabels, t)}]`;
+                    }
+                    return (
+                      baseSerializers[CITATION_NODE]?.({
+                        node: cite,
+                        pos: 0,
+                        parent: node,
+                        index: 0,
+                        range: { from: 0, to: cite.nodeSize },
+                      }) ?? ""
+                    );
+                  },
+                },
+              },
+            );
+            return `^[${inner}]`;
+          },
+        }
+      : {}),
   };
   textSerializers[TABLE_NODE] = ({ node }) => tableText(node, textSerializers);
   const copied = schema.topNodeType.create(null, withoutChartsOf(fragment, tables));
@@ -280,7 +520,7 @@ export function copiedText(copy: Fragment, schema: Schema, context: SourceContex
       const number = numbers[index];
       if (number !== highest + 1) return [];
       highest = number;
-      return [`[${number}] ${sourceText(citation, context).text}`];
+      return [`[${number}] ${copiedSourceText(citation, context, gate, walledFolderNames).text}`];
     })
     .join("\n");
   return `${body}\n\n${translate(context.language, "citedSource.title")}\n${sources}`;

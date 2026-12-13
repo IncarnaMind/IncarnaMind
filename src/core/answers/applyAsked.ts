@@ -1,6 +1,13 @@
 import * as Y from "yjs";
+import { diffFragmentSnapshots, snapshotFragment } from "../../shared/appliedBlockRevert";
+import {
+  type AppliedChangeRecord,
+  appliedChangeRecordOf,
+  writeAppliedChangeRecord,
+} from "../../shared/appliedChangeRecord";
 import { askedFor, checkpointBeforeAccept, waitsForUser } from "../../shared/askedChanges";
 import { originMaps } from "../../shared/blockOrigins";
+import { summarizeProposalChanges } from "../../shared/changeSummary";
 import { markMindCheckUncheckedBlocks } from "../../shared/mindCheck";
 import { fingerprintOfMind, transitionOfMind } from "../../shared/mindState";
 import {
@@ -9,9 +16,11 @@ import {
   outOfDateProposals,
   outsideProposalBlockIds,
   pendingProposals,
+  proposalRequestOf,
   type ResolvedProposal,
   resolveProposals,
 } from "../../shared/proposals";
+import { recordCoreAppliedChange } from "../agents/reviseProposal";
 import {
   type ApplyAskedChangesInput,
   type AskedChangeApplication,
@@ -30,6 +39,8 @@ interface CoreUndo {
   rejectOrigin: object;
   doc: Y.Doc;
   mindId: string;
+  undoId: string;
+  savedRecord: AppliedChangeRecord | null;
   proposalIds: ReadonlySet<string>;
   scope: (Y.XmlFragment | Y.Map<unknown>)[];
   state: "done" | "undone";
@@ -150,6 +161,16 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
             trackedOrigins: new Set([origin]),
           });
           const touched = outsideProposalBlockIds(doc, blocks, picked);
+          const beforeSnap = snapshotFragment(blocks, picked);
+          const summary = summarizeProposalChanges(blocks, picked);
+          let agent: string | null = null;
+          for (const req of requests) {
+            const made = proposalRequestOf(doc, req);
+            if (made?.source === "outside-agent") {
+              agent = made.agent;
+              break;
+            }
+          }
           const resolved = resolveProposals(blocks, picked, "accept");
           if (resolved.length === 0) {
             manager.destroy();
@@ -159,6 +180,9 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
           if (touched.size > 0) {
             markMindCheckUncheckedBlocks(doc.getMap(MIND_SETTINGS_FIELD), touched);
           }
+          const revert = diffFragmentSnapshots(beforeSnap, snapshotFragment(blocks));
+          recordCoreAppliedChange(doc, undoId, agent, options.now(), summary, resolved, revert);
+          const savedRecord = appliedChangeRecordOf(doc);
           const afterVector = Y.encodeStateVector(doc);
           steps.push({
             manager,
@@ -166,6 +190,8 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
             rejectOrigin: {},
             doc,
             mindId,
+            undoId,
+            savedRecord,
             proposalIds: new Set(accepted.map((each) => each.id)),
             scope,
             state: "done",
@@ -235,6 +261,9 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
           step.mindId,
           (blocks) => {
             resolveProposals(blocks, (ref) => step.proposalIds.has(ref.id), "reject");
+            if (appliedChangeRecordOf(step.doc)?.id === step.undoId) {
+              writeAppliedChangeRecord(step.doc.getMap<unknown>(MIND_SETTINGS_FIELD), null);
+            }
           },
           step.rejectOrigin,
         );
@@ -257,7 +286,14 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
         if (rejection.undoStack.length === 0 || step.manager.redoStack.length === 0) return null;
         if (!rejection.undo()) return null;
         if (!step.manager.redo()) return null;
-        content.edit(step.mindId, () => undefined);
+        content.edit(step.mindId, () => {
+          if (step.savedRecord) {
+            writeAppliedChangeRecord(
+              step.doc.getMap<unknown>(MIND_SETTINGS_FIELD),
+              step.savedRecord,
+            );
+          }
+        });
         step.state = "done";
         step.onTop = true;
         return transitionOfMind(step.doc, before);

@@ -11,10 +11,18 @@ import { readableQuoteText } from "../../shared/readableQuote";
 import { comparisonCellContent, comparisonCellMarksNow, signOffsOf } from "../../shared/signOffs";
 import { findBlock, nodeOf } from "../answers/blocks";
 import { type CitationAttributes, COMPARISON_TABLE_NODE } from "../api";
+import {
+  createWallGate,
+  gateCitation,
+  isWallBlocked,
+  withheldDocumentLabel,
+} from "../checkRecord/wallGate";
 import { NotFoundError } from "../errors";
 import { safeFileName } from "../fileNames";
 import { type Footnote, type ReadOptions, readComparisonTable, reviewReading } from "../mindText";
+import { withholdWalledTextFigures } from "./citations";
 import { comparisonBook, comparisonCsv } from "./comparisonSheet";
+import { withheldFootnoteText } from "./figures";
 import { type ExportsDependencies, footnoteOf } from "./index";
 import type { SheetBook } from "./sheets";
 import { writeXlsx } from "./xlsx";
@@ -28,6 +36,8 @@ export type ComparisonExportDependencies = Pick<
   | "readableQuote"
   | "language"
   | "citationStyle"
+  | "keptInside"
+  | "hasWall"
   | "now"
 >;
 
@@ -62,6 +72,18 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     const documents = deps.liveDocuments();
     const kept = deps.keptCitationTexts();
+    const gate = createWallGate({
+      documents,
+      keptInside: deps.keptInside
+        ? (documentId) => deps.keptInside?.(mind.id, documentId) ?? null
+        : null,
+      ...(deps.hasWall !== undefined && { hasWall: deps.hasWall(mind.id) }),
+    });
+    const figureWriting = {
+      gate,
+      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+      partsSeparator: t("export.parts.separator"),
+    };
     const live = new Set(documents.map((document) => document.id));
     const versions = new Map(documents.map((document) => [document.id, document.contentHash]));
     const attributesOf = new Map<Footnote, Partial<CitationAttributes>>();
@@ -78,13 +100,23 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
       const options: ReadOptions = {
         includeQuestions: false,
         footnote: (attributes) => {
-          const note = footnoteOf(attributes, documents, kept, language, deps);
+          const note = footnoteOf(attributes, documents, kept, language, deps, gate);
           attributesOf.set(note, attributes);
           return note;
         },
+        ...(!gate.seesAllDocuments && {
+          withheldFootnote: (element) => withheldFootnoteText(element, figureWriting),
+        }),
         trimBeforeCitation: true,
         trimBeforeFootnote: true,
         comparisonText: t,
+        comparisonRowName: (documentId) => {
+          if (documentId === "") return undefined;
+          const outcome = gate.checkId(documentId);
+          return isWallBlocked(outcome)
+            ? withheldDocumentLabel(outcome.walledFolder ?? "", t)
+            : undefined;
+        },
         documentRemoved: (documentId) => !live.has(documentId),
         leaveOutHiddenColumns: true,
         cellSignOffs: (target, cell) =>
@@ -102,7 +134,17 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
     });
     if (!reading) throw new NotFoundError({ key: "error.comparison.notFound" });
     const keep = keepDocumentIds ? new Set(keepDocumentIds) : null;
-    const rows = keep ? reading.rows.filter((row) => keep.has(row.documentId)) : reading.rows;
+    const filtered = keep ? reading.rows.filter((row) => keep.has(row.documentId)) : reading.rows;
+    const rows = gate.seesAllDocuments
+      ? filtered
+      : filtered.map((row) => ({
+          ...row,
+          cells: row.cells.map((cell) =>
+            cell.kind === "answer"
+              ? { ...cell, content: withholdWalledTextFigures(cell.content, figureWriting) }
+              : cell,
+          ),
+        }));
     const { book, unverified } = comparisonBook({
       reading: { ...reading, rows },
       title: title || t("comparison.title"),
@@ -111,6 +153,16 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
       t,
       facts: (footnote) => {
         const attributes = attributesOf.get(footnote) ?? {};
+        const gated = gateCitation(attributes, gate);
+        const check = citationState(attributes, documents, kept).check;
+        if (gated.ownBlocked) {
+          return {
+            document: withheldDocumentLabel(gated.own.walledFolder ?? "", t),
+            location: null,
+            quote: null,
+            check,
+          };
+        }
         return {
           document: citedName(
             {
@@ -124,7 +176,7 @@ export function createComparisonExport(deps: ComparisonExportDependencies) {
           quote: attributes.quote
             ? (deps.readableQuote(attributes) ?? readableQuoteText(attributes.quote))
             : null,
-          check: citationState(attributes, documents, kept).check,
+          check,
         };
       },
     });

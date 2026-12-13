@@ -24,9 +24,11 @@ import type {
 import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
 import type { NoteConversationClientId } from "./agents/clients";
+import type { OwnAiProgress } from "./agents/ownAiProgress";
 import type { AnswerEngine } from "./answers/engine";
 import type {
   AgentLaunch,
+  AgentToolName,
   AudioSource,
   CallWatchProblem,
   CopilotProfileId,
@@ -35,6 +37,7 @@ import type {
   ExternalService,
   NoteAction,
   NoteAnswer,
+  NoteAskOption,
   NoteSuggested,
   OpenAtLogin,
   SandboxLevel,
@@ -52,6 +55,7 @@ import type { WatchFolder } from "./documents/watcher";
 import type { FetchLimits, PageFetch } from "./documents/web/fetch";
 import type { PictureLimits } from "./documents/web/pictures";
 import type { ModelCopies } from "./embedding/modelSources";
+import type { Logger } from "./logger";
 import type { ModelFactsLayer } from "./providers/capabilities";
 import type { AnswerPathsOverride } from "./providers/catalog/answerPaths";
 import type { CheckPathsOverride } from "./providers/catalog/checkPaths";
@@ -71,7 +75,17 @@ import type { SourceProviderUrls } from "./sources/providers";
 import type { PublicFetchOptions } from "./tools/web/fetcher";
 import type { UsageEventName, UsageValue } from "./usageEvents";
 
+export type { LogFields, Logger, LogValue } from "./logger";
 export type { OpenNoteAcceptInput, OpenNoteAcceptResult, OpenNoteEditor, OpenNotePrepareResult };
+
+/** Process ids reported by an `agentShim` v2 handshake so the host can check its process tree (#4049). */
+export interface AgentPeerProcess {
+  pid?: number;
+  ppid?: number;
+}
+
+/** Whether an incoming `agentShim` sits inside a live hosted run, outside, or could not be classified. */
+export type HostedDescendantResult = "hosted" | "outside" | "indeterminate";
 
 export interface Paths {
   /**
@@ -124,28 +138,6 @@ export interface Paths {
    * Defaults to the OS's temporary folder.
    */
   tempDir?: string;
-}
-
-/** A value in a log entry. */
-export type LogValue = string | number | boolean | null;
-
-/** What a log entry says about its event. Undefined fields are left out. */
-export type LogFields = Readonly<Record<string, LogValue | undefined>>;
-
-/**
- * IncarnaMind's log, for working out what went wrong on the User's computer.
- * The desktop app writes it to `logs/` in the data folder (src/main/log.ts).
- *
- * The core logs what happened, never what the User wrote or keeps secret:
- * ids, statuses, kinds and counts. Never Document text or names, Mind
- * content, Questions, Answers, API keys or tokens, nor providers' messages
- * but as `redactMessage` (./redact) leaves them.
- */
-export interface Logger {
-  /** `event` is a short dotted name, e.g. "document.status". */
-  info(event: string, fields?: LogFields): void;
-  warn(event: string, fields?: LogFields): void;
-  error(event: string, fields?: LogFields): void;
 }
 
 /**
@@ -1393,6 +1385,8 @@ export interface CoreAdapters {
     version?: string;
     /** The shim's script, built (`out/main/agentShim.js`): Claude's install file carries a copy. */
     shimScript?: string;
+    /** Classifies whether an incoming `agentShim` process sits inside a live hosted AI run's process tree (#4049). */
+    isHostedDescendant?(peer: AgentPeerProcess): Promise<HostedDescendantResult>;
     /**
      * Where apps are installed, to tell which agents are on this computer: macOS's Applications
      * folders, Windows' program folders, Linux's folders of launchers. Defaults, on macOS, to the
@@ -1408,6 +1402,8 @@ export interface CoreAdapters {
     openLink?(url: string): Promise<void>;
     /** Reaches a mounted editable Note editor in the host window for lossless agent writes (#3839). */
     openNoteEditor?: OpenNoteEditor;
+    /** Awaited once an admitted Tool call starts, before it runs; tests hold a call open here. */
+    beforeCall?(tool: AgentToolName, summary: string): Promise<void> | void;
   };
   /** Runs the built-in embedding model (see `Embedder`). */
   embedder: Embedder;
@@ -1448,6 +1444,11 @@ export interface CoreAdapters {
    * is recorded, so a smoke test can press Check while the Documents are still being read.
    */
   readingHeldUntil?: Promise<void>;
+  /**
+   * Overrides the frozen-Tags switch (`BACKGROUND_TAGGING` in `core.ts`, #4169). The app passes
+   * nothing so background tagging never runs; tests of the kept tagging engine pass `true`.
+   */
+  backgroundTagging?: boolean;
   /**
    * Where the built-in reranking model's files come from. Defaults to the
    * pinned Hugging Face revision; tests give no files for a fake that needs none.
@@ -1533,6 +1534,11 @@ export interface CoreAdapters {
    * it is still waiting for it (#3677). Defaults to 30 seconds; tests shorten it.
    */
   ownAiQuietMs?: number;
+  /**
+   * How often windows hear working updates of a Note's conversation at most. Defaults to 200 ms;
+   * tests shorten it.
+   */
+  ownAiTellMs?: number;
   /**
    * How long a Note's check on the User's own AI may take, all its runs side by side together
    * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
@@ -1715,6 +1721,9 @@ export interface CoreAdapters {
    * Absent (a host that can't start programs, tests that aren't about it): a check asks by the link.
    */
   ownAi?: OwnAiRunner;
+  requestTraces?: import("./agents/requestTrace").RequestTraceStore;
+  /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
+  traceAllOwnAiPrograms?: boolean;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.
@@ -1779,6 +1788,7 @@ export type OwnAiStatus =
   | { kind: "ready" }
   | { kind: "missing" }
   | { kind: "signed-out" }
+  | { kind: "restricted-mode" }
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unknown" }
   | { kind: "unsupported" };
@@ -1819,6 +1829,13 @@ export type OwnAiFailure =
    * be replaced safely, so the turn did not start (#4049).
    */
   | "unsafe-settings"
+  /**
+   * The program's own settings still list a standing IncarnaMind server that this program won't
+   * let IncarnaMind suppress per run, so the turn did not start (#4049).
+   */
+  | "standing-server"
+  /** Restricted mode (`GEMINI_RESTRICTED_MODE=true`) in the login shell stops our server from starting (#4049). */
+  | "restricted-mode"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */
@@ -1854,80 +1871,18 @@ export type OwnAiFailure =
    * doesn't help.
    */
   | "unusable-path"
+  /** The command-line program is no longer installed on this computer. */
+  | "missing"
   | "other";
 
-/**
- * What a run is doing, as its stream says while it goes: the words it writes to the User (between
- * its Tool calls, or its reply as it comes), a Tool call it starts, or a moment of thinking, whose
- * words the stream doesn't carry; and, at most about once a second, that something came at all.
- * Between "compacting" and "compacted", Claude Code condenses its conversation, saying nothing.
- */
-export type OwnAiProgress =
-  | { kind: "heard" }
-  | { kind: "compacting" }
-  | { kind: "compacted" }
-  | { kind: "said"; text: string }
-  /** A call of IncarnaMind's server as it starts, and its input once it is written whole. */
-  | { kind: "tool"; name: string; input?: Record<string, unknown> }
-  /**
-   * The AI thinks. `text`: the summary of its thinking so far, in its own words, where the agent
-   * gives one (#3677); "" as a new stretch of thinking begins.
-   */
-  | { kind: "thinking"; text?: string }
-  /** The paragraph a call of IncarnaMind's server writing into a Note is at, as it streams (#3677). */
-  | { kind: "writing"; tool: string; text: string }
-  /** Incremental `propose_changes` text streamed directly into the Note render layer (#4046). */
-  | {
-      kind: "draft";
-      callId: string;
-      mindId: string;
-      version?: string;
-      changes: readonly import("./api").OwnAiDraftChangeDelta[];
-    }
-  /** Ends a streamed draft whose call stopped before executing (#4046). */
-  | { kind: "draftEnd"; callId: string }
-  /** The Passage of the quote a call of IncarnaMind's server is writing, as it streams (#3677). */
-  | { kind: "quoting"; passageId: string }
-  /** The model the run answers on, as its start names it. */
-  | { kind: "model"; model: string }
-  /** The models the agent offers, as it answered `listModels` before the prompt went. */
-  | { kind: "models"; models: OwnAiModel[] }
-  /**
-   * A step of a run with its own abilities (#3653), by the id its stream gives the call: begun,
-   * ended, ended with an error, or asked about in a way IncarnaMind can't show, and so denied.
-   */
-  | {
-      kind: "own";
-      id: string;
-      action: NoteAction;
-      state: "going" | "done" | "failed" | "refused";
-      /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
-      conversationOnly?: true;
-    }
-  /** The agent's own permission mode, as it names it at its start and as it changes. */
-  | { kind: "mode"; mode: string }
-  /** The agent refused to switch to `mode`, by its own code for why (#3765). */
-  | { kind: "modeRefused"; mode: string; reason: string }
-  /**
-   * The agent took a request sent while the run goes, by the id it was sent with (#3765): what the
-   * run does from now on is for that request.
-   */
-  | { kind: "taken"; id: string }
-  /**
-   * A request of the run ended before the last did (#3765), and the agent goes on to one it hasn't
-   * taken yet; `run` resolves with the last.
-   */
-  | { kind: "answered"; end: OwnAiEnd }
-  /**
-   * The AI answered, and the run reads on while work it put in the background still runs (#3903):
-   * `reply`, the request's words so far.
-   */
-  | { kind: "background"; reply: string }
-  /**
-   * A tool call, subagent, or item outside IncarnaMind's own Tools that didn't map to a shown
-   * `own` step (#4050): marks the conversation's read set unknown without altering its step list.
-   */
-  | { kind: "outside" };
+export type { OwnAiProgress };
+
+/** Details reported by the User's own AI when a plan or API key hits its usage limit. */
+export interface OwnAiLimit {
+  kind?: "plan" | "key";
+  /** ISO 8601 UTC timestamp when the limit resets, if the program gave one. */
+  resetsAt?: string;
+}
 
 /** How a run of the User's own AI ended, or one of its requests before the last (#3765). */
 export type OwnAiEnd =
@@ -1952,8 +1907,9 @@ export type OwnAiEnd =
        * them, or a limit while work in the background still ran. The words aren't its answer.
        */
       endedBy?: OwnAiFailure;
+      endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit; handOnQueued?: true };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):
@@ -1969,6 +1925,8 @@ export interface OwnAiAsk {
    * this session", #3653): the card's "request" answer, applied whole.
    */
   forRequest?: NoteSuggested[];
+  /** Offered ACP options in the program's order, when the program supplies its own choices (#4049). */
+  options?: NoteAskOption[];
 }
 
 /** A model the User's command-line AI offers, as it lists them itself. */
@@ -1983,6 +1941,13 @@ export interface OwnAiModel {
  * The User's own command-line AI, started once for a job the User pressed, with no window and no
  * chat kept (ADR-0032). The desktop app runs Claude Code and Codex (src/main/ownAi.ts).
  */
+/** A prompt handed to a running agent: either ready text or a lazy builder evaluated at delivery (#4059). */
+export type OwnAiPrompt = string | (() => string);
+
+/** Evaluates a lazy or static agent prompt right when the adapter sends it (#4059). */
+export const resolveOwnAiPrompt = (prompt: OwnAiPrompt): string =>
+  typeof prompt === "function" ? prompt() : prompt;
+
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
@@ -1991,7 +1956,40 @@ export interface OwnAiRunner {
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.
    */
   choosesModes(client: OwnAiClient): boolean;
-  status(client: OwnAiClient): Promise<OwnAiStatus>;
+  /** Modes offered in the conversation's mode picker when `choosesModes` is true (defaults to `NOTE_MODES`). */
+  offeredModes?(client: OwnAiClient): readonly ("default" | "auto")[];
+  status(
+    client: OwnAiClient,
+    warm?: {
+      server: AgentLaunch;
+      leaseKey: string;
+      instructions: string;
+      conversationKey?: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<OwnAiStatus>;
+  /**
+   * Whether the remembered preflight for `client` still matches the current launch environment
+   * and resolved executable on disk (cheap filesystem check, no subprocesses). When false,
+   * cached preflight for `client` has been invalidated so the next check re-probes it.
+   */
+  preflightFresh?(client: OwnAiClient): Promise<boolean>;
+  /**
+   * Clears remembered installed/version/sign-in preflight checks for `client` (or every program
+   * when omitted) so the next request rechecks.
+   */
+  invalidatePreflight?(client?: OwnAiClient): void;
+  /**
+   * Stops warm conversation processes/pooled servers for `client` (or all programs when omitted),
+   * optionally narrowed to a single `conversationKey`.
+   */
+  closeWarm?(client?: OwnAiClient, conversationKey?: string): Promise<void>;
+  /**
+   * Whether a live, idle warm process or pooled server is still retained for
+   * `(client, conversationKey, leaseKey)`. Used after a turn ends or stops so the core keeps a
+   * warm MCP lease only while the adapter actually kept its process warm.
+   */
+  hasWarm?(client: OwnAiClient, conversationKey: string, leaseKey: string): boolean;
   /**
    * One run, resolved when it ends. `server`: IncarnaMind's server as the agent starts it, with a
    * grant; `tools`: the only ones of it the agent may call, or all of them; `instructions`:
@@ -2003,12 +2001,17 @@ export interface OwnAiRunner {
   run(request: {
     client: OwnAiClient;
     server: AgentLaunch;
+    trace?: import("./agents/requestTrace").RequestTraceChannel;
+    /** Identifies a warm turn-gated MCP lease when reusing a warm conversation process or server pool. */
+    leaseKey?: string;
     /**
      * Resolves once IncarnaMind's grant server finishes answering `tools/list` after this call
      * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a
      * prompt (#3966).
      */
-    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+    /** False when a warm lease's MCP child connection died between turns, forcing a cold restart. */
+    toolsAlive?(): boolean;
     tools: readonly string[] | "all";
     /**
      * The agent works with its own tools too, on the User's own settings for it (#3653): beside
@@ -2024,16 +2027,22 @@ export interface OwnAiRunner {
        * (#3765), each with an id its "taken" step names. The agent takes them in order, at its next
        * step or once its reply ends, and the run goes on until each one has its answer.
        */
-      meanwhile?(send: (id: string, prompt: string) => void): void;
+      meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
     };
     instructions: string;
     prompt: string;
+    /** Optional lazy prompt builder evaluated right when the adapter delivers the initial turn (#4059). */
+    deliverPrompt?: () => string;
     /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
     buildPrompt?(): string;
     /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
     onProgramVersion?(version: string | null): void;
-    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043). */
-    onOutputTruncated?(): void;
+    /** Reports whether the active tool-call delivery path is verified to carry a larger part without cutting it (#3948). */
+    onPartDelivery?(verified: boolean): void;
+    /** Called once all open Codex tool calls and yielded cells settle cleanly without truncation (#3948). */
+    onDeliverySettled?(): void;
+    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043, #3948). */
+    onOutputTruncated?(keptFraction?: number): void;
     /** A complete Tool output recorded in the model session, where the runner exposes it. */
     onCheckToolOutput?(output: Record<string, unknown>, sheetsFrom?: number): void;
     onCheckContextLost?(): void;
@@ -2046,7 +2055,10 @@ export interface OwnAiRunner {
      * once, which takes it from its next step; one it refuses is heard as a "modeRefused" step.
      * No `start`: the User's own settings for the agent. Nothing is written to those settings.
      */
-    modes?: { start?: string; hear(listener: (mode: string) => void): () => void };
+    modes?: {
+      start?: string;
+      hear(listener: (mode: string, restore?: boolean) => void): () => void;
+    };
     /**
      * Asks the agent, in this run's own process and before the prompt goes, which models it
      * offers: a question it answers itself, with no model call. Heard as a "models" step.
@@ -2074,6 +2086,13 @@ export interface OwnAiRunner {
    * `client` (leaving it to Note conversations only), without starting the program (#4049).
    */
   sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
+  /** Updates the active command for the User's custom ACP v1 program ("Another program…"; #4049). */
+  setCustomAcpCommand?(command: string | null): void;
+  /** Probes `command` via ACP `initialize` to verify ACP v1 & per-session server support. */
+  probeCustomAcp?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<import("./api").CustomAcpProbeResult>;
   /**
    * The real path a kept conversation's working folder has, by its key; null, or absent, where
    * the runner keeps none.

@@ -15,7 +15,6 @@ import {
   type CallWatcher,
   type ChatModelFactory,
   type Core,
-  coreApiMethods,
   createCore,
   resolveLanguage,
   type Settings,
@@ -27,7 +26,7 @@ import type { Language } from "../core/language";
 import { defaultOllamaUrl } from "../core/providers/kinds";
 import { installedOllamaModels } from "../core/providers/ollama";
 import { APP_LINK_SCHEME, appLinkIn } from "../shared/appLinks";
-import { channelFor, EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
+import { EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
 import { translate } from "../shared/i18n";
 import { ANALYSIS_SCHEME_PRIVILEGES } from "./analysis";
 import { crashReloads, logAppEnd, unexpectedEnds } from "./appEnd";
@@ -45,6 +44,7 @@ import { serveBackground } from "./backgroundHost";
 import { createFakeCallWatcher, type FakeCalls } from "./calls/fakeWatcher";
 import { callWatcherPath } from "./calls/helper";
 import { createCallWatcher } from "./calls/watcher";
+import { serveCanvasAsks } from "./canvasAsks";
 import { allowCanvases, CANVAS_SCHEME_PRIVILEGES, serveCanvases } from "./canvases";
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { CHECK_ENGINES_SWITCH, engineCheckDataFolder, runEngineCheck } from "./engineCheck";
@@ -56,7 +56,7 @@ import {
   updateAccess,
   updateRecoveryId,
 } from "./instanceUpdate";
-import { handle } from "./ipc";
+import { handle, serveCoreMethods } from "./ipc";
 import { startLogging } from "./logging";
 import {
   createFileLoginItem,
@@ -69,10 +69,17 @@ import { isGuideWindow, servePermissionGuide } from "./meetings/guide";
 import { isPanelWindow, serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
+import { serveNoteTurnStream } from "./noteTurnStream";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
 import { whenPageLoaded } from "./pageLoaded";
-import { chooseExecutor, createElectronAdapters, homeFolder, systemBrowser } from "./platform";
+import {
+  chooseExecutor,
+  createElectronAdapters,
+  homeFolder,
+  refreshLoginShellEnvironments,
+  systemBrowser,
+} from "./platform";
 import { acquireInstance } from "./singleInstance";
 import {
   exitAfterFailedUpdate,
@@ -91,6 +98,7 @@ import {
 } from "./startupError";
 import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { showMessageBox } from "./systemDialogs";
+import { withTestAssistantPanel } from "./testAssistantPanel";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
@@ -514,14 +522,11 @@ function isFromOurRenderer(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
  * and every core event pushed to every window on one event channel.
  */
 function exposeCore(core: Core): void {
-  for (const method of coreApiMethods) {
-    handle(channelFor(method), (event, ...args) => {
-      if (!isFromOurRenderer(event)) throw new Error("Refused a call from an unknown page.");
-      core.windowCalled(event.sender.id, method, args[0]);
-      return Reflect.apply(core[method], core, args) as Promise<unknown>;
-    });
-  }
+  serveCoreMethods(core, isFromOurRenderer);
+  const tellNoteTurn = serveNoteTurnStream(isFromOurRenderer);
+  core.on("agents.noteTurn", (turn) => tellNoteTurn(listeningWindows(), turn));
   core.onAnyEvent((name, payload) => {
+    if (name === "agents.noteTurn") return;
     // An outside agent asked to show a Citation (#351), or made something or opened a link (#3534):
     // route only to the window used last (or reopen the last layout window if none is open, #3937).
     if (name === "agents.citationShown" || name === "agents.opened") {
@@ -687,7 +692,7 @@ function createWindow(options?: {
   });
 
   // The window's name: the core keeps each window's tabs, groups and sidebar under it.
-  const query: Record<string, string> = { window: id, ...(testHooks && { testHooks: "1" }) };
+  const query = withTestAssistantPanel({ window: id, ...(testHooks && { testHooks: "1" }) });
   if (rendererUrl) {
     const url = new URL(rendererUrl);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
@@ -865,6 +870,7 @@ app.whenReady().then(async () => {
   started.resolve(core);
   exposeCore(core);
   await serveCanvases(core, { log: logger, trusted: isFromOurRenderer, ...testCanvasMemory() });
+  serveCanvasAsks(core, { log: logger, trusted: isFromOurRenderer });
   followAppearance(core, app.getPath("userData"), logger);
   const settleQuit = guardQuit(
     core,
@@ -1028,7 +1034,18 @@ app.whenReady().then(async () => {
     );
   };
 
+  let appBlurred = false;
+  app.on("browser-window-blur", () => {
+    if (!BrowserWindow.getFocusedWindow()) appBlurred = true;
+  });
+  app.on("browser-window-focus", () => {
+    if (!appBlurred) return;
+    appBlurred = false;
+    refreshLoginShellEnvironments();
+  });
   app.on("activate", () => {
+    appBlurred = false;
+    refreshLoginShellEnvironments();
     if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
       reopenSavedWindows();
     }

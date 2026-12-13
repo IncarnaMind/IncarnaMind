@@ -3,6 +3,7 @@ import { claudeCodeInstallOfferedNow } from "../claudeCodeInstall";
 import { showOutputLocationSetting } from "../outputFiles";
 import { settingsPageOfferedNow } from "../settingsOffered";
 import { offeredSettingsPages, settingsPageLabels } from "../settingsPages";
+import { transcribesHere } from "../speechModelDownload";
 import { useAppStore } from "../store";
 import type { Command } from "./registry";
 
@@ -54,6 +55,15 @@ export const settingsPageCommands: readonly Command[] = [
     group: "open",
     reversible: true,
     run: () => useAppStore.getState().openSettings("meetings", "meeting-words"),
+  },
+  {
+    id: "settings.speechModel",
+    label: "meetings.model.label",
+    keywords: ["settings.title", "settings.pages.meetings", "meetings.model.keywords"],
+    group: "open",
+    when: () => transcribesHere(useAppStore.getState()),
+    reversible: true,
+    run: () => useAppStore.getState().openSettings("meetings", "speech-model"),
   },
   {
     id: "settings.callHelpModel",

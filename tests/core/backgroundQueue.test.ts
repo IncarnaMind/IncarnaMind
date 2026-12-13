@@ -16,6 +16,7 @@ import { createTagger } from "../../src/core/tags/tagger";
 import { type FlowTag, flowNow, inFlow } from "../../src/core/timing/flows";
 import {
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   nextEvent,
   nextTurn,
   startCore,
@@ -26,6 +27,8 @@ import { connectToMind } from "../helpers/mindClient";
 import { question, writeMind } from "../helpers/minds";
 import { controlledModel, scriptedModels } from "../helpers/models";
 import { proposedTagNamesOf, taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 /** Lets every promise chain started so far run to its end. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));

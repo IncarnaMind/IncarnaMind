@@ -1,23 +1,26 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import * as Y from "yjs";
+import type { CoreBridge, SearchScope } from "../src/core/api";
+import { setMindScope } from "../src/shared/mindScope";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   mindWrittenBefore,
   motionSettled,
   newMind,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Cite while writing (#281): "/" then Cite… finds a Passage for the sentence
@@ -69,6 +72,7 @@ async function started(language: "en" | "zh-CN" = "en", width = 1600, { chinese 
   const running = await launchApp(dataDir);
   const { app, window } = running;
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, width, 760);
   await addDocuments(window, paths);
@@ -158,9 +162,12 @@ test('"/" offers Cite… first with the sentence being written in it, and a chos
     await expect(window.getByTestId("citation-badge")).toHaveText("Quote found on p. 2");
     const groups = window.getByTestId("tab-group");
     await expect(groups).toHaveCount(2);
-    await expect(groups.first().getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
-    await expect(groups.first()).toHaveAttribute("data-focused", "true");
-    await expect(groups.nth(1).getByTestId("document-tab")).toHaveAttribute("data-preview", "true");
+    await expect(groups.first().getByTestId("document-tab")).toHaveAttribute(
+      "data-preview",
+      "true",
+    );
+    await expect(groups.nth(1).getByTestId("mind-tab")).toHaveAttribute("aria-selected", "true");
+    await expect(groups.nth(1)).toHaveAttribute("data-focused", "true");
     await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
   } finally {
     await app.close();
@@ -223,10 +230,9 @@ test('Link a Document in the "/" menu, and "@", put in a chip that opens its Doc
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
-    // With no model and no AI there is no composer to offer all (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1600, 760);
-    // A Folder and a Tag: a Note's "@" still offers Documents alone, as the composer's offers all.
+    // A Folder and a Tag: a Note's "@" still offers Documents alone.
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.createLibraryGroup({ name: "Thesis", description: "" });
@@ -260,10 +266,13 @@ test('Link a Document in the "/" menu, and "@", put in a chip that opens its Doc
     await expect(window.getByTestId("viewer-title")).toHaveText("Harbour times");
     const groups = window.getByTestId("tab-group");
     await expect(groups).toHaveCount(2);
-    await expect(groups.nth(1).getByTestId("document-tab")).toHaveAttribute("data-preview", "true");
+    await expect(groups.first().getByTestId("document-tab")).toHaveAttribute(
+      "data-preview",
+      "true",
+    );
 
     // "@" alone does the same.
-    await groups.first().getByTestId("mind-tab").click();
+    await groups.nth(1).getByTestId("mind-tab").click();
     await pointAndClick(window, editor.locator(":scope > p").first());
     await window.keyboard.press("End");
     await window.keyboard.type(" and @");
@@ -271,16 +280,6 @@ test('Link a Document in the "/" menu, and "@", put in a chip that opens its Doc
     await window.keyboard.press("Enter");
     await expect(chips).toHaveCount(2);
     await expect(chips.nth(1)).toHaveText("Harbour times");
-
-    // The composer's own "@" shows the Folder and the Tag: the Note's offers Documents alone.
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("@");
-    const all = window.getByTestId("scope-picker");
-    await expect(all).toBeVisible();
-    expect(await all.locator('[data-kind="folder"]').count()).toBeGreaterThan(0);
-    expect(await all.locator('[data-kind="tag"]').count()).toBeGreaterThan(0);
-    await window.keyboard.press("Escape");
-    await expect(all).toHaveCount(0);
   } finally {
     await app.close();
   }
@@ -289,8 +288,6 @@ test('Link a Document in the "/" menu, and "@", put in a chip that opens its Doc
 test('"/" finds the existing items by the words Cite… and Link a Document leave them', async () => {
   const { app, window } = await started();
   try {
-    // Compare Documents… is offered only where a model in IncarnaMind can fill it (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     // "citation", "source" and "reference" stay the Quote block's and the Bibliography's.
     await window.keyboard.type("/citation");
     await expect(window.getByTestId("slash-item-quote")).toHaveAttribute("aria-selected", "true");
@@ -308,17 +305,13 @@ test('"/" finds the existing items by the words Cite… and Link a Document leav
     await window.keyboard.press("Escape");
     for (let key = 0; key <= "/sources".length - 1; key++) await window.keyboard.press("Backspace");
 
-    // "document" finds Link a Document, by the name the issue gives it, and Compare Documents…
-    // after it: a Document command is what the word means now.
+    // "document" finds Link a Document; Compare Documents… is not offered without a built-in model.
     await window.keyboard.type("/document");
     await expect(window.getByTestId("slash-item-link-document")).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect(window.getByTestId("slash-item-compare")).toHaveAttribute(
-      "aria-selected",
-      "false",
-    );
+    await expect(window.getByTestId("slash-item-compare")).toHaveCount(0);
     await window.keyboard.press("Escape");
     for (let key = 0; key <= "/document".length - 1; key++)
       await window.keyboard.press("Backspace");
@@ -362,6 +355,7 @@ test("the arrows choose among the Passages found, and wrap, before Enter cites t
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1600, 760);
     await addDocuments(window, [join(sources, "Tides.txt"), join(sources, "Tide tables.txt")]);
     await newMind(window);
@@ -392,6 +386,37 @@ test("the arrows choose among the Passages found, and wrap, before Enter cites t
   }
 });
 
+/** Seeds the front Mind's Search scope directly in its Yjs settings map (#4256). */
+async function seedFrontMindScope(window: Page, scope: SearchScope | null): Promise<void> {
+  const mindId = await window.evaluate(
+    () =>
+      document.querySelector<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ?? null,
+  );
+  if (!mindId) throw new Error("No open Mind to set Search scope on.");
+  const state = await window.evaluate(
+    async (id) =>
+      Array.from(
+        (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.openMind(id))
+          .state,
+      ),
+    mindId,
+  );
+  const current = new Y.Doc();
+  Y.applyUpdate(current, new Uint8Array(state));
+  const vector = Y.encodeStateVector(current);
+  setMindScope(current, scope);
+  const update = Array.from(Y.encodeStateAsUpdate(current, vector));
+  await window.evaluate(
+    async ({ id, bytes }) => {
+      await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.applyMindUpdate(
+        id,
+        new Uint8Array(bytes),
+      );
+    },
+    { id: mindId, bytes: update },
+  );
+}
+
 test("the search looks in the Mind's Search scope, and with none in every Document", async () => {
   await writeFile(
     join(sources, "Harbour times.txt"),
@@ -402,23 +427,18 @@ test("the search looks in the Mind's Search scope, and with none in every Docume
     "Penguins nest on the harbour cliffs every spring.\n",
   );
   const { app, window } = await launchApp(dataDir);
-  await useLocalChatModel(window);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1600, 760);
     await addDocuments(window, [join(sources, "Harbour times.txt"), join(sources, "Seabirds.txt")]);
+    const seabirdsId = await documentIdOf(window, "Seabirds");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor);
 
-    // The composer's "@" narrows the Mind's Search scope to one Document.
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("@Seabirds");
-    await expect(window.getByTestId("scope-picker")).toBeVisible();
-    await window.keyboard.press("Enter");
-    const composer = window.getByTestId("composer");
-    await expect(composer.getByTestId("scope-chip")).toHaveText("Seabirds");
-    await window.keyboard.press("Escape");
+    // Narrow the Mind's Search scope to one Document.
+    await seedFrontMindScope(window, { folderIds: [], tagIds: [], documentIds: [seabirdsId] });
 
     await pointAndClick(window, editor);
     await window.keyboard.type("Harbours publish the times of high water. /");
@@ -433,10 +453,7 @@ test("the search looks in the Mind's Search scope, and with none in every Docume
     for (let key = 0; key < 2; key++) await window.keyboard.press("Backspace");
 
     // The scope gone, every Document is searched.
-    await window.keyboard.press("ControlOrMeta+j");
-    await pointAndClick(window, composer.getByTestId("scope-chip-remove"));
-    await expect(composer.getByTestId("composer-scope-all")).toContainText("All Documents");
-    await window.keyboard.press("Escape");
+    await seedFrontMindScope(window, null);
     await pointAndClick(window, editor.locator(":scope > p").first());
     await window.keyboard.press("End");
     await window.keyboard.type(" /");
@@ -751,13 +768,14 @@ test("⌘K's Cite… and Link a Document are not offered with the caret in a Que
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, "en");
     await setWindowSize(app, window, 1600, 760);
     await mindWrittenBefore(window, "Spring tides", [
       { note: "Spring tides flood." },
       { question: "What are spring tides?", answer: "They happen at new moon." },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Spring tides" }).click();
+    await openFromAll(window, "Spring tides", false);
     const editor = window.getByTestId("mind-editor");
     const palette = window.getByTestId("palette");
     const asked = async (words: string) => {

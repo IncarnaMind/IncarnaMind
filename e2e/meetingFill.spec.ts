@@ -346,7 +346,7 @@ for (const language of ["en", "zh-CN"] as const) {
   // protects=after Stop, the call's action is written whole, as a bullet, under the typed Action items heading and each typed line gets a pointer to it, all cited AI text, Summary and Decisions follow, and one Undo restores the heading and lines in English and Chinese (#142, #2306); fails_when=a section is missing or repeated, typed text changes, additions are uncited or not AI text, or Undo leaves an addition; no_claim=a real model's wording or allocation of facts.
   test(`after Stop, typed lines and an Action items heading are filled in place, sections follow, and one Undo restores them (${language})`, async () => {
     const words = LINES[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, language === "en" ? 1440 : 900, 900);
     await recordOnClose(app, window, `meeting-fill-sections-${language}`);
     await dismissChatSetup(window);
@@ -455,6 +455,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const { app, window } = await launchApp(dataDir, {
         fakeChat: true,
         transcriber: { lines: [words.speech[0]], theirLines: [words.speech[1]] },
+        assistantPanel: true,
       });
       try {
         const width =
@@ -656,6 +657,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       transcriber: { lines: call.questions, theirLines: call.answers.map((answer) => answer.said) },
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, language === "en" ? 1440 : 900, 900);
@@ -754,6 +756,7 @@ for (const language of ["en", "zh-CN"] as const) {
       ollama: model.url,
       ollamaApp: "missing",
       transcriber: { lines: [words.speech[0]], theirLines: [words.speech[1]] },
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 900, 760);
@@ -809,6 +812,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       transcriber: { lines: [words.speech[0]], theirLines: [words.speech[1]] },
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 1280, 800);

@@ -1,4 +1,3 @@
-/** A rectangle in viewport pixels, as a change or the page view measures one. */
 export interface ChangeBarBox {
   left: number;
   top: number;
@@ -6,79 +5,238 @@ export interface ChangeBarBox {
   bottom: number;
 }
 
-/** The room a change's card needs right of it to sit beside it: about the card's own width. */
-export const BESIDE_ROOM_PX = 300;
-
-/** Between a change and its card, and between the card and the page view's edges. */
+export const MARGIN_GAP_PX = 12;
+export const UNDER_GAP_PX = 4;
 export const GAP_PX = 8;
-/** How far the docked card keeps from the page view's foot, where the count and check badge sit. */
-const FOOT_PX = 16;
-/** The card's widest, as styles.css caps it. */
-const WIDEST_PX = 420;
+export const FOOT_ABOVE_INPUT_PX = 8;
+export const MIN_BESIDE_WIDTH_PX = 220;
+const WIDEST_PX = 520;
 
 export type ChangeBarPlace =
   | { kind: "beside"; x: number; y: number; maxWidth: number }
-  | { kind: "dock"; x: number; y: number; maxWidth: number };
+  | { kind: "under"; x: number; y: number; maxWidth: number }
+  | { kind: "above"; x: number; y: number; maxWidth: number };
 
-/** Where the docked card may not pass: the check badge's left, and the Ask pill's top. */
-export interface DockLimits {
-  right: number;
-  bottom: number;
+export interface ChangeBarLimits {
+  bottom?: number;
+  textColumnLeft?: number;
+  preferInline?: boolean;
 }
 
 const clamp = (value: number, low: number, high: number) =>
   Math.max(low, Math.min(value, Math.max(low, high)));
 
 /**
- * Where a change's card goes (#1358, #1826): beside the change in the page
- * view's right margin when about 300px are free there and the card fits the
- * change's lines within the page; otherwise docked at the page view's foot,
- * even when the change is too near that foot for the card beside it. The card
- * is never at the window's corner or over the sidebar, being kept inside
- * `page`, and never over text: beside, it starts past `textRight`, where the
- * text on the change's lines ends, so a change partway along a line leaves its
- * card past the line; docked, the Mind scrolls the change above it.
- *
- * `change` is what the change shows, `page` the page view (its `top` under the
- * Mind's bar of changes), `card` the card as it is drawn, and `lineHeight` the
- * text's line box. `limits` keeps the docked card clear of what sits at the
- * page's foot: the check badge and the Ask pill.
+ * Places a single change's control beside the change's first line in the right
+ * margin when it fits without overflowing the page or bottom limit; otherwise
+ * directly under the change's last line, or above its first line when placing
+ * it below would overlap the input box or foot bar.
  */
 export function changeBarPlace(
   change: ChangeBarBox,
   textRight: number,
+  textColumnRight: number,
   page: ChangeBarBox,
   card: { width: number; height: number },
   lineHeight: number,
-  limits?: DockLimits,
+  limits?: ChangeBarLimits,
 ): ChangeBarPlace {
   const height = change.bottom - change.top;
   const lines = Math.max(1, Math.ceil(height / Math.max(1, lineHeight)));
-  const room = page.right - textRight - GAP_PX;
-  // The first line's own box, so the card starts level with the line rather than the ink.
   const leading = Math.max(0, (lineHeight - (height - (lines - 1) * lineHeight)) / 2);
   const top = change.top - leading;
-  const highest = page.bottom - GAP_PX - card.height;
-  if (room >= BESIDE_ROOM_PX && card.height <= lines * lineHeight && top <= highest) {
+  const bottom = Math.min(limits?.bottom ?? page.bottom, page.bottom);
+  const highest = bottom - GAP_PX - card.height;
+  const marginX = textRight + MARGIN_GAP_PX;
+  const room = page.right - GAP_PX - marginX;
+  if (!limits?.preferInline && room >= card.width && top <= highest) {
     return {
       kind: "beside",
-      x: textRight + GAP_PX,
-      y: clamp(top, page.top + GAP_PX, highest),
-      maxWidth: Math.min(WIDEST_PX, room),
+      x: Math.round(marginX),
+      y: Math.round(clamp(top, page.top + GAP_PX, highest)),
+      maxWidth: Math.min(WIDEST_PX, Math.max(0, Math.floor(room))),
     };
   }
-  const right = Math.min(limits?.right ?? page.right, page.right);
-  const bottom = Math.min(limits?.bottom ?? page.bottom, page.bottom);
-  const span = Math.max(0, right - page.left - FOOT_PX * 2);
-  const width = Math.min(card.width, span);
+  const pageSpan = Math.max(0, page.right - page.left - GAP_PX * 2);
+  const columnSpan =
+    limits?.textColumnLeft !== undefined
+      ? Math.max(0, textColumnRight - limits.textColumnLeft)
+      : pageSpan;
+  const maxWidth = Math.min(WIDEST_PX, Math.floor(Math.min(pageSpan, columnSpan)));
+  const width = Math.min(card.width, maxWidth);
+  const x = clamp(
+    Math.round(textColumnRight - width),
+    page.left + GAP_PX,
+    page.right - GAP_PX - width,
+  );
+  const underY = Math.round(change.bottom + UNDER_GAP_PX);
+  if (underY <= highest) {
+    return { kind: "under", x, y: underY, maxWidth };
+  }
+  const aboveY = Math.round(Math.min(change.top - UNDER_GAP_PX - card.height, highest));
   return {
-    kind: "dock",
-    x: clamp(
-      Math.round((page.left + right - width) / 2),
-      page.left + FOOT_PX,
-      right - FOOT_PX - width,
-    ),
-    y: bottom - FOOT_PX - card.height,
-    maxWidth: Math.min(WIDEST_PX, span),
+    kind: "above",
+    x,
+    y: Math.max(page.top + GAP_PX, aboveY),
+    maxWidth,
   };
+}
+
+/**
+ * Places the waiting-changes foot bar centred over the Note's input box, 8px
+ * above it, never wider than the input and never cut off by the page's edges.
+ */
+export function footBarPlace(
+  page: ChangeBarBox,
+  input: ChangeBarBox | null,
+  bar: { width: number; height: number },
+  bottomLimit?: number,
+): { x: number; y: number; maxWidth: number } {
+  const pageSpan = Math.max(0, page.right - page.left - GAP_PX * 2);
+  const inputSpan = input ? Math.max(0, input.right - input.left) : pageSpan;
+  const maxWidth = Math.floor(Math.min(inputSpan, pageSpan));
+  const width = Math.min(bar.width, maxWidth);
+  const center = input ? (input.left + input.right) / 2 : (page.left + page.right) / 2;
+  const x = clamp(Math.round(center - width / 2), page.left + GAP_PX, page.right - GAP_PX - width);
+  const baseBottom = input ? input.top : (bottomLimit ?? page.bottom);
+  const y = clamp(
+    Math.round(baseBottom - FOOT_ABOVE_INPUT_PX - bar.height),
+    page.top + GAP_PX,
+    page.bottom - GAP_PX - bar.height,
+  );
+  return { x, y, maxWidth };
+}
+
+export interface NarrowCardOptions {
+  change: ChangeBarBox;
+  paragraph: ChangeBarBox;
+  changedBoxes: readonly ChangeBarBox[];
+  checkBoxes: readonly ChangeBarBox[];
+  textColumn: { left: number; right: number };
+  page: ChangeBarBox;
+  card: { width: number; height: number };
+  bottomLimit: number;
+}
+
+function overlapArea(a: ChangeBarBox, b: ChangeBarBox): number {
+  const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function totalOverlap(rect: ChangeBarBox, boxes: readonly ChangeBarBox[]): number {
+  let area = 0;
+  for (const box of boxes) area += overlapArea(rect, box);
+  return area;
+}
+
+const boxAt = (x: number, y: number, width: number, height: number): ChangeBarBox => ({
+  left: x,
+  top: y,
+  right: x + width,
+  bottom: y + height,
+});
+
+/**
+ * Places a narrow-window floating Change Card without moving the Note's text and without covering
+ * any changed text when there is room: beside the right edge of the text column (clear of check
+ * marks), under or above the change's paragraph, or in a clear band at the foot/top of the page.
+ * When changed text fills the whole viewport, docks clear of the active change with the least
+ * overlap against other changes.
+ */
+export function narrowCardPlace(options: NarrowCardOptions): ChangeBarPlace {
+  const { change, paragraph, changedBoxes, checkBoxes, textColumn, page, card, bottomLimit } =
+    options;
+  const effectiveBottom = Math.min(bottomLimit, page.bottom);
+  const minTop = Math.round(page.top + GAP_PX);
+  const maxBottom = Math.round(effectiveBottom - GAP_PX);
+  const allChanged = changedBoxes.length > 0 ? changedBoxes : [change];
+  const allObstacles = [...allChanged, ...checkBoxes];
+  const anchorTop = Math.min(change.top, paragraph.top);
+  const anchorBottom = Math.max(change.bottom, paragraph.bottom);
+
+  let rightOfChecks = textColumn.right;
+  for (const check of checkBoxes) {
+    if (check.left >= textColumn.right - 4) {
+      rightOfChecks = Math.max(rightOfChecks, check.right);
+    }
+  }
+  const besideLeft = Math.max(
+    textColumn.right + MARGIN_GAP_PX,
+    rightOfChecks > textColumn.right ? rightOfChecks + GAP_PX : textColumn.right + MARGIN_GAP_PX,
+  );
+  const besideRoom = Math.floor(page.right - GAP_PX - besideLeft);
+  if (besideRoom >= MIN_BESIDE_WIDTH_PX && minTop + card.height <= maxBottom) {
+    const maxWidth = Math.min(WIDEST_PX, besideRoom);
+    const width = Math.min(card.width, maxWidth);
+    const y = clamp(Math.round(anchorTop), minTop, Math.round(maxBottom - card.height));
+    if (totalOverlap(boxAt(besideLeft, y, width, card.height), allObstacles) === 0) {
+      return { kind: "beside", x: Math.round(besideLeft), y, maxWidth };
+    }
+  }
+
+  const pageSpan = Math.max(0, page.right - page.left - GAP_PX * 2);
+  const columnSpan = Math.max(0, textColumn.right - textColumn.left);
+  const maxWidth = Math.min(WIDEST_PX, Math.floor(Math.min(pageSpan, columnSpan)));
+  const width = Math.min(card.width, maxWidth);
+  const minX = page.left + GAP_PX;
+  const maxX = page.right - GAP_PX - width;
+  const rightX = clamp(Math.round(textColumn.right - width), minX, maxX);
+  const leftX = clamp(Math.round(textColumn.left), minX, maxX);
+  const centerX = clamp(Math.round((textColumn.left + textColumn.right - width) / 2), minX, maxX);
+
+  const tryClear = (
+    kind: "under" | "above",
+    y: number,
+    xs: readonly number[],
+  ): ChangeBarPlace | null => {
+    if (y < minTop || y + card.height > maxBottom) return null;
+    for (const x of xs) {
+      if (totalOverlap(boxAt(x, y, width, card.height), allObstacles) === 0) {
+        return { kind, x, y, maxWidth };
+      }
+    }
+    return null;
+  };
+
+  const underY = Math.round(anchorBottom + UNDER_GAP_PX);
+  const underClear = tryClear("under", underY, [rightX, leftX, centerX]);
+  if (underClear) return underClear;
+
+  const aboveY = Math.round(anchorTop - UNDER_GAP_PX - card.height);
+  const aboveClear = tryClear("above", aboveY, [rightX, leftX, centerX]);
+  if (aboveClear) return aboveClear;
+
+  const footY = Math.round(maxBottom - card.height);
+  const footClear = tryClear("under", footY, [centerX, rightX, leftX]);
+  if (footClear) return footClear;
+
+  const topClear = tryClear("above", minTop, [centerX, rightX, leftX]);
+  if (topClear) return topClear;
+
+  // Fallback: no room clear of every change. Stay clear of the active change with least overlap.
+  const fallbacks: { kind: "under" | "above"; x: number; y: number }[] = [
+    { kind: "under", x: centerX, y: footY },
+    { kind: "under", x: rightX, y: underY },
+    { kind: "above", x: rightX, y: aboveY },
+    { kind: "above", x: centerX, y: minTop },
+  ];
+  let best: { kind: "under" | "above"; x: number; y: number; overlap: number } | null = null;
+  for (const candidate of fallbacks) {
+    if (candidate.y < minTop || candidate.y + card.height > maxBottom) continue;
+    const rect = boxAt(candidate.x, candidate.y, width, card.height);
+    if (overlapArea(rect, change) > 0) continue;
+    const overlap = totalOverlap(rect, allChanged);
+    if (!best || overlap < best.overlap) {
+      best = { ...candidate, overlap };
+    }
+  }
+  if (best) return { kind: best.kind, x: best.x, y: best.y, maxWidth };
+
+  const roomAbove = anchorTop - UNDER_GAP_PX - minTop;
+  const roomBelow = maxBottom - (anchorBottom + UNDER_GAP_PX);
+  if (roomAbove > roomBelow) {
+    return { kind: "above", x: centerX, y: Math.max(minTop, aboveY), maxWidth };
+  }
+  return { kind: "under", x: centerX, y: Math.max(minTop, footY), maxWidth };
 }

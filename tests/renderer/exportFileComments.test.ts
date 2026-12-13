@@ -338,3 +338,20 @@ describe("Saved line disclosure for original Word file comments (#3821)", () => 
     expect(container.querySelector('[data-testid="export-file-comments"]')).toBeNull();
   });
 });
+
+describe("Export dialog Include questions visibility (#4303)", () => {
+  for (const language of ["en", "zh-CN"] as const) {
+    test(`hides Include questions when the Note has no Question blocks, and shows it when it has one (${language})`, async () => {
+      state.language = language;
+      state.format = "pdf";
+      state.preview = { ...state.preview, questions: 0 };
+      await renderDialog(MIND);
+      expect(container.querySelector('[data-testid="export-include-questions"]')).toBeNull();
+
+      state.preview = { ...state.preview, questions: 2 };
+      await renderDialog(null);
+      await renderDialog(MIND);
+      expect(container.querySelector('[data-testid="export-include-questions"]')).not.toBeNull();
+    });
+  }
+});

@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { COLUMN_DEFAULT, COLUMN_MIN } from "../src/renderer/src/components/tabs/windowColumn";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -14,12 +15,12 @@ import {
   fromConversationMenu,
   frontMind,
   launchApp,
+  paintOf,
   pointAndClick,
   removeDataFolder,
   setGroupBeside,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   widthOf,
   writeNote,
 } from "./app";
@@ -108,14 +109,7 @@ async function setupWorkspace(window: Page) {
 }
 
 async function openNote(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -352,6 +346,14 @@ test("Note conversation column resizes by drag, keys and double-click, persists 
       await setLanguage(window, lang);
       for (const theme of ["light", "dark"] as const) {
         await setAppearance(window, theme);
+        const header = column.locator(".note-column-head");
+        const strip = group.getByTestId("tab-strip");
+        await expect(header).toHaveCSS("background-color", (await paintOf(strip)).background);
+        await expect(header).toHaveCSS("height", "36px");
+        await expect(strip).toHaveCSS("height", "36px");
+        await expect(header).toHaveCSS("border-bottom-width", "0px");
+        await expect(strip).toHaveCSS("border-bottom-width", "0px");
+        await expect(header).toHaveCSS("padding-right", "16px");
         for (const { label, target } of widthsToCheck) {
           const current = Math.round(await widthOf(column));
           if (current !== target) {

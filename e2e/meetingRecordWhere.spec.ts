@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { allPage, openFolderInAll } from "./all";
 import {
   addDocuments,
   coreOf,
@@ -12,7 +13,6 @@ import {
   pointAndClick,
   recordMeeting,
   removeDataFolder,
-  sidebarFolder,
 } from "./app";
 
 /*
@@ -51,21 +51,17 @@ async function makeNoteIn(window: Page, folderId: string): Promise<string> {
   return note.id;
 }
 
-/** The Folder's row in the sidebar, opened so it lists what is in it. */
+/** All, showing the Folder, so it lists what is in it. */
 async function openedFolder(window: Page): Promise<Locator> {
-  const folder = sidebarFolder(window, FOLDER);
-  const row = folder.getByTestId("folder-row");
-  if ((await row.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, row);
-  await expect(row).toHaveAttribute("aria-expanded", "true");
-  return folder;
+  await openFolderInAll(window, FOLDER);
+  return allPage(window);
 }
 
-const noteRow = (scope: Locator, mindId: string) =>
-  scope.locator(`[data-testid="mind-list-item"][data-mind-id="${mindId}"]`);
+const noteRow = (scope: Locator, mindId: string) => scope.locator(`[data-item="mind:${mindId}"]`);
 
-/** Opens the Note from its row in the Folder, as the User does. */
+/** Opens the Note from its item in the Folder, as the User does. */
 async function openNoteInFolder(window: Page, mindId: string): Promise<void> {
-  await pointAndClick(window, noteRow(await openedFolder(window), mindId));
+  await pointAndClick(window, noteRow(await openedFolder(window), mindId).getByTestId("all-open"));
   await expect(frontMindName(window)).toHaveText("Brief");
 }
 
@@ -83,12 +79,11 @@ async function recordingNote(window: Page) {
   return note;
 }
 
-/** The meeting's Note is in the Folder, in the core and under the Folder in the sidebar. */
+/** The meeting's Note is in the Folder, in the core and in All showing the Folder. */
 async function expectNoteInFolder(window: Page, folderId: string): Promise<void> {
   const note = await recordingNote(window);
   expect(note.folderId).toBe(folderId);
   await expect(noteRow(await openedFolder(window), note.id)).toHaveCount(1);
-  await expect(noteRow(window.getByTestId("not-in-a-folder"), note.id)).toHaveCount(0);
 }
 
 test("with a Document of a Folder in front, + › Record a meeting makes the meeting's Note in that Folder", async () => {
@@ -106,7 +101,7 @@ test("with a Document of a Folder in front, + › Record a meeting makes the mee
   const folder = await openedFolder(window);
   await pointAndClick(
     window,
-    folder.locator(`[data-testid="document-list-item"][data-document-id="${documentId}"]`),
+    folder.locator(`[data-item="document:${documentId}"]`).getByTestId("all-open"),
   );
   await expect(
     window.locator(`[data-testid="document-tab"][data-document-id="${documentId}"]`),
@@ -136,6 +131,5 @@ test("with Home in front, + › Record a meeting makes the meeting's Note Not in
   await recordMeeting(window);
   const note = await recordingNote(window);
   expect(note.folderId).toBeNull();
-  await expect(noteRow(window.getByTestId("not-in-a-folder"), note.id)).toHaveCount(1);
   await expect(noteRow(await openedFolder(window), note.id)).toHaveCount(0);
 });

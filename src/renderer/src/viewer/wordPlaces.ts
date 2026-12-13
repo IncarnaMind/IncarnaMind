@@ -121,3 +121,23 @@ export function confirmDrawn(drawn: readonly string[], target: DrawnTarget): num
   });
   return best ?? (target.index < drawn.length ? target.index : null);
 }
+
+/**
+ * The drawn paragraph or table at a place in a Word file ("w:p#12"), found by its place
+ * among those drawn and confirmed by its text (`drawnTargetOf`, `confirmDrawn`):
+ * docx-preview draws each in order in the articles of `pages`, headers and footers apart.
+ */
+export function drawnAt(
+  body: HTMLElement,
+  pages: string,
+  place: string,
+  target: DrawnTarget,
+): HTMLElement | null {
+  const tag = place.startsWith("w:tbl#") ? "table" : "p";
+  const drawn = [...body.querySelectorAll<HTMLElement>(`${pages} > article ${tag}`)];
+  const index = confirmDrawn(
+    drawn.map((each) => each.textContent ?? ""),
+    target,
+  );
+  return index === null ? null : (drawn[index] ?? null);
+}

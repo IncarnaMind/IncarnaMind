@@ -121,3 +121,30 @@ export function unmarkAnnotationsInDom(root: Element): void {
     parent.normalize();
   }
 }
+
+/** Places one note mark in a PDF page's right margin per highlight that starts on `page`. */
+export function placePdfNoteMarks(
+  host: HTMLElement,
+  pageElement: HTMLElement,
+  page: number,
+  pageWidth: number,
+  highlights: ReadonlyMap<string, Annotation>,
+  anchors: ReadonlyMap<string, HTMLElement>,
+  labelOf: (annotation: Annotation) => string,
+  readOnly = false,
+): void {
+  host.replaceChildren();
+  if (readOnly) return;
+  const box = pageElement.getBoundingClientRect();
+  for (const annotation of highlights.values()) {
+    if ((annotation.pageFrom ?? page) !== page) continue;
+    const anchor = anchors.get(annotation.id);
+    if (!anchor) continue;
+    const rect = anchor.getClientRects()[0] ?? anchor.getBoundingClientRect();
+    const button = noteMarkElement(annotation, anchor.ownerDocument, labelOf(annotation));
+    button.classList.add("annotation-note-mark--in-page");
+    button.style.top = `${rect.top - box.top - 2}px`;
+    button.style.left = `${Math.max(0, pageWidth - 20)}px`;
+    host.append(button);
+  }
+}

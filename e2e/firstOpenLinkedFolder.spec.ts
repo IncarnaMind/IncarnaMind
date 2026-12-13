@@ -15,10 +15,9 @@ import {
 
 /**
  * A folder linked on the first open shows where it is at once (#763): linking one makes its
- * Folder (#3613), so the sidebar's Folders and its new row come with it, empty or still being
- * read, the row washed like any new item. A folder with nothing IncarnaMind can
- * read says so at its row's end, and a notice under the row says why; a file added to it later
- * is read, and both go.
+ * Folder (#3613), and All shows it, empty or still being read. A folder with nothing IncarnaMind
+ * can read says so at its line's end, and where its items would be says why; a file added to it
+ * later is read, and both go.
  */
 let dataDir: string;
 let sources: string;
@@ -33,13 +32,11 @@ test.afterEach(async () => {
 
 const WORDS = {
   en: {
-    section: "Folders",
     empty: "Nothing to read yet",
     notice: "No files IncarnaMind can read in “contracts” yet. New ones are read as they arrive.",
     scanNotice: "No files IncarnaMind can read in “scans” yet. New ones are read as they arrive.",
   },
   "zh-CN": {
-    section: "文件夹",
     empty: "还没有可读取的文件",
     notice: "“contracts”里还没有 IncarnaMind 能读取的文件。之后放进去的文件会自动读取。",
     scanNotice: "“scans”里还没有 IncarnaMind 能读取的文件。之后放进去的文件会自动读取。",
@@ -53,37 +50,25 @@ const documentNames = (window: Page) =>
     return (await core.listDocuments()).map((each) => each.name);
   });
 
-/** A Linked folder's Folder in the sidebar, with the notice that can sit under its row. */
-const linkedRow = (window: Page, name: string) =>
-  window.getByTestId("library-folder").filter({
-    has: window.getByTestId("row-text").getByText(name, { exact: true }),
-  });
+/** All's line for the Linked folder's Folder, once All shows it. */
+const folderLine = (window: Page, name: string) =>
+  window.getByTestId("all-folder-line").filter({ hasText: name });
 
-/** The row itself, which says the folder's state. */
-const rowOf = (row: ReturnType<typeof linkedRow>) => row.locator("[data-linked-folder-id]");
-
-/**
- * Links `folder` from the example's own line, Add your own files, with the sidebar hidden first:
- * the link opens it again.
- */
+/** Links `folder` from the example's own line, Add your own files; All then shows its Folder. */
 async function linkFromExample(app: ElectronApplication, window: Page, folder: string) {
   const line = window.getByTestId("example-line");
   await expect(line).toBeVisible();
-  const panel = window.getByTestId("sidebar-panel");
-  await window.getByTestId("sidebar-toggle").click();
-  await expect(panel).toHaveAttribute("data-hidden", "true");
   await interceptOpenDialog(app, folder);
   await line.getByTestId("example-add-own").click();
   await window.getByTestId("example-add-link-folder").click();
   const dialog = window.getByTestId("link-folder-dialog");
   await expect(dialog.getByTestId("link-folder-files")).toBeVisible({ timeout: 15_000 });
   await confirmLink(dialog);
-  // Linking one opened the sidebar again, for the row to be seen.
-  await expect(panel).not.toHaveAttribute("data-hidden", "true");
+  await expect(window.getByTestId("all-page")).toBeVisible();
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`a folder with nothing to read, linked on the first open, shows its row and says why (${language})`, async () => {
+  test(`a folder with nothing to read, linked on the first open, shows its Folder in All and says why (${language})`, async () => {
     test.setTimeout(180_000);
     const words = WORDS[language];
     const folder = join(sources, "contracts");
@@ -94,22 +79,18 @@ for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
     await linkFromExample(app, window, folder);
 
-    // The section and its row came with the link, the row washed as any new item is.
-    const row = linkedRow(window, "contracts");
-    const item = rowOf(row);
-    await expect(item).toHaveAttribute("data-just-linked", "true");
-    await expect(item).toBeInViewport();
-    const section = window.getByTestId("folders-section");
-    await expect(section.getByTestId("folders-title")).toHaveText(words.section);
-    // Its own folder only: the example's stays with the example's Note.
-    await expect(section.locator("[data-linked-folder-id]")).toHaveCount(1);
+    // All shows its Folder, and only its own: the example's stays with the example's Note.
+    const line = folderLine(window, "contracts");
+    await expect(line).toBeVisible();
+    await expect(window.getByTestId("all-folder-line")).toHaveCount(1);
 
-    // Its end says its state, its tooltip names the kinds it reads, and the notice is under it.
-    const status = item.getByTestId("folder-status");
+    // Its end says its state, its tooltip names the kinds it reads, and where its items would be
+    // says why.
+    const status = line.getByTestId("folder-status");
     await expect(status).toHaveAttribute("data-state", "empty", { timeout: 15_000 });
     await expect(status).toHaveText(new RegExp(`^${words.empty}`));
     await expect(status).toHaveAttribute("title", /PDF/);
-    const notice = row.getByTestId("linked-folder-nothing-to-read");
+    const notice = window.getByTestId("linked-folder-nothing-to-read");
     await expect(notice).toBeVisible();
     await expect(notice).toHaveText(words.notice);
 
@@ -118,12 +99,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(notice).toHaveCount(0, { timeout: 30_000 });
     await expect(status).toHaveCount(0, { timeout: 30_000 });
     await expect.poll(() => documentNames(window)).toContain("Lease");
-    await expect(item).toBeVisible();
+    await expect(line).toBeVisible();
     await app.close();
   });
 }
 
-test("a folder holding only files IncarnaMind can't read says so under its row, in English and Chinese", async () => {
+test("a folder holding only files IncarnaMind can't read says so in All, in English and Chinese", async () => {
   test.setTimeout(180_000);
   const folder = join(sources, "scans");
   await mkdir(folder, { recursive: true });
@@ -134,22 +115,18 @@ test("a folder holding only files IncarnaMind can't read says so under its row, 
   await setLanguage(window, "en");
   await linkFromExample(app, window, folder);
 
-  const row = linkedRow(window, "scans");
-  const item = rowOf(row);
-  await expect(item).toHaveAttribute("data-just-linked", "true");
-  await expect(item).toBeInViewport();
-  const status = item.getByTestId("folder-status");
+  const line = folderLine(window, "scans");
+  await expect(line).toBeVisible();
+  const status = line.getByTestId("folder-status");
   await expect(status).toHaveAttribute("data-state", "empty", { timeout: 15_000 });
   await expect(status).toHaveText(new RegExp(`^${WORDS.en.empty}`));
-  const notice = row.getByTestId("linked-folder-nothing-to-read");
+  const notice = window.getByTestId("linked-folder-nothing-to-read");
   await expect(notice).toBeVisible();
   await expect(notice).toHaveText(WORDS.en.scanNotice);
-  await expect(window.getByTestId("folders-title")).toHaveText(WORDS.en.section);
 
   await setLanguage(window, "zh-CN");
-  await expect(window.getByTestId("folders-title")).toHaveText(WORDS["zh-CN"].section);
   await expect(status).toHaveText(new RegExp(`^${WORDS["zh-CN"].empty}`));
   await expect(notice).toHaveText(WORDS["zh-CN"].scanNotice);
-  await expect(item).toBeVisible();
+  await expect(line).toBeVisible();
   await app.close();
 });

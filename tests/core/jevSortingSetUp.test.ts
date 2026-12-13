@@ -2,10 +2,17 @@ import { describe, expect, test } from "vitest";
 import type { Core, SaveChatProviderInput } from "../../src/core";
 import { LocalModeError } from "../../src/core/errors";
 import { setUpJevForSorting } from "../../src/renderer/src/components/providers/jevSetUp";
-import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
+import {
+  createMemoryKeychain,
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  startCore,
+} from "../helpers/core";
 import { JEV_KEY, startFakeJev } from "../helpers/jev";
 import { scriptedModels } from "../helpers/models";
 import { taggingModel } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 /*
  * "Use TypeSafe Jev…" in the sorting picker (#2615), through the core as the picker drives it:

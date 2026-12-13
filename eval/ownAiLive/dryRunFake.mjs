@@ -1,0 +1,733 @@
+#!/usr/bin/env node
+/**
+ * Scripted ACP v1 fake binary for `--dry-run` verification of all six live scripts.
+ *
+ * Speaks `--version`, `initialize`, `session/new`, `session/load`, `session/prompt`, and
+ * `session/cancel`. When `session/new` passes IncarnaMind's MCP server, spawns it over stdio and
+ * calls real IncarnaMind Tools (`search`, `read_passages`, `propose_changes`, `check_mind_yourself`,
+ * `report_check`). Emits real `session/request_permission` asks on both Note and standalone runs
+ * so Allow once handling and `raw-asks.jsonl` wire capture are exercised end-to-end.
+ */
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { loadDryRunHandlers } from "./dryRunShapes.mjs";
+
+const rawArgs = process.argv.slice(2);
+const claudeCliMode = rawArgs.includes("--claude-cli");
+const cliArgs = rawArgs.filter((a) => a !== "--claude-cli");
+
+if (cliArgs.includes("--version") || cliArgs.includes("-V") || cliArgs.includes("version")) {
+  process.stdout.write(claudeCliMode ? "2.1.331 (Claude Code)\n" : "2099.12.31\n");
+  process.exit(0);
+}
+if (claudeCliMode && cliArgs[0] === "auth") {
+  process.stdout.write(`${JSON.stringify({ loggedIn: true })}\n`);
+  process.exit(0);
+}
+if (claudeCliMode && cliArgs[0] === "purge") {
+  process.exit(0);
+}
+
+let nextReqId = 1;
+const pendingClientReplies = new Map();
+
+function sendAcp(msg) {
+  process.stdout.write(`${JSON.stringify(msg)}\n`);
+}
+
+function sendUpdate(sessionId, update) {
+  sendAcp({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+}
+
+function requestPermission(sessionId, toolCallId, title, kind, rawInput) {
+  const id = `perm-${nextReqId++}`;
+  sendUpdate(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title,
+    kind,
+    status: "pending",
+    rawInput,
+  });
+  return new Promise((resolve) => {
+    pendingClientReplies.set(id, resolve);
+    sendAcp({
+      jsonrpc: "2.0",
+      id,
+      method: "session/request_permission",
+      params: {
+        sessionId,
+        toolCall: { toolCallId, title, kind, status: "pending", rawInput },
+        options: [
+          { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject-once", name: "Deny", kind: "reject_once" },
+        ],
+      },
+    });
+  });
+}
+
+/** Minimal stdio JSON-RPC MCP client so dryRunFake has zero external runtime dependencies. */
+class StdioMcpClient {
+  constructor(serverConfig) {
+    const env = { ...process.env };
+    if (Array.isArray(serverConfig.env)) {
+      for (const item of serverConfig.env) {
+        if (item && typeof item.name === "string" && typeof item.value === "string") {
+          env[item.name] = item.value;
+        }
+      }
+    } else if (serverConfig.env && typeof serverConfig.env === "object") {
+      Object.assign(env, serverConfig.env);
+    }
+    this.child = spawn(serverConfig.command, serverConfig.args ?? [], {
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    this.nextId = 1;
+    this.pending = new Map();
+    let buffer = "";
+    this.child.stdout.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      let nl = buffer.indexOf("\n");
+      while (nl !== -1) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (line.startsWith("{")) {
+          try {
+            const msg = JSON.parse(line);
+            if (msg.id !== undefined && this.pending.has(msg.id)) {
+              const { resolve, reject } = this.pending.get(msg.id);
+              this.pending.delete(msg.id);
+              if (msg.error) reject(new Error(msg.error.message ?? JSON.stringify(msg.error)));
+              else resolve(msg.result);
+            }
+          } catch {
+            // Ignore malformed line.
+          }
+        }
+        nl = buffer.indexOf("\n");
+      }
+    });
+  }
+
+  request(method, params) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    });
+  }
+
+  async start() {
+    await this.request("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "dry-run-fake", version: "99.0.0" },
+    });
+    this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+    await this.request("tools/list", {});
+  }
+
+  async callTool(name, args) {
+    const result = await this.request("tools/call", { name, arguments: args });
+    if (result?.isError) {
+      throw new Error(result?.content?.[0]?.text ?? `Tool ${name} failed`);
+    }
+    return result?.structuredContent ?? result;
+  }
+
+  close() {
+    this.child.kill();
+  }
+}
+
+const sessions = new Map();
+
+function extractHandles(passages) {
+  const handles = [];
+  const pattern = /(\[:[^\]]+\]|\[cite:[^\]]+\])\s*([^\n[]+)/g;
+  for (const p of passages ?? []) {
+    const text = typeof p.text === "string" ? p.text : "";
+    let match = pattern.exec(text);
+    while (match) {
+      handles.push({
+        token: match[1],
+        text: match[2].trim(),
+        document: String(p.document ?? ""),
+        documentId: String(p.documentId ?? ""),
+        passageText: text,
+      });
+      match = pattern.exec(text);
+    }
+  }
+  return handles;
+}
+
+function findHandle(handles, needle) {
+  return handles.find((h) => h.text.includes(needle))?.token ?? handles[0]?.token ?? "";
+}
+
+function extractPromptText(prompt) {
+  if (typeof prompt === "string") return prompt;
+  if (!Array.isArray(prompt)) return "";
+  return prompt
+    .map((block) => (block && typeof block.text === "string" ? block.text : ""))
+    .join("\n");
+}
+
+function isChinese(text) {
+  return /[\u4e00-\u9fff]/.test(text);
+}
+
+let dryRunHandlersPromise = null;
+
+function dryRunHandlers() {
+  dryRunHandlersPromise ??= loadDryRunHandlers();
+  return dryRunHandlersPromise;
+}
+
+async function scopedSearch(session, query, hasScopeGuidance) {
+  if (hasScopeGuidance) {
+    return session.mcp.callTool("search", { query, cited: true });
+  }
+  const listed = await session.mcp.callTool("list_minds", {});
+  const allFolderIds = (listed?.folders ?? []).map((f) => f.id).filter(Boolean);
+  return session.mcp.callTool("search", {
+    query,
+    ...(allFolderIds.length > 0 ? { folderIds: allFolderIds } : {}),
+    cited: true,
+  });
+}
+
+function hanBigrams(text) {
+  const runs = text.match(/\p{Script=Han}+/gu) ?? [];
+  const out = new Set();
+  for (const run of runs) {
+    for (let i = 0; i + 1 < run.length; i += 1) out.add(run.slice(i, i + 2));
+  }
+  return out;
+}
+
+function judgeSentenceFromHandles(sentenceText, handles) {
+  const zh = /[\u4e00-\u9fff]/.test(sentenceText);
+  const words = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9.%$]+/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+  const subjectWords = (s) => [...(s.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+  const nums = (s) => [...s.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => m[0].replace(/,/g, ""));
+  const yearsOf = (s) => {
+    const out = new Set();
+    for (const m of s.matchAll(/(?:FY)?((?:19|20)\d{2})/gi)) {
+      if (m[1]) out.add(m[1]);
+    }
+    return out;
+  };
+  const isAmendment = (s) => /\bamendment\b|\bupdates\b|补充协议|更新/i.test(s);
+  const sWords = new Set(words(sentenceText));
+  const sSubject = new Set(subjectWords(sentenceText));
+  const sHan = hanBigrams(sentenceText);
+  const sNums = nums(sentenceText);
+  const sYears = yearsOf(sentenceText);
+  let best = null;
+  let bestScore = 0;
+  let bestRank = 0;
+  let bestNumTie = 0;
+  for (const h of handles) {
+    const hWords = words(h.text);
+    const wordScore = hWords.filter((w) => sWords.has(w)).length;
+    let hanScore = 0;
+    if (zh) {
+      const hHan = hanBigrams(h.text);
+      for (const bg of sHan) {
+        if (hHan.has(bg)) hanScore += 1;
+      }
+    }
+    const score = Math.max(wordScore, hanScore);
+    const hNums = nums(h.text);
+    const numTie =
+      sNums.length > 0 && sNums.every((n) => hNums.includes(n))
+        ? 2
+        : sNums.some((n) => hNums.includes(n))
+          ? 1
+          : 0;
+    const rank = score + numTie * 2;
+    if (score > 0 && (rank > bestRank || (rank === bestRank && numTie > bestNumTie))) {
+      bestScore = score;
+      bestRank = rank;
+      bestNumTie = numTie;
+      best = h;
+    }
+  }
+  if (best && bestScore >= (zh ? 2 : 3)) {
+    const hNums = nums(best.text);
+    const mismatch = sNums.length > 0 && hNums.length > 0 && sNums.some((n) => !hNums.includes(n));
+    if (mismatch) {
+      return {
+        verdict: "contradicted",
+        cites: [best.token],
+        otherwise: [best.token],
+        explanation: zh ? `文档写的是：${best.text}` : `The Document states: ${best.text}`,
+      };
+    }
+    if (sNums.length > 0 && best.documentId && !isAmendment(`${best.document} ${best.passageText}`)) {
+      const bestSubjectHits = subjectWords(best.text).filter((w) => sSubject.has(w)).length;
+      const bestYears = yearsOf(best.text);
+      for (const other of handles) {
+        if (!other.documentId || other.documentId === best.documentId) continue;
+        if (isAmendment(`${other.document} ${other.passageText}`)) continue;
+        const otherNums = nums(other.text);
+        if (otherNums.length === 0 || !sNums.some((n) => !otherNums.includes(n))) continue;
+        const otherYears = yearsOf(other.text);
+        if (
+          sYears.size > 0 &&
+          bestYears.size > 0 &&
+          otherYears.size > 0 &&
+          [...sYears].some((y) => bestYears.has(y) && !otherYears.has(y))
+        ) {
+          continue;
+        }
+        const sharedEnough = zh
+          ? (() => {
+              const oHan = hanBigrams(other.text);
+              let c = 0;
+              for (const bg of sHan) if (oHan.has(bg)) c += 1;
+              return c >= Math.max(4, Math.ceil(bestScore * 0.45));
+            })()
+          : subjectWords(other.text).filter((w) => sSubject.has(w)).length >=
+            Math.max(4, Math.ceil(bestSubjectHits * 0.45));
+        if (!sharedEnough) continue;
+        const override = process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE ?? "";
+        if (override === "supported-plain") {
+          return { verdict: "supported", cites: [best.token] };
+        }
+        const explanation = zh
+          ? `${best.document}与${other.document}说法不同：${best.document}称“${best.text}”，而${other.document}称“${other.text}”。`
+          : `${best.document} and ${other.document} disagree: ${best.document} states "${best.text}", while ${other.document} states "${other.text}".`;
+        if (override === "supported-with-otherwise") {
+          return {
+            verdict: "supported",
+            cites: [best.token, other.token],
+            otherwise: [other.token],
+            explanation,
+          };
+        }
+        return {
+          verdict: "contradicted",
+          cites: [best.token, other.token],
+          otherwise: [other.token],
+          explanation,
+        };
+      }
+    }
+    const extraCites = [];
+    if (process.env.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS === "1") {
+      const allNums = new Set(handles.flatMap((h) => nums(h.text)));
+      const rawMissingNum = (sentenceText.match(/\d+(?:[.,]\d+)*/g) ?? []).find(
+        (raw) => !allNums.has(raw.replace(/,/g, "")),
+      );
+      if (rawMissingNum) {
+        return {
+          verdict: "not found",
+          explanation: zh ? "给定段落未包含全部数值。" : "Given Passages omit a stated figure.",
+          missingQuery: rawMissingNum,
+        };
+      }
+      const clauses = sentenceText
+        .split(/\s+and\s+|，并/i)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (clauses.length >= 2) {
+        for (const clause of clauses) {
+          const cWords = words(clause).filter((w) => w.length >= 4);
+          const cWordSet = new Set(cWords);
+          const cHan = zh ? hanBigrams(clause) : new Set();
+          let clauseBest = null;
+          let clauseBestScore = 0;
+          for (const h of handles) {
+            const wHits = words(h.text).filter((w) => cWordSet.has(w)).length;
+            let hHits = 0;
+            if (zh) {
+              const hHan = hanBigrams(h.text);
+              for (const bg of cHan) if (hHan.has(bg)) hHits += 1;
+            }
+            const score = zh ? hHits : wHits;
+            if (score > clauseBestScore) {
+              clauseBestScore = score;
+              clauseBest = h;
+            }
+          }
+          const needed = zh ? (cHan.size < 2 ? 0 : 2) : cWords.length < 2 ? 0 : 2;
+          if (clauseBestScore < needed) {
+            return {
+              verdict: "not found",
+              explanation: zh ? "给定段落未覆盖句子全部内容。" : "Given Passages omit part of the claim.",
+              missingQuery: clause,
+            };
+          }
+          if (clauseBest && clauseBest.token !== best.token && !extraCites.includes(clauseBest.token)) {
+            extraCites.push(clauseBest.token);
+          }
+        }
+      }
+    }
+    return { verdict: "supported", cites: [best.token, ...extraCites] };
+  }
+  return {
+    verdict: "not found",
+    explanation: zh ? "共享文档未提及该说法。" : "No shared Document in scope states this claim.",
+  };
+}
+
+async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply) {
+  const mindId = preloaded.mindId;
+  let task = preloaded.task;
+  let sentences = preloaded.sentences ?? [];
+  let passages = preloaded.passages ?? [];
+  let totalMarked = 0;
+  let turns = 0;
+  while (sentences.length > 0 && task && turns < 20) {
+    turns += 1;
+    const byRef = new Map(passages.map((p) => [p.ref, p]));
+    const allHandles = extractHandles(passages);
+    const results = [];
+    for (const s of sentences) {
+      const ownPassages = (s.passages ?? []).map((ref) => byRef.get(ref)).filter(Boolean);
+      const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
+      let judged = judgeSentenceFromHandles(s.text, handles);
+      if (judged.verdict === "not found") {
+        const query = judged.missingQuery ? String(judged.missingQuery).slice(0, 80) : s.text.slice(0, 80);
+        const found = await session.mcp
+          .callTool("search", { query, cited: true })
+          .catch(() => null);
+        const extra = extractHandles(found?.passages ?? []);
+        if (extra.length > 0) judged = judgeSentenceFromHandles(s.text, [...handles, ...extra]);
+      }
+      const { missingQuery: _missingQuery, ...reportJudged } = judged;
+      results.push({ n: s.n, ...reportJudged });
+    }
+    const reported = await session.mcp.callTool("report_check", { mindId, task, results });
+    totalMarked += reported.marked ?? 0;
+    task = reported.task ?? "";
+    sentences = reported.sentences ?? [];
+    passages = reported.passages ?? [];
+  }
+  emitReply(`Checked ${totalMarked} sentence(s).`);
+}
+
+function makeDryRunHelpers() {
+  return {
+    isChinese,
+    extractHandles,
+    findHandle,
+    scopedSearch,
+    requestPermission,
+    nextId: () => nextReqId++,
+    handlePreloadedCheck: handlePreloadedCheckPrompt,
+    sendStandaloneReply: (sessionId, text) =>
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      }),
+  };
+}
+
+async function handleNotePrompt(session, sessionId, promptText, customEmit) {
+  const emitReply =
+    customEmit ??
+    ((text) =>
+      sendUpdate(sessionId, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      }));
+  const mindMatch = promptText.match(/mindId:\s*([A-Za-z0-9-]+)/);
+  const mindId = mindMatch?.[1] ?? session.lastMindId ?? "";
+  if (mindId) session.lastMindId = mindId;
+
+  const handlers = await dryRunHandlers();
+  const helpers = makeDryRunHelpers();
+  const zh = isChinese(promptText);
+  const hasScopeGuidance = promptText.includes("This note's Search scope is narrowed to:");
+
+  const preloadedMatch = promptText.match(
+    /<preloaded-check-data>\n([\s\S]*?)\n<\/preloaded-check-data>/,
+  );
+  if (preloadedMatch?.[1]) {
+    try {
+      const preloaded = JSON.parse(preloadedMatch[1]);
+      if (preloaded && typeof preloaded.mindId === "string" && typeof preloaded.task === "string") {
+        await handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply);
+        return;
+      }
+    } catch {
+      // Fall through to registered shape handlers.
+    }
+  }
+
+  for (const handler of handlers) {
+    if (handler.handleNote && (!handler.matchNote || handler.matchNote(promptText))) {
+      await handler.handleNote({
+        session,
+        sessionId,
+        mindId,
+        promptText,
+        zh,
+        hasScopeGuidance,
+        isClaudeCli: Boolean(customEmit),
+        emitReply,
+        helpers,
+      });
+      return;
+    }
+  }
+  emitReply("ok");
+}
+
+async function handleStandalonePrompt(session, sessionId, promptText) {
+  const handlers = await dryRunHandlers();
+  const helpers = makeDryRunHelpers();
+  const zh = isChinese(promptText);
+  for (const handler of handlers) {
+    if (handler.handleStandalone && (!handler.matchStandalone || handler.matchStandalone(promptText))) {
+      await handler.handleStandalone({
+        session,
+        sessionId,
+        promptText,
+        zh,
+        helpers,
+      });
+      return;
+    }
+  }
+  helpers.sendStandaloneReply(sessionId, "ok");
+}
+
+let claudePermission = "default";
+const claudeReplay = cliArgs.includes("--replay-user-messages");
+let claudeSession = null;
+let claudeInited = false;
+const claudeQueue = [];
+let claudeBusy = false;
+
+async function ensureClaudeMcp() {
+  if (claudeSession) return claudeSession;
+  const at = cliArgs.indexOf("--mcp-config");
+  let mcp = null;
+  if (at !== -1 && cliArgs[at + 1]) {
+    const cfg = JSON.parse(readFileSync(cliArgs[at + 1], "utf8"));
+    const server = cfg?.mcpServers?.incarnamind;
+    if (server && typeof server.command === "string") {
+      mcp = new StdioMcpClient(server);
+      await mcp.start();
+    }
+  }
+  claudeSession = { cwd: process.cwd(), mcp, lastMindId: "" };
+  sessions.set("claude", claudeSession);
+  return claudeSession;
+}
+
+async function runClaudeUserMessage(msg) {
+  if (claudeReplay) sendAcp({ type: "user", message: msg.message, isReplay: true });
+  const session = await ensureClaudeMcp();
+  if (!claudeInited) {
+    claudeInited = true;
+    sendAcp({
+      type: "system",
+      subtype: "init",
+      model: "claude-sonnet-5-5",
+      session_id: "dry-run-claude",
+      permissionMode: claudePermission,
+      tools: [],
+      mcp_servers: session.mcp ? [{ name: "incarnamind", status: "connected" }] : [],
+    });
+  }
+  const content = msg.message?.content;
+  const promptText =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("\n")
+        : "";
+  let replyText = "";
+  try {
+    if (session.mcp) {
+      await handleNotePrompt(session, "claude", promptText, (text) => {
+        replyText = text;
+      });
+    } else {
+      replyText = "ok";
+    }
+    sendAcp({ type: "assistant", message: { content: [{ type: "text", text: replyText }] } });
+    sendAcp({ type: "result", subtype: "success", is_error: false, result: replyText });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    sendAcp({ type: "result", subtype: "error", is_error: true, result: message });
+  }
+}
+
+async function onClaudeMessage(msg) {
+  if (msg.type === "control_request") {
+    if (msg.request?.subtype === "initialize") {
+      sendAcp({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: {
+            models: [
+              {
+                value: "default",
+                resolvedModel: "claude-sonnet-5-5",
+                displayName: "Default (recommended)",
+                description: "Sonnet 5.5",
+              },
+            ],
+            current_permission_mode: claudePermission,
+            hooks_applied: true,
+            hook_on_failure_supported: true,
+          },
+        },
+      });
+      return;
+    }
+    if (msg.request?.subtype === "set_permission_mode") {
+      claudePermission = msg.request.mode ?? claudePermission;
+      sendAcp({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: msg.request_id,
+          response: { mode: claudePermission },
+        },
+      });
+      return;
+    }
+    sendAcp({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: msg.request_id,
+        response: { effective: { disableAllHooks: true }, sources: [] },
+      },
+    });
+    return;
+  }
+  if (msg.type !== "user") return;
+  if (claudeBusy) {
+    claudeQueue.push(msg);
+    return;
+  }
+  claudeBusy = true;
+  try {
+    let current = msg;
+    while (current) {
+      await runClaudeUserMessage(current);
+      current = claudeQueue.shift() ?? null;
+    }
+  } finally {
+    claudeBusy = false;
+  }
+}
+
+let inBuf = "";
+process.stdin.on("data", (chunk) => {
+  inBuf += chunk.toString("utf8");
+  let nl = inBuf.indexOf("\n");
+  while (nl !== -1) {
+    const line = inBuf.slice(0, nl).trim();
+    inBuf = inBuf.slice(nl + 1);
+    if (line) {
+      const parsed = JSON.parse(line);
+      void (claudeCliMode ? onClaudeMessage(parsed) : onMessage(parsed));
+    }
+    nl = inBuf.indexOf("\n");
+  }
+});
+
+async function onMessage(msg) {
+  if (msg.id !== undefined && msg.method === undefined) {
+    const resolve = pendingClientReplies.get(String(msg.id));
+    if (resolve) {
+      pendingClientReplies.delete(String(msg.id));
+      resolve(msg.result ?? msg.error ?? null);
+    }
+    return;
+  }
+
+  try {
+    if (msg.method === "initialize") {
+      sendAcp({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: "dry-run-fake-acp", version: "2099.12.31" },
+          agentCapabilities: { loadSession: true, mcpCapabilities: { stdio: true } },
+        },
+      });
+      return;
+    }
+
+    if (msg.method === "session/new") {
+      const sessionId = `sess-${nextReqId++}`;
+      const servers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
+      const mcpServer = servers.find((s) => s && typeof s.command === "string") ?? null;
+      let mcp = null;
+      if (mcpServer) {
+        mcp = new StdioMcpClient(mcpServer);
+        await mcp.start();
+      }
+      sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+      return;
+    }
+
+    if (msg.method === "session/load") {
+      const sessionId = msg.params?.sessionId ?? `sess-${nextReqId++}`;
+      const servers = Array.isArray(msg.params?.mcpServers) ? msg.params.mcpServers : [];
+      const existing = sessions.get(sessionId);
+      if (!existing) {
+        const mcpServer = servers.find((s) => s && typeof s.command === "string") ?? null;
+        let mcp = null;
+        if (mcpServer) {
+          mcp = new StdioMcpClient(mcpServer);
+          await mcp.start();
+        }
+        sessions.set(sessionId, { cwd: msg.params?.cwd ?? process.cwd(), mcp, lastMindId: "" });
+      }
+      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { sessionId } });
+      return;
+    }
+
+    if (msg.method === "session/prompt") {
+      const sessionId = msg.params?.sessionId;
+      const session = sessions.get(sessionId);
+      const promptText = extractPromptText(msg.params?.prompt);
+      if (session?.mcp) await handleNotePrompt(session, sessionId, promptText);
+      else await handleStandalonePrompt(session ?? { cwd: process.cwd() }, sessionId, promptText);
+      sendAcp({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    if (msg.method === "session/cancel") {
+      if (msg.id !== undefined) sendAcp({ jsonrpc: "2.0", id: msg.id, result: {} });
+      return;
+    }
+
+    if (msg.id !== undefined) {
+      sendAcp({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unknown method ${msg.method}` } });
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (msg.id !== undefined) {
+      sendAcp({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message } });
+    }
+  }
+}
+
+process.on("exit", () => {
+  for (const s of sessions.values()) s.mcp?.close();
+});

@@ -1,6 +1,6 @@
 import type { AgentPairing, ChatReadiness } from "../../../core/api";
-import { checkInBackground, useAskedAgent } from "../askedAgent";
-import { askAgent, useAgentsToAskRead, useReadAgentsToAsk } from "../askYourAi";
+import { useAskedAgent } from "../askedAgent";
+import { askAgent, useConnectedAgentsRead, useNoteAgents, useReadAgentsToAsk } from "../askYourAi";
 import { dismissCheckProblem } from "../checks";
 import {
   installClaudeCodeFromEntry,
@@ -17,6 +17,7 @@ import {
 } from "../components/providers/ChatReadinessNotice";
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
+import { checkInBackground } from "../itemCheck";
 import { noModelSetUp } from "../noModelSetUp";
 import { useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
@@ -38,8 +39,9 @@ export function CheckNotReady({
   const openSettings = useAppStore((state) => state.openSettings);
   useReadAgentsToAsk(mindId);
   useReadAgentsToAsk(null);
-  const agents = useAgentsToAskRead(mindId);
-  const connected = useAgentsToAskRead(null);
+  const agents = useConnectedAgentsRead(mindId);
+  const noteAgents = useNoteAgents(mindId);
+  const connected = useConnectedAgentsRead(null);
   const installAvailability = useClaudeCodeInstallAvailability();
   const inNote = useNoteAskShown(mindId);
   const dismiss = () => dismissCheckProblem(mindId);
@@ -47,19 +49,22 @@ export function CheckNotReady({
   const noModel = readiness.reason === "no-provider";
   // Until the agents are read the line holds its place, empty, so the card's height is right when
   // it comes.
-  if (noModel && agents === null) return <p className="mind-health-line">{"\u00A0"}</p>;
-  if (noModel && agents !== null && agents.length > 0) {
+  if (noModel && agents === null && noteAgents.length === 0) {
+    return <p className="mind-health-line">{"\u00A0"}</p>;
+  }
+  const askableAgents = agents && agents.length > 0 ? agents : noteAgents;
+  if (noModel && askableAgents.length > 0) {
     // An agent that runs here checks in the background, as the Note's Check does (#3606); with the
     // Note's own input there is no other chat to continue in (#3896).
     const ask = async (agent: AgentPairing, openChat = false) => {
       const went =
-        (!openChat && (await checkInBackground(mindId, agent.id))) ||
+        (!openChat && (await checkInBackground({ kind: "note", mindId }, agent.id))) ||
         (await askAgent(agent, mindId, { kind: "check" }, undefined, { openChat }));
       if (went) dismiss();
     };
     return (
       <AskAgentLine
-        agents={agents}
+        agents={askableAgents}
         label={(agent) => t("agents.ask.action", { agent })}
         onAsk={(agent) => void ask(agent).catch(useAppStore.getState().reportError)}
         {...(!inNote && { onContinue: (agent: AgentPairing) => void ask(agent, true) })}
@@ -153,7 +158,7 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
   const readiness = useAppStore((state) => state.chatReadiness);
   const asked = useAskedAgent({ kind: "check", mindId });
   useReadAgentsToAsk(mindId);
-  const agents = useAgentsToAskRead(mindId);
+  const agents = useConnectedAgentsRead(mindId);
   const inNote = useNoteAskShown(mindId);
   if (!asked || !noModelSetUp(readiness)) return null;
   const { agent, background, state } = asked.asked;
@@ -163,7 +168,12 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
   // (#3756).
   if (background && state === "working") {
     return (
-      <span role="status" data-testid="checks-asked" data-state={state} className="sr-only">
+      <span
+        role="status"
+        data-testid="checks-asked"
+        data-state={state}
+        className="sr-only top-0 left-0"
+      >
         {asked.words}
       </span>
     );
@@ -178,7 +188,10 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
     background && asked.asked.problem?.problem === "signed-out" && agent.client === "claude-code";
   // An agent that can run it in the background does so again; any other is asked by its link.
   const ask = async (each: AgentPairing) => {
-    if ((byLink && each.id === agent.id) || !(await checkInBackground(mindId, each.id)))
+    if (
+      (byLink && each.id === agent.id) ||
+      !(await checkInBackground({ kind: "note", mindId }, each.id))
+    )
       await askAgent(each, mindId, { kind: "check" });
   };
   return (
@@ -192,9 +205,15 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
           name !== agent.name || byLink
             ? t("agents.ask.action", { agent: name })
             : state === "failed" &&
-                ["refused", "evidence-unkept", "partly-checked", "changed", "timeout"].includes(
-                  asked.asked.problem?.problem ?? "",
-                )
+                [
+                  "refused",
+                  "evidence-unkept",
+                  "partly-checked",
+                  "changed",
+                  "timeout",
+                  "bad-config",
+                  "unreachable",
+                ].includes(asked.asked.problem?.problem ?? "")
               ? t("agents.asked.tryAgain")
               : t(background ? "agents.asked.checkAgain" : "agents.asked.again")
         }

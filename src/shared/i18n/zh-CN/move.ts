@@ -1,0 +1,26 @@
+import type { messages as english } from "../en/move";
+
+export const messages = {
+  "move.dismiss": "关闭",
+  "move.done": "已将“{name}”移动到“{folder}”",
+  "move.done.conversations": "已将 {count} 个对话移动到“{folder}”",
+  "move.done.documents": "已将 {count} 个文档移动到“{folder}”",
+  "move.done.items": "已将 {count} 项移动到“{folder}”",
+  "move.done.minds": "已将 {count} 篇笔记移动到“{folder}”",
+  "move.here": "当前位置",
+  "move.inFolder": "在{path}中",
+  "move.intoWall": "现在仅在“{folder}”内使用。",
+  "move.items": "{count} 项",
+  "move.newFolder": "新建文件夹“{name}”",
+  "move.none": "没有匹配的文件夹",
+  "move.outOfWall": "不再仅在“{folder}”内使用。",
+  "move.outOfWall.many": "不再仅在“{folder}”等 {total} 个文件夹内使用。",
+  "move.outOfWall.many.one": "不再仅在“{folder}”等 2 个文件夹内使用。",
+  "move.search": "搜索文件夹",
+  "move.title": "将“{name}”移动到",
+  "move.undo": "撤销",
+  "move.undoLabel": "撤销：{message}",
+  "move.wallToWall": "现在仅在“{into}”内使用，不再在“{from}”内。",
+  "move.wallToWall.many": "现在仅在“{into}”内使用，不再在“{from}”等 {total} 个文件夹内。",
+  "move.wallToWall.many.one": "现在仅在“{into}”内使用，不再在“{from}”等 2 个文件夹内。",
+} satisfies Record<keyof typeof english, string>;

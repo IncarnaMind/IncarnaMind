@@ -1,0 +1,79 @@
+import { describe, expect, test } from "vitest";
+import {
+  findInPageText,
+  findRunsByPage,
+  firstMatchFromPage,
+} from "../../src/renderer/src/viewer/pdfFind";
+
+describe("pdfFind", () => {
+  test("finds case-insensitive matches within and across adjacent text runs", () => {
+    const matches = findInPageText(
+      3,
+      {
+        items: [
+          { str: "Winter solstice " },
+          { str: "tide", hasEOL: true },
+          { str: "alert for Kestrel Bay. Second Tide Alert confirmed." },
+        ],
+      },
+      "tide alert",
+      0,
+    );
+
+    expect(matches).toEqual([
+      {
+        page: 3,
+        index: 0,
+        runs: [
+          { item: 1, start: 0, end: 4 },
+          { item: 2, start: 0, end: 5 },
+        ],
+      },
+      {
+        page: 3,
+        index: 1,
+        runs: [{ item: 2, start: 30, end: 40 }],
+      },
+    ]);
+  });
+
+  test("picks the first match at or after the current page and wraps when none follow", () => {
+    const matches = [
+      { page: 2, index: 0, runs: [] },
+      { page: 167, index: 1, runs: [] },
+      { page: 170, index: 2, runs: [] },
+    ];
+    expect(firstMatchFromPage(matches, 1)).toBe(0);
+    expect(firstMatchFromPage(matches, 167)).toBe(1);
+    expect(firstMatchFromPage(matches, 168)).toBe(2);
+    expect(firstMatchFromPage(matches, 175)).toBe(0);
+    expect(firstMatchFromPage([], 1)).toBe(-1);
+  });
+
+  test("matches across full-width and half-width forms as well as Chinese", () => {
+    const matches = findInPageText(
+      2,
+      {
+        items: [{ str: "潮汐警报：第１６７页（ＴＩＤＥ）" }],
+      },
+      "167页(tide)",
+      0,
+    );
+    expect(matches).toEqual([
+      {
+        page: 2,
+        index: 0,
+        runs: [{ item: 0, start: 6, end: 16 }],
+      },
+    ]);
+  });
+
+  test("groups runs by page with match indices", () => {
+    const grouped = findRunsByPage([
+      { page: 1, index: 0, runs: [{ item: 0, start: 0, end: 4 }] },
+      { page: 5, index: 1, runs: [{ item: 2, start: 1, end: 5 }] },
+    ]);
+    expect(grouped.get(1)).toEqual([{ item: 0, start: 0, end: 4, matchIndex: 0 }]);
+    expect(grouped.get(5)).toEqual([{ item: 2, start: 1, end: 5, matchIndex: 1 }]);
+  });
+});

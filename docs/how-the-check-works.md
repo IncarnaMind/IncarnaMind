@@ -18,7 +18,7 @@ When a sentence with a Citation puts words in quotation marks, those words are c
 
 The model reads the sentence whole, in its paragraph, under the headings above it and after the lines of its section so far, which say what it is about and are never evidence, with the Passages its own Citations quote. It gives the verdict; nothing in IncarnaMind changes it. IncarnaMind confirms one thing itself: that the quote a `Supported` or `Needs a look · Contradicted` result rests on is in its Document.
 
-`Check against Documents`, `Check someone else’s file…`, and the Note's `Check` ask the model for one result:
+`Check against Documents` and the `Check` of a Note, a file or a page your AI made ask the model for one result:
 
 - `Supported`: the checked Passages together establish what the sentence says, down to each figure, date, name and outcome, who does it and to whom, and must where it says must, may where it says may. It means your Documents state it, not that it is true.
 - `Needs a look · Overstated`: the Documents state the same thing, but less of it than the sentence does. The sentence drops a condition they set, states as certain or done what they give as possible, expected or forecast, says of the whole what they say of a part, gives a ceiling as the figure, or makes one thing the cause of another where they only say both happened. The card says what the Document says and how the sentence goes further. A sentence that only says less than its Document is not overstated.

@@ -8,6 +8,16 @@ import type * as Y from "yjs";
 import { isRecord } from "../core/errors";
 import { fontKind } from "./fontKinds";
 
+/**
+ * How every Note's Citations look, the User's own choice rather than a Note's (`UserSettings`).
+ * `citationNumbers`: they show their numbered chips (#4155). Off until the User turns it on, so a
+ * cited sentence reads as plain text and opens its card when pressed; a Citation whose check
+ * needs a look keeps its chip either way.
+ */
+export interface CitationNumbersSetting {
+  citationNumbers: boolean;
+}
+
 /** Word's single line spacing for common fonts: a line is this many times the text's size. */
 export const SINGLE_LINE = 1.15;
 

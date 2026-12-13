@@ -3,12 +3,17 @@
  * judged from where a Note is. The core decides what is read and filed; this only says so.
  */
 import {
+  ALL_SHARED_ID,
   CITATION_NODE,
+  type DocumentGroupAssignment,
   type DocumentWall,
   type LibraryGroup,
+  NOT_IN_A_FOLDER_ID,
   type SearchScope,
 } from "../../core/api";
+import { createWallGate, type WallGate } from "../../core/checkRecord/wallGate";
 import type { NodeJSON } from "../../shared/blockJson";
+import type { SourceDocument } from "../../shared/sources";
 import { folderPathLabel, folderWallOf } from "./folders";
 import type { Translate } from "./objects";
 
@@ -16,6 +21,7 @@ import type { Translate } from "./objects";
 export interface WallLibrary {
   groups: readonly Pick<LibraryGroup, "id" | "name" | "parentId" | "keepInside">[];
   documentWalls?: Readonly<Record<string, DocumentWall>>;
+  assignments?: readonly Pick<DocumentGroupAssignment, "documentId" | "groupId">[];
 }
 type Walls = WallLibrary | null;
 
@@ -91,16 +97,104 @@ export function wallLines(t: Translate, entered: string | null, left: readonly s
  * wall of its own, as the core reads it.
  */
 export function keptInsideName(
-  library: Walls,
+  library: Walls | undefined,
   documentId: string | null,
   folderId: string | null,
 ): string | null {
-  if (documentId === null || library === null) return null;
+  if (documentId === null || !library) return null;
   const wallId = documentWalls(library).get(documentId)?.wallId;
   if (wallId === undefined) return null;
   const own = folderId === null ? null : folderWallOf(library.groups, folderId);
   if (own === wallId) return null;
   return library.groups.find((group) => group.id === wallId)?.name ?? null;
+}
+
+/** Whether any kept-inside Folder exists outside `folderId`'s own wall (#4059); fails closed until Library state loads. */
+export function hasWallOutsideFolder(library: Walls | undefined, folderId: string | null): boolean {
+  if (!library) return true;
+  const own = folderId === null ? null : folderWallOf(library.groups, folderId);
+  return library.groups.some((group) => group.keepInside && group.id !== own);
+}
+
+/** Shared WallGate for renderer outputs; fails closed when Library state has not loaded (#4059). */
+export function rendererWallGate(
+  library: Walls | undefined,
+  documents: readonly SourceDocument[] | null | undefined,
+  folderId: string | null,
+  reach?: ReadonlySet<string> | null,
+): WallGate {
+  if (!library) {
+    return createWallGate({
+      documents: documents ?? [],
+      ...(reach !== undefined && { reach }),
+      keptInside: () => "",
+      hasWall: true,
+    });
+  }
+  return createWallGate({
+    documents: documents ?? [],
+    ...(reach !== undefined && { reach }),
+    keptInside: (id) => keptInsideName(library, id, folderId),
+    hasWall: hasWallOutsideFolder(library, folderId),
+  });
+}
+
+/** Documents a connected agent's `folderIds` reach in the renderer; fails closed when inputs are missing (#4059). */
+export function rendererAgentReach(
+  library: Walls | undefined,
+  documents: readonly SourceDocument[] | null | undefined,
+  folderIds: readonly string[] | undefined,
+): Set<string> {
+  if (!library || !documents || !Array.isArray(folderIds)) return new Set();
+  const { groups } = library;
+  const reachedFolders = new Set<string>();
+  if (folderIds.includes(ALL_SHARED_ID)) {
+    for (const group of groups) {
+      if (folderWallOf(groups, group.id) === null) reachedFolders.add(group.id);
+    }
+    reachedFolders.add(NOT_IN_A_FOLDER_ID);
+  } else {
+    const byId = new Map(groups.map((group) => [group.id, group]));
+    const insideGrant = (groupId: string, grantId: string, grantWall: string | null): boolean => {
+      let current: string | null = groupId;
+      while (current !== null) {
+        if (current === grantId) return true;
+        if (folderWallOf(groups, current) !== grantWall) return false;
+        current = byId.get(current)?.parentId ?? null;
+      }
+      return false;
+    };
+    for (const grant of folderIds) {
+      if (grant === NOT_IN_A_FOLDER_ID) {
+        reachedFolders.add(NOT_IN_A_FOLDER_ID);
+        continue;
+      }
+      if (!byId.has(grant)) continue;
+      const grantWall = folderWallOf(groups, grant);
+      for (const group of groups) {
+        if (insideGrant(group.id, grant, grantWall)) reachedFolders.add(group.id);
+      }
+    }
+  }
+  const assignmentByDoc = new Map(
+    (library.assignments ?? []).map((each) => [each.documentId, each.groupId]),
+  );
+  const walls = documentWalls(library);
+  const reach = new Set<string>();
+  for (const doc of documents) {
+    const assigned = assignmentByDoc.get(doc.id);
+    if (assigned !== undefined && assigned !== null) {
+      if (reachedFolders.has(assigned)) reach.add(doc.id);
+      continue;
+    }
+    const wall = walls.get(doc.id);
+    if (wall) {
+      if (reachedFolders.has(wall.wallId)) reach.add(doc.id);
+    } else if (reachedFolders.has(NOT_IN_A_FOLDER_ID)) {
+      reach.add(doc.id);
+    }
+  }
+  return reach;
 }
 
 const citedIn = (node: NodeJSON): string[] => [

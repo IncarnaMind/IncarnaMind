@@ -1,4 +1,5 @@
 import { documentImageUrl } from "../../../shared/documentViewer";
+import type { MessageKey } from "../../../shared/i18n";
 
 /**
  * Reads a picture a Document shows (a Markdown file's from beside it, a
@@ -27,4 +28,24 @@ export function loadDocumentPicture(
     signal.addEventListener("abort", () => request.abort(), { once: true });
     request.send();
   });
+}
+
+/** A labelled box for a picture that isn't shown: its description, and why. */
+export function picturePlaceholder(
+  owner: globalThis.Document,
+  alt: string,
+  note: string,
+  t: (key: MessageKey) => string,
+): HTMLElement {
+  const element = owner.createElement("span");
+  element.className = "document-image-placeholder";
+  element.dataset.quoteSkip = "";
+  const label = owner.createElement("span");
+  label.className = "document-image-placeholder-label";
+  label.textContent = alt || t("viewer.markdown.image");
+  const why = owner.createElement("span");
+  why.className = "document-image-placeholder-note";
+  why.textContent = note;
+  element.append(label, why);
+  return element;
 }

@@ -1,9 +1,10 @@
 import { type Editor, useEditorState } from "@tiptap/react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { findHandle, useHandle } from "../commands/handles";
+import { useFindHandle } from "../commands/handles";
 import { ChevronDownLineIcon, ChevronUpLineIcon, CloseLineIcon } from "../components/icons";
 import { ProblemMark } from "../components/ProblemLine";
+import { useTabPlace } from "../components/tabs/tabItems";
 import { useT } from "../i18n";
 import { useMindTools } from "../mindTools";
 import { asOneStep } from "./editorUndo";
@@ -116,14 +117,17 @@ export function FindBar({ editor, onClose }: { editor: Editor; onClose(): void }
     };
   }, [editor]);
 
+  const place = useTabPlace();
   const handle = useMemo(
     () => ({
       next: () => stepFind(editor, 1),
       previous: () => stepFind(editor, -1),
+      contains: (element: Element | null) =>
+        element !== null && (bar.current?.contains(element) ?? false),
     }),
     [editor],
   );
-  useHandle(findHandle, handle);
+  useFindHandle(place?.tabId, handle);
 
   const close = () => {
     closeFind(editor);

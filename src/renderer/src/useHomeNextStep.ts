@@ -2,13 +2,16 @@ import { useMemo } from "react";
 import type { Mind } from "../../core/api";
 import { useChecks } from "./checks";
 import { useAnswerBeingWritten, useConversations } from "./conversations";
+import { useNewestHandedFile } from "./homeFile";
 import { chooseHomeNextStep, type HomeSavedWord, shownAnswer } from "./homeNextStep";
 import type { NoteReading } from "./noteState";
+import { useHiddenForOwnAi } from "./ownAiPanel";
 import { allExamples, isOwnDocument, useAppStore } from "./store";
 
 /**
  * Home's next step from the data Home already has: the User's most recently updated own note,
- * the Answer in the assistant that no note holds, and the state of their notes. Null while that
+ * the Answer in the assistant that no note holds, the file their AI handed over last, and the
+ * state of their notes. Null while that
  * is not known.
  */
 export function useHomeNextStep(
@@ -18,13 +21,15 @@ export function useHomeNextStep(
   saved: HomeSavedWord | null,
 ) {
   const messages = useConversations((state) => state.messages);
-  const folded = useAppStore((state) => state.layout?.assistant.folded ?? false);
+  const hidden = useHiddenForOwnAi();
+  const folded = useAppStore((state) => state.layout?.assistant.folded ?? false) || hidden;
   const onItsWay = useAnswerBeingWritten() !== null;
   const examples = useAppStore((state) =>
     allExamples(state)
       .map((each) => each.answerId ?? "")
       .join("|"),
   );
+  const file = useNewestHandedFile();
   const running = useChecks((state) => state.running);
   const problems = useChecks((state) => state.problems);
   const hasDocuments = useAppStore((state) =>
@@ -46,6 +51,7 @@ export function useHomeNextStep(
   return chooseHomeNextStep({
     hasDocuments,
     answers: answer ? [answer] : [],
+    file,
     note:
       latest && reading
         ? {

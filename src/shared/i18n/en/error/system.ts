@@ -1,0 +1,16 @@
+export const messages = {
+  "error.system.busy": "Another program is using IncarnaMind’s data.",
+  "error.system.corrupt": "IncarnaMind’s data is damaged.",
+  "error.system.dataFolder": "IncarnaMind couldn’t open its data folder.",
+  "error.system.diskError": "The disk couldn’t be written to.",
+  "error.system.exists": "A file or folder with that name is already there.",
+  "error.system.fileBusy": "A file is open in another program, so close it and try again.",
+  "error.system.full": "The disk is full.",
+  "error.system.gone": "That file or folder isn’t there any more.",
+  "error.system.isFolder": "A folder has that name.",
+  "error.system.nameTooLong": "That name is too long for the file system.",
+  "error.system.notAllowed": "IncarnaMind isn’t allowed to change that file or folder.",
+  "error.system.otherDevice": "That file can’t be written to that folder.",
+  "error.system.tooBig": "The file is too large for that folder.",
+  "error.system.tooManyFiles": "Too many files are open on this computer.",
+} as const satisfies Record<string, string>;

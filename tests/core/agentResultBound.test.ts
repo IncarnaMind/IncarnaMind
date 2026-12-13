@@ -13,7 +13,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
+import { rulesText } from "../../src/core/agents/ownCheck";
 import {
+  CODEX_MIN_EXEC_OUTPUT_TOKENS,
+  CODEX_STARTED_PART_BOUND,
   countLines,
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
@@ -61,6 +64,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -366,7 +370,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     }
   });
 
-  // protects=only the Claude Code a Note's conversation starts reads parts as large as read_passages declares to it, the declared characters within Claude Code's 500,000 and its bytes under them, so a part is never saved to a file in any script; the User's own terminal and every other host keep their part (#3970); fails_when=the declared size passes Claude Code's ceiling, a part's bytes pass what it declares, or a terminal, Codex, OpenCode or an unknown host gets the larger part
+  // protects=only the Claude Code a Note's conversation starts reads parts as large as read_passages declares to it, the declared characters within Claude Code's 500,000 and its bytes under them, so a part is never saved to a file in any script; the User's own terminal and hosts without a verified started bound keep their part (#3970, #3948); fails_when=the declared size passes Claude Code's ceiling, a part's bytes pass what it declares, or an outside terminal, unverified OpenCode or an unknown host gets the larger part
   it("bounds a part of the Claude Code a Note's conversation starts by what its Tool declares", () => {
     const started = partBoundFor("claude-code", true);
     const declared = started.declaredChars ?? 0;
@@ -383,6 +387,151 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const text = character.repeat(1_000);
       expect(text.length).toBeLessThanOrEqual(Buffer.byteLength(text, "utf8"));
     }
+  });
+
+  // protects=a started Codex Note conversation gets the 288,000-byte part bound only when the active delivery path is verified (direct MCP or covering exec budget with no yielded wait), while unverified Codex paths and external Codex keep DEFAULT_RESULT_BOUND (#3948); fails_when=an unverified started Codex path gets more than 32,000 bytes, verified started Codex stays on 32,000 bytes, or CODEX_MIN_EXEC_OUTPUT_TOKENS fails to cover a full part
+  it("gives a started Codex Note conversation 288,000-byte parts only when delivery is verified", () => {
+    expect(partBoundFor("codex")).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", false)).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", false, null, true)).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", true)).toEqual(DEFAULT_RESULT_BOUND);
+    expect(partBoundFor("codex", true, null, false)).toEqual(DEFAULT_RESULT_BOUND);
+    const verified = partBoundFor("codex", true, null, true);
+    expect(verified).toEqual(CODEX_STARTED_PART_BOUND);
+    expect(verified).toEqual({ tokens: 144_000, bytes: 288_000, ceiling: true });
+    expect(verified.declaredChars).toBeUndefined();
+    // Codex counts output tokens as UTF-8 bytes / 4; the minimum exec budget covers a full part with headroom.
+    expect(Math.ceil(verified.bytes / 4)).toBeLessThan(CODEX_MIN_EXEC_OUTPUT_TOKENS);
+    expect(2 * Math.ceil(verified.bytes / 4)).toBeLessThanOrEqual(200_000);
+  });
+
+  // protects=readParts captures the part bound once before the first await and uses that one value for planning, readPart fitting, and MCP result fitting even if delivery verification flips mid-read (#3948); fails_when=verification flipping false->true during refreshLiveTranscripts mixes 288,000 B planning with 32,000 B MCP fitting and clips Passage text without a continuation
+  it("captures one part bound before awaiting refresh so a mid-read verification flip never clips Passages", async () => {
+    const makePassages = (documentId: string, documentName: string, count: number) =>
+      Array.from({ length: count }, (_, position) => ({
+        passageId: `${documentId}.p.${String(position).padStart(4, "0")}`,
+        documentId,
+        documentName,
+        documentKind: "markdown" as const,
+        contentHash: `hash-${documentId}`,
+        pageFrom: null,
+        pageTo: null,
+        position,
+        seq: position,
+        windowFrom: 0,
+        windowTo: 0,
+        text: `MARKER-${documentId}-${position}: ${"Harbour audit summary of berth depth, tides and vessels. ".repeat(20)}`,
+      }));
+    const byDoc = new Map([
+      ["doc-1", makePassages("doc-1", "First log", 35)],
+      ["doc-2", makePassages("doc-2", "Second log", 35)],
+    ]);
+
+    let verified = false;
+    let flipTo: boolean | null = true;
+    const oversizedCalls: { tool: string; size: Measured }[] = [];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["doc-1", "doc-2"],
+        documentsNamed: (ids) =>
+          ids.map((id) => ({
+            id,
+            name: id === "doc-1" ? "First log" : "Second log",
+            kind: "markdown" as const,
+          })),
+        passagesBetween: (documentId, from, to) =>
+          (byDoc.get(documentId) ?? []).slice(from, to + 1),
+        refreshLiveTranscripts: () => {
+          if (flipTo === null) return undefined;
+          const next = flipTo;
+          flipTo = null;
+          return Promise.resolve().then(() => {
+            verified = next;
+            return undefined;
+          });
+        },
+        partBound: () => partBoundFor("codex", true, null, verified),
+      },
+    );
+
+    const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
+      oversizedCalls.push({ tool, size });
+    });
+    const toServer = new PassThrough();
+    const toClient = new PassThrough();
+    await server.connect(new StdioServerTransport(toServer, toClient));
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(pairTransport(toServer, toClient));
+    await client.listTools();
+
+    type PartOut = {
+      part: number;
+      parts: number;
+      plan: string;
+      documents: { documentId: string; passages?: { text: string }[] }[];
+      left?: string;
+    };
+
+    // 1. Starts unverified (32,000 B), flips to verified (288,000 B) during refreshLiveTranscripts:
+    // planning and MCP fitting both use the captured 32,000 B bound with no silent clipping.
+    const firstRes = await client.callTool({
+      name: "read_passages",
+      arguments: { folderId: "coast", part: 1 },
+    });
+    expect((firstRes as { isError?: boolean }).isError ?? false).toBe(false);
+    const first = structured<PartOut>(firstRes);
+    expect(oversizedCalls).toEqual([]);
+    expect(first.left).toBeUndefined();
+    expect(resultFits(first, DEFAULT_RESULT_BOUND)).toBe(true);
+    expect(first.parts).toBeGreaterThan(1);
+
+    const seen = new Set<string>();
+    const collect = (out: PartOut) => {
+      for (const doc of out.documents) {
+        for (const p of doc.passages ?? []) {
+          const m = /MARKER-doc-\d+-\d+/.exec(p.text);
+          if (m?.[0]) seen.add(m[0]);
+        }
+      }
+    };
+    collect(first);
+    for (let part = 2; part <= first.parts; part += 1) {
+      const nextRes = await client.callTool({
+        name: "read_passages",
+        arguments: { folderId: "coast", plan: first.plan, part },
+      });
+      const out = structured<PartOut>(nextRes);
+      expect(out.left).toBeUndefined();
+      collect(out);
+    }
+    expect(seen.size).toBe(70);
+
+    // 2. Starts verified (288,000 B), flips to unverified (32,000 B) during refreshLiveTranscripts:
+    // both Documents return whole in 1 part at the captured 288,000 B bound with no MCP clipping.
+    verified = true;
+    flipTo = false;
+    const secondRes = await client.callTool({
+      name: "read_passages",
+      arguments: { folderId: "coast", part: 1 },
+    });
+    expect((secondRes as { isError?: boolean }).isError ?? false).toBe(false);
+    const second = structured<PartOut>(secondRes);
+    expect(oversizedCalls).toEqual([]);
+    expect(second.left).toBeUndefined();
+    expect(second.parts).toBe(1);
+    expect(resultFits(second, CODEX_STARTED_PART_BOUND)).toBe(true);
+    const secondSeen = new Set<string>();
+    for (const doc of second.documents) {
+      for (const p of doc.passages ?? []) {
+        const m = /MARKER-doc-\d+-\d+/.exec(p.text);
+        if (m?.[0]) secondSeen.add(m[0]);
+      }
+    }
+    expect(secondSeen.size).toBe(70);
+
+    await client.close();
+    await server.close();
   });
 
   // protects=OpenCode's started part bound and per-run tool_output setting derive from one constant with byte headroom and line cap, and only activate on a verified initialize version >= 2.4.2 (#4043); fails_when=a part could exceed OPENCODE_TOOL_OUTPUT bytes or lines, or an older/unreported/outside OpenCode takes more than 48,000 bytes
@@ -1137,9 +1286,27 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         ),
       );
       expect(bigBookHand.status).toBe("not-checked");
-      expect(bigBookHand.mindId).toBeNull();
-      expect(bigBookHand.formulas).toBeNull();
+      expect(bigBookHand.mindId).toMatch(/^file:/);
       expect(bigBookHand.why).toBeTruthy();
+
+      const brokenPdfPath = join(handOverDir, "Broken.pdf");
+      await writeFile(brokenPdfPath, Buffer.alloc(0));
+      const brokenHand = structured<{
+        status: string;
+        mindId: string | null;
+        formulas: unknown;
+        why: string | null;
+      }>(
+        await call(
+          "hand_over_file",
+          { path: brokenPdfPath, folderId: folder.id },
+          "hand_over_file(broken-pdf)",
+        ),
+      );
+      expect(brokenHand.status).toBe("not-checked");
+      expect(brokenHand.mindId).toBeNull();
+      expect(brokenHand.formulas).toBeNull();
+      expect(brokenHand.why).toBeTruthy();
 
       // 11. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
       let remainingSlides: number[] | undefined;
@@ -2953,12 +3120,13 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedCheck.more).toContain("title");
     expect(boundedCheck.more).toContain("Shortened");
 
-    // Cutting `sheets` or `how` on check_mind_yourself keeps existing `more` and names the cut fields.
+    // Cutting `sheets` on check_mind_yourself keeps existing `more`, names the cut field, and leaves
+    // the rules whole.
     const checkWithSheets = {
       mindId: "22222222-2222-2222-2222-222222222222",
       title: "Workbook",
       task: "task-2",
-      how: monster,
+      how: "Judge each sentence by its Passages.",
       sentences: [{ n: 1, text: "Revenue was 10." }],
       sheets: [monster],
       left: 5,
@@ -2967,9 +3135,9 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const boundedCheckSheets = ensureResultFits(checkWithSheets);
     expect(resultFits(boundedCheckSheets)).toBe(true);
     expect(boundedCheckSheets.left).toBe(5);
+    expect(boundedCheckSheets.how).toBe(checkWithSheets.how);
     expect(boundedCheckSheets.more).toContain("5 more sentences remain.");
     expect(boundedCheckSheets.more).toContain("Shortened");
-    expect(boundedCheckSheets.more).toContain("how");
     expect(boundedCheckSheets.more).toContain("sheets");
 
     // On report_check with a shared draw (numeric `left`, `sentences`, AND `next`), cut notice goes into `next`, never `more`.
@@ -3614,13 +3782,53 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
 
   // protects=ensureResultFits honors bound even when protected fields alone overflow build(0, 0), preserving write identity/status; fails_when=fallback returns an oversized object or drops committed-write status
   // protects=a check or report result carrying workbook sheets is cut into its `more` or `next`, never its numeric `left`, and keeps `sheetsNext` even as a bare acknowledgement (#3974); fails_when=the cut notice lands in `left` as text, failing the Tool's output schema, or `sheetsNext` is dropped
+  // protects=ensureResultFits never shortens a check's rules: it trims every other field around them, and when they can't fit whole it throws, which the call logs, rather than send part of them (#4339); fails_when=how is clipped to fit, beside long fields or alone
+  it("never shortens a check's rules: trims all else, and throws rather than send part of them (#4339)", () => {
+    const bound = resultBoundFor("antigravity");
+    const rules = "Judge each sentence by its Passages and say which one it rests on.\n".repeat(80);
+    const beside = ensureResultFits(
+      {
+        mindId: "22222222-2222-2222-2222-222222222222",
+        title: "T".repeat(9_000),
+        task: "task-r",
+        how: rules,
+        sentences: [{ n: 1, text: "Revenue was 10. ".repeat(400) }],
+      },
+      bound,
+    );
+    expect(resultFits(beside, bound)).toBe(true);
+    expect(beside.how).toBe(rules);
+    expect(beside.title.length).toBeLessThan(9_000);
+
+    const whole = rulesText({
+      given: false,
+      folderId: "f",
+      framed: false,
+      sheets: false,
+      notRead: false,
+      rows: false,
+    });
+    expect(resultFits({ how: whole }, bound)).toBe(false);
+    expect(() =>
+      ensureResultFits(
+        {
+          mindId: "22222222-2222-2222-2222-222222222222",
+          task: "task-w",
+          how: whole,
+          sentences: [1, 2, 3, 4, 5].map((n) => ({ n, text: `Sentence ${n}.` })),
+        },
+        bound,
+      ),
+    ).toThrow("doesn't fit its bound of 10000 bytes whole");
+  });
+
   it("keeps sheetsNext and puts the cut notice in more or next when a check result with sheets is cut (#3974)", () => {
     const monster = "表".repeat(15_000);
     const direct = {
       mindId: "22222222-2222-2222-2222-222222222222",
       title: "Workbook",
       task: "task-d",
-      how: monster,
+      how: "Judge each sentence by its Passages.",
       sentences: [{ n: 1, text: "Revenue was 10." }],
       sheets: [monster],
       sheetsNext: 7,
@@ -3651,9 +3859,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedReport.next).toContain("Shortened");
 
     const tight = { tokens: 60, bytes: 240 };
+    const { how: _how, ...withoutRules } = direct;
     const acked = ensureResultFits(
       {
-        ...direct,
+        ...withoutRules,
         extra: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, "v".repeat(20)])),
       },
       tight,
@@ -3834,17 +4043,17 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       folderIds: [folder.id],
       propose: false,
     });
-    const bookPath = await writeSourceFile(sources, "Model.xlsx", book.xlsx());
-    const verified = await core.verifyDocument({
-      path: bookPath,
-      folderId: folder.id,
-      allSheets: true,
-    });
-    if (!verified.ok) throw new Error(`Workbook not verified: ${verified.reason}`);
+    const [model] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Model.xlsx", book.xlsx()),
+    ]);
+    if (!model) throw new Error("Missing Model.xlsx.");
+    await core.assignDocumentGroup(model.id, folder.id);
     const ends: unknown[] = [];
     core.on("agents.ownCheck", (end) => ends.push(end));
     try {
-      await core.checkWithOwnAi(verified.mind.id);
+      expect(await core.checkItem({ item: { kind: "file", documentId: model.id } })).toMatchObject({
+        kind: "own-ai",
+      });
       await expect.poll(() => ends.length, { timeout: 120_000 }).toBeGreaterThan(0);
       if (runError) throw runError;
       expect(ends[0]).toMatchObject({ outcome: "landed", problem: null });

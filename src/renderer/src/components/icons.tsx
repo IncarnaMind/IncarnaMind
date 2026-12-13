@@ -51,11 +51,13 @@ import {
   FileCheck,
   FilePlus,
   FileSearch,
-  Files,
+  FileSpreadsheet,
+  FileText,
+  FileType,
   Folder,
   FolderOpen,
   FolderPlus,
-  GalleryVerticalEnd,
+  Globe,
   GripHorizontal,
   GripVertical,
   Hash,
@@ -68,11 +70,13 @@ import {
   Languages,
   Laptop,
   Layers,
+  LayoutGrid,
   LayoutTemplate,
   Link,
   List,
   ListChevronsUpDown,
   ListCollapse,
+  ListFilter,
   ListIndentDecrease,
   ListIndentIncrease,
   ListOrdered,
@@ -107,6 +111,7 @@ import {
   Play,
   Plug,
   Plus,
+  Presentation,
   Quote,
   RefreshCw,
   RemoveFormatting,
@@ -146,10 +151,12 @@ import {
 } from "lucide-react";
 import * as lockFile from "lucide-react/icons/lock";
 import * as chatFile from "lucide-react/icons/message-square";
+import * as refreshFile from "lucide-react/icons/refresh-cw";
 import * as sparkFile from "lucide-react/icons/sparkle";
 import * as noteFile from "lucide-react/icons/sticky-note";
+import * as xFile from "lucide-react/icons/x";
 import type { JSX, SVGProps } from "react";
-import type { CitationCheck, DocumentKind } from "../../../core/api";
+import type { AiOutputKind, CitationCheck, DocumentKind, HandedFile } from "../../../core/api";
 
 /**
  * Every icon in the app (#3766): one set, Lucide (ISC), imported here and nowhere else. An icon is
@@ -190,7 +197,9 @@ const WIDGET_ICONS = {
   chat: drawingOf(chatFile),
   lock: drawingOf(lockFile),
   note: drawingOf(noteFile),
+  refresh: drawingOf(refreshFile),
   spark: drawingOf(sparkFile),
+  x: drawingOf(xFile),
 };
 export type WidgetIcon = keyof typeof WIDGET_ICONS;
 
@@ -248,12 +257,14 @@ export const DropLineIcon = line(ArrowDownToLine);
 export const ExpandIcon = line(Maximize2);
 export const ExportLineIcon = line(Download);
 export const EyeOffLineIcon = line(EyeOff);
+export const FilterLineIcon = line(ListFilter);
 export const FindSourcesLineIcon = line(FileSearch);
 export const FirstLineIndentIcon = line(PilcrowRight);
 export const FitWidthIcon = line(MoveHorizontal);
 export const FloatLineIcon = line(PictureInPicture2);
 export const FolderLineIcon = line(Folder);
 export const FolderPlusLineIcon = line(FolderPlus);
+export const GlobeLineIcon = line(Globe);
 export const GripIcon = line(GripVertical);
 export const HistoryLineIcon = line(Clock);
 export const HomeLineIcon = line(House);
@@ -264,10 +275,10 @@ export const InfoLineIcon = line(Info);
 export const KeyLineIcon = line(KeyRound);
 export const LineSpacingIcon = line(ListChevronsUpDown);
 /** A stack, as a chat app draws its collections: the bookshelf reads as bars at 16px. */
-export const LibraryLineIcon = line(GalleryVerticalEnd);
+export const GridLineIcon = line(LayoutGrid);
+export const ListLineIcon = line(List);
 export const LinkLineIcon = line(Link);
 export const LockLineIcon = line(Lock);
-export const LooseDocumentsLineIcon = line(Files);
 export const MergeLineIcon = line(Merge);
 export const MicLineIcon = line(Mic);
 export const MicOffLineIcon = line(MicOff);
@@ -373,6 +384,11 @@ export const ZoomInIcon = line(Plus);
 export const ZoomOutIcon = line(Minus);
 
 const PlainDocumentIcon = line(File);
+const CanvasKindGlyph = line(LayoutTemplate);
+const WordFileGlyph = line(FileType);
+const PresentationGlyph = line(Presentation);
+const SpreadsheetGlyph = line(FileSpreadsheet);
+const PdfFileGlyph = line(FileText);
 
 /**
  * A Document, of any kind: one plain page. Its kind is said in words where it matters (the
@@ -380,6 +396,29 @@ const PlainDocumentIcon = line(File);
  */
 export function DocumentLineIcon({ kind, ...props }: IconProps & { kind: DocumentKind }) {
   return <PlainDocumentIcon data-kind={kind} {...props} />;
+}
+
+/** Distinct per-kind icon for Made by AI rows and previews: Note, Canvas, Word, deck, sheet, PDF. */
+export function ArtifactKindIcon({
+  kind,
+  fileKind,
+  ...props
+}: IconProps & { kind: AiOutputKind; fileKind?: HandedFile["kind"] }) {
+  if (kind === "note") return <MindLineIcon data-artifact-icon="note" {...props} />;
+  if (kind === "canvas") return <CanvasKindGlyph data-artifact-icon="canvas" {...props} />;
+  if (kind === "word" || fileKind === "docx") {
+    return <WordFileGlyph data-artifact-icon="word" data-kind={fileKind ?? "docx"} {...props} />;
+  }
+  if (fileKind === "pptx") {
+    return <PresentationGlyph data-artifact-icon="pptx" data-kind="pptx" {...props} />;
+  }
+  if (fileKind === "xlsx") {
+    return <SpreadsheetGlyph data-artifact-icon="xlsx" data-kind="xlsx" {...props} />;
+  }
+  if (fileKind === "pdf") {
+    return <PdfFileGlyph data-artifact-icon="pdf" data-kind="pdf" {...props} />;
+  }
+  return <PlainDocumentIcon data-artifact-icon="file" data-kind={fileKind} {...props} />;
 }
 
 /** The app's mark in the sidebar header: a serif "I" on a 16px ink square. */

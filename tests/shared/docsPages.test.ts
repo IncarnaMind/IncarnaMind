@@ -59,7 +59,6 @@ const QUOTES: readonly DocQuote[] = [
   },
   { page: "check", key: "aiStatement.citations.notFound" },
   { page: "check", key: "editor.ai.checkAgainstDocuments" },
-  { page: "check", key: "verify.command" },
   { page: "check", key: "mindCheck.command" },
   { page: "check", key: "claim.state.supported" },
   { page: "check", key: "claim.working.show" },

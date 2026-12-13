@@ -5,7 +5,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { addAnswer } from "../addToNote";
 import { copyAnswer, notesToAdd } from "../answerEditors";
 import { useAnswers } from "../answers";
-import { agentsToAsk, askOnPill, noModel } from "../askYourAi";
+import { agentsToAsk, askOnPill } from "../askYourAi";
 import { shownDock } from "../assistantPlace";
 import { useComposer } from "../composer";
 import {
@@ -26,7 +26,7 @@ import { assistantTabOf, groupsMerged } from "../layoutSlice";
 import { removedModelNow } from "../modelInUse";
 import { requestModelMenu } from "../modelMenu";
 import { focusNoteAsk, noteAskShownNow } from "../ownAiInNote";
-import { hiddenForOwnAiNow, ownAiPillNow } from "../ownAiPanel";
+import { hiddenForOwnAiNow, noteConnectOf, ownAiOnlyNow, ownAiPillNow } from "../ownAiPanel";
 import { quietAssistantNow } from "../quietAssistant";
 import { exampleMindIds, useAppStore } from "../store";
 import {
@@ -112,14 +112,22 @@ function askOrEdit(): void {
   focusComposer();
 }
 
+const focusVisible = (selector: string, ring = false): (() => void) | null => {
+  const el = typeof document !== "undefined" ? document.querySelector<HTMLElement>(selector) : null;
+  if (!el || el.offsetParent === null) return null;
+  return () => {
+    el.scrollIntoView({ block: "nearest" });
+    el.focus(ring ? RING : undefined);
+  };
+};
+
 /**
  * ⌘J with no model set up and no AI app connected (#3819): leads to the same "Connect your AI"
  * line shown at the example Note's foot or on Home instead of opening the model-setup panel. A
  * profile that already has a model set up is unchanged.
  */
 function noAiConnect(): (() => void) | null {
-  if (!noModel() || agentsToAsk(null).length > 0) return null;
-  if (!quietAssistantNow()) return null;
+  if (!ownAiOnlyNow() || agentsToAsk(null).length > 0 || !quietAssistantNow()) return null;
   const note = noteHandle.current;
   const noteTarget = note && !note.editor.isDestroyed ? noteConnectOf(note.mindId) : null;
   if (noteTarget) {
@@ -128,14 +136,10 @@ function noAiConnect(): (() => void) | null {
       noteTarget.focus(RING);
     };
   }
-  const homeTarget = document.querySelector<HTMLElement>('[data-testid="home-ask-connect"]');
-  if (homeTarget && homeTarget.offsetParent !== null) {
-    return () => {
-      homeTarget.scrollIntoView({ block: "nearest" });
-      homeTarget.focus(RING);
-    };
-  }
-  return () => store().openSettings("ai");
+  return (
+    focusVisible('[data-testid="home-ask-connect"], [data-testid="home-foot-connect"]', true) ??
+    (() => store().openSettings("ai"))
+  );
 }
 
 /**
@@ -154,6 +158,8 @@ function ownAiAsk(): (() => void) | null {
   if (note && !note.editor.isDestroyed && noteAskShownNow(note.mindId)) {
     return () => focusNoteAsk(note.mindId);
   }
+  const homeInput = focusVisible('[data-testid="home-ask-input"]');
+  if (homeInput) return homeInput;
   const connect = note && !note.editor.isDestroyed ? noteConnectOf(note.mindId) : null;
   // ⌘J comes through the app's menu, which the page doesn't count as a key press: without the
   // option, the button takes the focus with no ring.
@@ -172,16 +178,6 @@ function ownAiAsk(): (() => void) | null {
 
 /** Chromium's option, not yet in the DOM types. */
 const RING: FocusOptions & { focusVisible: boolean } = { focusVisible: true };
-
-/** The first action at the foot of a Note none of the User's AIs reads (Move to…, Settings or Connect). */
-const noteConnectOf = (mindId: string): HTMLElement | null => {
-  const id = CSS.escape(mindId);
-  const foot = `[data-testid="note-foot-ask"][data-mind-id="${id}"]`;
-  const example = `.example-line[data-mind-id="${id}"]`;
-  return document.querySelector<HTMLElement>(
-    `${foot} [data-testid="note-ask-connect"], ${example} [data-testid="note-ask-connect"], ${foot} [data-testid="note-ask-move"], ${foot} [data-testid="note-ask-settings"]`,
-  );
-};
 
 /** New chat: the assistant shows a new, empty conversation (an empty one is reused), ready to ask. */
 export function newChat(): void {

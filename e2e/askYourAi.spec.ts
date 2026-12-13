@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -24,7 +25,6 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
-  sidebarFolder,
   urlsOpened,
   useLocalChatModel,
   writeNote,
@@ -147,7 +147,7 @@ const typedIn = (url: string | undefined) =>
   new URL(url ?? "about:blank").searchParams.get("q") ?? "";
 
 test("an agent-only User finds a bare page, the assistant folded and a pill that asks their own AI; the card asks it too", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);
@@ -321,7 +321,7 @@ async function writtenUnchecked(launch: AgentLaunch, title = TITLE): Promise<str
 }
 
 test("Continue in the open chat, from the Ask pill's menu: the line an Ask types is copied, no new chat opens, Claude's app comes forward, and the notice says where to paste (#3588)", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);
@@ -416,7 +416,7 @@ test("Continue in the open chat, from the Ask pill's menu: the line an Ask types
 });
 
 test("with no model, a Document open is what ⌘J asks about, ⌘K offers no Ask, its id waits for the agent, and an agent that finds nothing waiting is not refused", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);
@@ -493,7 +493,7 @@ test("with no model, a Document open is what ⌘J asks about, ⌘K offers no Ask
 });
 
 test("with no model, one press of Check asks the User's own AI and the Note says how it goes until its marks land, each card showing every quote; with no agent it says what a check needs; with a model it checks as before", async () => {
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);
@@ -655,7 +655,7 @@ test("with no model, one press of Check asks the User's own AI and the Note says
 });
 
 test("with no model, a check the User asks of their own AI lands its marks on a Note the User wrote, its cards showing the quotes (#3622)", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);
@@ -673,14 +673,7 @@ test("with no model, a check the User asks of their own AI lands its marks on a 
       [{ text: `${CROSSINGS} ${OVERSTATED}` }, { text: BOOKING }],
       { folderId },
     );
-    const folderRow = sidebarFolder(window, "Tallow Sound Ferries").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await pointAndClick(window, folderRow);
-    }
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
     await checkNote(window);
     await expect.poll(() => urlsOpened(app)).toHaveLength(1);
@@ -762,7 +755,7 @@ test("with no model, a check the User asks of their own AI lands its marks on a 
 });
 
 test("what their own AI makes opens in a tab, in front once the User is in another app, and the app comes to the front with it only after the User asked from IncarnaMind", async () => {
-  const { app, window } = await launchApp(dataDir, { home });
+  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);

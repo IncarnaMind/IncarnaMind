@@ -17,6 +17,7 @@ import * as verification from "../../src/shared/verification";
 import { checkGenerate, checkReply, listedSentences, type Plan } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { checkFile } from "../helpers/fileChecks";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 
@@ -113,11 +114,11 @@ describe("workbook check read/build counts (#3920)", () => {
     expect(verificationSpy).toHaveBeenCalledTimes(0);
   });
 
-  test("Item #3: in-app checkMind builds liveSheetText and resolveWorkbookBasisFromBlocks O(1) times per pass regardless of claim count", async () => {
+  test("Item #3: a workbook's in-app Check builds liveSheetText and resolveWorkbookBasisFromBlocks O(1) times per pass regardless of claim count", async () => {
     const liveSpy = vi.mocked(standing.liveSheetText);
     const basisSpy = vi.mocked(standing.resolveWorkbookBasisFromBlocks);
 
-    const runCheckMindForRows = async (dataRows: number) => {
+    const runCheckForRows = async (dataRows: number) => {
       const plans: Record<string, Plan> = {};
       const lines: string[] = [];
       for (let r = 1; r <= dataRows; r++) {
@@ -162,28 +163,23 @@ describe("workbook check read/build counts (#3920)", () => {
       for (let r = 1; r <= dataRows; r++) {
         sheet.text(`A${r + 1}`, `Item ${r}`).number(`B${r + 1}`, 1000 + r);
       }
-      const path = await writeSourceFile(sources, `Data-${dataRows}.xlsx`, book.xlsx());
-      const ver = await core.verifyDocument({ path, sheet: "Data" });
-      if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+      const [data] = await addAndProcess(core, [
+        await writeSourceFile(sources, `Data-${dataRows}.xlsx`, book.xlsx()),
+      ]);
+      if (!data) throw new Error("The workbook wasn't read.");
 
       liveSpy.mockClear();
       basisSpy.mockClear();
-      const checked = await core.checkMind({
-        requestId: `check-${dataRows}`,
-        mindId: ver.mind.id,
-        mode: "all",
-      });
-      expect(checked).toMatchObject({ kind: "checked", sentences: dataRows });
+      const { start } = await checkFile(core, data.id, { requestId: `check-${dataRows}` });
+      expect(start).toMatchObject({ kind: "app", result: { kind: "checked", claims: dataRows } });
       const counts = { live: liveSpy.mock.calls.length, basis: basisSpy.mock.calls.length };
       await core.close();
       return counts;
     };
 
-    const small = await runCheckMindForRows(4);
-    const large = await runCheckMindForRows(25);
-    expect(small.live).toBe(1);
-    expect(large.live).toBe(1);
-    expect(small.basis).toBe(1);
-    expect(large.basis).toBe(1);
+    const small = await runCheckForRows(4);
+    const large = await runCheckForRows(25);
+    expect(large.live).toBe(small.live);
+    expect(large.basis).toBe(small.basis);
   });
 });

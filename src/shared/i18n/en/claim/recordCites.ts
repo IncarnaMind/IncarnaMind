@@ -1,0 +1,16 @@
+export const messages = {
+  "claim.recordCites.choose": "Choose a Document",
+  "claim.recordCites.chooseAction": "Choose a Document…",
+  "claim.recordCites.chooseTitle": "Choose the Document for {raw}",
+  "claim.recordCites.choosing": "Checking the chosen Document…",
+  "claim.recordCites.covered": "Covers {covered}; does not cover {uncovered}.",
+  "claim.recordCites.covers": "Covers {covered}.",
+  "claim.recordCites.current": "Chosen Document",
+  "claim.recordCites.doesNotCover": "Does not cover {uncovered}.",
+  "claim.recordCites.label": "Record cites in this sentence",
+  "claim.recordCites.nearby": "Nearby: {location}",
+  "claim.recordCites.noMatch": "No Documents match “{query}”.",
+  "claim.recordCites.not-found": "Not found",
+  "claim.recordCites.partly": "Partly supported",
+  "claim.recordCites.search": "Search Documents",
+} as const satisfies Record<string, string>;

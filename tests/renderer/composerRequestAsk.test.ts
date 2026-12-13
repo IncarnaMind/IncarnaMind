@@ -86,6 +86,7 @@ beforeEach(async () => {
     "text/html",
   );
   const window = document.defaultView;
+  Object.assign(window, { location: { search: "?testAssistantPanel=1" } });
   askedInputs = [];
   stoppedAnswers = [];
   agentAsks = [];

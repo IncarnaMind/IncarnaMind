@@ -1,4 +1,3 @@
-import type { Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import {
   type CSSProperties,
@@ -11,25 +10,34 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import type * as Y from "yjs";
 import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
+import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
+import { readMindHandle } from "../../commands/handles";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
 import { core } from "../../core";
 import { redoInNote, undoInNote } from "../../editor/noteUndoKeys";
 import { useT } from "../../i18n";
+import { meetingNoteViewFor } from "../../meetingViews";
 import {
+  askFromStoredTurn,
   askInNote,
   caretOf,
   clearNoteAsk,
+  clearRestoredDraft,
+  consumeRestoredDraft,
+  firstWordsOf,
   focusNoteAsk,
   isGoing,
   listen,
   nearestTo,
   openColumnAt,
+  queuedPreviewOf,
   refreshNoteConversations,
   seedConversationFor,
   seedRunning,
@@ -43,21 +51,32 @@ import {
   useEditedRequests,
   useNoteAgentName,
   useNoteAskShown,
+  useNoteAsks,
   useNoteColumns,
   useNoteConversations,
+  useOtherNoteNotices,
   withGivenBack,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { ChevronRightLineIcon, ConversationLineIcon } from "../icons";
+import { useNoteScopeControl } from "../AskScopeChips";
+import { ChevronRightLineIcon } from "../icons";
 import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
-import { NoteAskPill } from "./NoteAskPill";
+import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
-import { ASKS_NOTHING, focusInPlace, QuestionCard } from "./OwnAsk";
+import {
+  cachedTurnsForFoot,
+  findThisNoteRunningAsk,
+  resolveNoteAskFootState,
+  selectFootConversationIfNeeded,
+} from "./noteAskStop";
+import { NoteAskOtherNotes, NoteAskQueuedStub } from "./OtherNoteRunningLine";
+import { focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
+import { useNoteSelectionQuote } from "./useNoteSelectionQuote";
 
 /**
  * The window's column, where it is drawn while it fits beside the tab groups, and whether it follows
@@ -86,26 +105,25 @@ function useConversationOpen(): boolean {
  * The active conversation follows the User across Notes, and a chip in the input always names the
  * Note the request targets (locked to the originating Note while a request runs).
  */
-export function NoteAsk({ mindId, editor }: { mindId: string; editor: Editor }) {
+export function NoteAsk({ mindId, editor, doc }: { mindId: string; editor: Editor; doc?: Y.Doc }) {
   useReadAgentsToAsk(mindId);
   const shown = useNoteAskShown(mindId);
   if (!shown) return null;
-  return <NoteAskBox mindId={mindId} editor={editor} />;
+  return <NoteAskBox mindId={mindId} editor={editor} doc={doc} />;
 }
 
-function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
+function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; doc?: Y.Doc }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);
   const currentMind = minds.find((each) => each.id === mindId);
   const noteTitle = (currentMind && mindName(currentMind)) || t("mind.untitled");
+  const noteScope = useNoteScopeControl(doc, currentMind?.folderId);
 
   const { pairing, conversationId, seeded, ask } = useActiveConversation(mindId);
   const pairingId = pairing?.id ?? "";
   const runsOn = useNoteAgentName(mindId);
   const words = useNoteColumns((state) => state.draftByMind[mindId] ?? "");
   const carry = useRef<InputCarry | null>(null);
-  const [quote, setQuote] = useState(() => selectedForRequest(editor.state)?.quote ?? "");
-  const [whole, setWhole] = useState(false);
   const open = useConversationOpen();
   const columnOpenWindow = useColumnOpen();
   const tabId = useTabPlace()?.tabId;
@@ -135,29 +153,110 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     );
   }, [conversationId]);
 
-  const working = ask?.state === "working";
-  const going = isGoing(ask);
+  // While the conversation column is open (including its narrow upward fallback), Stop and the
+  // working chip belong to the conversation shown; in a Note's folded foot, they belong to this
+  // Note's own run while another Note's run is named apart (#4230, #4243, #4260).
+  const followsColumn = (place === "column" && columnOpenWindow) || (upward && open);
+  const thisNoteRunningAsk = useNoteAsks((state) =>
+    findThisNoteRunningAsk(state, mindId, pairingId, ask),
+  );
+  const { canStop, stopKey, footAsk, footConversationId, otherRunningAsk } =
+    resolveNoteAskFootState({
+      inColumn: followsColumn,
+      mindId,
+      conversationId,
+      shownAsk: ask,
+      thisNoteRunningAsk,
+    });
+  const working = footAsk?.state === "working";
+  const going = isGoing(footAsk);
   // Read again as a conversation changes in ways no request's state shows.
   const changed = useNoteColumns((state) => state.changed);
-  const turns = useOpenConversation(
+  const turnsCache = useNoteColumns((state) => state.turnsCache);
+  const { turns, allTurns } = useOpenConversation(
     conversationId,
     open,
     `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.checkDoc?.byteLength ?? 0}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${changed}`,
   );
+  const [persistedUnread, setPersistedUnread] = useState<{
+    turnId: string;
+    read: number;
+    total: number;
+  } | null>(null);
+  useEffect(() => {
+    void changed;
+    if (open || ask !== undefined) {
+      setPersistedUnread(null);
+      return;
+    }
+    let alive = true;
+    void core
+      .noteTurnsForMind(mindId)
+      .then((list) => {
+        if (!alive) return;
+        const latestWrite = [...list]
+          .reverse()
+          .find(
+            (turn) =>
+              turn.outcome === "landed" &&
+              (turn.changedCount > 0 ||
+                (turn.steps ?? []).some(
+                  (step) =>
+                    step.kind === "call" &&
+                    step.done !== false &&
+                    (step.tool === "propose_changes" || step.tool === "create_mind"),
+                )),
+          );
+        if (
+          latestWrite &&
+          hasUnreadDocuments(latestWrite.reading) &&
+          latestWrite.reading &&
+          latestWrite.reading.total !== null
+        ) {
+          setPersistedUnread({
+            turnId: latestWrite.id,
+            read: latestWrite.reading.read,
+            total: latestWrite.reading.total,
+          });
+        } else {
+          setPersistedUnread(null);
+        }
+      })
+      .catch(() => {
+        if (alive) setPersistedUnread(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [mindId, open, ask, changed]);
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.
   const shownOpen = open && (!upward || turns !== null);
+  const cachedTurns = cachedTurnsForFoot(footConversationId, conversationId, allTurns, turnsCache);
+  const queuedItems = !shownOpen && going ? queuedPreviewOf(footAsk, cachedTurns) : [];
+  const firstQueuedWords = firstWordsOf(queuedItems[0]?.words ?? "");
+  const otherNotices = useOtherNoteNotices(mindId);
+  const otherNoteNews =
+    !shownOpen &&
+    footAsk !== undefined &&
+    footAsk.mindId !== "" &&
+    footAsk.mindId !== mindId &&
+    footAsk.state !== "working";
   const panelRef = useRef<HTMLDivElement>(null);
   const { heldHeight, setMenuOpen } = useHeldUpwardHeight(
     upward && shownOpen && turns !== null,
     panelRef,
   );
-  const [question] = ask?.state === "working" ? ask.questions : [];
+  const [question] = footAsk?.state === "working" ? footAsk.questions : [];
   // Folded, a question shows its card in the box, which grows over the Note as the conversation
   // does upward, and goes back once it is answered (#3653).
   const asking = question !== undefined && !open;
   // An AI set to ask nothing says so once in the box too, where the User sees it (#3653).
-  const unasking = working && !open && ASKS_NOTHING.has(ask?.mode ?? "") ? ask?.mode : undefined;
+  const unasking = unaskingModeOf(
+    working && !open,
+    footAsk?.mode,
+    footAsk?.client ?? pairing?.client,
+  );
   const floating = (upward && shownOpen) || asking || unasking !== undefined;
   const historyCount = useNoteConversations((state) =>
     pairingId
@@ -167,24 +266,15 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   // With no conversation yet there is nothing to open: no handle, and the box is its input row.
   const kept = historyCount > 0 || conversationId !== null;
 
-  const workingMind = ask?.mindId ? minds.find((each) => each.id === ask.mindId) : undefined;
+  const workingMind = footAsk?.mindId
+    ? minds.find((each) => each.id === footAsk.mindId)
+    : undefined;
   const workingNoteTitle =
     (workingMind && mindName(workingMind)) ||
-    turns?.find((each) => each.mindId === ask?.mindId)?.mindTitle ||
+    turns?.find((each) => each.mindId === footAsk?.mindId)?.mindTitle ||
     t("mind.untitled");
 
-  useEffect(() => {
-    const follow = ({ transaction }: { transaction: Transaction }) => {
-      setQuote(selectedForRequest(editor.state)?.quote ?? "");
-      // Only the User's own selecting brings a quote back: the selection a change to the text moves
-      // is still the one sent or put away.
-      if (!transaction.docChanged) setWhole(false);
-    };
-    editor.on("selectionUpdate", follow);
-    return () => {
-      editor.off("selectionUpdate", follow);
-    };
-  }, [editor]);
+  const { activeQuote, whole, setWhole } = useNoteSelectionQuote(editor, going);
 
   // A sent request's Edit: its words come back to change, about the whole Note, for the words it
   // was about may be gone; the keyboard is at their end. Words the User is typing stay: the
@@ -197,7 +287,8 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       return { byMind: rest };
     });
     const current = useNoteColumns.getState().draftByMind[mindId] ?? "";
-    const next = withGivenBack(current, edited);
+    const effectiveCurrent = consumeRestoredDraft(mindId, current) ? "" : current;
+    const next = withGivenBack(effectiveCurrent, edited);
     if (next === current) return;
     setNoteDraft(mindId, next);
     setWhole(true);
@@ -207,15 +298,16 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       if (field instanceof HTMLTextAreaElement)
         field.setSelectionRange(field.value.length, field.value.length);
     });
-  }, [edited, mindId]);
+  }, [edited, mindId, setWhole]);
 
   const send = async (now = false) => {
     const typed = words.trim();
     if (typed === "" || typed.length > MAX_NOTE_ASK_CHARS) return;
+    const wasOpen = useNoteColumns.getState().open;
     // Sent into a run going, it is about the whole Note: its AI takes no new selection mid-run, so
     // the input shows no quote meanwhile (#3765). While the working chip names another Note, keep
     // sending to that originating Note even if the run finishes moments before the core hears this.
-    const targetMindId = going && ask?.mindId ? ask.mindId : mindId;
+    const targetMindId = going && footAsk?.mindId ? footAsk.mindId : mindId;
     const selected = whole || going ? null : selectedForRequest(editor.state);
     setNoteDraft(mindId, "");
     // The quote goes with the words, as they leave the input.
@@ -238,8 +330,8 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
         },
         {
           ...(tabId !== undefined && { tabId }),
-          ...(seeded && { conversationId }),
-          ...(pairingId !== "" && { pairingId }),
+          ...((seeded || footConversationId !== null) && { conversationId: footConversationId }),
+          ...(footConversationId !== null && pairingId !== "" && { pairingId }),
           ...(going && { intoRunning: true }),
           ...(now && { now: true }),
         },
@@ -250,15 +342,14 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
         (await askFirstAgent(targetMindId, { kind: "question", text: typed })) !== "asked"
       )
         giveBack();
-      // It shows in the conversation as sent, waiting for the AI to take it.
-      if (went === "sent") setColumnOpen(true);
+      // It shows in the conversation as sent, waiting for the AI to take it; if the User
+      // sent from an open conversation and folded it before the core answered, keep it folded.
+      if (went === "sent" && !wasOpen) setColumnOpen(true);
     } catch (error) {
       giveBack();
       useAppStore.getState().reportError(error);
     }
   };
-
-  const stopKey = conversationId ?? mindId;
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -301,8 +392,11 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       }
     }
     if (event.key === "Escape") {
-      if (going) void stopInNote(stopKey);
+      if (event.nativeEvent.isComposing) return;
+      if (canStop && stopKey !== null) void stopInNote(stopKey);
       else if (open) setColumnOpen(false);
+      else if (meetingNoteViewFor(tabId, mindId) !== "transcript")
+        readMindHandle.current?.returnToNote();
       else return;
       event.preventDefault();
       return;
@@ -313,9 +407,13 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     // oldest message held for it.
     const now = pressesKeys("CmdOrCtrl+Enter", event.nativeEvent);
     if (now && words.trim() === "") {
-      if (conversationId) {
-        void sendOldestNow(conversationId).catch(useAppStore.getState().reportError);
+      if (footConversationId) {
+        void sendOldestNow(footConversationId).catch(useAppStore.getState().reportError);
       }
+      return;
+    }
+    if (!now && !open && words.trim() === "" && queuedItems.length > 0) {
+      setColumnOpen(true);
       return;
     }
     void send(now);
@@ -363,7 +461,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       if (
         target instanceof Element &&
         target.closest(
-          '[popover], dialog, [data-testid="note-history-popover"], [data-conversation-toggle], [data-beside-conversation], [data-testid="undo-line"], [data-testid="undo-line-here"], [data-testid="undo-pill"], .change-bar',
+          '[popover], dialog, [data-testid="page-menu"], [data-testid="note-history-popover"], [data-conversation-toggle], [data-beside-conversation], [data-testid="undo-line"], [data-testid="undo-line-here"], [data-testid="undo-pill"], .change-bar, .change-card',
         )
       )
         return;
@@ -373,53 +471,141 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     return () => document.removeEventListener("pointerdown", fold, true);
   }, [upward, open]);
 
-  const line = ask ? (
+  // With no request running, as after a restart, the agent the Note's input runs on.
+  const agent = footAsk?.agent || runsOn || "Claude Code";
+  const storedRanAt =
+    cachedTurns
+      ?.map(
+        (each) =>
+          each.outcome !== "held" && each.outcome !== "waiting" && each.outcome !== "unsent",
+      )
+      .lastIndexOf(true) ?? -1;
+  const storedPreflightTurn =
+    !going && cachedTurns
+      ? cachedTurns
+          .slice(storedRanAt + 1)
+          .filter((each) => each.outcome === "unsent" && each.problem !== null)
+          .at(-1)
+      : undefined;
+  const storedPreflightFailure = storedPreflightTurn
+    ? {
+        ...askFromStoredTurn(storedPreflightTurn, conversationId, agent, pairingId),
+        turnId: null,
+      }
+    : undefined;
+  const lastRanTurn = storedRanAt >= 0 ? cachedTurns?.[storedRanAt] : undefined;
+  const storedFoldedTurn =
+    !shownOpen &&
+    !going &&
+    !footAsk &&
+    lastRanTurn?.mindId === mindId &&
+    (lastRanTurn.outcome === "failed" ||
+      (lastRanTurn.outcome === "stopped" &&
+        lastRanTurn.problem === "app-closed" &&
+        lastRanTurn.changedCount === 0))
+      ? lastRanTurn
+      : undefined;
+  const storedFoldedFailure = storedFoldedTurn
+    ? askFromStoredTurn(storedFoldedTurn, conversationId, agent, pairingId)
+    : undefined;
+  const effectiveAsk = footAsk ?? storedPreflightFailure ?? storedFoldedFailure;
+  const isPreflightFailure =
+    storedPreflightFailure !== undefined && !going && (!footAsk || footAsk.state === "failed");
+  const lineAsk = isPreflightFailure ? storedPreflightFailure : effectiveAsk;
+  const line = lineAsk ? (
     <NoteAskPill
-      ask={ask}
+      ask={lineAsk}
       mindId={mindId}
       editor={editor}
       onOpen={() => {
         // The pressed line goes as the conversation opens: the keyboard goes to the input.
         focusNoteAsk(mindId);
         if (upward) toggle();
-        else openColumnAt(ask.turnId);
+        else openColumnAt(lineAsk.turnId);
       }}
     />
   ) : null;
-  // Open, the conversation shows the line's reply and a failure of its request; a request that
-  // failed before it began has no turn there, so its line stays above the input.
-  const shownLine = shownOpen && !(ask?.state === "failed" && ask.turnId === null) ? null : line;
-  // With no request running, as after a restart, the agent the Note's input runs on.
-  const agent = ask?.agent || runsOn || "Claude Code";
+  // Open, the conversation shows the line's reply and a failure of its request; a preflight
+  // failure whose turn ended unsent keeps its line above the input.
+  const shownLine =
+    shownOpen &&
+    !isPreflightFailure &&
+    !(effectiveAsk?.state === "failed" && effectiveAsk.turnId === null)
+      ? null
+      : line;
   const input = (
     <NoteAskInput
       mindId={mindId}
-      conversationId={conversationId}
+      conversationId={footConversationId}
       noteTitle={noteTitle}
-      workingMindId={going ? (ask?.mindId ?? null) : null}
+      workingMindId={going ? (footAsk?.mindId ?? null) : null}
       workingNoteTitle={workingNoteTitle}
       onOpenWorkingNote={() => {
-        if (ask?.mindId) useAppStore.getState().openMind(ask.mindId);
+        if (footAsk?.mindId) useAppStore.getState().openMind(footAsk.mindId);
       }}
       words={words}
       onWords={(typed) => {
+        clearRestoredDraft(mindId);
         setNoteDraft(mindId, typed);
-        clearNoteAsk(conversationId, mindId, pairingId);
+        clearNoteAsk(footConversationId, mindId, pairingId);
       }}
-      quote={whole || going ? "" : quote}
+      quote={activeQuote}
       onWholeNote={() => setWhole(true)}
+      {...noteScope}
       working={going}
+      canStop={canStop}
       onSend={() => void send()}
-      onStop={() => void stopInNote(stopKey)}
+      onStop={() => {
+        if (stopKey !== null) void stopInNote(stopKey);
+      }}
       onKeyDown={onKeyDown}
       carry={carry}
+      otherNote={
+        <NoteAskOtherNotes
+          otherRunningAsk={otherRunningAsk}
+          otherNotices={otherNotices}
+          shownOpen={shownOpen}
+          mindId={mindId}
+          editor={editor}
+        />
+      }
       // Folded, the box says how to see the conversation again in words, wherever it opens; open,
       // only a line the conversation can't show stays above the input.
       line={
         shownOpen ? (
           shownLine
-        ) : kept || ask ? (
-          <ConversationHandle line={line} onOpen={toggle} />
+        ) : kept || effectiveAsk ? (
+          <ConversationHandle
+            line={otherNoteNews ? null : line}
+            unread={otherNoteNews ? null : persistedUnread}
+            onOpen={() => {
+              if (!otherNoteNews && !line && persistedUnread && !upward) {
+                focusNoteAsk(mindId);
+                openColumnAt(persistedUnread.turnId);
+              } else {
+                toggle();
+              }
+            }}
+          />
+        ) : null
+      }
+      queued={
+        queuedItems.length > 0 ? (
+          <NoteAskQueuedStub
+            count={queuedItems.length}
+            preview={firstQueuedWords}
+            onClick={() => {
+              selectFootConversationIfNeeded(
+                footAsk,
+                footConversationId,
+                pairingId,
+                conversationId,
+              );
+              focusNoteAsk(mindId);
+              if (upward) toggle();
+              else setColumnOpen(true);
+            }}
+          />
         ) : null
       }
       panel={
@@ -431,7 +617,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
                 question={question}
                 agent={agent}
                 mindId={mindId}
-                conversationId={conversationId}
+                conversationId={footConversationId}
               />
             </div>
           </div>
@@ -508,7 +694,15 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
  * The folded box's top row: the AI's line, or "Show conversation" when there is none, and at its
  * end the chevron that opens the conversation.
  */
-function ConversationHandle({ line, onOpen }: { line: ReactNode; onOpen(): void }) {
+function ConversationHandle({
+  line,
+  unread,
+  onOpen,
+}: {
+  line: ReactNode;
+  unread?: { read: number; total: number } | null;
+  onOpen(): void;
+}) {
   const t = useT();
   return (
     <div data-testid="note-ask-handle" className="note-ask-handle">
@@ -519,7 +713,12 @@ function ConversationHandle({ line, onOpen }: { line: ReactNode; onOpen(): void 
           onClick={onOpen}
           className="note-ask-pill note-ask-pill-text"
         >
-          {t("noteAsk.showConversation")}
+          <span>{t("noteAsk.showConversation")}</span>
+          {unread && (
+            <span data-testid="note-ask-unread-foot" className="note-ask-unread">
+              {t("noteAsk.unreadFoot", unread)}
+            </span>
+          )}
         </button>
       )}
       <button
@@ -581,7 +780,7 @@ function useOpenConversation(
   conversationId: string | null,
   open: boolean,
   changed: string,
-): readonly NoteTurn[] | null {
+): { turns: readonly NoteTurn[] | null; allTurns: readonly NoteTurn[] | null } {
   const [read, setRead] = useState<{
     conversationId: string;
     turns: readonly NoteTurn[];
@@ -589,14 +788,9 @@ function useOpenConversation(
     const cached = useNoteColumns.getState().turnsCache;
     return conversationId && cached?.conversationId === conversationId ? cached : null;
   });
-  // Once open, changing conversationId (e.g. a new run receiving its id) keeps the panel mounted.
   const opened = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each request starts and ends.
   useEffect(() => {
-    if (!open) {
-      if (useNoteColumns.getState().turnsCache === null) setRead(null);
-      return;
-    }
     if (conversationId === null) {
       setRead(null);
       return;
@@ -615,50 +809,22 @@ function useOpenConversation(
       current = false;
     };
   }, [conversationId, open, changed]);
+  const cached = useNoteColumns.getState().turnsCache;
+  const allTurns =
+    conversationId === null
+      ? []
+      : read?.conversationId === conversationId
+        ? read.turns
+        : cached?.conversationId === conversationId
+          ? cached.turns
+          : null;
   if (!open) {
     opened.current = false;
-    return null;
+    return { turns: null, allTurns };
   }
-  if (conversationId === null) {
+  if (allTurns !== null) {
     opened.current = true;
-    return [];
+    return { turns: allTurns, allTurns };
   }
-  if (read?.conversationId === conversationId) {
-    opened.current = true;
-    return read.turns;
-  }
-  const cached = useNoteColumns.getState().turnsCache;
-  if (cached?.conversationId === conversationId) {
-    opened.current = true;
-    return cached.turns;
-  }
-  return opened.current ? (read?.turns ?? []) : null;
-}
-
-/**
- * Show conversation, at the Note's top right beside its menu, as the User's AI app has Show chat in
- * its page's header (#3677). It shows wherever the Note has its input, since the conversation is a
- * place to ask too.
- */
-export function NoteConversationButton({ mindId }: { mindId: string }) {
-  const t = useT();
-  const shown = useNoteAskShown(mindId);
-  const open = useColumnOpen();
-  if (!shown) return null;
-  return (
-    <button
-      type="button"
-      data-testid="note-ask-conversation-toggle"
-      data-conversation-toggle=""
-      aria-expanded={open}
-      aria-label={t(open ? "noteAsk.hideConversation" : "noteAsk.showConversation")}
-      title={t(open ? "noteAsk.hideConversation" : "noteAsk.showConversation")}
-      // The input keeps the focus as it moves between the Note's foot and the conversation.
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => setColumnOpen(!open)}
-      className="note-conversation-button"
-    >
-      <ConversationLineIcon />
-    </button>
-  );
+  return { turns: opened.current ? (read?.turns ?? []) : null, allTurns };
 }

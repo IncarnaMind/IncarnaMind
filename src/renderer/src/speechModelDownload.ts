@@ -1,6 +1,7 @@
 import type { Meeting } from "../../core/api";
 import { formatBytes } from "../../shared/bytes";
 import type { useT } from "./i18n";
+import type { AppState } from "./store";
 
 /** How far the speech model's download is, while it isn't on this computer yet. */
 export function speechModelDownload(
@@ -14,3 +15,10 @@ export function speechModelDownload(
       }
     : null;
 }
+
+/** Whether this device turns meeting audio into text itself, so it needs the speech model. */
+export const transcribesHere = (state: AppState) => {
+  if (!state.settings?.localTranscription) return false;
+  const route = state.settings.device.transcriptionRoute ?? null;
+  return route === null || route === "local" || state.embedding?.localOnly === true;
+};

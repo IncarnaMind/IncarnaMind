@@ -91,7 +91,7 @@ async function library(language: keyof typeof LIBRARY): Promise<string[]> {
 
 test("a cited write during a meeting names its sources; in Chinese", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -119,7 +119,7 @@ test("a cited write during a meeting names its sources; in Chinese", async () =>
 
 test("a write stopped halfway names the source of what it wrote", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

@@ -10,6 +10,7 @@ import {
   setOpenClaim,
   useChecks,
 } from "../checks";
+import { isNoteCheckBusy } from "./followClaimCheck";
 import { opinionsIn } from "./opinionLocations";
 import { keepMenuClosed } from "./selectionDismissal";
 
@@ -96,7 +97,7 @@ export function checkOpinion(
   opinion: OpinionCheck,
   place: string,
 ): void {
-  if (editor.isDestroyed || useChecks.getState().running[mindId]) return;
+  if (editor.isDestroyed || isNoteCheckBusy(useChecks.getState().running, mindId)) return;
   const current = opinionChecks(editor, doc).find(
     (each) =>
       each.id === opinion.id &&
@@ -118,5 +119,6 @@ export function checkOpinion(
   void checkSentences(editor, mindId, doc, "check-against-documents", {
     ranges: [current.range],
     part: { id: current.id, span: current.span },
+    followPlace: place,
   });
 }

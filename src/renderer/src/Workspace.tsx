@@ -17,10 +17,9 @@ import { ErrorNotices } from "./components/ErrorNotices";
 import { FeedbackDialog } from "./components/FeedbackDialog";
 import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
-import { HistoryView } from "./components/history/HistoryView";
 import { InfoPanel } from "./components/InfoPanel";
-import { DocumentMoveTo } from "./components/library/DocumentMoveTo";
 import { MindStyleHost } from "./components/MindStyle";
+import { OldConversationSheet } from "./components/OldConversationSheet";
 import { PanelBoundary } from "./components/PanelBoundary";
 import { Peek } from "./components/Peek";
 import { PictureViewer } from "./components/PictureViewer";
@@ -31,10 +30,9 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
-import { SortMenu } from "./components/SortMenu";
 import { TagsDialog } from "./components/TagsDialog";
+import { useUndoEscape } from "./components/UndoLine";
 import { WordImportDialog } from "./components/WordImportDialog";
-import { WorkbookSheetDialog } from "./components/WorkbookSheetDialog";
 import { files } from "./core";
 import { useDragState } from "./dragDrop";
 import { useEscapeToDismiss } from "./escapeDismiss";
@@ -45,11 +43,12 @@ import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
 import { useMeetings } from "./meetings";
+import { legacyAssistantPanelAllowed } from "./ownAiPanel";
 import { importReferenceFile, isReferenceFile } from "./referenceImport";
 import { useAppStore } from "./store";
 import { tabTitle } from "./tabs";
 import { useSidebarSlide } from "./useSidebarSlide";
-import { useWindowWidth } from "./useWindowWidth";
+import { useGroupsMerged, useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
 import { useWebPages } from "./webPages";
 
@@ -74,17 +73,41 @@ function useWindowTitle(): void {
  * Hiding and showing the sidebar (#219, per window in #3937): ⌘\ (Ctrl+\) and View > Hide Sidebar
  * (the "sidebar.toggle" command; the menu's label follows), the title bar's
  * button, and dragging the divider shut. Each window's choice is remembered in its own layout.
+ * While a Document viewer and a Note are both open side-by-side, the sidebar folds away and
+ * comes back when the viewer closes (DESIGN.md, D76).
  */
-function useSidebarControl(userHidden: boolean, beforeSlide: (shows: boolean) => void) {
+function useSidebarControl(
+  userHidden: boolean,
+  viewerBesideNote: boolean,
+  beforeSlide: (shows: boolean) => void,
+) {
   const setSidebar = useAppStore((state) => state.setSidebar);
-  const hidden = userHidden;
-  const state = useRef({ hidden });
-  state.current = { hidden };
+  const [foldedForViewer, setFoldedForViewer] = useState(() => viewerBesideNote && !userHidden);
+  const wasTwoPane = useRef(viewerBesideNote);
+
+  useLayoutEffect(() => {
+    if (wasTwoPane.current === viewerBesideNote) return;
+    wasTwoPane.current = viewerBesideNote;
+    if (viewerBesideNote) {
+      if (!userHidden) {
+        beforeSlide(false);
+        setFoldedForViewer(true);
+      }
+    } else if (foldedForViewer) {
+      beforeSlide(true);
+      setFoldedForViewer(false);
+    }
+  }, [viewerBesideNote, userHidden, foldedForViewer, beforeSlide]);
+
+  const hidden = userHidden || foldedForViewer;
+  const state = useRef({ hidden, userHidden, foldedForViewer });
+  state.current = { hidden, userHidden, foldedForViewer };
   const refocus = useRef(false);
 
   const setHidden = useCallback(
     (next: boolean) => {
-      if (next === state.current.hidden) return;
+      const now = state.current;
+      if (next === now.hidden) return;
       // Hiding what holds the focus takes it to the button that shows it again, however the
       // sidebar is hidden: the button, the shortcut, the View menu, or the divider dragged shut.
       if (next && !refocus.current) {
@@ -92,6 +115,11 @@ function useSidebarControl(userHidden: boolean, beforeSlide: (shows: boolean) =>
         refocus.current = active instanceof HTMLElement && active.closest("#sidebar") !== null;
       }
       beforeSlide(!next);
+      if (!next && now.foldedForViewer) {
+        setFoldedForViewer(false);
+        if (now.userHidden) void setSidebar({ hidden: false });
+        return;
+      }
       void setSidebar({ hidden: next });
     },
     [setSidebar, beforeSlide],
@@ -207,6 +235,7 @@ export function Workspace() {
       : null;
   const windowWidth = useWindowWidth();
   const assistantBeside = useAppStore((state) => {
+    if (!legacyAssistantPanelAllowed()) return 0;
     const place = state.layout?.assistant;
     if (!place || !isSide(shownDock(place, windowWidth))) return 0;
     return (place.folded ? RAIL : SIDE_MIN) + GAP;
@@ -214,15 +243,28 @@ export function Workspace() {
   const openSettings = useAppStore((state) => state.openSettings);
   const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
   const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
+  const merged = useGroupsMerged();
+  const viewerBesideNote = useMemo(() => {
+    if (merged || !layout || layout.groups.length < 2) return false;
+    let hasViewer = false;
+    let hasMind = false;
+    for (const group of layout.groups) {
+      const active = group.tabs.find((tab) => tab.id === group.activeTabId);
+      if (active?.item.kind === "document") hasViewer = true;
+      else if (active?.item.kind === "mind") hasMind = true;
+    }
+    return hasViewer && hasMind;
+  }, [merged, layout]);
   useWindowTitle();
   useKeymap();
   useMeetingHelpInWindow();
   useEditMenu();
   useEscapeToDismiss();
+  useUndoEscape();
   useRememberSidebarWidth(sidebarWidth);
   const workbench = useRef<HTMLDivElement>(null);
   const beforeSlide = useSidebarSlide(workbench);
-  const sidebar = useSidebarControl(sidebarHidden, beforeSlide);
+  const sidebar = useSidebarControl(sidebarHidden, viewerBesideNote, beforeSlide);
   useExportMenu();
   useExamplesMenu();
   const peek = useSidebarPeek(sidebar.hidden, beforeSlide);
@@ -238,9 +280,10 @@ export function Workspace() {
       hidden: sidebar.hidden,
       peeking: peek.peeking,
       toggle: sidebar.toggle,
+      show: () => sidebar.setHidden(false),
       takeRefocus: sidebar.takeRefocus,
     }),
-    [sidebar.hidden, peek.peeking, sidebar.toggle, sidebar.takeRefocus],
+    [sidebar.hidden, peek.peeking, sidebar.toggle, sidebar.setHidden, sidebar.takeRefocus],
   );
   useHandle(sidebarHandle, control);
 
@@ -321,18 +364,15 @@ export function Workspace() {
             className="pointer-events-none fixed top-16 left-[calc(50%-8rem)] size-px"
           />
           <SettingsDialog />
-          <HistoryView />
           <TagsDialog />
           <RequestedDialogs />
-          <SortMenu />
-          <DocumentMoveTo />
           <InfoPanel />
+          <OldConversationSheet />
           <Peek />
           <PictureViewer />
           <AddWebPageDialog />
           <FeedbackDialog />
           <WordImportDialog />
-          <WorkbookSheetDialog />
           <ChatGptWelcomeDialog />
           <CitationStylePickerHost />
           <MindStyleHost />

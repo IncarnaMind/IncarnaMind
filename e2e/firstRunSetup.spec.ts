@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
+import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -14,17 +15,17 @@ import {
   openSettings,
   paletteOffers,
   removeDataFolder,
-  saveProvider,
   setWindowSize,
   startFakePostHog,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * The first run's setup (#3296): a fresh profile opens on three short steps before the example
  * (what the User works on, their AI and meeting transcription), every one skippable. No step
  * sets up a model in IncarnaMind, and Settings › AI with nothing set offers none (#3767). Every launch
- * uses the scripted chat model, and Ollama and the decision model hosts are pointed nowhere, so no
- * key reaches a service. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ * runs with no model set up in the app (#4256), and Ollama and the decision model hosts are pointed
+ * nowhere, so no key reaches a service. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -36,7 +37,7 @@ async function shot(window: Page, name: string): Promise<void> {
 
 /** Nowhere: a request to it fails at once. */
 const NOWHERE = "http://127.0.0.1:9";
-const STAND_INS = { fakeChat: true, ollama: NOWHERE, decisions: NOWHERE } as const;
+const STAND_INS = { ollama: NOWHERE, decisions: NOWHERE } as const;
 
 const bridge = (window: Page) => ({
   settings: () =>
@@ -84,6 +85,7 @@ async function launch(options: Parameters<typeof launchApp>[1] = {}, width = 144
   const launched = await launchApp(dataDir, { ...STAND_INS, firstRunSetup: true, ...options });
   app = launched.app;
   await setWindowSize(launched.app, launched.window, width, 900);
+  await assertNoBuiltInChatModel(launched.window);
   return launched.window;
 }
 
@@ -178,19 +180,20 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
     await again.getByTestId("setup-next").click();
 
     await skipTheRest(window);
-    // The first pick's example is in front (#3791), and both examples are listed, its first.
-    await expectExampleInFront(window);
+    // The first pick's example is in front (#3791), and both examples are listed in All, its first.
+    await expectExampleInFront(window, "contracts");
     await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts.en.title);
-    await expect(exampleRow(window)).toHaveText([
-      EXAMPLE_SETS.contracts.en.title,
-      EXAMPLE_SETS.papers.en.title,
-    ]);
     await expect(window.getByTestId("example-line")).toContainText("Add your own files");
     expect((await bridge(window).settings()).device).toMatchObject({
       work: ["legal", "research"],
       setupFinished: true,
     });
     await shot(window, "after-setup-legal-en-1440");
+    await openAll(window);
+    await expect(exampleRow(window).getByTestId("all-open")).toHaveText([
+      EXAMPLE_SETS.contracts.en.title,
+      EXAMPLE_SETS.papers.en.title,
+    ]);
     expect(posthog.events().map((each) => each.event)).toEqual(["work_picked"]);
   } finally {
     await posthog.close();
@@ -214,7 +217,7 @@ test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads t
   await atStep(window, "ai");
   await skipTheRest(window);
 
-  await expectExampleInFront(window);
+  await expectExampleInFront(window, "credit");
   await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.credit.en.title);
   // With no AI connected and no model, the example's foot says how to ask (#3791).
   await expect(window.getByTestId("note-ask-no-ai")).toHaveText(/Connect your AI to ask/);
@@ -358,23 +361,24 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
   });
 });
 
-// protects=with a provider key already added or On this computer chosen, Finish keeps the chosen transcription route and leaves quiet skip alongside it (#3893); fails_when=a saved key doesn't show Finish or Details, or Finish doesn't save the route; no_claim=network key checks.
+// protects=with a cloud transcription key already added or On this computer chosen, Finish keeps the chosen transcription route and leaves quiet skip alongside it (#3893); fails_when=a saved key doesn't show Finish or Details, or Finish doesn't save the route; no_claim=network key checks.
 test("Meetings step: saved key and On this computer keep the choice on Finish", async () => {
   test.setTimeout(150_000);
-  // Saved OpenAI provider key -> WorksRow + Details fold + Finish keeps "openai".
+  // Saved cloud transcription key (no built-in chat model) -> WorksRow + Details fold + Finish keeps "soniox".
   const firstWindow = await launch();
-  await saveProvider(firstWindow, {
-    kind: "openai",
-    apiKey: "sk-fake-openai-key-0123456789",
-    modelId: "gpt-6-luna",
+  await acceptPlainTextKeys(firstWindow);
+  await firstWindow.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await core.setTranscriptionKey({ route: "soniox", apiKey: "soniox-test-key" });
   });
+  await assertNoBuiltInChatModel(firstWindow);
   await (await atStep(firstWindow, "work")).getByTestId("setup-skip").click();
   await (await atStep(firstWindow, "ai")).getByTestId("setup-skip").click();
   const saved = await atStep(firstWindow, "meetings");
   await expect(saved.getByTestId("setup-transcription-works")).toBeVisible();
   await expect(saved.getByTestId("setup-transcription-key")).toHaveCount(0);
   await expect(saved.getByTestId("setup-transcription-summary")).toContainText(
-    "Audio goes to OpenAI while you record.",
+    "Audio goes to Soniox while you record.",
   );
   await expect(saved.getByTestId("setup-transcription-sends")).toHaveCount(0);
   await expect(saved.getByTestId("setup-skip")).toHaveText("Set up when I record");
@@ -383,7 +387,7 @@ test("Meetings step: saved key and On this computer keep the choice on Finish", 
   await expect(panelOf(firstWindow)).toHaveCount(0);
   expect((await bridge(firstWindow).settings()).device).toMatchObject({
     setupFinished: true,
-    transcriptionRoute: "openai",
+    transcriptionRoute: "soniox",
   });
   await closeApp();
 
@@ -418,6 +422,7 @@ test("Settings › AI with nothing set: Your AI, and no way to set up a model in
   test.setTimeout(120_000);
   const { app: launched, window } = await launchApp(dataDir, { ...STAND_INS, examples: true });
   app = launched;
+  await assertNoBuiltInChatModel(window);
   await openExample(window);
   const settings = await openSettings(window, "ai");
   for (const [language, width] of [

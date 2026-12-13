@@ -756,7 +756,7 @@ onMindEditorOpen((mindId, editor) => {
 
 export type AskedState = "can-undo" | "changed-since" | "undone" | "closed";
 
-const followedOf = (answerId: string, mindId: string) =>
+export const followedOf = (answerId: string, mindId: string) =>
   asked.get(keyOf(answerId, mindId))?.applied?.followed ?? null;
 
 function stateOf(followed: FollowedSteps | null): AskedState {

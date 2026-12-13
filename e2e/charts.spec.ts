@@ -129,7 +129,7 @@ const setLanguage = (window: Page, language: Language) =>
 /** The app, in the language and at the width given, with the report to cite added once a model is set. */
 async function openApp(language: Language, width: number) {
   await writeFile(join(sources, "Acme.pdf"), REPORT);
-  const running = await launchApp(dataDir, { fakeChat: true, home });
+  const running = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await dismissChatSetup(running.window);
   await setLanguage(running.window, language);
   await setWindowSize(running.app, running.window, width, 660);
@@ -749,8 +749,8 @@ for (const [language, width] of [
     await expect(
       window.getByTestId("viewer").locator("[data-quote-highlight]").first(),
     ).toBeVisible();
-    // Back to the chart: in a narrow window the page took the Mind's place, as a tab (⌘1 goes back).
-    if (!(await chart.isVisible())) await window.keyboard.press("ControlOrMeta+1");
+    // Back to the chart: in a narrow window the Document opens as Tab 1 left of the Mind (⌘2 goes back).
+    if (!(await chart.isVisible())) await window.keyboard.press("ControlOrMeta+2");
     if (await point(chart, 2, 1).evaluate((element) => element === document.activeElement)) {
       await window.keyboard.press("Escape");
       await window.keyboard.press("Shift+Tab");

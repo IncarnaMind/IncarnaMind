@@ -1,4 +1,5 @@
 import type { Mind, MindContentSnapshot } from "../../core/api";
+import { noteWriterOf } from "../../shared/noteWriter";
 import {
   type DecodedHomeSnapshot,
   decodeHomeSnapshot,
@@ -10,6 +11,8 @@ import {
 export type HomeNoteTarget = Pick<Mind, "id" | "folderId">;
 export type HomeSharedContext = Omit<HomeReadingContext, "folderId">;
 export type HomeSnapshot = MindContentSnapshot;
+/** A Note's reading, with the outside agent that wrote it whole, if one did (#3306). */
+export type HomeNoteReading = NoteReading & { writer: string | null };
 
 /**
  * Whether the core has worked out what frames the Note's results (`MindContentSnapshot.judged`):
@@ -38,7 +41,7 @@ const sameSnapshot = (a: HomeSnapshot, b: HomeSnapshot) =>
 
 export interface HomeNoteStateReaderOptions {
   readMindContents: (mindIds: readonly string[]) => Promise<HomeSnapshot[]>;
-  onChange: (states: ReadonlyMap<string, NoteReading>) => void;
+  onChange: (states: ReadonlyMap<string, HomeNoteReading>) => void;
   onError: (error: unknown) => void;
   decode?: typeof decodeHomeSnapshot;
 }
@@ -68,7 +71,7 @@ export function createHomeNoteStateReader({
   let contextGen = 0;
 
   const snapshots = new Map<string, CachedSnapshot>();
-  const readings = new Map<string, NoteReading>();
+  const readings = new Map<string, HomeNoteReading>();
   const requestedGen = new Map<string, number>();
   const evalGenByMind = new Map<string, number>();
 
@@ -79,12 +82,13 @@ export function createHomeNoteStateReader({
   const evaluateOne = async (
     mindId: string,
     entry: CachedSnapshot,
-  ): Promise<NoteReading | null> => {
+  ): Promise<HomeNoteReading | null> => {
     try {
-      return await entry.decoded.read({
+      const reading = await entry.decoded.read({
         ...context,
         folderId: folders.get(mindId) ?? null,
       });
+      return { ...reading, writer: noteWriterOf(entry.decoded.doc)?.agent ?? null };
     } catch (error) {
       // One Mind's content this version can't read must not blank every other row's state.
       console.warn(`Couldn't read the state of Mind ${mindId}; its row shows the snippet.`, error);

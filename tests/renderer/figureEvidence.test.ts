@@ -46,7 +46,12 @@ vi.mock("../../src/renderer/src/core", () => ({
 }));
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: {
-    getState: () => ({ documents: [], settings: { language: "en" }, reportError: reported }),
+    getState: () => ({
+      library: { groups: [], documentWalls: {} },
+      documents: [],
+      settings: { language: "en" },
+      reportError: reported,
+    }),
   },
 }));
 

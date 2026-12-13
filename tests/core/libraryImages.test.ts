@@ -5,11 +5,13 @@ import { describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
 import { decisionGroupClassifier } from "../../src/core/library/classifier";
 import { documentPageImages } from "../../src/core/library/pageImages";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, sha256, writeSourceFile } from "../helpers/documents";
 import { startFakeJev } from "../helpers/jev";
 import { proposedFor } from "../helpers/library";
 import { buildPdf } from "../helpers/pdf";
+
+enableBackgroundTaggingForTests();
 
 describe("Library PDF page images", () => {
   test.each([1, 2])(

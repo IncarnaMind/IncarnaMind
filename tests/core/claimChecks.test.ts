@@ -2689,4 +2689,24 @@ describe("Library field in check prompts and replies (#2525)", () => {
       expect(how).toContain("when a numeric cell carries `grouped`");
     }
   });
+
+  test("asks the own-AI check what the writer asserts once, before the verdicts (#3506)", () => {
+    for (const how of [
+      howToJudge(null, false, false),
+      howToJudge("folder-1", true, true, { sheets: true, rows: true }),
+    ]) {
+      expect(how.match(/^- own view:/gm)).toHaveLength(1);
+      expect(how.match(/^- nothing to check:/gm)).toHaveLength(1);
+      expect(how).not.toContain("- What is the writer's own");
+      expect(how.indexOf("- own view:")).toBeLessThan(how.indexOf("Decide one verdict:"));
+      expect(how).toContain(
+        "A sentence that states what currency, unit or scale the Documents use for their figures is a factual claim about the Documents, never nothing to check.",
+      );
+      expect(how).toContain(
+        "a fact about the world stated there, such as what a standard or rule requires, a date, a period or a figure, is still checked against the Documents",
+      );
+    }
+    expect(judgingRules()).toContain("- What is the writer's own");
+    expect(judgingRules().match(/^- own view:/gm)).toHaveLength(1);
+  });
 });

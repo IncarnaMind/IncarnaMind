@@ -174,7 +174,7 @@ test("⌘Z ⌘Z pressed at once after a merge takes back both links, and nothing
   await expect.poll(async () => (await library(window)).documents).toHaveLength(1);
   await linkFolderFromSidebar(app, window, folder);
   await expect.poll(async () => (await library(window)).documents).toHaveLength(3);
-  await expect(linkedFolderRow(window, "Deals")).toHaveAttribute("data-state", "idle");
+  await expect(linkedFolderRow(window, "Deals")).toHaveAttribute("data-status", "watching");
 
   await leaveText(window);
   await window.keyboard.press("ControlOrMeta+z");
@@ -200,11 +200,11 @@ async function linkAndLocate(app: ElectronApplication, window: Page, merged = fa
   const moved = `${folder} 2026`;
   await rename(folder, moved);
   const row = linkedFolderRow(window, "Deals");
-  await expect(row).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
+  await expect(row).toHaveAttribute("data-status", "unavailable", { timeout: 15_000 });
   await interceptOpenDialog(app, moved);
   await (await openLinkedFolderMenu(row)).getByTestId("linkedFolder.locate").click();
   // Its Folder keeps its name where the folder now is (#3613).
-  await expect(linkedFolderRow(window, "Deals")).toHaveAttribute("data-state", "idle", {
+  await expect(linkedFolderRow(window, "Deals")).toHaveAttribute("data-status", "watching", {
     timeout: 15_000,
   });
   return moved;
@@ -290,7 +290,7 @@ test("⌘Z ⇧⌘Z ⌘Z pressed at once after a merge end with the inner folder 
   const memo = (await library(window)).documents[0];
   await linkFolderFromSidebar(app, window, folder);
   await expect.poll(async () => (await library(window)).documents).toHaveLength(3);
-  await expect(linkedFolderRow(window, "Deals")).toHaveAttribute("data-state", "idle");
+  await expect(linkedFolderRow(window, "Deals")).toHaveAttribute("data-status", "watching");
 
   await leaveText(window);
   await window.keyboard.press("ControlOrMeta+z");

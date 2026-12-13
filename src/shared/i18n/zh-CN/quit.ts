@@ -1,0 +1,25 @@
+import type { messages as english } from "../en/quit";
+
+export const messages = {
+  "quit.copiedElsewhere": "“{name}”的副本保存在“{folder}”中。",
+  "quit.copiedElsewhere.ok": "退出",
+  "quit.unsaved.copyFailed": "副本没能保存。{reason}",
+  "quit.unsaved.copyFailed.details": "详情：{raw}",
+  "quit.unsaved.deck.changed": "“{name}”已在另一个应用里改过。",
+  "quit.unsaved.deck.cloud": "“{name}”仅保存在云端。",
+  "quit.unsaved.deck.copyFailed": "“{name}”的副本没能保存。{reason}",
+  "quit.unsaved.deck.folder": "无法写入文件夹“{folder}”。",
+  "quit.unsaved.deck.full": "磁盘已满。",
+  "quit.unsaved.deck.gone": "“{name}”已不在原来的位置。",
+  "quit.unsaved.deck.locked": "“{name}”正在另一个应用里打开。",
+  "quit.unsaved.deck.read-only": "“{name}”是只读文件。",
+  "quit.unsaved.deck.unkept": "无法保留“{name}”的原样。",
+  "quit.unsaved.deck.unreadable": "无法读取“{name}”。",
+  "quit.unsaved.deck.writing": "一份演示文稿仍在保存中。",
+  "quit.unsaved.decks": "有 {count} 处演示文稿改动尚未保存",
+  "quit.unsaved.decks.one": "有 1 处演示文稿改动尚未保存",
+  "quit.unsaved.keep": "保持打开",
+  "quit.unsaved.quit": "仍然退出",
+  "quit.unsaved.title": "有 {count} 处改动尚未保存",
+  "quit.unsaved.title.one": "有 1 处改动尚未保存",
+} satisfies Record<keyof typeof english, string>;

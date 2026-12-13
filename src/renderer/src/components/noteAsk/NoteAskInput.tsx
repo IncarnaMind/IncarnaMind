@@ -2,15 +2,25 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
+  useState,
 } from "react";
+import type { SearchScope } from "../../../../core/api";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
+import { hasSearchScope } from "../../../../shared/searchScope";
+import { cantReadWordingFor } from "../../askNoneNotice";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
+import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
+import { noteScopeOutsideOf } from "../../noteScopeNotice";
+import { useBackgroundAgent } from "../../ownAiInNote";
+import { useAppStore } from "../../store";
+import { NoteScopeChip } from "../AskScopeChips";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
-import { ProblemMark } from "../ProblemLine";
+import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { NoteModeChoice } from "./NoteModeChoice";
 import { NoteModelChoice } from "./NoteModelChoice";
@@ -47,12 +57,18 @@ export function NoteAskInput({
   onWords,
   quote,
   onWholeNote,
+  scope = null,
+  onScopeChange,
+  walledFolderId = null,
   working,
+  canStop = working,
   onSend,
   onStop,
   onKeyDown,
   carry,
+  otherNote = null,
   line = null,
+  queued = null,
   panel = null,
 }: {
   mindId: string;
@@ -65,18 +81,54 @@ export function NoteAskInput({
   onWords(words: string): void;
   quote: string;
   onWholeNote(): void;
+  scope?: SearchScope | null;
+  onScopeChange?(next: SearchScope | null): void;
+  walledFolderId?: string | null;
   working: boolean;
+  canStop?: boolean;
   onSend(): void;
   onStop(): void;
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
   carry: RefObject<InputCarry | null>;
+  otherNote?: ReactNode;
   /** The top row's left part: the AI's line, or the handle that opens the conversation. */
   line?: ReactNode;
+  queued?: ReactNode;
   /** The conversation, opened upward inside the box. */
   panel?: ReactNode;
 }) {
   const t = useT();
   const language = useLanguage();
+  const activePairing = useBackgroundAgent(mindId);
+  const library = useAppStore((state) => state.library);
+  const documents = useAppStore((state) => state.documents);
+  const openSettings = useAppStore((state) => state.openSettings);
+  const tagKey = scope?.tagIds.join(",") ?? "";
+  const [tagDocIds, setTagDocIds] = useState<string[]>([]);
+  useEffect(() => {
+    const tagIds = tagKey ? tagKey.split(",") : [];
+    if (tagIds.length === 0) {
+      setTagDocIds((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    const liveIds = new Set(documents.map((doc) => doc.id));
+    let current = true;
+    void Promise.all(tagIds.map((tagId) => core.listDocuments({ tagId })))
+      .then((lists) => {
+        if (!current) return;
+        setTagDocIds([
+          ...new Set(
+            lists.flatMap((list) => list.map((doc) => doc.id)).filter((id) => liveIds.has(id)),
+          ),
+        ]);
+      })
+      .catch(() => {
+        if (current) setTagDocIds([]);
+      });
+    return () => {
+      current = false;
+    };
+  }, [tagKey, documents]);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
   const composing = useRef<{ words: string; at: number } | null>(null);
@@ -127,11 +179,13 @@ export function NoteAskInput({
       className="note-ask-box"
     >
       {panel}
+      {otherNote}
       {line && (
         <div data-testid="note-ask-top" className="note-ask-top">
           {line}
         </div>
       )}
+      {queued}
       <div data-testid="note-ask-row" className="note-ask-row">
         <TypingTextarea
           ref={input}
@@ -166,7 +220,7 @@ export function NoteAskInput({
           onKeyDown={onKeyDown}
           className="note-ask-input-text"
         />
-        {working && trimmedLength === 0 ? (
+        {canStop && trimmedLength === 0 ? (
           <button
             type="button"
             data-testid="note-ask-stop"
@@ -254,10 +308,58 @@ export function NoteAskInput({
               <span className="truncate">{noteTitle}</span>
             </span>
           )}
+          {!workingElsewhere && scope && hasSearchScope(scope) && onScopeChange && (
+            <NoteScopeChip
+              scope={scope}
+              onClear={() => onScopeChange(null)}
+              walledFolderId={walledFolderId}
+            />
+          )}
         </div>
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />
         <NoteModeChoice mindId={mindId} conversationId={conversationId} />
       </div>
+      {(() => {
+        const outside =
+          !workingElsewhere && scope && hasSearchScope(scope) && activePairing
+            ? noteScopeOutsideOf(
+                scope,
+                activePairing,
+                library?.groups ?? [],
+                documents,
+                library?.assignments,
+                tagDocIds,
+              )
+            : null;
+        if (!outside || !activePairing) return null;
+        const wording = cantReadWordingFor(
+          activePairing.name,
+          outside.target,
+          outside.walled === true,
+        );
+        return (
+          <ProblemLine
+            role="status"
+            testId="note-ask-scope-outside"
+            className="px-3.5 pb-2"
+            action={{
+              label: t("meetings.notesAgent.settings"),
+              testId: "note-ask-scope-settings",
+              onClick: () => openSettings("ai"),
+            }}
+          >
+            {t(wording.key, wording.values)}
+          </ProblemLine>
+        );
+      })()}
+      {activePairing?.client === "custom-acp" && (
+        <p
+          data-testid="note-ask-custom-acp-mode-note"
+          className="px-3.5 pb-2 text-small text-ink-meta"
+        >
+          {t("noteAsk.customAcpModeUnknown", { agent: activePairing.name })}
+        </p>
+      )}
     </div>
   );
 }

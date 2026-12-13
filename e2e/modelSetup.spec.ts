@@ -20,7 +20,6 @@ import {
   pointAndClick,
   recordMeeting,
   removeDataFolder,
-  runCommand,
   useCloudChatModel as setCloudChatModel,
   setLanguage,
   useLocalChatModel as setLocalChatModel,
@@ -59,6 +58,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       ollama: "http://127.0.0.1:9",
+      assistantPanel: true,
     });
     try {
       await setWindowSize(app, window, 1280, 800);
@@ -179,13 +179,6 @@ async function removeAnthropic(window: Page): Promise<void> {
   });
 }
 
-/** What Settings › AI's Organize and Tags switch says each new Document sends, and to whom. */
-function organizeWords(settings: Locator): Promise<string> {
-  return settings
-    .getByTestId("tagging-automatic-sends")
-    .evaluate((line) => (line as HTMLElement).innerText);
-}
-
 // A role model, one that is no role, and one the User added: each saved for sorting.
 const SORTING_MODELS = [
   { modelId: "claude-haiku-5-5", model: "Claude Haiku 5.5" },
@@ -196,7 +189,7 @@ const SORTING_MODELS = [
 for (const language of ["en", "zh-CN"] as const) {
   for (const { modelId, model } of SORTING_MODELS) {
     test(`Settings › AI says the same of ${model} saved for sorting when it isn't the chat default (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       try {
         await setWindowSize(app, window, 1280, 800);
         await acceptPlainTextKeys(window);
@@ -224,24 +217,14 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(settings.getByTestId("models-sorting").locator("option:checked")).toHaveText(
           model,
         );
-        const words = await organizeWords(settings);
-        expect(words).toContain(
-          translate(language, "setup.sorting.sendsWhenOn", { service: "Anthropic" }),
-        );
-        expect(words).not.toContain(translate(language, "setup.sorting.chatHere", { model }));
+        await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
 
         // Anthropic is removed with Settings open: sorting goes back to Automatic (#2693), and the
-        // line names Automatic's pick, never the model that is gone.
+        // picker names Automatic's pick, never the model that is gone.
         await removeAnthropic(window);
-        await expect
-          .poll(() => organizeWords(settings))
-          .toContain(translate(language, "setup.sorting.sendsWhenOn", { service: "OpenAI" }));
-        await expect(
-          settings.getByTestId("models-sorting").locator("option:checked"),
-        ).not.toHaveText(model);
-        const after = await organizeWords(settings);
-        expect(after).not.toContain(model);
-        expect(after).not.toContain("Anthropic");
+        await expect(settings.getByTestId("models-sorting").locator("option:checked")).toHaveText(
+          translate(language, "models.sorting.chat", { model: "GPT-6 Luna" }),
+        );
         const classifier = await window.evaluate(async () => {
           const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
           return (await core.getLibrary()).settings.classifier;
@@ -256,7 +239,7 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const { modelId, shown, cloud } of OLLAMA_MODELS) {
     for (const chatDefault of ["the same", "another"] as const) {
       test(`Settings › AI: a sorting choice on ${modelId}, ${cloud ? "a cloud model" : "a model on this computer"} of one Ollama server, with ${chatDefault} chat default, says what the core says of where it goes (${language})`, async () => {
-        const { app, window } = await launchApp(dataDir, { fakeChat: true });
+        const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
         try {
           await setWindowSize(app, window, 1280, 800);
           await acceptPlainTextKeys(window);
@@ -269,8 +252,7 @@ for (const language of ["en", "zh-CN"] as const) {
           const settings = await openSettings(window, "ai");
           await setLanguage(window, language);
           await expect(settings.getByTestId("models-sorting")).toBeEnabled();
-          await expect.poll(() => organizeWords(settings)).not.toBe("");
-          const words = await organizeWords(settings);
+          await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
           // The core's own answer: where the saved choice goes, and what it registers for tagging.
           const told = await window.evaluate(async () => {
             const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -286,14 +268,6 @@ for (const language of ["en", "zh-CN"] as const) {
           if (cloud) {
             if (told.answer?.kind !== "service") throw new Error("The core says nothing leaves.");
             expect(told.registered).toContain(told.answer.service.id);
-            expect(words).toContain(
-              translate(language, "setup.sorting.sendsWhenOn", {
-                service: told.answer.service.name,
-              }),
-            );
-            expect(words).not.toContain(
-              translate(language, "setup.sorting.chatHere", { model: shown }),
-            );
           } else {
             expect(told.answer?.kind).toBe("here");
             // The same model as Answers reads as "Use {model}"; another, by its name.
@@ -304,20 +278,18 @@ for (const language of ["en", "zh-CN"] as const) {
                 ? translate(language, "models.sorting.chat", { model: shown })
                 : shown,
             );
-            expect(words).toBe(translate(language, "tagging.automatic.local"));
           }
 
-          // Its provider is removed: sorting goes back to Automatic (#2693), and the line names
+          // Its provider is removed: sorting goes back to Automatic (#2693), and the picker names
           // Automatic's pick, never the model that is gone.
           if (chatDefault === "another") {
             await removeOllama(window);
             await expect
               .poll(async () => (await bridge(window).library()).classifier.kind)
               .toBe("automatic");
-            await expect
-              .poll(() => organizeWords(settings))
-              .toContain(translate(language, "setup.sorting.sendsWhenOn", { service: "OpenAI" }));
-            expect(await organizeWords(settings)).not.toContain(shown);
+            await expect(
+              settings.getByTestId("models-sorting").locator("option:checked"),
+            ).toHaveText(translate(language, "models.sorting.chat", { model: "GPT-6 Luna" }));
           }
         } finally {
           await app.close();
@@ -336,7 +308,7 @@ const SORTING_READS = [
 for (const language of ["en", "zh-CN"] as const) {
   for (const { channel, name, atFirst } of SORTING_READS) {
     test(`Settings › AI says in place when ${name} can't be read, ${atFirst ? "at first and " : ""}on a read again (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
       try {
         await setWindowSize(app, window, 1280, 800);
         await acceptPlainTextKeys(window);
@@ -384,7 +356,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › Meetings says a failed read of the services in place, and keeps the saved cloud route (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -455,7 +427,7 @@ async function closeSettingsDialog(window: Page): Promise<void> {
 }
 
 test("Settings › AI offers a cloud route once a key is saved, says what choosing it sends before the choice, and this computer stays chosen until then", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await setWindowSize(app, window, 1100, 900);
     await acceptPlainTextKeys(window);
@@ -521,7 +493,7 @@ const MEETING_ROUTE_LINES = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › AI: Local mode pauses the Meeting transcription line instead of saying where the audio goes, and turning it off brings the line back (${language})`, async () => {
     const said = MEETING_ROUTE_LINES[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1440, 900);
       await acceptPlainTextKeys(window);
@@ -597,7 +569,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Try again keeps the focus as a retry fails again (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -625,7 +597,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a read that fails while the focus is elsewhere leaves it there, and the problem still shows (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -665,7 +637,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a read of the services that was overtaken changes nothing when it fails after a newer one has landed (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -705,7 +677,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a failed read stays with the view that asked: older reads landing with the list change neither its problem nor its Try again (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -743,7 +715,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a view reads once for everything it shows, so its Try again brings back the line, the key rows and the alternatives together (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -803,7 +775,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a key saved while newer reads come back without it shows as saved when the save lands (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -840,7 +812,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a key removed while newer reads still have it shows as removed when the removal lands (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -872,7 +844,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a read the core answered before a removal changes nothing when it arrives after it (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -907,6 +879,7 @@ test("Settings › AI shows the jobs, editable in place, with Quick tasks follow
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1100, 900);
@@ -955,6 +928,7 @@ test("Local mode offers only choices on this computer in Settings › AI, and no
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1100, 900);
@@ -979,6 +953,7 @@ test("call help with no model offers no key field, and the buttons come once a m
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1003,6 +978,7 @@ test("Compare Documents isn't offered with no model, and runs once a model works
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
+    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1048,7 +1024,7 @@ test("Compare Documents isn't offered with no model, and runs once a model works
 // sends and to whom, is on screen before the choice (#2308, ADR-0022's amendment).
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › AI' choice for sorting says what goes once tagging is on, and leaves the switch where it was (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -1069,9 +1045,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
       const select = settings.getByTestId("models-sorting");
       await expect(select.locator("option:checked")).toHaveText("Claude Haiku 5.5");
-      await expect
-        .poll(() => organizeWords(settings))
-        .toContain(translate(language, "setup.sorting.sendsWhenOn", { service: "Anthropic" }));
+      await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
       expect((await bridge(window).library()).automatic).toBe(false);
 
       await select.selectOption({
@@ -1083,89 +1057,6 @@ for (const language of ["en", "zh-CN"] as const) {
           kind: "chat",
           choice: { modelId: "gpt-6-luna" },
         });
-      expect((await bridge(window).library()).automatic).toBe(false);
-    } finally {
-      await app.close();
-    }
-  });
-}
-
-// With a cloud model, sorting and tagging new Documents is on but tags nothing before the User's
-// yes: its switch says what each new Document sends, and to which service, and that it asks first
-// (#2308, #3353). Turned off there, it is the User's no, and ⌘K offers to turn it on again.
-for (const language of ["en", "zh-CN"] as const) {
-  test(`Settings › AI's Organize and Tags switch is on and asks first; off is kept, and ⌘K offers it again (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    try {
-      await setWindowSize(app, window, 1280, 800);
-      await acceptPlainTextKeys(window);
-      await saveAnthropicAsDefault(window, "claude-haiku-5-5");
-      await dismissChatSetup(window);
-      await setLanguage(window, language);
-      expect(
-        await paletteOffers(
-          window,
-          "tagging.turnOn",
-          translate(language, "command.tagging.turnOn"),
-        ),
-      ).toBe(0);
-      // The button that opens Settings is named in English until the language is changed inside it.
-      await setLanguage(window, "en");
-      const settings = await openSettings(window, "ai");
-      await setLanguage(window, language);
-      const toggle = settings.getByTestId("tagging-automatic-organize");
-      const asks = settings.getByTestId("tagging-automatic-asks");
-      await expect(toggle).toBeChecked();
-      await expect(settings.getByTestId("tagging-automatic-sends")).toHaveText(
-        translate(language, "setup.sorting.sendsWhenOn", { service: "Anthropic" }),
-      );
-      await expect(asks).toHaveText(
-        translate(language, "ai.organize.automatic.asks", { service: "Anthropic" }),
-      );
-      expect((await bridge(window).library()).automatic).toBe(false);
-
-      // By keyboard: Space on the switch turns it off, the User's no.
-      await toggle.focus();
-      await window.keyboard.press("Space");
-      await expect(toggle).not.toBeChecked();
-      await expect(asks).toHaveCount(0);
-      expect((await bridge(window).library()).automatic).toBe(false);
-      await closeSettingsDialog(window);
-      expect(
-        await paletteOffers(
-          window,
-          "tagging.turnOn",
-          translate(language, "command.tagging.turnOn"),
-        ),
-      ).toBe(1);
-    } finally {
-      await app.close();
-    }
-  });
-
-  test(`⌘K's Turn on tagging opens Settings › AI at the switch the User turned off, which stays off until pressed (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    try {
-      await setWindowSize(app, window, 1280, 800);
-      await acceptPlainTextKeys(window);
-      await saveAnthropicAsDefault(window, "claude-haiku-5-5");
-      await dismissChatSetup(window);
-      await window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await core.saveLibrarySettings({
-          ...(await core.getLibrary()).settings,
-          automatic: false,
-          turnOn: false,
-        });
-      });
-      await setLanguage(window, language);
-      await runCommand(window, "tagging.turnOn", translate(language, "command.tagging.turnOn"));
-      const toggle = window.getByTestId("tagging-automatic-organize");
-      await expect(toggle).toBeFocused();
-      await expect(toggle).not.toBeChecked();
-      await expect(window.getByTestId("tagging-automatic-sends")).toHaveText(
-        translate(language, "setup.sorting.sendsWhenOn", { service: "Anthropic" }),
-      );
       expect((await bridge(window).library()).automatic).toBe(false);
     } finally {
       await app.close();

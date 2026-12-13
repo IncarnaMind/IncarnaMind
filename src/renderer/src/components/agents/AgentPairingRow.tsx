@@ -11,6 +11,7 @@ import {
 } from "../../../../core/api";
 import { unitsOf } from "../../../../shared/i18n/join";
 import { choiceOfAll, sharedInside } from "../../agentFolders";
+import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
@@ -170,7 +171,7 @@ export function AgentPairingRow({
   const copySettings = async (what: "settings" | "skill") => {
     try {
       const setup = await core.copyAgentSetup(pairing.id);
-      await navigator.clipboard.writeText(what === "skill" ? setup.skill : setup.text);
+      await writeClipboardText(what === "skill" ? setup.skill : setup.text);
       setCopied(what);
     } catch (error) {
       reportError(error);

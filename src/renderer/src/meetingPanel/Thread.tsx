@@ -16,7 +16,7 @@ import { helpItems, helpToKeep, piecesText } from "../helpReply";
 import { translateNow, useT } from "../i18n";
 import { addHelpToNotes, askHelp, askQuestion, helpAsked, useMeetingHelp } from "../meetingHelp";
 import { clockTime } from "../meetingTime";
-import { noModelSetUp } from "../noModelSetUp";
+import { useOwnAiOnly } from "../ownAiPanel";
 import { useAppStore } from "../store";
 
 const bridge = () => window[MEETING_PANEL_BRIDGE_KEY];
@@ -387,8 +387,8 @@ function Suggestion({
   const t = useT();
   const usesExternalAI = useAppStore((state) => !!state.settings?.device.meetingCallHelpAgentId);
   const answer = useHelpAnswer(help);
-  // With no model, the answer came from the User's own AI, and the assistant isn't shown (#3612).
-  const opens = useAppStore((state) => !noModelSetUp(state.chatReadiness));
+  // With the assistant panel retired (#3612, #4255), Open in assistant is hidden unless the test switch allows it.
+  const opens = useOwnAiOnly() === false;
   const [problem, setProblem] = useState<string | null>(null);
   const shown = useRef(true);
   useEffect(() => {

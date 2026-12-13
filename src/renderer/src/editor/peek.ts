@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const PEEK = "citation-peek";
 const SHIFT_PRESS_TAKEN = "citation-shift-press-taken";
+const PRESS = "citation-press";
 
 export function useCitationPeek() {
   const [peeking, setPeeking] = useState(false);
@@ -117,4 +118,34 @@ export function pointedCard(
       } else if (ownToo) pointed = null;
     },
   };
+}
+
+/** Citations side by side whose words were pressed together: their cards, one at a time. */
+export interface CitationRun {
+  /** This card's place among them, from 1, and how many there are. */
+  at: number;
+  total: number;
+  /** The step that showed this card from its neighbour's, whose control keeps the focus. */
+  came?: -1 | 1;
+  /** Shows the card of the Citation before (-1) or after (1) this one instead. */
+  go(step: -1 | 1): void;
+}
+
+/**
+ * The words a Citation follows were pressed (#4155): its card opens at once and stays, as a
+ * press on its marker keeps it. Null closes it, as Esc would.
+ */
+export const pressCitation = (marker: EventTarget, press: { run: CitationRun | null } | null) =>
+  marker.dispatchEvent(new CustomEvent(PRESS, { detail: press }));
+
+/** Listens on a marker for a press on its words (`pressCitation`). */
+export function onPressCitation(
+  marker: EventTarget,
+  listener: (press: { run: CitationRun | null } | null) => void,
+): () => void {
+  const handle = (event: Event) => {
+    if (event instanceof CustomEvent) listener(event.detail as { run: CitationRun | null } | null);
+  };
+  marker.addEventListener(PRESS, handle);
+  return () => marker.removeEventListener(PRESS, handle);
 }

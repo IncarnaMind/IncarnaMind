@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from "react";
+import { clearLastInternalCopy } from "../editor/lastInternalCopy";
 import { dotAfter } from "./metaDot";
 
 /** What a selection across the parts of `line` copies as, on one line: "A · B · C"; null where the browser's copy is right. */
@@ -55,6 +56,7 @@ export function MetaLine({
       onCopy={(event) => {
         const text = selectedAsOneLine(event.currentTarget);
         if (text === null) return;
+        clearLastInternalCopy();
         event.clipboardData.setData("text/plain", text);
         event.preventDefault();
       }}

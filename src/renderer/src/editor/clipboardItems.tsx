@@ -1,6 +1,7 @@
 import { isMacOS } from "@tiptap/core";
 import type { Editor } from "@tiptap/react";
 import type { MessageKey } from "../../../shared/i18n";
+import { execClipboardEdit } from "../clipboard";
 import { keysHere } from "../commands/keymap";
 import { CopyLineIcon, CutIcon, type Icon, PasteIcon } from "../components/icons";
 import { MenuItemParts } from "../components/MenuItemParts";
@@ -37,7 +38,7 @@ export function clipboardEdit(editor: Editor, edit: ClipboardEdit, failed: strin
   // Focused at once, not a frame later as Tiptap's focus does: each acts where the focus is.
   editor.view.focus();
   if (edit === "paste") files.paste();
-  else if (!document.execCommand(edit)) useNotices.getState().showError(new Error(failed));
+  else if (!execClipboardEdit(edit)) useNotices.getState().showError(new Error(failed));
 }
 
 /** Cut, Copy and Paste as the first items of an object's menu opened by a right-click in the text. */

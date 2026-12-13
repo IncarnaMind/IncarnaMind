@@ -4,6 +4,7 @@
  * the Bibliography is added at the end. Numbered, IncarnaMind's own style, keeps its footnotes
  * and is never passed through here.
  */
+import { isWorkbookTextFigure } from "../../shared/calculatedFigures";
 import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import { citedLocation, footnoteSubjectKey } from "../../shared/citations";
 import type { MarkRun } from "../../shared/footnoteNumbers";
@@ -11,12 +12,13 @@ import { translate } from "../../shared/i18n";
 import type { Translate } from "../../shared/locations";
 import { type SourceContext, sourceEntry, sourceKeyOf, sourcesOf } from "../../shared/sources";
 import type { CitationFormatRequest, CitedWork, FormattedCitations, StyledRun } from "../api";
-import { type Block, type Inline, type Pendings, trimTrailingSpace } from "../mindText";
+import { type Block, type Inline, NO_MARKS, type Pendings, trimTrailingSpace } from "../mindText";
 import {
   type FigureInline,
   type FigureWriting,
   figureCited,
   figureSourcesOf,
+  figureWithheldText,
   figureWithNote,
 } from "./figures";
 
@@ -69,6 +71,7 @@ export function sharedNoteOf(inline: Inline, pending = false): string | null {
   if (inline.kind !== "citation" || pending || inline.inserted || inline.deleted) return null;
   return footnoteSubjectKey({
     documentId: inline.work.documentId,
+    documentName: inline.work.documentName ?? null,
     contentHash: inline.work.contentHash ?? null,
     location: inline.work.location,
     unverified: inline.footnote.unverified,
@@ -120,12 +123,16 @@ function clustersIn(content: readonly Inline[]): Cluster[] {
   return found;
 }
 
-/** The clusters in one run of content, and the calculated figures whose inputs a style cites, in order. */
+/** The clusters in one run of content, and the calculated figures whose inputs a style cites or withholds, in order. */
 function citedIn(
   content: readonly Inline[],
+  writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
 ): (Cluster | { start: number; end: number; figure: FigureInline })[] {
   const figures = content.flatMap((inline, start) =>
-    inline.kind === "figure" && (inline.sources === null || figureSourcesOf(inline).length > 0)
+    inline.kind === "figure" &&
+    (inline.sources === null ||
+      figureSourcesOf(inline).length > 0 ||
+      figureWithheldText(inline, writing) !== null)
       ? [{ start, end: start + 1, figure: inline }]
       : [],
   );
@@ -170,8 +177,12 @@ export async function styleCitations(
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
   mapInlines(blocks, (content) => {
-    for (const cited of citedIn(content)) {
+    for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
+        if (figureWithheldText(cited.figure, figures) !== null) {
+          lostFigure = true;
+          continue;
+        }
         const sources = figureSourcesOf(cited.figure).map((source) => source.work);
         if (sources.length > 0) works.push(sources);
         else lostFigure = true;
@@ -204,13 +215,16 @@ export async function styleCitations(
         };
   let next = 0;
   const styled = mapInlines(blocks, (content) => {
-    const clusters = citedIn(content);
+    const clusters = citedIn(content, figures);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];
     let at = 0;
     for (const cluster of clusters) {
       out.push(...content.slice(at, cluster.start));
-      const lost = "figure" in cluster && figureSourcesOf(cluster.figure).length === 0;
+      const lost =
+        "figure" in cluster &&
+        (figureSourcesOf(cluster.figure).length === 0 ||
+          figureWithheldText(cluster.figure, figures) !== null);
       const runs = lost ? [] : runsOf(formatted.clusters[next]?.runs ?? []);
       if (!lost) next++;
       const note = formatted.form === "note";
@@ -282,6 +296,33 @@ export function withFigureNotes(blocks: readonly Block[], figures: FigureWriting
       inline.kind === "figure" ? figureWithNote(inline, figures) : [inline],
     ),
   );
+}
+
+/** Replaces walled workbook text figures with their withheld Folder label in exports that skip `withFigureNotes` (#4059). */
+export function withholdWalledTextFigures(
+  blocks: readonly Block[],
+  writing: Pick<FigureWriting, "gate" | "withheldLabel" | "partsSeparator">,
+): Block[] {
+  if (!writing.gate || writing.gate.seesAllDocuments || !writing.withheldLabel) return [...blocks];
+  const rewriteInline = (inline: Inline): Inline => {
+    if (inline.kind === "figure" && isWorkbookTextFigure(inline.figure)) {
+      const withheld = figureWithheldText(inline, writing);
+      if (withheld !== null) {
+        return {
+          kind: "text",
+          text: withheld,
+          marks: NO_MARKS,
+          ...(inline.inserted && { inserted: inline.inserted }),
+          ...(inline.deleted && { deleted: inline.deleted }),
+        };
+      }
+    }
+    if (inline.kind === "footnote") {
+      return { ...inline, content: inline.content.map(rewriteInline) };
+    }
+    return inline;
+  };
+  return mapInlines(blocks, (content) => content.map(rewriteInline));
 }
 
 /**

@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { expectDocumentStatus } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -57,7 +58,7 @@ async function reports(): Promise<string[]> {
 }
 
 test("“the two main documents” names the two it took, and Use others asks again with the rest under it; in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -140,7 +141,7 @@ async function contractAndMinutes(): Promise<string[]> {
 }
 
 test("a name two Documents fit says which it read and that 1 other matches, and Use others asks again with that one; in Chinese and English", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -184,7 +185,11 @@ test("a name two Documents fit says which it read and that 1 other matches, and 
 });
 
 test("on first run, with the examples there, an Answer from the User's own Mind never cites or names the example's Documents", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, examples: true });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    examples: true,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -193,9 +198,7 @@ test("on first run, with the examples there, an Answer from the User's own Mind 
   await writeFile(path, "# Store notes\n\nOur gross margin rose to 41% in the third quarter.\n");
   // The examples' Documents are listed too, so the helper's count doesn't hold.
   await window.getByTestId("add-documents-input").setInputFiles([path]);
-  await expect(
-    window.getByTestId("document-list-item").filter({ hasText: "Store notes" }),
-  ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+  await expectDocumentStatus(window, "Store notes", "ready", { timeout: 30_000 });
   await newMind(window);
   await window.keyboard.type("Margins");
 
@@ -222,7 +225,11 @@ for (const [language, question, count] of [
 ] as const) {
   // protects=with one Document of the User's and the example's two, “the two main documents” sees one, the User's own, and never the example's two or a Library of three (#1942, #1333); fails_when=the reply asks which two among the example's Documents, or says the Library holds three; no_claim=how a real model words it (the hand test on Claude Haiku 5.5).
   test(`in ${language === "en" ? "English" : "Chinese"}, “the two main documents” sees the User's one, not the example's two (#1942)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, examples: true });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      examples: true,
+      assistantPanel: true,
+    });
     await openExample(window);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -238,9 +245,7 @@ for (const [language, question, count] of [
     await writeFile(path, `# ${name}\n\nThe rent is 1,450 pounds a month.\n`);
     // The example's Documents are listed too, so the helper's count doesn't hold.
     await window.getByTestId("add-documents-input").setInputFiles([path]);
-    await expect(
-      window.getByTestId("document-list-item").filter({ hasText: name }),
-    ).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, name, "ready", { timeout: 30_000 });
     // Three Documents in the Library in all: the two the example made, and this one.
     await expect
       .poll(async () =>

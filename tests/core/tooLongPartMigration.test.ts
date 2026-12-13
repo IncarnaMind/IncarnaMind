@@ -14,13 +14,15 @@ import { openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
 import { failedAnswerLine } from "../../src/renderer/src/problems";
 import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { GIB, QWEN35_9B, TIDES } from "../helpers/localModels";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { startOllamaServer } from "../helpers/ollama";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const upgrade = migrations.find((each) =>
   each.description.startsWith("A failed Answer keeps which part of it was too long"),

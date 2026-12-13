@@ -275,6 +275,7 @@ class PrintWriter {
   private citationMarker(item: Extract<Inline, { kind: "citation" }>, adjacent: boolean): string {
     const subject = {
       documentId: item.work.documentId,
+      documentName: item.work.documentName ?? null,
       contentHash: item.work.contentHash ?? null,
       location: item.work.location,
       unverified: item.footnote.unverified,

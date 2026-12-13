@@ -87,6 +87,11 @@ export interface Verification {
   slides?: Readonly<Record<string, string>>;
   /** A workbook's sheets as the file holds them, by sheet page number, for what its rows are read with (#3506). */
   sheets?: Readonly<Record<string, string>>;
+  /**
+   * A Canvas's check (#4170): `documentId` is the Canvas's id, and `charts` the charts its page
+   * draws, whose figures the check doesn't read.
+   */
+  canvas?: { charts: number };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -212,6 +217,7 @@ function verificationFrom(
     ...(count(value.kept) > 0 && { kept: count(value.kept) }),
     ...(isRecord(value.slides) && { slides: textsOf(value.slides) }),
     ...(isRecord(value.sheets) && { sheets: textsOf(value.sheets) }),
+    ...(isRecord(value.canvas) && { canvas: { charts: count(value.canvas.charts) } }),
   };
 }
 
@@ -250,6 +256,7 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
     ...(verification.kept !== undefined && { kept: verification.kept }),
     ...(verification.slides !== undefined && { slides: { ...verification.slides } }),
     ...(verification.sheets !== undefined && { sheets: { ...verification.sheets } }),
+    ...(verification.canvas && { canvas: { ...verification.canvas } }),
   });
 }
 

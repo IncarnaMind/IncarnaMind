@@ -30,6 +30,12 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
+import {
+  HOSTED_RUN_ENV,
+  HOSTED_SESSION_ARG,
+  refuseEverything,
+  serveSuppressedStandingServer,
+} from "./agentShimHosted";
 
 const AGENT_TOKEN_ENV = "INCARNAMIND_AGENT_TOKEN";
 const AGENT_SOCKET_ENV = "INCARNAMIND_AGENT_SOCKET";
@@ -78,7 +84,13 @@ function equalHex(a: string, b: string): boolean {
 }
 
 const challengeLine = (nonce: string, keyId: string): string =>
-  `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, nonce, keyId })}\n`;
+  `${JSON.stringify({
+    incarnamind: AGENT_CHALLENGE_VERSION,
+    nonce,
+    keyId,
+    pid: process.pid,
+    ppid: process.ppid,
+  })}\n`;
 
 const clientProofLine = (proof: string): string =>
   `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, proof })}\n`;
@@ -306,30 +318,6 @@ function resolveVerifiedEndpoint(socketPath: string): {
   return { ...direct, target: socketPath };
 }
 
-/** Answers every request on stdin with an error saying `message`, until stdin ends. */
-function refuseEverything(message: string): void {
-  let pending = "";
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk: string) => {
-    pending += chunk;
-    for (let end = pending.indexOf("\n"); end !== -1; end = pending.indexOf("\n")) {
-      const line = pending.slice(0, end).trim();
-      pending = pending.slice(end + 1);
-      let request: unknown;
-      try {
-        request = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      // Only requests are answered; notifications have no id.
-      if (typeof request !== "object" || request === null || !("id" in request)) continue;
-      const reply = { jsonrpc: "2.0", id: request.id, error: { code: -32000, message } };
-      process.stdout.write(`${JSON.stringify(reply)}\n`);
-    }
-  });
-  process.stdin.on("end", () => process.exit(0));
-}
-
 function isTransientPipeBusy(error: NodeJS.ErrnoException): boolean {
   return error.code === "EBUSY" || error.code === "EAGAIN" || error.code === "EPIPE";
 }
@@ -488,10 +476,14 @@ function connectWithRetry(socketPath: string, token: string, attempt = 0): void 
   }
 }
 
+const hostedRun = Boolean(process.env[HOSTED_RUN_ENV]?.trim());
+const isHostedSessionServer = process.argv.slice(2).includes(HOSTED_SESSION_ARG);
 const token = process.env[AGENT_TOKEN_ENV];
 const socketPath = process.env[AGENT_SOCKET_ENV];
 
-if (!token || !socketPath) {
+if (hostedRun && !isHostedSessionServer) {
+  serveSuppressedStandingServer();
+} else if (!token || !socketPath) {
   refuseEverything(NOT_SET_UP);
 } else {
   connectWithRetry(socketPath, token);

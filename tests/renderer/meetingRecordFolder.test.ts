@@ -49,9 +49,16 @@ afterEach(() => {
 });
 
 /** A window whose front tab is this Document, which the Library places in `groupId`, if any. */
-function documentInFront(document: Partial<Document>, groupId: string | null) {
+function documentInFront(
+  document: Partial<Document>,
+  groupId: string | null,
+  recordedBefore = true,
+) {
   stores.useAppStore.setState({
-    settings: { device: {}, meetingAudio: "both" } as unknown as Settings,
+    settings: {
+      device: { meetingNoticeAccepted: recordedBefore },
+      meetingAudio: "both",
+    } as unknown as Settings,
     changeLayout: async () => null,
     layout: {
       focusedGroupId: "group",
@@ -81,5 +88,22 @@ describe("Record a meeting with a Document in front", () => {
     documentInFront({ folderId: "linked-folder-on-disk" }, null);
     await stores.useMeetings.getState().record();
     expect(createMeeting).toHaveBeenLastCalledWith(undefined);
+  });
+
+  // protects=the first Record on a device asks first and makes nothing until Start, then files the Note where Record was pressed (#1252); fails_when=the sheet's Start makes nothing, makes two, or files it by what is in front later
+  test("the first Record makes nothing until Start, then files the Note where Record was pressed", async () => {
+    const { useRequests } = await import("../../src/renderer/src/requests");
+    documentInFront({ folderId: null }, "harbour-folder", false);
+    await stores.useMeetings.getState().record();
+    await stores.useMeetings.getState().record();
+    expect(createMeeting).not.toHaveBeenCalled();
+    const start = useRequests.getState().firstRecording;
+    expect(start).not.toBeNull();
+
+    documentInFront({ folderId: null }, null, false);
+    useRequests.getState().clear("firstRecording");
+    start?.();
+    await vi.waitFor(() => expect(createMeeting).toHaveBeenCalledTimes(1));
+    expect(createMeeting).toHaveBeenLastCalledWith({ folderId: "harbour-folder" });
   });
 });

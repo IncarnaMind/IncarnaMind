@@ -1,0 +1,265 @@
+{
+  "recordedFrom": {
+    "binary": "Kimi Code CLI 2.3.1",
+    "command": "kimi acp",
+    "notes": "Real JSON-RPC frames captured from Kimi Code CLI 2.3.1 with a local OpenAI Responses stub in a temporary home. Verified approve_always writes permission.record_approval_result with sessionApprovalRule (exact command or path) to ~/.kimi-code/sessions/<workspace-hash>/<session-id>/agents/main/wire.jsonl and session/load in a new process restores it."
+  },
+  "initializeResult": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true },
+      "sessionCapabilities": {
+        "list": {},
+        "resume": {},
+        "close": {},
+        "delete": {},
+        "fork": {},
+        "additionalDirectories": {}
+      },
+      "mcpCapabilities": { "http": true, "sse": true },
+      "auth": { "logout": {} }
+    },
+    "agentInfo": { "name": "Kimi Code CLI", "version": "2.3.1" }
+  },
+  "sessionNewResult": {
+    "sessionId": "session_a8a4856f-dfba-4181-9a0d-736cb8918bd0",
+    "configOptions": [
+      {
+        "type": "select",
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "currentValue": "stub",
+        "options": [{ "value": "stub", "name": "stub-model" }]
+      },
+      {
+        "type": "select",
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default",
+            "description": "Manual approvals; tools execute normally."
+          },
+          {
+            "value": "plan",
+            "name": "Plan",
+            "description": "Read-only planning; no tool execution."
+          },
+          { "value": "auto", "name": "Auto", "description": "Auto-approve safe operations." },
+          { "value": "yolo", "name": "YOLO", "description": "Auto-approve everything." }
+        ]
+      }
+    ],
+    "modes": {
+      "currentModeId": "default",
+      "availableModes": [
+        {
+          "id": "default",
+          "name": "Default",
+          "description": "Manual approvals; tools execute normally."
+        },
+        { "id": "plan", "name": "Plan", "description": "Read-only planning; no tool execution." },
+        { "id": "auto", "name": "Auto", "description": "Auto-approve safe operations." },
+        { "id": "yolo", "name": "YOLO", "description": "Auto-approve everything." }
+      ]
+    }
+  },
+  "options": [
+    { "optionId": "approve_once", "name": "Approve once", "kind": "allow_once" },
+    { "optionId": "approve_always", "name": "Approve for this session", "kind": "allow_always" },
+    { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+  ],
+  "bash": {
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "0:call_kimi_1",
+      "title": "Bash",
+      "kind": "execute",
+      "status": "pending",
+      "content": [{ "type": "content", "content": { "type": "text", "text": "" } }]
+    },
+    "argsUpdate": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "0:call_kimi_1",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "{\"command\":\"mkdir kimi_out\",\"description\":\"create folder\"}"
+          }
+        }
+      ]
+    },
+    "permissionParams": {
+      "sessionId": "session_a8a4856f-dfba-4181-9a0d-736cb8918bd0",
+      "options": [
+        { "optionId": "approve_once", "name": "Approve once", "kind": "allow_once" },
+        {
+          "optionId": "approve_always",
+          "name": "Approve for this session",
+          "kind": "allow_always"
+        },
+        { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+      ],
+      "toolCall": {
+        "toolCallId": "0:call_kimi_1",
+        "title": "Bash",
+        "content": [
+          {
+            "type": "content",
+            "content": { "type": "text", "text": "Requesting approval to Running: mkdir kimi_out" }
+          }
+        ]
+      }
+    }
+  },
+  "writePlain": {
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "1:call_kimi_2",
+      "title": "Write",
+      "kind": "edit",
+      "status": "pending",
+      "content": [{ "type": "content", "content": { "type": "text", "text": "" } }]
+    },
+    "argsUpdateTemplate": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "1:call_kimi_2",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "{\"path\":\"<CWD>/notes.txt\",\"content\":\"hello\",\"mode\":\"overwrite\"}"
+          }
+        }
+      ]
+    },
+    "permissionParamsTemplate": {
+      "sessionId": "session_a8a4856f-dfba-4181-9a0d-736cb8918bd0",
+      "options": [
+        { "optionId": "approve_once", "name": "Approve once", "kind": "allow_once" },
+        {
+          "optionId": "approve_always",
+          "name": "Approve for this session",
+          "kind": "allow_always"
+        },
+        { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+      ],
+      "toolCall": {
+        "toolCallId": "1:call_kimi_2",
+        "title": "Write",
+        "content": [
+          {
+            "type": "content",
+            "content": { "type": "text", "text": "Requesting approval to Writing <CWD>/notes.txt" }
+          }
+        ]
+      }
+    }
+  },
+  "writeSteering": {
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "2:call_kimi_3",
+      "title": "Write",
+      "kind": "edit",
+      "status": "pending",
+      "content": [{ "type": "content", "content": { "type": "text", "text": "" } }]
+    },
+    "argsUpdateTemplate": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "2:call_kimi_3",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "{\"path\":\"<CWD>/AGENTS.md\",\"content\":\"# rules\",\"mode\":\"overwrite\"}"
+          }
+        }
+      ]
+    },
+    "permissionParamsTemplate": {
+      "sessionId": "session_a8a4856f-dfba-4181-9a0d-736cb8918bd0",
+      "options": [
+        { "optionId": "approve_once", "name": "Approve once", "kind": "allow_once" },
+        {
+          "optionId": "approve_always",
+          "name": "Approve for this session",
+          "kind": "allow_always"
+        },
+        { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+      ],
+      "toolCall": {
+        "toolCallId": "2:call_kimi_3",
+        "title": "Write",
+        "content": [
+          {
+            "type": "content",
+            "content": { "type": "text", "text": "Requesting approval to Writing <CWD>/AGENTS.md" }
+          }
+        ]
+      }
+    }
+  },
+  "edit": {
+    "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "3:call_kimi_4",
+      "title": "Edit",
+      "kind": "edit",
+      "status": "pending",
+      "content": [{ "type": "content", "content": { "type": "text", "text": "" } }]
+    },
+    "argsUpdateTemplate": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "3:call_kimi_4",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "{\"path\":\"<CWD>/existing.txt\",\"old_string\":\"old\",\"new_string\":\"new\"}"
+          }
+        }
+      ]
+    },
+    "permissionParamsTemplate": {
+      "sessionId": "session_a8a4856f-dfba-4181-9a0d-736cb8918bd0",
+      "options": [
+        { "optionId": "approve_once", "name": "Approve once", "kind": "allow_once" },
+        {
+          "optionId": "approve_always",
+          "name": "Approve for this session",
+          "kind": "allow_always"
+        },
+        { "optionId": "reject", "name": "Reject", "kind": "reject_once" }
+      ],
+      "toolCall": {
+        "toolCallId": "3:call_kimi_4",
+        "title": "Edit",
+        "content": [
+          { "type": "diff", "path": "<CWD>/existing.txt", "oldText": "old", "newText": "new" },
+          {
+            "type": "content",
+            "content": {
+              "type": "text",
+              "text": "Requesting approval to Editing <CWD>/existing.txt"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

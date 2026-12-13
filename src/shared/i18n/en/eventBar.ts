@@ -1,0 +1,15 @@
+export const messages = {
+  "eventBar.join": "Join and record",
+  "eventBar.joinTip": "Opens the call’s link and starts recording",
+  "eventBar.label": "The meeting on your calendar",
+  "eventBar.record": "Record",
+  "eventBar.startsIn": "Starts in {n} min",
+  "eventBar.startsNow": "Starting now",
+  "eventBar.today": "Today",
+  "eventBar.tomorrow": "Tomorrow",
+  "eventBar.when": "{day}, {start}–{end}",
+  "eventBar.with1": "with {a}",
+  "eventBar.with2": "with {a} and {b}",
+  "eventBar.withN": "with {a}, {b} and {n} others",
+  "eventBar.yesterday": "Yesterday",
+} as const satisfies Record<string, string>;

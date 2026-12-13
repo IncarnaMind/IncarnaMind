@@ -505,7 +505,7 @@ describe("filing as one Folder, turned off and on (#3613)", () => {
 
   // protects=Undo of turning it on gives a Document Organize had a row for that row back as it was: in no Folder, Organize's, with its state, model and time (#3507); fails_when=Undo leaves it filed by the User, or with no row
   it("Undo of on gives a Document Organize had read its row back", async () => {
-    const { core, files } = await started();
+    const { core, files } = await started([], { adapters: { backgroundTagging: true } });
     const linked = await core.addLinkedFolder(files);
     await core.unbindFolder(boundOf(linked).folder.id, boundOf(linked).filed);
     await writeFile(join(files, "Quay plan.md"), PLAN);
@@ -804,8 +804,8 @@ describe("an agent given a bound Folder (#3507)", () => {
     expect(review).toEqual([expect.objectContaining({ notCited: true })]);
     expect(review[0]?.linkedFolderId).not.toBeNull();
     expect((await filed(core))("Quay review").groupId).toBe(bound.id);
-    const note = (await core.listMinds()).find((each) => each.id === handed.mindId);
-    expect(note?.folderId).toBe(bound.id);
+    const check = await core.readCheckDoc({ kind: "file", documentId: review[0]?.id ?? "" });
+    expect(check?.targetId).toBe(handed.mindId);
   });
 
   // protects=reach is still the Folder's id, read again after the wait for the file: the User taking the bound Folder back while the agent's file is read refuses the hand-over (#3458, #3507); fails_when=a version is kept after the User took the Folder back

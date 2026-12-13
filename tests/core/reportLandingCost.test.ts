@@ -124,15 +124,13 @@ const PROSE = Array.from({ length: 300 }, (_, at) => {
 
 /**
  * Every sentence of a Note but three, each in a row of its own, checked; then two of those reported
- * alone, with the Note's record written by itself just before the second where it has one: how many
- * times each, with the task drawn after it, reads a Block's marks again. The third keeps the check
+ * alone: how many times each, with the task drawn after it, reads a Block's marks again. The third keeps the check
  * open for the last task.
  */
 async function lastTwoReports(
   agent: Awaited<ReturnType<typeof workbookToCheck>>["agent"],
   mindId: string,
   cite: string,
-  writeRecord: (() => Promise<void>) | null,
 ) {
   type Drawn = Given["sentences"][number] & { cell?: string; text: string };
   const keyOf = (each: Drawn) => each.cell ?? each.text;
@@ -180,24 +178,20 @@ async function lastTwoReports(
     given = await draw();
   };
   const first = await marksReadAgain(() => reportAlone(held[0]));
-  const second = await marksReadAgain(async () => {
-    await writeRecord?.();
-    await reportAlone(held[1]);
-  });
+  const second = await marksReadAgain(() => reportAlone(held[1]));
   return [first, second];
 }
 
-it("a report reads again the marks of the Block it marks and no other, in a prose Note of 300 paragraphs and a workbook Note, also after the Note's record is written alone", async () => {
-  // protects=landing a report reads again the marks of only the Block it marked, and a record written without changing its workbook makes nothing read again (#3948); fails_when=a report, or the record written before it, makes any other Block's marks be read again
-  const { core, agent, mindId: workbookId, cite } = await workbookToCheck(300);
+it("a report reads again the marks of the Block it marks and no other, in a prose Note of 300 paragraphs and a workbook's check", async () => {
+  // protects=landing a report reads again the marks of only the Block it marked (#3948); fails_when=a report makes any other Block's marks be read again
+  const { agent, mindId: workbookId, cite } = await workbookToCheck(300);
   const prose = structured<{ mindId: string }>(
     await agent.callTool({
       name: "create_mind",
       arguments: { title: "Schedule notes", markdown: PROSE },
     }),
   );
-  expect(await lastTwoReports(agent, prose.mindId, cite, null), "prose").toEqual([1, 1]);
-  const writeRecord = () => core.setCheckComments(workbookId, true);
-  expect(await lastTwoReports(agent, workbookId, cite, writeRecord), "workbook").toEqual([1, 1]);
+  expect(await lastTwoReports(agent, prose.mindId, cite), "prose").toEqual([1, 1]);
+  expect(await lastTwoReports(agent, workbookId, cite), "workbook").toEqual([1, 1]);
   await agent.close();
 }, 120_000);

@@ -1,0 +1,25 @@
+import type { messages as english } from "../../en/export/failed";
+
+export const messages = {
+  "export.failed.busy": "另一个程序正在使用 IncarnaMind 的数据",
+  "export.failed.corrupt": "IncarnaMind 的数据已损坏",
+  "export.failed.dataFolder": "IncarnaMind 无法打开数据文件夹",
+  "export.failed.dataNotWritable": "IncarnaMind 无法写入数据文件夹",
+  "export.failed.diskError": "磁盘无法写入",
+  "export.failed.exists": "已有同名的文件或文件夹",
+  "export.failed.fileBusy": "“{file}”已在另一个程序中打开，请先关闭它再重试",
+  "export.failed.fileBusyUnnamed": "有文件已在另一个程序中打开，请先关闭它再重试",
+  "export.failed.full": "磁盘已满",
+  "export.failed.gone": "这个文件夹已不存在",
+  "export.failed.isFolder": "已有同名的文件夹",
+  "export.failed.nameTooLong": "文件名太长",
+  "export.failed.notAllowed": "你没有允许在关联文件夹“{folder}”中添加文件",
+  "export.failed.open": "无法打开文件：{reason}",
+  "export.failed.options": "无法保存选项：{reason}",
+  "export.failed.otherDevice": "无法把文件写入那个文件夹",
+  "export.failed.readOnly": "这个文件夹是只读的",
+  "export.failed.save": "无法保存：{reason}",
+  "export.failed.show": "无法显示文件：{reason}",
+  "export.failed.tooBig": "文件太大，这个文件夹放不下",
+  "export.failed.tooManyFiles": "这台电脑打开的文件太多了",
+} satisfies Record<keyof typeof english, string>;

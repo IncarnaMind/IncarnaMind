@@ -43,7 +43,7 @@ async function writeMind(window: Page, title: string, note: string): Promise<voi
 }
 
 test("over changes it can't revise, the assistant changes nothing, says why, and Review shows them; in English and Chinese; the line goes once none wait", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -52,8 +52,9 @@ test("over changes it can't revise, the assistant changes nothing, says why, and
   const editor = window.getByTestId("mind-editor");
   // A rewrite of most of the User's own text waits for them, as an Edit with AI's does.
   await askInAssistant(window, "Rewrite the intro to be clearer");
-  const held = editor.getByTestId("applied-line");
-  await expect(held.getByTestId("applied-discard")).toBeVisible();
+  await expect(editor.locator("ins.proposal-insert").first()).toBeVisible();
+  await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+  await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0);
 
   const refused = await askInAssistant(window, "Could you shorten the summary?");
 
@@ -83,6 +84,7 @@ test("over changes it can't revise, the assistant changes nothing, says why, and
     /无法修改“Q3 review”：其中有 1 处修订待确认/,
   );
 
-  await pointAndClick(window, held.getByTestId("applied-discard"));
+  await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+  await pointAndClick(window, window.getByTestId("change-bar").getByTestId("change-reject"));
   await expect(line).toHaveCount(0);
 });

@@ -20,6 +20,7 @@ import {
   type RunGrant,
 } from "../../src/core/agents/askedChecks";
 import type { AgentCitation } from "../../src/core/agents/citations";
+import type { OwnAiNoteCheckEnd } from "../../src/core/agents/ownRun";
 import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
 import { MAX_PARTED_CHARS } from "../../src/core/agents/readParts";
 import type { KeptRequest } from "../../src/core/agents/requests";
@@ -43,6 +44,7 @@ import {
   type MarkedCitation,
   MIND_CONTENT_FIELD,
   type Mind,
+  NOT_IN_A_FOLDER_ID,
 } from "../../src/core/api";
 import { transcriptUnits } from "../../src/core/documents/formats/vtt";
 import { buildPassages } from "../../src/core/documents/passages";
@@ -59,7 +61,7 @@ describe("refreshing a shared live Transcript", () => {
   // protects=a Folder withdrawn during indexing stays private; fails_when=the pending read returns words or the search consults the withdrawn Transcript
   it.each(["search", "read"] as const)("checks the grant again before a %s", async (tool) => {
     let shared = ["tides"];
-    const refresh = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<readonly string[] | undefined>();
     const search = vi.fn(async () => []);
     const passagesBetween = vi.fn(() => []);
     const refreshLiveTranscripts = vi.fn(() => refresh.promise);
@@ -78,7 +80,7 @@ describe("refreshing a shared live Transcript", () => {
         : access.search({ query: "delivery" });
     expect(refreshLiveTranscripts).toHaveBeenCalledWith(["tides"]);
     shared = [];
-    refresh.resolve();
+    refresh.resolve(undefined);
     if (tool === "read") await expect(reading).rejects.toMatchObject({ problem: "outside-scope" });
     else await expect(reading).resolves.toMatchObject({ passages: [] });
     expect(search).not.toHaveBeenCalled();
@@ -108,6 +110,7 @@ function accessChecking(
   checkNote: AgentAccessDeps["checkNote"],
   clock: () => number = () => 0,
   overrides: Partial<AgentAccessDeps> = {},
+  grant?: RunGrant,
 ) {
   const doc = new Y.Doc();
   recordNoteWriter(doc, {
@@ -151,8 +154,105 @@ function accessChecking(
       clock,
       ...overrides,
     },
+    grant,
   );
 }
+
+describe("check_this_note (#4036)", () => {
+  it.each([
+    ["stopped", "stopped"],
+    ["link", "unavailable"],
+  ] as const)("gives progress, then reports a %s run as %s", async (kind, status) => {
+    const run = Promise.withResolvers<OwnAiNoteCheckEnd>();
+    const check = {
+      startedBy: "conversation" as const,
+      result: run.promise,
+      progress: () => ({ done: 120, total: 500 }),
+      watch: () => () => undefined,
+      stop: () => undefined,
+    };
+    const access = accessChecking(
+      vi.fn(),
+      () => 0,
+      {},
+      {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "note", selection: null, words: "Check this Note.", folder: null },
+        calling: () => ({
+          own: new Set(),
+          asked: () => undefined,
+          called: () => undefined,
+          stopped: () => false,
+          ended: () => undefined,
+          checkThisNote: () => check,
+        }),
+      },
+    );
+    await expect(access.checkThisNote()).resolves.toEqual({
+      status: "running",
+      progress: { done: 120, total: 500 },
+    });
+    run.resolve({ kind });
+    await expect(access.checkThisNote()).resolves.toMatchObject({ status });
+  });
+
+  it("refuses the conversation tool on a standing connection", async () => {
+    const access = accessChecking(vi.fn());
+    await expect(access.checkThisNote()).rejects.toMatchObject({ problem: "invalid" });
+  });
+
+  it("appends the omission notice on landed check_this_note only when chosen Documents were omitted (#4292)", async () => {
+    let omitted = { deleted: 1, walled: 0 };
+    const landed = {
+      kind: "complete" as const,
+      pairing: {
+        id: "pairing",
+        name: "Codex",
+        client: "codex" as const,
+        folderIds: ["coast"],
+        createdAt: AT,
+        lastUsedAt: null,
+        propose: true,
+      },
+      end: { mindId: "note", pairingId: "pairing", outcome: "landed" as const, problem: null },
+    };
+    const makeCheck = () => ({
+      startedBy: "conversation" as const,
+      result: Promise.resolve(landed),
+      progress: () => undefined,
+      watch: () => () => undefined,
+      stop: () => undefined,
+    });
+    const access = accessChecking(
+      vi.fn(),
+      () => 0,
+      { chosenScopeOmitted: () => omitted },
+      {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "note", selection: null, words: "Check this Note.", folder: null },
+        calling: () => ({
+          own: new Set(),
+          asked: () => undefined,
+          called: () => undefined,
+          stopped: () => false,
+          ended: () => undefined,
+          checkThisNote: makeCheck,
+        }),
+      },
+    );
+    const withOmitted = await access.checkThisNote();
+    expect(withOmitted).toMatchObject({
+      status: "checked",
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
+    omitted = { deleted: 0, walled: 0 };
+    const withoutOmitted = await access.checkThisNote();
+    expect(withoutOmitted.status).toBe("checked");
+    expect("message" in withoutOmitted ? withoutOmitted.message : undefined).toBeUndefined();
+  });
+});
 
 const CHECKED: OutsideCheck = {
   asked: true,
@@ -169,11 +269,20 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
           finish = resolve;
         }),
     );
-    const access = accessChecking(checkNote);
-    expect(await access.checkMind({ mindId: "note" })).toMatchObject({ status: "running" });
+    const access = accessChecking(checkNote, () => 0, {
+      chosenScopeOmitted: () => ({ deleted: 1, walled: 0 }),
+    });
+    const running = await access.checkMind({ mindId: "note" });
+    expect(running).toMatchObject({ status: "running" });
+    // Running guard (#4292): never emit the omission notice while the check is still running.
+    expect(running.message).toBeUndefined();
     const second = access.checkMind({ mindId: "note" });
     finish(CHECKED);
-    expect(await second).toMatchObject({ status: "checked", stopped: null });
+    expect(await second).toMatchObject({
+      status: "checked",
+      stopped: null,
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
     expect(checkNote).toHaveBeenCalledTimes(1);
     // Once it has ended, the next call starts a check of what changed since.
     await access.checkMind({ mindId: "note" });
@@ -345,6 +454,109 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     const own = await reportOn(ending([scoped(false)]));
     expect(own.counts).toMatchObject({ supported: 1, notChecked: 0 });
     expect(own.next).toBe(translate("en", "agents.check.counted"));
+  });
+
+  // protects=chosen-scope check marks are counted as supported when chosenScopeWithin confirms the AI reaches every Document in the chosen scope, and masked as notChecked/beyond-reach with countedUnseen when it does not (#4275); fails_when=chosen-scope marks are unconditionally masked as beyond-reach or unconditionally revealed
+  it("counts chosen-scope marks when within reach and masks them when beyond reach", async () => {
+    const chosen = { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b"] };
+    const item = {
+      kind: "sentence" as const,
+      text: "Spring tides come twice a month.",
+      origin: "other" as const,
+      reason: null,
+      row: "supported" as const,
+      result: "supported" as const,
+      says: null,
+      evidence: null,
+      judgedOn: null,
+      toCite: null,
+      check: {
+        model: null,
+        at: "2026-11-01T09:00:00.000Z",
+        scope: { folderId: null, widened: false, chosen },
+      },
+      scope: { folderId: null, widened: false, chosen },
+    };
+    const landed = {
+      marked: 2,
+      unconfirmed: [],
+      unreported: [],
+      unknown: [],
+      changed: [],
+      changesNotKept: [],
+      explainIn: null,
+      evidenceUnkept: [],
+      results: new Map(),
+    };
+    const makeAccess = (covered: boolean) =>
+      accessChecking(
+        async () => CHECKED,
+        () => 0,
+        {
+          chosenScopeWithin: () => covered,
+          checkTask: (_mindId, _reach, _every, _version, _draw, peek) => ({
+            ok: true,
+            value: {
+              task: "t1",
+              sentences: peek ? [] : [{ n: 1, text: item.text, id: "s1" }],
+            },
+          }),
+          landJudged: () => ({ ok: true, value: landed }),
+          checkRecord: async () => ({
+            models: [],
+            sentences: [item, { ...item, text: "Neap tides are smaller." }],
+          }),
+        },
+      );
+
+    const within = makeAccess(true);
+    const { task: t1 } = await within.checkMindYourself({ mindId: "note" });
+    const reportedWithin = await within.reportCheck({
+      mindId: "note",
+      task: t1,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedWithin.counts).toEqual({
+      supported: 2,
+      needLook: 0,
+      notChecked: 0,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedWithin.next).toBe(translate("en", "agents.check.counted"));
+    expect(await within.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 2,
+      notChecked: 0,
+    });
+
+    const outside = makeAccess(false);
+    const { task: t2 } = await outside.checkMindYourself({ mindId: "note" });
+    const reportedOutside = await outside.reportCheck({
+      mindId: "note",
+      task: t2,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedOutside.counts).toEqual({
+      supported: 0,
+      needLook: 0,
+      notChecked: 2,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedOutside.next).toBe(
+      translate("en", "agents.check.countedUnseen.other", { count: 2 }),
+    );
+    expect(await outside.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 0,
+      notChecked: 2,
+      claims: expect.arrayContaining([
+        expect.objectContaining({
+          group: "notChecked",
+          result: "not-checked",
+          reason: "beyond-reach",
+        }),
+      ]),
+    });
   });
 
   // protects=a sentence the check found to be the writer's own view is counted as one, never as supported and never as a claim that needs a look (#3322); fails_when=it is listed among the claims to fix or counted as supported
@@ -1719,6 +1931,196 @@ describe("a phrase search the agent stops (#3970)", () => {
     expect(passagesRead).toBeLessThan(total);
   });
 
+  // protects=a phrase search over many Documents whose total text passes MAX_PARTED_CHARS answers for the Documents read up to the limit, says how many were read of how many and which Documents the per-phrase counts cover, and continues from the next Document on subsequent calls without re-reading earlier ones, even with no Folders and even when the first wave holds zero matches or a Document leaves scope between waves (#3989); fails_when=a multi-Document search over MAX_PARTED_CHARS refuses whole, re-reads earlier Documents, claims no Document holds a phrase before reading them all, or leaks an unshared Document into later counts
+  it("pages a phrase search across a large Library past MAX_PARTED_CHARS instead of refusing", async () => {
+    const docCount = 24;
+    const passagesPerDoc = 100;
+    const filler =
+      "Along the northern pier, cargo barges unload timber, coal, and stone slabs before dusk while the watchmen check the lanterns. ".repeat(
+        80,
+      );
+    // ~10,000 chars per Passage * 100 Passages = ~1,000,000 chars per Document (~24M total > 16M).
+    const ids = Array.from({ length: docCount }, (_, i) => `doc-${String(i).padStart(2, "0")}`);
+    const matchingDocs = new Set(["doc-01", "doc-05", "doc-20", "doc-22"]);
+    const readCount = new Map<string, number>();
+    let reached = [...ids];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => reached,
+        documentsNamed: (asked) =>
+          asked.map((id) => ({ id, name: `Harbour ${id}`, kind: "markdown" })),
+        phraseDocuments: () => new Set(ids),
+        passagesBetween: (documentId, from, to) => {
+          if (from === 0) readCount.set(documentId, (readCount.get(documentId) ?? 0) + 1);
+          const start = Math.max(0, from);
+          const end = Math.min(passagesPerDoc - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text =
+              position === 0 && matchingDocs.has(documentId)
+                ? `The spring tides reached berth ${documentId}. ${filler}`
+                : filler;
+            batch.push({
+              ...passageOf(documentId, `Harbour ${documentId}`),
+              passageId: `${documentId}-p${position}`,
+              position,
+              text,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+
+    const first = await access.searchPhrases({ phrases: ["spring tides", "rare lantern"] });
+    expect(first.more).toBe(true);
+    expect(first.nextFrom).toBeGreaterThan(0);
+    expect(first.documents.map((each) => each.documentId)).toEqual(["doc-01", "doc-05"]);
+    const coveredFirst = (first.phrases[0]?.documents ?? 0) + (first.phrases[0]?.without ?? 0);
+    expect(coveredFirst).toBeGreaterThan(5);
+    expect(coveredFirst).toBeLessThan(docCount);
+    expect(first.phrases).toEqual([
+      { phrase: "spring tides", documents: 2, without: coveredFirst - 2 },
+      { phrase: "rare lantern", documents: 0, without: coveredFirst },
+    ]);
+    expect(first.left).toContain(`Read ${coveredFirst} of ${docCount} Documents so far`);
+    expect(first.left).toContain(`from ${first.nextFrom}`);
+    // Never claim "No sentence in these Documents holds..." while unscanned Documents remain.
+    expect(first.left).not.toContain("No sentence in these Documents holds");
+
+    // Unshare one already-matched Document ("doc-01") before wave 2: wave 2 counts must exclude it.
+    reached = reached.filter((id) => id !== "doc-01");
+    const second = await access.searchPhrases({
+      phrases: ["spring tides", "rare lantern"],
+      from: first.nextFrom,
+    });
+    expect(second.more).toBe(false);
+    expect(second.nextFrom).toBeUndefined();
+    expect(second.documents.map((each) => each.documentId)).toEqual(["doc-20", "doc-22"]);
+    // All remaining 23 reached Documents are now covered: doc-05, doc-20, doc-22 hold "spring tides".
+    expect(second.phrases).toEqual([
+      { phrase: "spring tides", documents: 3, without: 20 },
+      { phrase: "rare lantern", documents: 0, without: 23 },
+    ]);
+    expect(second.left).toContain("No sentence in these Documents holds “rare lantern”");
+    // Already-scanned wave-1 Documents were never re-read from start on wave 2.
+    expect(readCount.get("doc-00")).toBe(1);
+    expect(readCount.get("doc-05")).toBe(1);
+
+    // Wave 1 with zero matching Documents still advances nextFrom > 0 and finds wave-2 matches.
+    const lateOnly = new Set(["doc-22"]);
+    const lateAccess = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ids,
+        documentsNamed: (asked) =>
+          asked.map((id) => ({ id, name: `Harbour ${id}`, kind: "markdown" })),
+        phraseDocuments: () => new Set(ids),
+        passagesBetween: (documentId, from, to) => {
+          const start = Math.max(0, from);
+          const end = Math.min(passagesPerDoc - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text =
+              position === 0 && lateOnly.has(documentId)
+                ? "The spring tides reached berth 22."
+                : filler;
+            batch.push({
+              ...passageOf(documentId, `Harbour ${documentId}`),
+              passageId: `${documentId}-p${position}`,
+              position,
+              text,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+    const wave1 = await lateAccess.searchPhrases({ phrases: ["spring tides"] });
+    expect(wave1.documents).toEqual([]);
+    expect(wave1.more).toBe(true);
+    expect(wave1.nextFrom).toBeGreaterThan(0);
+    expect(wave1.left).not.toContain("No sentence in these Documents holds");
+    const wave2 = await lateAccess.searchPhrases({
+      phrases: ["spring tides"],
+      from: wave1.nextFrom,
+    });
+    expect(wave2.documents.map((each) => each.documentId)).toEqual(["doc-22"]);
+    expect(wave2.more).toBe(false);
+    expect(wave2.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 23 }]);
+
+    // Folder-scoped continuation instructs repeating folderIds, unchanged live transcripts don't
+    // stall wave progression, and edited Documents drop stale counts without duplicate listings.
+    const hashes = new Map(ids.map((id) => [id, "v1"]));
+    const editedMatches = new Set(["doc-01", "doc-05", "doc-22"]);
+    const liveReads = new Map<string, number>();
+    const liveAccess = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ids,
+        documentsNamed: (asked) =>
+          asked.map((id) => ({
+            id,
+            name: `Harbour ${id}`,
+            kind: "markdown",
+            contentHash: hashes.get(id) ?? "v1",
+          })),
+        refreshLiveTranscripts: () => Promise.resolve([]),
+        phraseDocuments: () => new Set(ids),
+        passagesBetween: (documentId, from, to) => {
+          if (from === 0) liveReads.set(documentId, (liveReads.get(documentId) ?? 0) + 1);
+          const start = Math.max(0, from);
+          const end = Math.min(passagesPerDoc - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text =
+              position === 0 && editedMatches.has(documentId)
+                ? `The spring tides rose at ${documentId}.`
+                : filler;
+            batch.push({
+              ...passageOf(documentId, `Harbour ${documentId}`),
+              passageId: `${documentId}-p${position}`,
+              position,
+              text,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+    const p1 = await liveAccess.searchPhrases({
+      phrases: ["spring tides"],
+      folderIds: ["coast"],
+    });
+    expect(p1.more).toBe(true);
+    expect(p1.left).toContain("folderIds");
+    expect(p1.documents.map((each) => each.documentId)).toEqual(["doc-01", "doc-05"]);
+    expect(p1.phrases).toEqual([
+      {
+        phrase: "spring tides",
+        documents: 2,
+        without: (p1.phrases[0]?.documents ?? 0) + (p1.phrases[0]?.without ?? 0) - 2,
+      },
+    ]);
+    // Edit doc-01 to remove the phrase and edit doc-05 while keeping the phrase.
+    editedMatches.delete("doc-01");
+    hashes.set("doc-01", "v2");
+    hashes.set("doc-05", "v2");
+    const p2 = await liveAccess.searchPhrases({
+      phrases: ["spring tides"],
+      folderIds: ["coast"],
+      from: p1.nextFrom,
+    });
+    expect(p2.more).toBe(false);
+    // doc-05 was already told on page 1 so it isn't listed twice; only doc-22 is newly listed.
+    expect(p2.documents.map((each) => each.documentId)).toEqual(["doc-22"]);
+    // doc-01's removed phrase is no longer counted (only doc-05 and doc-22 hold it now).
+    expect(p2.phrases).toEqual([{ phrase: "spring tides", documents: 2, without: 22 }]);
+    // Unchanged non-matching doc-00 was not re-read despite refreshLiveTranscripts returning a promise.
+    expect(liveReads.get("doc-00")).toBe(1);
+  });
+
   // protects=batched phrase scanning keeps overlap deduplication across batch boundaries so a matching sentence repeated at the end of batch 1 and the start of batch 2 is counted and shown once (#3989); fails_when=a sentence repeated across consecutive batches is reported twice
   it("deduplicates an overlapping matching sentence across a batch boundary", async () => {
     const shared = "The spring tides reached the upper mark.";
@@ -1825,6 +2227,71 @@ describe("a phrase search the agent stops (#3970)", () => {
     const found = await access.search({ query: "spring tides" });
     expect(found.passages.map((each) => each.documentId)).toEqual(["tides"]);
     expect(found.unread).toBeUndefined();
+  });
+
+  // protects=a search computes scope only once when reachVersion is unchanged across searchPage, and recomputes and excludes unshared Documents as soon as reachVersion advances (#3989, #3412); fails_when=scopeOf always runs twice even when nothing changed, or stale Documents leak after reachVersion changes
+  it("skips redundant scope recompute when reachVersion is unchanged and recomputes when it changes", async () => {
+    let version = 1;
+    let reached = ["tides", "rivers"];
+    let scopeCalls = 0;
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        reachVersion: () => version,
+        documentsIn: (folderIds) => {
+          if (folderIds.length === 1 && folderIds[0] === NOT_IN_A_FOLDER_ID) return [];
+          scopeCalls += 1;
+          return reached;
+        },
+        searchPage: async (_query, documentIds) => {
+          const ids = documentIds();
+          return {
+            passages: ids.map((id) => ({ ...passageOf(id, id), matched: 1, matches: true })),
+            results: ids.length,
+            matchedPassages: ids.length,
+            matchedDocuments: ids.length,
+            unmatched: [],
+          };
+        },
+      },
+    );
+
+    const steady = await access.search({ query: "spring tides" });
+    expect(steady.passages.map((each) => each.documentId)).toEqual(["tides", "rivers"]);
+    expect(scopeCalls).toBe(1);
+
+    scopeCalls = 0;
+    let mutateDuringSearch = true;
+    const changing = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        reachVersion: () => version,
+        documentsIn: (folderIds) => {
+          if (folderIds.length === 1 && folderIds[0] === NOT_IN_A_FOLDER_ID) return [];
+          scopeCalls += 1;
+          return reached;
+        },
+        searchPage: async (_query, documentIds) => {
+          if (mutateDuringSearch) {
+            mutateDuringSearch = false;
+            reached = ["tides"];
+            version += 1;
+          }
+          const ids = documentIds();
+          return {
+            passages: ids.map((id) => ({ ...passageOf(id, id), matched: 1, matches: true })),
+            results: ids.length,
+            matchedPassages: ids.length,
+            matchedDocuments: ids.length,
+            unmatched: [],
+          };
+        },
+      },
+    );
+
+    const narrowed = await changing.search({ query: "spring tides" });
+    expect(narrowed.passages.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(scopeCalls).toBe(2);
   });
 });
 
@@ -2762,8 +3229,8 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(share.tasks.get("t2")?.givenBack).toBe(true);
   });
 
-  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and bounds sheets even when sentences is empty (already-checked workbook) (#3974); fails_when=invalid sheetsFrom is coerced to undefined or an already-checked workbook returns unbounded sheets past #3941
-  it("rejects invalid sheetsFrom and bounds sheets on already-checked workbooks (#3974)", async () => {
+  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and an already-checked workbook's result gives no sheets, so nothing points to a sheetsFrom that is refused (#3974, #4339); fails_when=invalid sheetsFrom is coerced to undefined, or a nothing-left result carries sheetsNext while sheetsFrom on its task is refused, a loop for a model that obeys both
+  it("rejects invalid sheetsFrom and gives no sheets on already-checked workbooks (#3974, #4339)", async () => {
     const hugeSheets = Array.from({ length: 15 }, (_, i) =>
       [
         `Sheet "Notes ${i + 1}":`,
@@ -2799,8 +3266,9 @@ describe("an example the User asks their AI in (#3791)", () => {
     const size = jsonResultSize(done);
     expect(size.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
     expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
-    expect(done.sheetsNext).toBeDefined();
-    expect(done.how).toContain("before judging");
+    expect(done.sheets).toBeUndefined();
+    expect(done.sheetsNext).toBeUndefined();
+    expect(done.how).toBe(translate("en", "agents.check.noSentences"));
 
     // Holding no active task for the Note (already checked, sentences = []) refuses sheetsFrom in plain words.
     await expect(access.checkMindYourself({ mindId: "note", sheetsFrom: 0 })).rejects.toMatchObject(
@@ -3203,5 +3671,193 @@ describe("an example the User asks their AI in (#3791)", () => {
     const revokedPersisted = access.persistReplyCitations(`Unshared ${goodHandle}.`);
     expect(revokedPersisted.reply).toBe("Unshared.");
     expect(revokedPersisted.citations).toEqual([]);
+  });
+});
+
+describe("readPassageList disclosure, live step, coverage, and phrase-scan re-entry (#3989)", () => {
+  // protects=when read_passages with passageIds truncates to fit bound, omitted partial walled Documents are neither named in notRead nor left unrecorded in the session read set, live readStarting names every Document in passageIds, and fitting passageIds returns record coverage in reads (#3989); fails_when=notRead discloses an omitted walled Document without recording it, readStarting sees only passageIds[0], or fitting passageIds omits reads
+  it("omits unshown walled Documents from notRead, reports all passageIds in readStarting, and records reads", async () => {
+    const filler = "Harbour cargo log entry with weight and berth numbers. ".repeat(480);
+    const open0 = {
+      ...passageOf("doc-open", "Open Ledger"),
+      passageId: "p-open-0",
+      position: 0,
+      text: filler,
+    };
+    const open1 = {
+      ...passageOf("doc-open", "Open Ledger"),
+      passageId: "p-open-1",
+      position: 1,
+      text: "Second short passage of Open Ledger.",
+    };
+    const walled0 = {
+      ...passageOf("doc-walled", "Walled Secret"),
+      passageId: "p-walled-0",
+      position: 0,
+      text: filler,
+    };
+    const byId = new Map([
+      [open0.passageId, open0],
+      [open1.passageId, open1],
+      [walled0.passageId, walled0],
+    ]);
+    const sessionRead: string[] = [];
+    const started: { summary?: string; documentIds?: readonly string[] }[] = [];
+    const recordedReads: { documentId: string; totalParts: number; positions: number[] }[][] = [];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["doc-open", "doc-walled"],
+        documentsNamed: (ids) =>
+          ids.map((id) => ({
+            id,
+            name: id === "doc-walled" ? "Walled Secret" : "Open Ledger",
+            kind: "pdf",
+          })),
+        unreadPartial: (ids) =>
+          ids?.includes("doc-walled")
+            ? [{ id: "doc-walled", name: "Walled Secret", notRead: "1 scanned page wasn't read" }]
+            : [],
+        passage: (id) => byId.get(id) ?? null,
+        passagesBetween: (documentId, from, to) =>
+          [open0, open1, walled0].filter(
+            (p) => p.documentId === documentId && p.position >= from && p.position <= to,
+          ),
+      },
+      {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "note", selection: null, words: "Read passages.", folder: null },
+        calling: (_tool, initial) => {
+          started.push({ summary: initial?.summary, documentIds: initial?.documentIds });
+          return {
+            own: new Set(),
+            asked: () => undefined,
+            called: (heard) => {
+              recordedReads.push(
+                (heard.reads ?? []).map((r) => ({
+                  documentId: r.documentId,
+                  totalParts: r.totalParts,
+                  positions: (r.parts ?? []).map((p) => p.position),
+                })),
+              );
+            },
+            stopped: () => false,
+            ended: () => undefined,
+          };
+        },
+        noteDocumentsRead: (ids) => sessionRead.push(...ids),
+      },
+    );
+
+    // 1. Walled partial Document does not fit in bound alongside doc-open: must not be named in notRead.
+    const clipped = await access.readPassageList({ passageIds: ["p-open-0", "p-walled-0"] });
+    expect("documents" in clipped).toBe(true);
+    if ("documents" in clipped) {
+      expect(clipped.documents.map((d) => d.documentId)).toEqual(["doc-open"]);
+      expect(clipped.notRead).toBeUndefined();
+      expect(JSON.stringify(clipped)).not.toContain("Walled Secret");
+    }
+    expect(sessionRead).toEqual(["doc-open"]);
+    // Live starting step must see BOTH Documents in passageIds, not just passageIds[0].
+    expect(started[0]?.documentIds).toEqual(["doc-open", "doc-walled"]);
+    expect(started[0]?.summary).toContain("Open Ledger");
+    expect(started[0]?.summary).toContain("Walled Secret");
+    // Multi-Document fitting return records coverage for the delivered Passage.
+    expect(recordedReads[0]).toEqual([{ documentId: "doc-open", totalParts: 2, positions: [0] }]);
+
+    // 2. Single-Document multi-Passage fitting return records coverage for all delivered Passages.
+    const sameDoc = await access.readPassageList({ passageIds: ["p-open-0", "p-open-1"] });
+    expect("documentId" in sameDoc).toBe(true);
+    expect(recordedReads[1]).toEqual([
+      { documentId: "doc-open", totalParts: 2, positions: [0, 1] },
+    ]);
+
+    // 3. When the walled partial Document DOES fit, notRead names it AND sessionRead records it.
+    sessionRead.length = 0;
+    const fitsBoth = await access.readPassageList({ passageIds: ["p-open-1", "p-walled-0"] });
+    expect("documents" in fitsBoth).toBe(true);
+    if ("documents" in fitsBoth) {
+      expect(fitsBoth.documents.map((d) => d.documentId)).toEqual(["doc-open", "doc-walled"]);
+      expect(fitsBoth.notRead).toContain("Walled Secret");
+    }
+    expect(sessionRead).toEqual(["doc-open", "doc-walled"]);
+    expect(recordedReads[2]).toEqual([
+      { documentId: "doc-open", totalParts: 2, positions: [1] },
+      { documentId: "doc-walled", totalParts: 1, positions: [0] },
+    ]);
+  });
+
+  // protects=a Document that drops out of phraseDocuments between pages of a paged phrase scan is rescanned if it changes again and re-enters phraseDocuments on a later page (#3989); fails_when=leaving could stores { held: [] } with no version so planScan skips it forever after it changes
+  it("rescans a Document that left phraseDocuments and later changed to re-enter it", async () => {
+    const filler =
+      "Along the northern pier, cargo barges unload timber, coal, and stone slabs before dusk while the watchmen check the lanterns. ".repeat(
+        80,
+      );
+    const ids = Array.from({ length: 36 }, (_, i) => `doc-${String(i).padStart(2, "0")}`);
+    const state = {
+      doc02Version: "v1",
+      doc02Matches: true,
+      inCould: new Set(ids),
+    };
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ids,
+        documentsNamed: (asked) =>
+          asked.map((id) => ({
+            id,
+            name: `Harbour ${id}`,
+            kind: "markdown",
+            contentHash: id === "doc-02" ? state.doc02Version : "v1",
+          })),
+        phraseDocuments: () => new Set(state.inCould),
+        passagesBetween: (documentId, from, to) => {
+          const start = Math.max(0, from);
+          const end = Math.min(99, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const holds =
+              position === 0 &&
+              (documentId === "doc-00" ||
+                documentId === "doc-20" ||
+                documentId === "doc-34" ||
+                (documentId === "doc-02" && state.doc02Matches));
+            batch.push({
+              ...passageOf(documentId, `Harbour ${documentId}`),
+              passageId: `${documentId}-p${position}`,
+              contentHash: documentId === "doc-02" ? state.doc02Version : "v1",
+              position,
+              text: holds ? `The spring tides reached berth ${documentId}. ${filler}` : filler,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+
+    const wave1 = await access.searchPhrases({ phrases: ["spring tides"] });
+    expect(wave1.more).toBe(true);
+    expect(wave1.documents.map((d) => d.documentId)).toEqual(["doc-00", "doc-02"]);
+    expect(wave1.phrases[0]?.documents).toBe(2);
+
+    // Before wave 2, doc-02 changes to v2 and leaves `could`.
+    state.doc02Version = "v2";
+    state.doc02Matches = false;
+    state.inCould.delete("doc-02");
+    const wave2 = await access.searchPhrases({ phrases: ["spring tides"], from: wave1.nextFrom });
+    expect(wave2.more).toBe(true);
+    expect(wave2.documents.map((d) => d.documentId)).toEqual(["doc-20"]);
+    expect(wave2.phrases[0]?.documents).toBe(2);
+
+    // Before wave 3, doc-02 changes to v3 and re-enters `could` holding the phrase again.
+    state.doc02Version = "v3";
+    state.doc02Matches = true;
+    state.inCould.add("doc-02");
+    const wave3 = await access.searchPhrases({ phrases: ["spring tides"], from: wave2.nextFrom });
+    expect(wave3.more).toBe(false);
+    expect(wave3.documents.map((d) => d.documentId)).toEqual(["doc-34"]);
+    // All 4 matching Documents (doc-00, doc-02, doc-20, doc-34) are counted.
+    expect(wave3.phrases[0]?.documents).toBe(4);
   });
 });

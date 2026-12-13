@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { contractFile } from "../tests/helpers/wordLookFiles";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -17,8 +18,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   splitFromTabMenu,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 
@@ -28,6 +29,7 @@ test.skip(process.platform === "win32", "The stand-in for Claude Code starts fro
 /**
  * Real-window verification for streamed Note drafts (#4046 Part 2):
  * - Empty Note filling, citation stripping, ink-meta -> ink-answer, zero-jump landing
+ * - Short sentence handles never on screen while a Note with a list and a table is written (#4153)
  * - Table arriving row-by-row with incomplete row holdback + 200-row real-window <50 ms frame guard
  * - 100,000-character real-window <50 ms frame guard + responsive Stop with zero leak to Note/export
  * - Straight-in paragraph rewrite + User editing inside the rewritten paragraph mid-stream
@@ -115,12 +117,10 @@ async function shotAllVariants(
 
 async function setupFolderAndAgent(
   window: Page,
+  sentences = "North Harbor ferries carried 212,000 passengers across winter sailings.",
 ): Promise<{ folderId: string; documentId: string }> {
   const report = join(sources, "Harbour crossing log 2025.md");
-  await writeFile(
-    report,
-    "# Harbour crossing log 2025\n\nNorth Harbor ferries carried 212,000 passengers across winter sailings.\n",
-  );
+  await writeFile(report, `# Harbour crossing log 2025\n\n${sentences}\n`);
   const made = await window.evaluate(async (path) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const folder = await bridge.createLibraryGroup({ name: "Harbour study", description: "" });
@@ -139,15 +139,8 @@ async function setupFolderAndAgent(
   return made;
 }
 
-async function openNote(window: Page, folderName: string, mindId: string): Promise<void> {
-  const folderRow = sidebarFolder(window, folderName).getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+async function openNote(window: Page, mindId: string): Promise<void> {
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -232,7 +225,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       return (await bridge.createMind({ title: "Winter ferry brief", folderId: fid })).id;
     }, folderId);
-    await openNote(window, "Harbour study", emptyId);
+    await openNote(window, emptyId);
 
     const draftBodyPart1 =
       "# Winter crossings\n\nNorth Harbor ferries carried 212,000 passengers {{CITE}} across winter sailings [cite:pending";
@@ -266,8 +259,29 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(draft).toHaveAttribute("aria-hidden", "true");
     await expect(draft).toHaveAttribute("contenteditable", "false");
     expect(await draft.getAttribute("aria-live")).toBeNull();
-    // Unsettled ink is ink-meta in Light (#656b74 = rgb(101, 107, 116)).
+    // Unsettled ink is ink-meta in Light (#656b74 = rgb(101, 107, 116)) with zero decorative motion.
     await expect(draft.locator("p").first()).toHaveCSS("color", "rgb(101, 107, 116)");
+    const draftMotion = await draft.evaluate((el) => {
+      const rootStyle = getComputedStyle(el);
+      const p = el.querySelector("p");
+      const pStyle = p ? getComputedStyle(p) : null;
+      return {
+        rootAnim: rootStyle.animationName,
+        rootTrans: rootStyle.transitionDuration,
+        pAnim: pStyle?.animationName ?? "",
+        pTrans: pStyle?.transitionDuration ?? "",
+      };
+    });
+    expect(draftMotion).toEqual({
+      rootAnim: "none",
+      rootTrans: "0s",
+      pAnim: "none",
+      pTrans: "0s",
+    });
+    // Under prefers-reduced-motion: reduce, streamed text still appears and lands identically (#4046).
+    await window.emulateMedia({ reducedMotion: "reduce" });
+    await expect(draft).toContainText("North Harbor ferries carried 212,000 passengers");
+    await window.emulateMedia({ reducedMotion: "no-preference" });
     // Live line above input stays on "Writing the change".
     const pillText = window.locator(
       '[data-testid="tab-group"][data-focused] [data-testid="note-ask-pill-text"]',
@@ -305,7 +319,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       [{ text: "Summary of winter harbour crossings:" }],
       { folderId },
     );
-    await openNote(window, "Harbour study", tableId);
+    await openNote(window, tableId);
 
     const tableHeader = "| Terminal | Winter sailings | On-time rate |\n| --- | --- | --- |\n";
     const tableRowsComplete =
@@ -351,6 +365,60 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(frontMind(window).locator("tbody tr")).toHaveCount(5);
     await expect(frontMind(window)).toContainText("East Point");
 
+    // --- State 2b: Full-width pipe (｜) Chinese table streams as a real table row-by-row (#4046) ---
+    const fwTableId = await writeNote(
+      window,
+      "冬季港口航次表",
+      [{ text: "各港口冬季航次统计：" }],
+      { folderId },
+    );
+    await openNote(window, fwTableId);
+
+    const fwHeader = "｜ 港口 ｜ 冬季航次 ｜ 准点率 ｜\n｜ --- ｜ --- ｜ --- ｜\n";
+    const fwRowsComplete = "｜ 北港 ｜ 212,000 ｜ 96% ｜\n｜ 南港 ｜ 148,500 ｜ 94% ｜\n";
+    const fwLastRow = "｜ 西码头 ｜ 93,200 ｜ 98% ｜";
+
+    await setScenario({
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1+","text":"',
+        },
+        { emitJsonText: `${fwHeader}｜ 北港 ｜` },
+        { gate: 1 },
+        { emitJsonText: " 212,000 ｜ 96% ｜\n｜ 南港 ｜ 148,500 ｜ 94% ｜\n｜ 西码头 ｜" },
+        { gate: 2 },
+        { emitJsonText: " 93,200 ｜ 98% ｜" },
+        { emit: '"}]}' },
+      ],
+      changes: [{ paragraph: "¶1+", text: `${fwHeader}${fwRowsComplete}${fwLastRow}` }],
+      reply: "已添加冬季港口航次表。",
+    });
+
+    await sendAsk(window, "添加一份冬季港口航次表");
+    const fwDraft = frontMind(window).getByTestId("streamed-draft");
+    await expect(fwDraft.locator("table")).toBeVisible({ timeout: 20_000 });
+    await expect(fwDraft.locator("tbody tr")).toHaveCount(1);
+    await expect(fwDraft).not.toContainText("北港");
+
+    await stepTo(1);
+    await expect(fwDraft.locator("tbody tr")).toHaveCount(3);
+    await expect(fwDraft).toContainText("南港");
+    await expect(fwDraft).not.toContainText("西码头");
+    await shotAllVariants(app, window, "02b-fullwidth-table-arriving");
+
+    const fwBeforeTop = await fwDraft
+      .locator("table")
+      .evaluate((el) => el.getBoundingClientRect().top);
+    await stepTo(2);
+    await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 20_000 });
+    await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0);
+    await expect(frontMind(window).locator("tbody tr")).toHaveCount(4);
+    await expect(frontMind(window)).toContainText("西码头");
+    const fwAfterTop = await frontMind(window)
+      .locator("table")
+      .evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.abs(fwAfterTop - fwBeforeTop)).toBeLessThanOrEqual(4);
+
     // --- State 3, State 3b & State 4: Paragraph rewrite (straight-in, replacing in place) + Landing ---
     const oldFirstParagraph =
       "The 07:40 crossing left late three mornings in January while freight vans queued along the outer quay waiting for ramp clearance.";
@@ -361,7 +429,7 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       [{ text: oldFirstParagraph }, { text: secondParagraph }],
       { folderId },
     );
-    await openNote(window, "Harbour study", rewriteId);
+    await openNote(window, rewriteId);
 
     const p1Before = frontMind(window).locator(".mind-editor > p").nth(0);
     const p2Locator = frontMind(window).locator(".mind-editor > p", { hasText: secondParagraph });
@@ -518,19 +586,19 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await pointAndClick(window, focusedGroup.getByTestId("note-ask-handle-toggle"));
     const panel = focusedGroup.getByTestId("note-ask-panel");
     await expect(panel).toBeVisible();
-    await expect(panel.getByTestId("note-column-interrupted")).toHaveText(
-      "Stopped. It had read “Harbour schedule review”.",
-      { timeout: 10_000 },
+    await expect(panel.getByTestId("note-column-interrupted")).toHaveText("Stopped.", {
+      timeout: 10_000,
+    });
+    await expect(panel.getByTestId("note-column-steps-toggle").last()).toHaveText(
+      /^Stopped after \d+s$/,
     );
 
     await shotAllVariants(app, window, "05-stop-mid-write", async () => {
-      await expect(panel.getByTestId("note-column-interrupted")).toHaveText(
-        "已停止。停止前读了“Harbour schedule review”。",
-      );
+      await expect(panel.getByTestId("note-column-interrupted")).toHaveText("已停止。");
     });
 
     // Fold the conversation before continuing.
-    await pointAndClick(window, focusedGroup.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, focusedGroup);
     await expect(panel).toHaveCount(0);
 
     // --- State 6: Waiting mode (streaming into another User-authored Note) ---
@@ -544,12 +612,12 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       { folderId },
     );
     // Open Note B in a split beside Note A so Note B is visible while asking from Note A.
-    await openNote(window, "Harbour study", otherId);
+    await openNote(window, otherId);
     await splitFromTabMenu(window);
     // Focus left pane and open Note A (rewriteId) to ask from Note A into Note B (otherId).
     const leftGroup = window.getByTestId("tab-group").first();
     await pointAndClick(window, leftGroup);
-    await openNote(window, "Harbour study", rewriteId);
+    await openNote(window, rewriteId);
 
     const waitingText1 = "Ramp maintenance budget stands at $165,000 after adding weekend overtime";
     const waitingText2 = " for the winter berth inspection crew.";
@@ -586,19 +654,25 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       await pointAndClick(window, targetTab);
       await expect(otherPane.getByTestId("streamed-draft")).toBeVisible();
     });
+    if (process.env.INCARNAMIND_SCREENSHOTS) {
+      await pointAndClick(
+        window,
+        leftGroup.locator('[role="tab"]', { hasText: "Harbour schedule review" }).first(),
+      );
+    }
 
     await stepTo(1);
     await expect(leftGroup.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 20_000,
     });
     await expect(otherPane.getByTestId("streamed-draft")).toHaveCount(0);
-    await expect(otherPane).toContainText("1 change waiting");
-    await expect(otherPane).toContainText(
+    await expect(otherPane.locator("del.proposal-delete")).toContainText("$140,000 for 2025");
+    await expect(otherPane.locator("ins.proposal-insert")).toContainText(
       "$165,000 after adding weekend overtime for the winter berth inspection crew",
     );
 
     // Refusal restores the hidden straight-in replaced paragraph intact (stale version).
-    await openNote(window, "Harbour study", rewriteId);
+    await openNote(window, rewriteId);
     const leftMind = frontMind(window);
     await setScenario({
       readFirst: false,
@@ -658,6 +732,105 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
   }
 });
 
+test("never shows a raw sentence handle while a Note with a list and a table is written", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_STREAM_SCENARIO_FILE: scenarioPath() },
+  });
+  await acceptPlainTextKeys(window);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const { folderId, documentId } = await setupFolderAndAgent(
+      window,
+      "North Harbor ferries carried 212,000 passengers. South Pier ferries carried 148,500 passengers. West Quay ferries carried 93,200 passengers.",
+    );
+    const noteId = await window.evaluate(async (fid) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.createMind({ title: "Crossings by terminal", folderId: fid })).id;
+    }, folderId);
+    await openNote(window, noteId);
+
+    // The text as written, cut where the draft is looked at: inside a handle list, then a row.
+    const opening =
+      "## Winter crossings {{H1}}\n\nNorth Harbor ferries carried 212,000 passengers {{H1}}. The other terminals carried fewer {{LIST.start}}";
+    const middle =
+      "{{LIST.rest}}.\n\n- North Harbor led {{H1}}\n- {{H2}} South Pier followed\n\n| Terminal | Passengers {{H1}} |\n| --- | --- |\n| North Harbor | 212,000 {{H1}} |\n| South Pier | 148,500 {{H2}} |\n\nWest Quay was quietest {{H3.start}}";
+    const ending = "{{H3.rest}}.";
+    await setScenario({
+      handleDocId: documentId,
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶0+","text":"',
+        },
+        { emitJsonText: opening },
+        { gate: 1 },
+        { emitJsonText: middle },
+        { gate: 2 },
+        { emitJsonText: ending },
+        { emit: '"}]}' },
+        { gate: 3 },
+      ],
+      changes: [{ paragraph: "¶0+", text: opening + middle + ending }],
+      reply: "Added the crossings by terminal.",
+    });
+
+    // Every text the draft ever held, not only what is there when an assertion looks.
+    await window.evaluate(() => {
+      const shown: string[] = [];
+      (globalThis as unknown as { __draftHandles: string[] }).__draftHandles = shown;
+      new MutationObserver(() => {
+        for (const each of document.querySelectorAll('[data-testid="streamed-draft"]')) {
+          const text = each.textContent ?? "";
+          if (/\[:/.test(text)) shown.push(text);
+        }
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    const rawShown = () =>
+      window.evaluate(() => (globalThis as unknown as { __draftHandles: string[] }).__draftHandles);
+
+    await sendAsk(window, "Add the crossings by terminal");
+    const draft = frontMind(window).getByTestId("streamed-draft");
+    await expect(draft).toContainText("The other terminals carried fewer", { timeout: 20_000 });
+    await expect(draft.locator("p")).toHaveText(
+      "North Harbor ferries carried 212,000 passengers. The other terminals carried fewer",
+    );
+    await expect(draft.locator("h2")).toHaveText("Winter crossings");
+
+    await stepTo(1);
+    await expect(draft).toContainText("West Quay was quietest", { timeout: 20_000 });
+    await expect(draft.locator("li")).toHaveText(["North Harbor led", "South Pier followed"]);
+    await expect(draft.locator("th, td")).toHaveText([
+      "Terminal",
+      "Passengers",
+      "North Harbor",
+      "212,000",
+      "South Pier",
+      "148,500",
+    ]);
+    await expect(draft).not.toContainText("[:");
+    await shot(window, "07-handles-hidden");
+
+    await stepTo(2);
+    await expect(draft).toContainText("West Quay was quietest.", { timeout: 20_000 });
+    expect(await rawShown()).toEqual([]);
+
+    await stepTo(3);
+    await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    const editor = frontMind(window).locator(".mind-editor");
+    await expect(editor.locator("td").getByTestId("citation")).toHaveCount(2);
+    await expect(editor).not.toContainText("[:");
+    await shot(window, "07-handles-landed");
+    expect(await rawShown()).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
+
 test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + responsive Stop, scroll-follow, and split-pane isolation (Cases 4, 5, 8, 15, 16, 17)", async () => {
   test.setTimeout(180_000);
   const { app, window } = await launchApp(dataDir, {
@@ -675,7 +848,7 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
     const tblNoteId = await writeNote(window, "Two hundred ports", [{ text: "Port log:" }], {
       folderId,
     });
-    await openNote(window, "Harbour study", tblNoteId);
+    await openNote(window, tblNoteId);
 
     const header = "| Port | Crossings | Status |\n| --- | --- | --- |\n";
     const full200 = [
@@ -728,7 +901,7 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
       })),
       { folderId },
     );
-    await openNote(window, "Harbour study", bigNoteId);
+    await openNote(window, bigNoteId);
 
     const unit =
       "North Harbor seasonal operations maintained steady throughput across winter crossings, berth inspections, crew rotations, and coastal weather advisories without interruption. ";
@@ -775,6 +948,11 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
     const goToBtn0 = window.getByTestId("tab-group").nth(0).getByTestId("go-to-writing");
     await expect(goToBtn0).toBeVisible();
     await expect(goToBtn0).toHaveText("Go to writing");
+    const goToMotion = await goToBtn0.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { anim: s.animationName, trans: s.transitionDuration };
+    });
+    expect(goToMotion).toEqual({ anim: "none", trans: "0s" });
 
     // Check Simplified Chinese label too!
     await setLanguage(window, "zh-CN");

@@ -333,10 +333,15 @@ export function MindCountsLine({ editor }: { editor: Editor }) {
       count: format(count),
     });
   };
-  if (!counts) return null;
+  // Reserve the count line's height while a long Note finishes counting in idle slices so menu
+  // items below never shift under the pointer mid-click (#1741).
   return (
-    <p className="page-menu-counts tabular-nums" data-testid="page-counts">
-      {`${part("words")} · ${part("characters")}`}
+    <p
+      className="page-menu-counts tabular-nums"
+      data-testid={counts ? "page-counts" : undefined}
+      aria-hidden={counts ? undefined : true}
+    >
+      {counts ? `${part("words")} · ${part("characters")}` : "\u00a0"}
     </p>
   );
 }

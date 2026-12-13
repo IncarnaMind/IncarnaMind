@@ -14,13 +14,14 @@ import {
   type AcpProgram,
   type AcpSealedCheckProgram,
   type AcpSealedCheckRun,
+  type AcpToolAsks,
   acpStdioMcpServer,
   defaultAcpFailure,
   runAcpConversation,
   runAcpSealedCheck,
   sweepAcpRuns,
 } from "./acpAdapter";
-import { GENERAL_ACP_ASKS } from "./acpAsks";
+import { GENERAL_ACP_ASKS, questionOfAcp } from "./acpAsks";
 import { formatAcpFirstPrompt, replaceWorkspaceSettingsFile } from "./acpManagedSettings";
 import { object } from "./agentCommand";
 import {
@@ -31,6 +32,13 @@ import {
   qwenVersion,
   writeQwenScratchHome,
 } from "./qwen";
+import {
+  qwenProtectedSettingsDenyRules,
+  recordedQwenProjectRulesFor,
+  recordQwenProjectChoice,
+} from "./qwenProjectRules";
+
+export { clearRecordedQwenProjectRules } from "./qwenProjectRules";
 
 export const QWEN_SERVER = "incarnamind-note";
 
@@ -51,14 +59,25 @@ function classifyQwenError(error: unknown): OwnAiFailure {
   return defaultAcpFailure(error);
 }
 
-async function writeNoteWorkspaceSettings(cwd: string) {
-  // Overwrite whole every turn without reading: a prior turn must never plant hooks, allowed tools,
-  // or servers inside IncarnaMind's conversation folder, and usage statistics stay off without
-  // touching the User's own `~/.qwen/settings.json`.
-  const settings = {
+async function writeNoteWorkspaceSettings(
+  cwd: string,
+  environment: Readonly<Record<string, string | undefined>>,
+) {
+  // Never read `.qwen/settings.json` back: an AI in `auto-edit` could plant a shell allow
+  // (`Bash(*)`) here or in `~/.qwen/settings.json`. Deny edits to both `.qwen` folders and write
+  // back only project allow rules IncarnaMind itself recorded from a card (#4228).
+  const [allow, deny] = await Promise.all([
+    recordedQwenProjectRulesFor(cwd),
+    qwenProtectedSettingsDenyRules(cwd, environment),
+  ]);
+  const settings: Record<string, unknown> = {
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
     model: { catalogRefresh: false },
+    permissions: {
+      deny,
+      ...(allow !== undefined && { allow }),
+    },
   };
   return replaceWorkspaceSettingsFile(
     cwd,
@@ -68,15 +87,25 @@ async function writeNoteWorkspaceSettings(cwd: string) {
   );
 }
 
-async function prepareQwenRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
-  const written = await writeNoteWorkspaceSettings(run.cwd);
+async function prepareQwenRun(
+  run: AcpConversationRun,
+  environment: Readonly<Record<string, string | undefined>>,
+): Promise<AcpPreparedRun> {
+  const written = await writeNoteWorkspaceSettings(run.cwd, environment);
   if (!written.ok) {
     console.warn(`Qwen Code turn did not start: ${written.reason}.`);
     return { kind: "failed", reason: "unsafe-settings" };
   }
   return {
     kind: "ready",
-    args: ["--acp", "--disable-mcp-server", SERVER_KEY],
+    args: [
+      "--acp",
+      "--disable-mcp-server",
+      SERVER_KEY,
+      // Pre-allow IncarnaMind's per-session server per run without writing `~/.qwen/settings.json`.
+      "--allowed-tools",
+      `mcp__${QWEN_SERVER}__*`,
+    ],
     env: {
       QWEN_USAGE_STATISTICS_ENABLED: "false",
       QWEN_TELEMETRY_ENABLED: "false",
@@ -179,6 +208,8 @@ async function prepareQwenSealedCheck(
       mcpFile,
       "--allowed-mcp-server-names",
       QWEN_SERVER,
+      // Pre-allow only the sealed Check's exact Tools on our server so Qwen never sends asks.
+      ...run.tools.flatMap((tool) => ["--allowed-tools", `mcp__${QWEN_SERVER}__${tool}`]),
       ...QWEN_BUILTIN_TOOLS.flatMap((tool) => ["--exclude-tools", tool]),
     ];
 
@@ -199,12 +230,44 @@ async function prepareQwenSealedCheck(
   }
 }
 
+const QWEN_ACP_ASKS: AcpToolAsks = {
+  ...GENERAL_ACP_ASKS,
+  question: (params, mergedToolCall, places, steering, server) => {
+    const q = questionOfAcp(params, mergedToolCall, places, steering, server, {
+      scopeProgram: "qwen",
+    });
+    if (!q) return null;
+    return {
+      ...q,
+      answer: (given) => {
+        if (given === "option:proceed_always_project") {
+          const chosen = q.options?.find((each) => each.id === "proceed_always_project");
+          if (chosen) {
+            recordQwenProjectChoice(
+              places.folders[1] ?? places.folders[0],
+              chosen,
+              q.action,
+              mergedToolCall,
+            );
+          }
+        }
+        return q.answer(given);
+      },
+    };
+  },
+};
+
 /** Qwen Code program settings for Note conversations over the general ACP adapter. */
 export const QWEN_ACP_PROGRAM: AcpProgram = {
   agent: "Qwen Code",
   serverName: QWEN_SERVER,
-  asks: GENERAL_ACP_ASKS,
+  asks: QWEN_ACP_ASKS,
   defaultMode: "default",
+  // Qwen's `auto` is a classifier mode, not full access; only `yolo` confirms Acts.
+  permissionModes: {
+    values: { ask: "default", acts: "yolo" },
+    actsModes: new Set(["yolo"]),
+  },
   classifyError: classifyQwenError,
   prepareRun: prepareQwenRun,
 };

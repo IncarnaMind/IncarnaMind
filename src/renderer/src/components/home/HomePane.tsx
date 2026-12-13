@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef } from "react";
-import { useAgentsToAskRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useExports } from "../../exports";
 import { useHomeView, useMindNoteStates, useOwnMinds } from "../../home";
 import { useMinuteClock } from "../../minuteClock";
+import { useOwnAiOnly } from "../../ownAiPanel";
 import { rowsIn, useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { useHomeNextStep } from "../../useHomeNextStep";
@@ -29,15 +30,25 @@ export function HomePane() {
       : null;
   const next = useHomeNextStep(minds, notes, exported, saved);
   useReadAgentsToAsk(null);
-  const agents = useAgentsToAskRead(null);
-  const noModel = useNoModel();
-  const asksHere = (agents?.length ?? 0) > 0 || noModel;
+  const agents = useConnectedAgentsRead(null);
+  const ownAiOnly = useOwnAiOnly() === true;
+  const asksHere = (agents?.length ?? 0) > 0 || ownAiOnly;
   // Nothing of their own yet: Home's next step is adding files, or asking about them (#3767).
   const starting = next?.kind === "add" || next?.kind === "ask";
   const scroller = useRef<HTMLDivElement>(null);
+  const focusedOnOpen = useRef(false);
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = useHomeView.getState().scrollTop;
   }, []);
+  useEffect(() => {
+    if (focusedOnOpen.current || agents === null) return;
+    focusedOnOpen.current = true;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active !== document.documentElement) return;
+    scroller.current
+      ?.querySelector<HTMLElement>('[data-testid="home-ask-input"], [data-testid="home-add-files"]')
+      ?.focus({ preventScroll: true });
+  }, [agents]);
   // ⌘A takes the list the focus is in: Recent or the Folders.
   useSelectionOrder("home", () => {
     const list = document.activeElement?.closest("[aria-multiselectable]");

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -55,7 +56,7 @@ const SPRING = "Spring tides come at new and full moon, when the Sun and the Moo
 const NEAP = "Neap tides come in between, at the quarter moons.";
 
 test("“write a summary page” makes the page with the summary applied, “make it longer” changes it applied too, each Answer's line says so with Undo, and each request is one step of Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -141,7 +142,7 @@ test("“write a summary page” makes the page with the summary applied, “mak
 });
 
 test("two edits of the same text in one turn revise in place, with one Undo for the whole turn", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -165,7 +166,7 @@ test("two edits of the same text in one turn revise in place, with one Undo for 
 });
 
 test("typed elsewhere after “make it longer”, the line goes and the Answer's Undo says why it can't undo, in English and Chinese; ⌘K doesn't offer the whole edit's Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -207,7 +208,7 @@ test("typed elsewhere after “make it longer”, the line goes and the Answer's
 });
 
 test("an Answer written again replaces what it applied with what it writes now, and its card can undo it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -266,7 +267,7 @@ const NOTES = [
 ];
 
 test("a rewrite that would take out most of the User's own text waits, in English and Chinese: Apply applies it as one step of Undo, and Discard leaves the text", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);
@@ -282,10 +283,12 @@ test("a rewrite that would take out most of the User's own text waits, in Englis
 
   const answer = await askInAssistant(window, "Rewrite the intro to be clearer");
   await expect(answer.getByTestId("mind-changes-left")).toHaveText("· 2 changes waiting");
-  const line = editor.getByTestId("applied-line");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this rewrites most of your text",
-  );
+  await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  const changeBar = window.getByTestId("change-bar");
+  await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
   // Each paragraph written anew reads whole, its old text one line above it, struck on a click (#1028).
   const was = editor.getByTestId("change-was-line").first();
   await expect(was).toBeVisible();
@@ -294,12 +297,10 @@ test("a rewrite that would take out most of the User's own text waits, in Englis
   await expect(editor.locator("del.proposal-delete").first()).toBeVisible();
   await screenshot(window, "asked-held-en");
   await setLanguage(window, "zh-CN");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "等你确认：这会改写你自己写的大部分内容",
-  );
+  await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
   await setLanguage(window, "en");
 
-  await pointAndClick(window, line.getByTestId("applied-discard"));
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
   await expect(answer.getByTestId("mind-changes-left")).toHaveText("· none waiting");
   // The text keeps the focus, a frame later: ⌘J before that would lose the composer's.
@@ -309,28 +310,29 @@ test("a rewrite that would take out most of the User's own text waits, in Englis
   const spoken = window.getByTestId("proposal-spoken");
   await pointAndClick(window, editor.locator("ins.proposal-insert", { hasText: "Gulls" }));
   await expect(spoken).toContainText("Suggested change");
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel over the quay at dawn.",
     "Boats rest on the mud at low water.",
   ]);
-  await expect(line.getByTestId("applied-count")).toHaveText(/^Changed \d+ paragraphs?$/);
   await expect(spoken).not.toContainText("Suggested change");
-  await expect(spoken).toHaveText(/^Changed \d+ paragraphs?$/);
+  await expect(spoken).toHaveText("Accepted 2 changes");
   await editor.focus();
   await window.keyboard.press("ControlOrMeta+z");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
 
   await setLanguage(window, "zh-CN");
   await askInAssistant(window, "Rewrite the intro to be clearer");
-  await pointAndClick(window, line.getByTestId("applied-apply"));
-  await expect(spoken).toHaveText(/^修改了 \d+ 个段落$/);
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
+  await expect(spoken).toHaveText("已接受 2 处修订");
   await setLanguage(window, "en");
 });
 
-// Value: protects=Apply on the assistant's rewrite held back saves a Checkpoint before it replaces the User's text (#2796); fails_when=their text is replaced with no new version in History; why_new=the held-rewrite test never read History; seam=none; no_claim=real-model rewrite quality (scripted model).
+// Value: protects=Accept on the assistant's rewrite held back saves a Checkpoint before it replaces the User's text (#2796); fails_when=their text is replaced with no new version in History; why_new=the held-rewrite test never read History; seam=none; no_claim=real-model rewrite quality (scripted model).
 test("Apply on the assistant's rewrite held back saves a version first, so the User's text can be brought back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);
@@ -345,12 +347,15 @@ test("Apply on the assistant's rewrite held back saves a version first, so the U
   await expect(paragraphs).toHaveText(NOTES);
 
   await askInAssistant(window, "Rewrite the intro to be clearer");
-  const line = editor.getByTestId("applied-line");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this rewrites most of your text",
+  await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+  await expect(window.getByTestId("change-bar").getByTestId("change-bar-held")).toHaveText(
+    "Rewrites most of your text",
   );
   const held = await checkpointsOfNewestNote(window);
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel over the quay at dawn.",
     "Boats rest on the mud at low water.",
@@ -388,7 +393,7 @@ async function askClosingTarget(window: Page, question: string, other: string) {
   await expect(window.getByTestId("assistant-question")).toHaveCount(before + 1);
   await expect(window.getByTestId("assistant-question").last()).toContainText(question);
   await window.keyboard.press("ControlOrMeta+w");
-  await pointAndClick(window, window.getByTestId("sidebar").getByText(other, { exact: true }));
+  await openFromAll(window, other);
   return pending;
 }
 
@@ -425,7 +430,7 @@ const applicationPresentations = (window: Page): Promise<Presentation[]> =>
   );
 
 test("a section added and a rewrite of the User's text beside it both apply, in one line", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -444,7 +449,7 @@ test("a section added and a rewrite of the User's text beside it both apply, in 
 });
 
 test("asked to write in a Mind not in view, the assistant opens it in a tab beside the one in view and writes there, applied", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -474,7 +479,7 @@ test("asked to write in a Mind not in view, the assistant opens it in a tab besi
 
 // Value: protects=unopened destructive rewrites wait for the User; fails_when=core accepts early or Apply/Discard breaks; why_new=held e2e used an open editor; seam=none; no_claim=real-model rewrite quality (scripted model)
 test("an unopened destructive rewrite waits, then Discard and Apply each keep their one-step behavior", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -490,17 +495,22 @@ test("an unopened destructive rewrite waits, then Discard and Apply each keep th
     "Q3 review",
   );
   await expect(answer.getByTestId("mind-changes-left")).toHaveText("· 2 changes waiting");
-  const line = editor.getByTestId("applied-line");
-  await expect(line.getByTestId("applied-count")).toHaveText(
-    "Waiting for you: this rewrites most of your text",
+  await expect(editor.getByTestId("applied-line")).toHaveCount(0);
+  const footBar = window.getByTestId("changes-foot-bar");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+  await expect(window.getByTestId("change-bar").getByTestId("change-bar-held")).toHaveText(
+    "Rewrites most of your text",
   );
-  await pointAndClick(window, line.getByTestId("applied-apply"));
+  await pointAndClick(window, footBar.getByTestId("proposals-accept-all"));
   await expect(paragraphs).toHaveText([
     "Gulls wheel over the quay at dawn.",
     "Boats rest on the mud at low water.",
   ]);
   await editor.focus();
   await window.keyboard.press("ControlOrMeta+z");
+  await expect(footBar).toBeVisible();
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
 
   await pointAndClick(window, window.getByTestId("mind-tab").filter({ hasText: "Harbour notes" }));
@@ -510,14 +520,14 @@ test("an unopened destructive rewrite waits, then Discard and Apply each keep th
     "Q3 review",
   );
   await expect(discarded.getByTestId("mind-changes-left")).toHaveText("· 2 changes waiting");
-  await pointAndClick(window, line.getByTestId("applied-discard"));
+  await pointAndClick(window, footBar.getByTestId("proposals-reject-all"));
   await expect(paragraphs).toHaveText(NOTES);
   await expect(discarded.getByTestId("mind-changes-left")).toHaveText("· none waiting");
 });
 
 // Value: protects=a section and rewrite applied in a Note that isn't open, then safe core Undo after later typing; fails_when=stale Undo overwrites writing; why_new=core e2e changed only appended text; seam=none; no_claim=real-model content (scripted model)
 test("an unopened section and rewrite applies without opening its tab, and later typing disables core Undo", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -554,7 +564,7 @@ test("an unopened section and rewrite applies without opening its tab, and later
 
 // Value: protects=core-applied re-ask replaces exactly once; fails_when=stale Undo races new writing or duplicates text; why_new=regeneration used editor-owned steps; seam=none; no_claim=real-model regeneration (scripted model)
 test("a core-applied Answer can be written again without losing or duplicating text", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -607,7 +617,7 @@ test("a core-applied Answer can be written again without losing or duplicating t
 });
 
 test("a change in a Mind that isn't open applies in the core and survives a restart", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);
@@ -631,11 +641,8 @@ test("a change in a Mind that isn't open applies in the core and survives a rest
   await window.keyboard.press("ControlOrMeta+w");
   await forceQuit(app);
 
-  const restarted = await launchApp(dataDir, { fakeChat: true });
-  await pointAndClick(
-    restarted.window,
-    restarted.window.getByTestId("sidebar").getByText("Project plan", { exact: true }),
-  );
+  const restarted = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  await openFromAll(restarted.window, "Project plan");
   await expect(restarted.window.getByTestId("mind-editor").locator(":scope > p")).toHaveText([
     "Hire a designer.",
     "a note about the meeting",
@@ -660,7 +667,7 @@ test("a change in a Mind that isn't open applies in the core and survives a rest
 });
 
 test("a reply that claims a write no call made is asked for once more, then stays with a line under it saying nothing was written, with Try again, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);
@@ -690,7 +697,7 @@ test("a reply that claims a write no call made is asked for once more, then stay
 test("a summary written with no Citation after a search is refused once, and written again as it was, the line under the Answer says it has none, with Try again, in English and Chinese (#1415)", async () => {
   const lease = join(sources, "Lease Harbour Street.md");
   await writeFile(lease, "# Harbour Street\n\nThe monthly rent for unit 1 is €900.\n");
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 860);

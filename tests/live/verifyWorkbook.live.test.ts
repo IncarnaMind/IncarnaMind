@@ -1,8 +1,8 @@
 /**
  * A workbook someone else built, checked on a real model (#3278): four invented workbooks (two
  * English, two Chinese; tests/live/verifyWorkbook.cases.ts), each of eight rows with typed-in
- * numbers for two columns and a total row of formulas, are verified through the core as the Verify
- * command does (sheet chosen, claims found, claims checked) against a Document that says what a
+ * numbers for two columns and a total row of formulas, are checked through the core as the Check
+ * button does (#4170: every sheet, claims found and checked in one press) against a Document that says what a
  * row's numbers are, say another number for it, or says nothing of it. Each workbook's second
  * total is saved wrong. Runs only with INCARNAMIND_LIVE_ANTHROPIC_KEY (Claude Haiku 5.5 by
  * default), or, with INCARNAMIND_LIVE_PROVIDER=deepseek, INCARNAMIND_LIVE_DEEPSEEK_KEY (DeepSeek
@@ -30,7 +30,7 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { verificationOf } from "../../src/shared/verification";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
+import { appResult, checkFile } from "../helpers/fileChecks";
 import { readMind } from "../helpers/minds";
 import { sourceOf, WORKBOOK_CASES, workbookOf } from "./verifyWorkbook.cases";
 
@@ -81,26 +81,21 @@ describe("a workbook someone else built, live", () => {
         await writeFile(path, workbookOf(each));
         tally.workbooks++;
 
-        const made = await core.verifyDocument({ path, sheet: each.sheet });
-        if (!made.ok) {
+        const [book] = await addAndProcess(core, [path]);
+        if (!book) throw new Error(`${each.id}: not added`);
+        const { start, client } = await checkFile(core, book.id);
+        if (!client) {
           tally.void++;
-          lines.push(`${each.id}: not made, ${made.reason}`);
+          lines.push(`${each.id}: not made, ${JSON.stringify(start)}`);
           core.close();
           continue;
         }
-        const client = await connectToMind(core, made.mind.id);
-        await client.settled();
-        const found = await core.findClaims({
-          requestId: crypto.randomUUID(),
-          mindId: made.mind.id,
-        });
-        const checked = await core.verifyClaims({
-          requestId: crypto.randomUUID(),
-          mindId: made.mind.id,
-        });
+        const checked = appResult(start);
         await client.settled();
         const workbook = verificationOf(client.doc)?.workbook;
-        const flagged = workbook?.differs.map((one) => one.cell) ?? [];
+        // Every sheet is checked, so a cell is named with its sheet ("Costs!C10").
+        const flagged =
+          workbook?.differs.map((one) => one.cell.slice(one.cell.indexOf("!") + 1)) ?? [];
         const total = each.rows.length + 2;
         if (flagged.includes(`C${total}`)) tally.flagged++;
         tally.falseFlags += flagged.filter((cell) => cell !== `C${total}`).length;
@@ -134,13 +129,12 @@ describe("a workbook someone else built, live", () => {
         });
         const expectedClaims = each.rows.reduce((sum, row) => sum + row.values.length, 0);
         const ok =
-          found.kind === "found" &&
-          checked.kind === "checked" &&
+          checked?.kind === "checked" &&
           checked.checked === checked.claims &&
           checked.claims === expectedClaims;
         if (!ok) tally.void++;
         lines.push(
-          `${each.id}: found ${JSON.stringify(found)}, checked ${JSON.stringify(checked)}, flagged ${flagged.join(",") || "none"}`,
+          `${each.id}: checked ${JSON.stringify(checked)}, flagged ${flagged.join(",") || "none"}`,
         );
         for (const row of each.rows) {
           const rowStates = statesByRow.get(row.label) ?? [];

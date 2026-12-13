@@ -11,10 +11,17 @@ import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document, SaveChatProviderInput } from "../../src/core";
 import { askAssistant } from "../helpers/assistant";
-import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  manualClock,
+  startCore,
+} from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { proposedTagNamesOf, taggingModel, tagNamesOf, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const LOCAL: SaveChatProviderInput = { kind: "ollama", modelId: "local-model" };
 const ANTHROPIC: SaveChatProviderInput = {

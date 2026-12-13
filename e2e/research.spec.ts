@@ -135,7 +135,12 @@ async function research(window: Page, topic: string): Promise<Locator> {
 
 test("Research… plans in the tray: the steps edited in place, the sources, where it writes and an estimate with the composer's model; Start shows it searching under its Question, then the pages it saved are filed into a new Folder with Tags and its cited draft waits as changes", async () => {
   test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, web: port });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home,
+    web: port,
+    assistantPanel: true,
+  });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await useAnthropic(window);
@@ -340,7 +345,7 @@ test("Research… plans in the tray: the steps edited in place, the sources, whe
 
   // The draft waits in the Mind as changes to accept, its Citation found; Review brings it into view.
   const editor = window.getByTestId("mind-editor");
-  await expect(window.getByTestId("proposals-count")).toHaveText("2 changes waiting");
+  await expect(editor.locator("[data-proposal-id]")).toHaveCount(2);
   await expect(editor.locator("[data-proposal-id]").first()).toContainText(
     "Your Documents answer this",
   );
@@ -348,6 +353,9 @@ test("Research… plans in the tray: the steps edited in place, the sources, whe
   await progress.getByTestId("task-progress-review").focus();
   await window.keyboard.press("Enter");
   await expect(editor.locator("[data-proposal-id]").first()).toBeInViewport();
+  await pointAndClick(window, editor.locator("[data-proposal-id]").first());
+  await expect(window.getByTestId("change-card")).toHaveCount(1);
+  await expect(window.getByTestId("change-card-parts")).toHaveText("2 parts");
   await screenshot(window, "research-done-en-1600");
   await app.close();
 });
@@ -355,7 +363,11 @@ test("Research… plans in the tray: the steps edited in place, the sources, whe
 test("with a model that can't search the web, Research says it reads the Library only; a plan with no steps says why, with Try again and a first step to write", async () => {
   const ollama = await ollamaListing(["fake-model"]);
   try {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await window.evaluate(async (baseUrl) => {
@@ -417,7 +429,11 @@ for (const [language, said, choose] of [
   test(`a model that thinks through its whole plan reply says so, and offers another model rather than Try again (${language})`, async () => {
     const ollama = await ollamaListing(["fake-model-always-thinks"]);
     try {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+      const { app, window } = await launchApp(dataDir, {
+        fakeChat: true,
+        home,
+        assistantPanel: true,
+      });
       await dismissChatSetup(window);
       await setWindowSize(app, window, 1100, 760);
       await window.evaluate(async (baseUrl) => {
@@ -452,7 +468,11 @@ for (const [language, said, choose] of [
 test("with the thinking model picked in the chip, Choose another model opens the chip's menu, and another model there makes the plan", async () => {
   const ollama = await ollamaListing(["fake-model", "fake-model-always-thinks"]);
   try {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await window.evaluate(async (baseUrl) => {
@@ -499,7 +519,11 @@ test("the plan card follows the composer's model chip, says when the web can't b
   test.setTimeout(120_000);
   const ollama = await ollamaListing(["fake-model", "other-model"]);
   try {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+    const { app, window } = await launchApp(dataDir, {
+      fakeChat: true,
+      home,
+      assistantPanel: true,
+    });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 900, 760);
     await window.evaluate(async (baseUrl) => {
@@ -664,7 +688,7 @@ test("the plan card follows the composer's model chip, says when the web can't b
 
 test("at the monthly cap a Research pauses and lists what it has still to do; Resumed, it goes on after a force-quit and, its Mind off screen, says in a notification what it did", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await useAnthropic(window);
@@ -729,7 +753,7 @@ test("at the monthly cap a Research pauses and lists what it has still to do; Re
   await enterContent(window);
   await nameMind(window, "Notes");
   await forceQuit(app);
-  const again = await launchApp(dataDir, { fakeChat: true, home });
+  const again = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
   await setWindowSize(again.app, again.window, 1600, 900);
   await recordNotifications(again.app);
   const notes = await again.window.evaluate(
@@ -760,7 +784,11 @@ test("at the monthly cap a Research pauses and lists what it has still to do; Re
   await expect(done).toHaveAttribute("data-status", "done");
   await expect(done).toHaveAttribute("data-shown", "true");
   await expect(done.getByTestId("task-progress-summary")).toHaveText("2 changes proposed");
-  await expect(again.window.getByTestId("proposals-count")).toHaveText("2 changes waiting");
+  const resumedEditor = again.window.getByTestId("mind-editor");
+  await expect(resumedEditor.locator("[data-proposal-id]")).toHaveCount(2);
+  await pointAndClick(again.window, resumedEditor.locator("[data-proposal-id]").first());
+  await expect(again.window.getByTestId("change-card")).toHaveCount(1);
+  await expect(again.window.getByTestId("change-card-parts")).toHaveText("2 parts");
   await screenshot(again.window, "research-resumed-en-1600");
   await again.app.close();
 });

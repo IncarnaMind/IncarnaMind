@@ -82,6 +82,21 @@
   --color-danger-wash: light-dark(#fef0ee, #3b1c1a);
   /* A destructive button pointed at: a step darker, as a primary is. */
   --color-danger-strong: light-dark(#912018, #e35d54);
+  /* One small mark per item kind in All: a pale tile and a line icon of the same hue. */
+  --color-kind-word: light-dark(oklch(0.945 0.028 262), oklch(0.28 0.045 262));
+  --color-kind-word-ink: light-dark(oklch(0.53 0.15 262), oklch(0.76 0.12 262));
+  --color-kind-deck: light-dark(oklch(0.945 0.028 55), oklch(0.28 0.045 55));
+  --color-kind-deck-ink: light-dark(oklch(0.56 0.13 50), oklch(0.76 0.12 55));
+  --color-kind-workbook: light-dark(oklch(0.945 0.028 175), oklch(0.28 0.045 175));
+  --color-kind-workbook-ink: light-dark(oklch(0.53 0.1 175), oklch(0.76 0.1 175));
+  --color-kind-page: light-dark(oklch(0.945 0.028 298), oklch(0.28 0.045 298));
+  --color-kind-page-ink: light-dark(oklch(0.53 0.15 298), oklch(0.76 0.12 298));
+  --color-kind-meeting: light-dark(oklch(0.945 0.028 352), oklch(0.28 0.045 352));
+  --color-kind-meeting-ink: light-dark(oklch(0.55 0.15 352), oklch(0.76 0.12 352));
+  --color-kind-note: light-dark(#f1f2f4, #2a2d32);
+  --color-kind-note-ink: light-dark(#6b7079, #b2b7be);
+  --color-kind-file: light-dark(#f4f5f6, #26292e);
+  --color-kind-file-ink: light-dark(#767c85, #9ca2ab);
   /*
    * Tag colours (DESIGN.md, Tags; src/shared/tagColours.ts), bright and Finder-like:
    * a pale fill and its text, 7:1 or better, for named chips; a dot, for where a
@@ -263,6 +278,16 @@
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* A workbook's card in All (#4169): a sheet's cells, drawn as lines rather than read from the file. */
+@utility all-sheet-grid {
+  background-image:
+    linear-gradient(var(--color-rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-rule) 1px, transparent 1px);
+  background-size:
+    100% 12px,
+    36px 100%;
 }
 
 /* The Word look's point (wordLookCss.ts): a length, so its zoom to the frame's width is worked out once, not in every rule. */
@@ -791,8 +816,7 @@
   }
   /*
    * The Note's conversation as the window's one column, the tab area's full height left of every
-   * tab group (#3759), as the sidebar is the window's: its own top row at the strips' height, its
-   * rule level with their foot.
+   * tab group (#3759).
    */
   .note-column-place {
     display: flex;
@@ -802,10 +826,11 @@
     &:empty {
       display: none;
     }
-    .note-column-head {
-      height: 36px;
-      border-bottom: 1px solid var(--color-rule);
-    }
+  }
+  .tab-strip,
+  .note-column-head {
+    height: 36px;
+    background: var(--color-tab-strip);
   }
 
   /*
@@ -820,10 +845,8 @@
     display: flex;
     flex-shrink: 0;
     align-items: flex-end;
-    height: 36px;
     /* At the card's right end: clear of Windows' window buttons (see "The title bar"). */
     padding-right: max(4px, var(--window-buttons-right));
-    background: var(--color-tab-strip);
   }
   /* Only the last group reaches the window's buttons. */
   .tab-group:not(:last-of-type) {
@@ -1148,8 +1171,8 @@
     flex: 1 1 auto;
   }
   /*
-   * A Note's own controls, in one row with its tab (#3765): its check, comments and Show
-   * conversation, on the strip's centre line as Export and Split, in the strip's own colours.
+   * A Note's own controls, in one row with its tab (#3765): its check and comments, on the strip's
+   * centre line as Version, Export and ⋯, in the strip's own colours.
    */
   .tab-strip-note {
     display: flex;
@@ -1164,14 +1187,9 @@
     .note-head-badge {
       margin-right: 2px;
     }
-    .note-conversation-button {
-      color: var(--color-ink-strong);
-      &:hover,
-      &[aria-expanded="true"] {
-        background: var(--color-tab-hover);
-        color: var(--color-ink);
-      }
-    }
+  }
+  .tab-strip > .version-chip {
+    margin: 0 2px 4px;
   }
   /* The Tasks chip (#126; DESIGN.md, Finding Tasks): a pill in the band while a Task runs or needs the User. */
   .tasks-chip {
@@ -1200,12 +1218,10 @@
     }
   }
   .tab-export {
-    gap: 6px;
+    width: 28px;
     margin: 0 2px 4px;
-    padding: 0 8px;
+    padding: 0;
     border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
   }
   /* Waiting for a Note to export: the same button, quiet and inert. */
   .tab-export[aria-disabled="true"] {
@@ -1216,14 +1232,11 @@
       color: var(--color-ink-placeholder);
     }
   }
-  /* An icon button, 28px square around the strip's 18px icon. */
+  /* An icon button, 28px square around the strip's icon. */
   .tab-strip-button {
     width: 28px;
     margin: 0 2px 4px;
     border-radius: 6px;
-  }
-  .tab-split {
-    display: contents;
   }
   /* The ⌄ after "+", shown only while a tab is hidden: round, as "+" is. */
   .tab-show-all {
@@ -1235,18 +1248,8 @@
   .tab-strip:where([data-fit="cut"]) .tab-show-all {
     display: flex;
   }
-  /*
-   * The room a full strip makes for its tabs, each step only while the one before isn't enough
-   * (#2244, set by useTabStripFit): Export's label first, then Split, which stays in every menu.
-   */
-  .tab-strip:where([data-fit]) .tab-export > span {
-    display: none;
-  }
-  .tab-strip:where([data-fit="split"], [data-fit="cut"]) .tab-split {
-    display: none;
-  }
-  /* Tight: the shown tab keeps its least width and the ⋯ stays (#3765). */
-  .tab-strip[data-tight] :is(.tab-export, .note-conversation-button) {
+  /* Tight: the shown tab keeps its least width, Check and ⋯ stay (#3765, #4189). */
+  .tab-strip[data-tight] :is(.tab-export, .version-chip) {
     display: none;
   }
   /* Short of the shown tab's icon and ✕, the Note's other controls give up their room, then the
@@ -1258,15 +1261,6 @@
     > :not(.note-head-badge) {
       min-width: 0;
       overflow: hidden;
-    }
-  }
-  /* A narrow group keeps Split in its ⋯ menu. */
-  @container group (width < 420px) {
-    .tab-split {
-      display: none;
-    }
-    .tab-export > span {
-      display: none;
     }
   }
   @keyframes tab-pulse {
@@ -1299,9 +1293,6 @@
     background: color-mix(in srgb, var(--color-accent-wash) 78%, transparent);
     box-shadow: inset 0 0 0 2px var(--color-accent);
     pointer-events: none;
-    transition:
-      left 80ms ease-out,
-      width 80ms ease-out;
 
     > span {
       padding: 4px 10px;
@@ -1313,9 +1304,6 @@
       line-height: 16px;
       white-space: nowrap;
     }
-  }
-  :root:not([data-motion="on"]) .tab-drop-zone {
-    transition: none;
   }
 
   /*
@@ -1371,11 +1359,12 @@
   }
   /*
    * The same over the pill or the line at the Note's own foot, where its input can't show (#3764).
-   * The foot is asked from the sheet beside it, never from the page: a :has() over the page
-   * searches the whole Note, and every element added to it would restyle all of it (#3943).
+   * Driven by `data-foot-fade` on `.ask-pill-fade` rather than `:has()` on `.mind-tab-sheet`,
+   * because Blink invalidates the entire `.mind-tab-sheet` subtree (including a 600-turn live
+   * Transcript) whenever a descendant is inserted under a `:has()` subject (#3943, #4240).
    */
   .ask-pill-fade[data-pill],
-  .mind-tab-sheet:has(~ .note-ask-foot .note-foot-ask) .ask-pill-fade {
+  .ask-pill-fade[data-foot-fade="foot"] {
     display: block;
     height: 116px;
     margin-top: -116px;
@@ -1386,7 +1375,7 @@
    * fade into it, so no line is cut off at the edge and none hides behind a blank band (#3759).
    * With the input in the window's column, the foot holds nothing and nothing fades.
    */
-  .mind-tab-sheet:has(~ .note-ask-foot .note-ask) .ask-pill-fade {
+  .ask-pill-fade[data-foot-fade="input"] {
     display: block;
     height: 24px;
     margin-top: -24px;
@@ -1394,7 +1383,15 @@
   }
   .mind-measure {
     width: 680px;
-    margin-left: calc((100% - 784px) / 2 + 56px - var(--comment-shift, 0px));
+    margin-left: max(
+      var(--mind-left-min, 0px),
+      calc(
+        (100% - 784px) /
+        2 +
+        56px -
+        max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
+      )
+    );
   }
   /*
    * A Note alone beside its conversation keeps its text where it stood before the conversation
@@ -1407,12 +1404,13 @@
       > .tab-group:only-of-type
       .mind-measure {
       margin-left: max(
-        calc(56px - var(--comment-shift, 0px)),
+        var(--mind-left-min, 0px),
+        calc(56px - max(var(--comment-shift, 0px), var(--change-card-shift, 0px))),
         calc(
           (100% - 784px - var(--note-column-width, 360px)) /
           2 +
           56px -
-          var(--comment-shift, 0px)
+          max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
         )
       );
     }
@@ -1463,12 +1461,39 @@
 
   /* A verified document's references line (#818), in the Verify card. */
   .mind-verify {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
     min-width: 0;
     margin: -16px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
+  }
+  .mind-verify--sticky {
+    position: sticky;
+    top: -6px;
+    z-index: 2;
+    background: var(--color-sheet);
+    border-bottom: 1px solid var(--color-rule);
+    padding-bottom: 6px;
+  }
+  .mind-verify-done {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .mind-verify-actions {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
   }
   .mind-verify-link {
     border-radius: 4px;
@@ -1482,21 +1507,62 @@
   .mind-verify-problem {
     margin: -8px 0 16px;
   }
-  /* A checked reference list's entries, under its line: those that need a look first. */
+  /* A checked reference list's entries, grouped by result: those that need a look first. */
   .mind-references {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 8px;
     margin: -8px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
+  }
+  .mind-reference-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mind-reference-group-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0 2px;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+  }
+  .mind-reference-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .mind-reference-found-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
+    margin-left: -8px;
+    border-radius: 6px;
+    font-size: var(--text-small);
+    line-height: 18px;
+    color: var(--color-ink-secondary);
+    text-align: left;
+
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
   }
   .mind-reference {
     display: flex;
     flex-direction: column;
     gap: 2px;
     width: 100%;
+    min-width: 0;
     padding: 6px 8px;
     margin-left: -8px;
     border-radius: 6px;
@@ -1507,24 +1573,24 @@
       background: var(--color-hover);
     }
   }
-  .mind-reference-mark {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .mind-reference-text {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-ink);
   }
-  .mind-reference-text {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow-wrap: anywhere;
-  }
+  .mind-reference-reason,
   .mind-reference-detail {
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
   }
   .mind-reference-record {
-    margin: -4px 0 4px;
+    margin: -2px 0 4px;
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
     overflow-wrap: anywhere;
   }
@@ -1584,10 +1650,14 @@
    * as the outline opens under it, on the outline's frame then, else on the sheet, and above the
    * handle (z-index 10) of a Block scrolled under it.
    */
+  .note-outline-button-slot:has(> .note-outline-button:not([data-open])) ~ .mind-tab-page {
+    --mind-left-min: 40px;
+  }
   .note-outline-button-slot {
     position: absolute;
     top: 16px;
-    left: 16px;
+    /* Fit the button and its gap to the text inside the folded 40px gutter. */
+    left: 4px;
     z-index: 11;
   }
   .note-outline-button {
@@ -2042,6 +2112,10 @@
   .note-check-mark--wide {
     width: 18px;
   }
+  /* Word-only pills hide their icon at normal width; ultra-narrow compact strips show the circle mark. */
+  .note-check-mark--compact-only {
+    display: none;
+  }
   .note-check-short {
     display: none;
   }
@@ -2058,10 +2132,16 @@
       width: 6px;
       height: 6px;
       border-radius: 3px;
-      background: var(--color-accent);
+      background: var(--color-ink-secondary);
     }
   }
-  /* Sentences wait: the app's primary button. */
+  .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: mind-pulse 1.6s ease-in-out infinite;
+  }
+  :root:not([data-motion="on"]) .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: none;
+  }
+  /* Never checked or out of date after an edit: the app's primary button, one press. */
   .note-check-button[data-state="check"] {
     background: var(--color-ink);
     color: var(--color-on-primary);
@@ -2074,7 +2154,37 @@
       transform: scale(0.98);
     }
   }
-  /* What needs a look: the warning colour on its wash, as the margin marks it. */
+  /* Checking in progress: neutral framed pill with pulsing dot. */
+  .note-check-button[data-state="checking"] {
+    background: var(--color-chip);
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* All supported, failed, or passive status: quiet framed neutral pill, no colour. */
+  .note-check-button[data-state="checked"],
+  .note-check-button[data-state="failed"],
+  .note-check-button[data-state="said"] {
+    background: var(--color-sheet);
+    color: var(--color-ink-secondary);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* Cannot be checked (empty, waiting changes, unreadable): stays in place, quiet and muted. */
+  .note-check-button[data-state="unavailable"] {
+    background: transparent;
+    color: var(--color-ink-meta);
+    box-shadow: inset 0 0 0 1px var(--color-rule);
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.72;
+    }
+    &:disabled:hover,
+    &:disabled:active {
+      background: transparent;
+      color: var(--color-ink-meta);
+    }
+  }
+  /* What needs a look: warning wash and ink, as the margin marks it. */
   .note-check-button[data-state="look"] {
     background: var(--color-warning-wash);
     color: var(--color-warning);
@@ -2091,6 +2201,9 @@
   /* A mark of what is left, as the margin draws those sentences' own: never the checked green. */
   .note-check-button[data-tone="neutral"]:not([data-state="check"]) .note-check-mark {
     color: var(--color-ink-meta);
+  }
+  .note-check-button[data-state="failed"] .note-check-mark {
+    color: var(--color-ink-secondary);
   }
   .note-check-button[data-state="said"][data-tone="warning"] {
     color: var(--color-warning);
@@ -2144,6 +2257,9 @@
     .note-check-button {
       gap: 4px;
       padding: 0 8px;
+    }
+    .note-check-mark--compact-only {
+      display: inline-flex;
     }
     .note-check-words {
       position: absolute;
@@ -2264,53 +2380,6 @@
       outline-offset: -2px;
     }
   }
-  /* The brief of a document someone else wrote, at the top of its verifying card (#3277): lines
-     that wrap in the card's width, at any width, a sentence at most three lines. */
-  .verify-brief {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-bottom: 6px;
-    margin-bottom: 4px;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .verify-brief-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .check-row.verify-brief-row {
-    width: 100%;
-    align-items: start;
-    padding-block: 6px;
-    min-height: 32px;
-  }
-  .check-row.verify-brief-row .mind-health-icon {
-    margin-top: 2px;
-  }
-  .verify-brief-text {
-    overflow-wrap: anywhere;
-    line-height: 18px;
-  }
-  .verify-summary-press {
-    display: block;
-    width: 100%;
-    padding: 0;
-    border-radius: 6px;
-    text-align: start;
-    cursor: pointer;
-
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
-  }
-  .verify-brief-note {
-    padding: 2px 8px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
   /* The supported sentences only the User's own notes back, named under the supported row: its
      mark sits under that row's words. */
   .check-row--under {
@@ -2394,30 +2463,6 @@
       white-space: nowrap;
     }
   }
-  /* While a run goes, its Stop at the foot's right end; the Note's button says how far it has got. */
-  .check-card-progress {
-    display: flex;
-    align-items: center;
-    margin-left: auto;
-  }
-  .check-card-stop {
-    height: 28px;
-    padding: 0 8px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-    outline: none;
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: -2px;
-    }
-  }
   .check-card-note {
     padding: 4px 8px 6px;
     font-size: var(--text-small);
@@ -2440,6 +2485,25 @@
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink);
+  }
+  .check-card-head--more {
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  }
+  .check-card-more {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    color: var(--color-ink-meta);
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: -2px;
+    }
   }
   .check-card-head-mark {
     display: grid;
@@ -2469,6 +2533,12 @@
     height: 8px;
     border-radius: 4px;
     background: var(--color-accent);
+  }
+  .check-card-head-words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .check-card-head-aside {
     font-size: var(--text-small);
@@ -2888,9 +2958,14 @@
     flex: 1 1 auto;
     min-width: 0;
   }
+  /* Hide the empty Note hint while the Transcript sheet covers it so no letter tip peeks above the sheet. */
+  .mind-tab-sheet[data-meeting-sheet-open] [data-testid="end-hint"],
+  .mind-tab-sheet[data-meeting-sheet-open] .ProseMirror .is-editor-empty::before {
+    visibility: hidden;
+  }
   .meeting-sheet-place {
     position: absolute;
-    inset: 0 0 8px;
+    inset: var(--meeting-notice-clear, 0px) 0 8px;
     z-index: 20;
     container: mind / inline-size;
     display: flex;
@@ -2903,7 +2978,7 @@
      */
     > .mind-measure {
       container: meeting-sheet / size;
-      height: max(min(560px, 100% - 72px), min(100%, 280px));
+      height: min(100%, max(min(560px, 100% - 72px), min(100%, 280px)));
       pointer-events: auto;
     }
   }
@@ -3084,19 +3159,6 @@
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-secondary);
   }
-  .meeting-foot-tip-close {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-  }
-  .meeting-foot-tip-close:hover {
-    background: var(--color-hover);
-  }
   /* The Transcript, risen over the Note from the meeting's control: the input stays below it. */
   .meeting-sheet {
     display: flex;
@@ -3181,7 +3243,7 @@
    * while the window is dragged. Each query is a width at which the row still holds its words in
    * either language, with room to spare: recording, then after Stop.
    */
-  @container sheet-foot (width < 552px) {
+  @container sheet-foot (width < 624px) {
     .meeting-sheet-foot[data-live] .meeting-button--words {
       justify-content: center;
       width: 24px;
@@ -3280,6 +3342,57 @@
   .note-ask > .note-ask-box {
     box-shadow: var(--shadow-popover);
   }
+  .note-ask-other-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 9px var(--note-ask-end) 8px var(--note-ask-start);
+    border-bottom: 1px solid var(--color-rule);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+  }
+  .note-ask-other-note-name {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 40%;
+    font-weight: 500;
+    color: var(--color-ink);
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+  .note-ask-other-note-sep {
+    flex: none;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-other-note-detail {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .note-ask-other-note-dismiss {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    color: var(--color-ink-meta);
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
   /* The top row: the AI's line, shrinking first, and the check badge at its right end. */
   .note-ask-top {
     display: flex;
@@ -3293,6 +3406,54 @@
       min-width: 0;
     }
   }
+  .note-ask-queued-stub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: calc(100% - var(--note-ask-start) - var(--note-ask-end));
+    margin: 6px var(--note-ask-end) 0 var(--note-ask-start);
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--color-rule);
+    background: var(--color-sidebar);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+    text-align: left;
+    min-width: 0;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .note-ask-queued-count {
+    flex: none;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .note-ask-queued-sep {
+    flex: none;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-queued-preview {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-column-working {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    color: var(--color-ink-meta);
+  }
   /* The typing row: the words, and Send or Stop at their last line's end (#3900). */
   .note-ask-row {
     display: flex;
@@ -3300,6 +3461,14 @@
     gap: 6px;
     min-width: 0;
     padding: 8px var(--note-ask-end) 0 var(--note-ask-start);
+  }
+  /* Scope chips inside Home's ask box (#4275). */
+  .ask-scope-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
   }
   /*
    * Under the words, one line that never wraps: what the request is about at its start, the model
@@ -3344,6 +3513,7 @@
     display: flex;
     flex: 1 1 0;
     align-items: center;
+    gap: 6px;
     min-width: 4.5rem;
     min-height: 28px;
     max-width: max-content;
@@ -3379,6 +3549,52 @@
     font-size: var(--text-ui);
     line-height: 18px;
     color: var(--color-ink-secondary);
+  }
+  .ask-scope-chip {
+    flex: 0 1 auto;
+    max-width: min(200px, 100%);
+    gap: 5px;
+    color: var(--color-ink);
+    &[data-walled] {
+      padding-right: 10px;
+    }
+  }
+  /* With 3 chips (+ optional count), let each chip share one line before wrapping at narrow widths. */
+  .ask-scope-chips[data-many] .ask-scope-chip {
+    max-width: min(176px, 100%);
+  }
+  .note-ask-scope-chip {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(180px, 50%);
+    gap: 5px;
+    color: var(--color-ink);
+    &[data-walled] {
+      padding-right: 10px;
+    }
+    &[data-deleted],
+    &[data-has-deleted] {
+      max-width: min(220px, 55%);
+    }
+  }
+  .ask-scope-chip--deleted {
+    color: var(--color-ink-meta);
+    text-decoration: line-through;
+  }
+  .ask-scope-more {
+    flex: none;
+    padding: 0 9px;
+    border: 0;
+    color: var(--color-ink-secondary);
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
   }
   .note-ask-input-chip {
     padding: 0 10px 0 9px;
@@ -3467,18 +3683,29 @@
     }
   }
   .note-ask-round {
+    position: relative;
     display: flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 16px;
+    width: 28px;
+    height: 28px;
+    margin-bottom: 2px;
+    border-radius: 14px;
     background: var(--color-ink);
     color: var(--color-on-primary);
     transition: background-color 80ms ease-out;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -2px;
+      border-radius: 16px;
+    }
     &:hover:not(:disabled) {
       background: var(--color-ink-strong);
+    }
+    &:active:not(:disabled) {
+      transform: scale(0.98);
     }
     &:disabled {
       background: var(--color-frame);
@@ -3626,8 +3853,7 @@
     flex: none;
     align-items: center;
     gap: 2px;
-    height: 44px;
-    padding: 0 8px 0 16px;
+    padding: 0 16px;
   }
   /* The conversation's name, which opens its menu: its words in line with the turns' start. */
   .note-conversation-name {
@@ -3911,6 +4137,30 @@
     line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
   }
+  .note-column-step-preview {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .note-column-step-detail {
+    width: 100%;
+    min-width: 0;
+    padding: 2px 0 4px 20px;
+    color: var(--color-ink-secondary);
+  }
+  .note-column-step-output {
+    max-height: 12rem;
+    margin: 2px 0;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .note-column-thought-body {
+    font: inherit;
+  }
   .note-column-step-row--failed {
     color: var(--color-ink-secondary);
   }
@@ -3931,6 +4181,21 @@
       width: auto;
       height: 12px;
     }
+    /* Drawn, as the dots are: the icon set's filled square at its 16px outweighs the words. */
+    > .note-column-step-stop {
+      width: 8px;
+      height: 8px;
+      border-radius: 1.5px;
+      background: currentColor;
+    }
+    /* Three dots in the icon's width. */
+    > .note-ask-dots {
+      gap: 2px;
+      > span {
+        width: 3px;
+        height: 3px;
+      }
+    }
   }
   .note-column-step-label {
     min-width: 0;
@@ -3938,6 +4203,9 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .note-column-step-label--problem {
+    white-space: normal;
   }
   .note-read-parts {
     display: flex;
@@ -4089,6 +4357,9 @@
       line-height: 22px;
       color: var(--color-ink-answer);
     }
+    &[data-streaming]:has(.note-ask-reply-text > p:only-child > br:only-child) {
+      display: none;
+    }
   }
   .note-column-reply-foot {
     display: flex;
@@ -4099,6 +4370,141 @@
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
+  }
+  .note-column-reading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    width: 100%;
+  }
+  .note-column-reading-toggle {
+    margin: 0 0 0 -6px;
+    max-width: calc(100% + 6px);
+    align-items: flex-start;
+    text-align: left;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
+    &[aria-expanded="true"] {
+      color: var(--color-ink-secondary);
+    }
+    .answer-steps-icon {
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+  }
+  .note-column-reading-incomplete .note-column-reading-toggle {
+    color: var(--color-warning);
+    &[aria-expanded="true"] {
+      color: var(--color-warning);
+    }
+  }
+  button.note-column-reading-toggle:hover {
+    background: var(--color-hover);
+    color: var(--color-ink-secondary);
+  }
+  .note-column-reading-incomplete button.note-column-reading-toggle:hover {
+    color: var(--color-warning);
+  }
+  button.note-column-reading-toggle:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+  .note-column-reading-text {
+    min-width: 0;
+    white-space: normal;
+  }
+  .note-column-reading-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: calc(100% - 6px);
+    margin: 0 0 4px 6px;
+    padding: 4px 0 4px 12px;
+    border-left: 1px solid var(--color-rule);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+  }
+  .note-column-reading-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .note-column-reading-group-label {
+    font-weight: 500;
+    color: var(--color-ink-meta);
+  }
+  .note-column-reading-group[data-group="untouched"] .note-column-reading-group-label,
+  .note-column-reading-group[data-group="searched"] .note-column-reading-group-label,
+  .note-column-reading-group[data-group="partial"] .note-column-reading-group-label,
+  .note-column-reading-group[data-group="unreadable"] .note-column-reading-group-label {
+    color: var(--color-warning);
+  }
+  .note-column-reading-items {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    min-width: 0;
+  }
+  .note-column-reading-item {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  .note-column-reading-doc {
+    display: inline-flex;
+    align-items: baseline;
+    max-width: 100%;
+    min-width: 0;
+    padding: 1px 4px;
+    margin: 0 0 0 -4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--color-ink-secondary);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    text-align: left;
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .note-column-reading-doc-plain {
+    min-width: 0;
+    color: var(--color-ink-meta);
+  }
+  .note-column-reading-meta {
+    flex-shrink: 0;
+    color: var(--color-ink-meta);
+  }
+  .note-ask-unread {
+    flex-shrink: 0;
+    margin-left: 8px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-warning);
+    white-space: nowrap;
+    cursor: pointer;
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+      border-radius: 3px;
+    }
   }
   .note-column-reply-actions {
     display: inline-flex;
@@ -4132,19 +4538,54 @@
     gap: 6px;
     width: 100%;
   }
-  /* What the AI made or changed, beside the Note in front: a card that opens it. */
+  /* What the AI made or changed: one card per thing. */
   .note-column-made-card {
     display: flex;
-    align-items: center;
-    gap: 10px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
     width: 100%;
     padding: 8px 10px;
     border: 1px solid var(--color-rule);
     border-radius: 8px;
     background: var(--color-sheet);
     text-align: left;
-    &:hover {
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease;
+    &[data-clickable="true"]:hover {
       background: var(--color-hover);
+    }
+    &[data-disabled="true"] {
+      opacity: 0.6;
+    }
+  }
+  .note-column-made-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .note-column-made-main {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    &:disabled {
+      cursor: default;
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 2px;
+      border-radius: 6px;
     }
   }
   .note-column-made-icon {
@@ -4166,9 +4607,22 @@
   }
   .note-column-made-open {
     flex: none;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-accent);
+    white-space: nowrap;
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
   }
   .note-column-made-title {
     max-width: 100%;
@@ -4180,32 +4634,12 @@
     color: var(--color-ink);
   }
   .note-column-made-kind {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
-  }
-  /* A file the AI saved or handed over: actions stay on the title's row at every conversation width (#3653). */
-  .note-column-saved {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    &:hover {
-      background: var(--color-sheet);
-    }
-  }
-  .note-column-saved-row {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-  }
-  .note-column-saved-what {
-    display: flex;
-    flex: 1 1 0;
-    flex-direction: column;
-    min-width: 0;
   }
   .note-column-saved-actions {
     display: flex;
@@ -4218,37 +4652,36 @@
     display: inline-flex;
     flex: none;
     align-items: center;
-    gap: 5px;
-    height: 28px;
-    padding: 0 10px;
+    gap: 4px;
+    height: 26px;
+    padding: 0 7px;
     border-radius: 6px;
-    background: var(--color-ink);
+    background: var(--color-sheet);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
     font-size: var(--text-ui);
     line-height: 20px;
     white-space: nowrap;
-    color: var(--color-on-primary);
+    color: var(--color-ink);
+    cursor: pointer;
 
     &:hover {
-      background: var(--color-ink-strong);
-      color: var(--color-on-primary);
-    }
-    &:active {
-      transform: scale(0.98);
+      background: var(--color-hover);
     }
     &:focus-visible {
       outline: 2px solid var(--color-accent);
       outline-offset: 1px;
     }
   }
-  .note-column-saved-show {
+  .note-column-saved-more {
     display: inline-flex;
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
     border-radius: 6px;
     color: var(--color-ink-secondary);
+    cursor: pointer;
 
     &:hover {
       background: var(--color-hover);
@@ -4355,6 +4788,9 @@
     padding: var(--scroll-head) var(--note-ask-end) var(--scroll-foot) var(--note-ask-start);
     .note-column-reply-foot {
       min-height: 16px;
+      &[data-has-actions] {
+        min-height: 24px;
+      }
     }
     .note-column-reply-foot .note-column-icon {
       margin-block: -6px;
@@ -4471,17 +4907,18 @@
   .own-ask-card .approval-title {
     align-items: flex-start;
   }
+  .own-ask-card .approval-explanation {
+    margin-left: 0;
+  }
   /* Who asks, and for what, whole however narrow the card (#3942). */
   .own-ask-headline {
     flex: 1 1 auto;
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .own-ask-card .approval-dot {
-    margin-top: 7px;
-  }
   .own-ask-card .own-ask-details {
     gap: 8px;
+    padding-left: 16px;
     &:has(+ .own-ask-grants-box[data-open]) {
       padding-bottom: 8px;
     }
@@ -4693,12 +5130,18 @@
     align-items: stretch;
     gap: 8px;
     min-width: 0;
-    padding: 10px 16px 12px 32px;
+    padding: 10px 16px 12px 16px;
     /* Allow controls stay hidden and out of reach until what the card would do has been read
        (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
       & .own-ask-covers,
-      & .approval-button:not([data-testid="own-ask-deny"]) {
+      & .own-ask-option-warning,
+      &
+        .approval-button:not(
+          [data-testid="own-ask-deny"],
+          [data-option-kind="reject_once"],
+          [data-option-kind="reject_always"]
+        ) {
         visibility: hidden;
         pointer-events: none;
       }
@@ -4791,6 +5234,12 @@
       }
     }
   }
+  .own-ask-option-warning {
+    margin: -2px 2px 2px;
+    font-size: var(--text-small);
+    line-height: 1.4;
+    color: var(--color-ink-secondary);
+  }
   @media (max-height: 320px) {
     .note-ask-foot:has(.own-ask-card) {
       padding-block: 0;
@@ -4816,6 +5265,8 @@
       & .note-ask-round {
         width: 24px;
         height: 24px;
+        margin-bottom: 0;
+        border-radius: 12px;
       }
       & .note-ask-input-text {
         min-height: 24px;
@@ -6392,6 +6843,25 @@
       border: 1px solid var(--color-rule);
       border-radius: 8px;
     }
+    .mind-editor-frame--word & {
+      --table-px: calc(var(--word-pt) * 0.75);
+    }
+    table[data-col-widths="true"] {
+      max-width: none;
+      table-layout: fixed;
+
+      :where(th, td) {
+        min-width: 0;
+        overflow-wrap: break-word;
+      }
+    }
+    table[data-table-align="center"] {
+      margin-left: auto;
+      margin-right: auto;
+    }
+    table[data-table-align="right"] {
+      margin-left: auto;
+    }
     :where(th, td) {
       position: relative;
       min-width: 6rem;
@@ -7527,14 +7997,24 @@
   .citation-lead-space {
     white-space: nowrap;
   }
+  /* Spaces between side-by-side markers (including across hidden joined ones) take no room. */
+  .citation-gap-space {
+    font-size: 0;
+    line-height: 0;
+    white-space: nowrap;
+  }
   /* ProseMirror puts a separator image between two markers side by side. */
-  :is(.node-citation, .node-citation + .ProseMirror-separator) + .node-citation .citation-marker {
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation
+    .citation-marker,
+  .node-citation--side-by-side .citation-marker {
     margin-left: 2px;
   }
   /* A Citation another's chip draws takes no room, so nothing stands between that chip and the next. */
-  :is(.node-citation, .node-citation + .ProseMirror-separator)
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
     + .node-citation
-    .citation-marker--joined {
+    .citation-marker--joined,
+  .node-citation--side-by-side .citation-marker--joined {
     margin-left: 0;
   }
   /*
@@ -7549,8 +8029,9 @@
     line-height: 0;
   }
   .mind-editor
-    :is(.node-citation, .node-citation + .ProseMirror-separator)
-    + .node-citation::before {
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation::before,
+  .mind-editor .node-citation--side-by-side::before {
     content: none;
   }
   /* The Citation's ⋯, out of sight: its menu opens from the marker (see `ObjectMenu`). */
@@ -7665,8 +8146,66 @@
     vertical-align: baseline;
     margin: 0;
     padding: 0;
+    border: 0;
     overflow: hidden;
     opacity: 0;
+  }
+  /*
+   * A Citation whose number the User keeps hidden (#4155): its words open its card, and the chip
+   * stays for the keyboard and screen readers, unseen. The focus shows on its words instead.
+   */
+  .citation-marker.citation-marker--hidden,
+  :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+    + .node-citation
+    .citation-marker--hidden,
+  .node-citation--side-by-side .citation-marker--hidden {
+    width: 0;
+    min-width: 0;
+    height: 1px;
+    min-height: 1px;
+    vertical-align: baseline;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    opacity: 0;
+    outline: none;
+  }
+  /*
+   * The space an outside agent writes before a marker would stand alone before punctuation once
+   * the marker hides (#4155, #4295), and with the editor's fixed line height a zero-size inline
+   * box still sits on the baseline and pushes the next line down (#4298). Marks on the preceding
+   * words (AI text, bold, checks) wrap `.citation-lead-space` inside their spans while
+   * `.node-citation` sits outside, so match both a direct sibling and a lead space at the trailing
+   * edge of nested mark wrappers.
+   */
+  .citation-lead-space:has(+ .node-citation .citation-marker--hidden),
+  :has(+ .node-citation .citation-marker--hidden) > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden) > :last-child > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child {
+    font-size: 0;
+    line-height: 0;
+  }
+  /* The words a press opens a card for, under the pointer; a hidden Citation's, with its focus. */
+  ::highlight(cited-words) {
+    text-decoration: underline 1px var(--color-rule-strong);
+  }
+  ::highlight(cited-words-focus) {
+    text-decoration: underline 2px var(--color-accent);
   }
   /*
    * AI text (#95; DESIGN.md, Writing and text): the Answer's ink, a step
@@ -7822,19 +8361,22 @@
     text-decoration: underline dashed 1px var(--color-ink-placeholder);
   }
   .mind-editor .proposal-stale-line {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-width: 0;
+    max-width: 100%;
+    margin-block: 4px 12px;
+    padding: 2px 2px 2px 8px;
+    border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
+    border-radius: 8px;
+    background: var(--color-sheet);
+    box-shadow: 0 12px 32px var(--color-shadow);
     font-family: var(--font-sans);
     font-size: var(--text-small);
-    line-height: 20px;
+    line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
     user-select: none;
-
-    & .proposal-action {
-      color: var(--color-ink-secondary);
-    }
+    white-space: nowrap;
   }
   /* An edit applying as it streams in reads as the text it makes (#880; DESIGN.md, AI edits). */
   .mind-editor del.proposal-delete:has(.proposal-applying),
@@ -7971,47 +8513,222 @@
     line-height: 16px;
     color: var(--color-ink-meta);
   }
-  /* One change's own bar, over its first line: "Change 1 of 3 · Accept · Reject". */
   .change-bar {
     position: fixed;
-    /* Above the Note's input box opened upward (30), and the fade it draws over the page's foot. */
     z-index: 31;
     display: flex;
     flex-direction: column;
-    max-width: min(420px, calc(100vw - 16px));
-    padding: 2px 8px;
-    border-radius: 6px;
+    max-width: min(520px, calc(100vw - 16px));
+    padding: 2px;
+    border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
+    border-radius: 8px;
     background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
+    box-shadow: 0 12px 32px var(--color-shadow);
     font-family: var(--font-sans);
     font-size: var(--text-small);
-    line-height: 20px;
+    line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
     white-space: nowrap;
   }
   .change-bar-row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
+    gap: 6px;
     min-width: 0;
   }
-  /* A part joined to the one before it by a dot, as a `.meta-line` joins its parts (#684). */
-  .change-bar-dotted {
-    flex-shrink: 0;
+  .change-bar-notes {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding-inline-start: 6px;
   }
-  /* Why the assistant made the change (#202), under the bar while the cursor is in it. */
-  .change-bar-why {
+  .change-bar-note {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    color: var(--color-ink-meta);
+  }
+  .change-bar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .change-bar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-family: var(--font-sans);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+    outline: none;
+
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .change-bar-btn--quiet {
     color: var(--color-ink-secondary);
+    background: transparent;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--color-tab-hover);
+      color: var(--color-ink);
+    }
+    &:active {
+      background: var(--color-tab-press);
+      color: var(--color-ink);
+    }
+  }
+  .change-bar-btn--quiet-primary {
+    color: var(--color-ink);
+    background: transparent;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--color-ink);
+      color: var(--color-on-primary);
+    }
+    &:active {
+      background: var(--color-ink-strong);
+      color: var(--color-on-primary);
+      transform: scale(0.98);
+    }
+  }
+  .change-bar-btn--primary {
+    background: var(--color-ink);
+    color: var(--color-on-primary);
+
+    &:hover {
+      background: var(--color-ink-strong);
+      color: var(--color-on-primary);
+    }
+    &:active {
+      transform: scale(0.98);
+    }
+  }
+  .change-bar-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 6px;
+    color: var(--color-ink-secondary);
+    background: transparent;
+    flex-shrink: 0;
+    outline: none;
+
+    &:hover {
+      background: var(--color-tab-hover);
+      color: var(--color-ink);
+    }
+    &:active {
+      background: var(--color-tab-press);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
+  }
+  .change-bar-icon.app-icon {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+  }
+  .changes-foot-bar {
+    position: fixed;
+    z-index: 31;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 3px 3px 3px 6px;
+    border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
+    border-radius: 8px;
+    background: var(--color-sheet);
+    box-shadow: 0 12px 32px var(--color-shadow);
+    font-family: var(--font-sans);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+    white-space: nowrap;
+
+    &[data-narrow] {
+      gap: 6px;
+      padding-inline: 5px;
+    }
+  }
+  .changes-foot-sep {
+    width: 1px;
+    height: 14px;
+    flex-shrink: 0;
+    background: var(--color-rule);
+  }
+  .conversation-live-dot {
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+    animation: mind-pulse 1.6s ease-in-out infinite;
+
+    &[data-state="waiting"] {
+      background: var(--color-attention);
+      animation: none;
+    }
+  }
+  :root:not([data-motion="on"]) .conversation-live-dot,
+  .sidebar-panel[data-hidden]:not([data-open]) .conversation-live-dot {
+    animation: none;
+  }
+  .changes-foot-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .changes-foot-position {
+    padding: 0 4px;
+    color: var(--color-ink);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .changes-foot-from {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--color-ink-meta);
+  }
+  .change-bar-why {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    padding: 2px 6px 4px;
+    color: var(--color-ink-meta);
+    white-space: normal;
   }
   .change-bar-drops {
+    flex-shrink: 0;
     color: var(--color-warning);
   }
-  .change-bar-author {
-    color: var(--color-ink-secondary);
-  }
-  /* An outside agent's sentences with no Citation (#352): quiet, as a chart's "1 with no Citation". */
   .change-bar-uncited {
     flex-shrink: 0;
     border-radius: 2px;
@@ -8219,7 +8936,7 @@
       display: block;
     }
   }
-  .citation-marker[data-judging] {
+  .citation-marker[data-judging]:not(.citation-marker--joined) {
     padding: 0 4px;
   }
   /* A Citation whose Document changed where it quotes carries ↻, needs re-check (#99). */
@@ -8940,10 +9657,9 @@
       animation: none;
     }
   }
-  /* An Answer just finished: its checks come in one after another, top to bottom. */
+  /* Arriving check marks fade in together with opacity only, no cascade (DESIGN.md, Motion). */
   .margin-check--reveal {
-    animation: margin-check-in 160ms ease-out backwards;
-    animation-delay: var(--reveal-delay, 0ms);
+    animation: margin-check-in 150ms ease-out backwards;
   }
   /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). Driven by
      attributes on `.margin-checks` rather than `:has()` on `.mind-column`, which rescans the Note
@@ -8981,6 +9697,9 @@
     box-sizing: border-box;
     width: 360px;
     max-width: calc(100vw - 16px);
+    max-height: min(calc(100vh - 16px), var(--card-room, 100vh));
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 14px 16px;
     border-radius: 10px;
     background: var(--color-sheet);
@@ -8994,6 +9713,23 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .citation-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .citation-card-top > .citation-badge,
+  .citation-card-top > .citation-screen-where {
+    flex: 1;
+    min-width: 0;
+  }
+  .citation-run-pager {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
   }
   /* The card's ⋯: at its top right, after its actions in the reading order, so the first action keeps the focus. */
   .citation-card-menu {
@@ -9282,6 +10018,26 @@
     font-size: var(--text-small);
     line-height: 18px;
     color: var(--check-ink);
+  }
+  /* A file's sentence its check read (#4170): the file's text as it was, washed as a Note's is. */
+  .file-check-text {
+    background: none;
+    color: inherit;
+  }
+  .file-check-marks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  /* The slide or cell a row of a file's check card goes to, over its sentence. */
+  .file-check-place {
+    display: block;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-secondary);
+  }
+  .check-row:has(.file-check-place) {
+    padding-block: 4px;
   }
   /* The wash behind a sentence its check found unsupported or contradicted (#96). */
   .claim-wash--unsupported {
@@ -10251,7 +11007,7 @@
   .references-cite-as {
     box-sizing: border-box;
     width: min(440px, calc(100vw - 32px));
-    max-height: min(560px, calc(100vh - 32px));
+    max-height: min(560px, calc(100vh - 32px), var(--cite-as-room, 560px));
     overflow-y: auto;
     padding: 12px 16px;
     border-radius: 10px;
@@ -11160,7 +11916,15 @@
   /* The margins narrow, from 56px and 48px to 40px each at 760px, with the measure kept at 680px. */
   @container mind (width < 784px) {
     .mind-measure {
-      margin-left: calc(40px + (100% - 760px) * 2 / 3 - var(--comment-shift, 0px));
+      margin-left: max(
+        var(--mind-left-min, 0px),
+        calc(
+          40px +
+          (100% - 760px) *
+          2 / 3 -
+          max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
+        )
+      );
     }
     .margin-checks {
       width: 40px;
@@ -11195,7 +11959,7 @@
     }
   }
   @container mind (width < 240px) {
-    .mind-measure:has(.own-ask-card) {
+    .note-ask-foot > .mind-measure:has(.own-ask-card) {
       margin-inline: 8px;
       & .note-ask-panel-body {
         padding-inline: 4px;
@@ -11936,8 +12700,10 @@
   }
   .level-bar {
     width: 2px;
+    height: 12px;
     border-radius: 1px;
     background: currentColor;
+    transform-origin: center;
   }
   .level-warning {
     display: inline-flex;
@@ -12264,14 +13030,18 @@
         box-shadow: inset 0 0 0 1.5px var(--color-danger);
       }
     }
-    :is(.node-citation, .node-citation + .ProseMirror-separator) + .node-citation .citation-marker {
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
+      + .node-citation
+      .citation-marker,
+    .node-citation--side-by-side .citation-marker {
       margin-left: 2px;
     }
     /* A Citation another's chip draws takes no room here either (#3654). */
     .citation-marker.citation-marker--joined,
-    :is(.node-citation, .node-citation + .ProseMirror-separator)
+    :is(.node-citation, .node-citation + .ProseMirror-separator, .citation-gap-space)
       + .node-citation
-      .citation-marker.citation-marker--joined {
+      .citation-marker.citation-marker--joined,
+    .node-citation--side-by-side .citation-marker.citation-marker--joined {
       height: 1px;
       margin: 0;
       padding: 0;
@@ -14047,7 +14817,10 @@
     }
   }
   .note-history-row-title {
+    display: flex;
+    align-items: center;
     width: 100%;
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -15875,10 +16648,51 @@
   }
 }
 
+.palette-loading-bar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-ink-meta) 18%, transparent);
+  pointer-events: none;
+}
+
+.palette-loading-bar::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-ink-secondary) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: palette-shimmer 2s linear infinite;
+}
+
+@keyframes palette-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+
+:root:not([data-motion="on"]) .palette-loading-bar::after {
+  animation: none;
+  width: 100%;
+  transform: none;
+  opacity: 0.45;
+}
+
 @keyframes margin-check-in {
   from {
     opacity: 0;
-    transform: translateX(-4px);
   }
 }
 
@@ -16219,11 +17033,23 @@ svg.app-icon.answer-steps-chevron {
   width: 12px;
   height: 12px;
 }
-/* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file. */
+/* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file; Send and Stop sit in a 28px disk. */
 svg.app-icon.row-file-mark,
-svg.app-icon.note-column-saved-check-icon {
+svg.app-icon.note-column-saved-check-icon,
+.note-ask-round > svg.app-icon {
   width: 14px;
   height: 14px;
+}
+/* All's per-kind mark: 22px tile (15px icon) on a grid card, 26px tile (17px icon) on a list row. */
+.all-kind-tile--card > svg.app-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+.all-kind-tile--row > svg.app-icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
 }
 
 /* A menu opened with the pointer shows no item in focus until a key is pressed (DESIGN.md, Menus; #3761, #3815). */
@@ -16232,4 +17058,274 @@ svg.app-icon.note-column-saved-check-icon {
 }
 [role="menu"][data-pointer-open] :focus-visible:not(:hover) {
   background-color: transparent;
+}
+
+/*
+ * Change Cards beside the Note (#3655): live in the right margin clear of `.margin-checks`
+ * (which caps at 56px when `data-margin-cards` is set) and fold cleanly in a narrow window.
+ */
+.mind-editor-frame:is([data-unified-top-theirs], [data-unified-top-foot])
+.applied-line[data-applied-kind="applied"] {
+  display: none;
+}
+
+.proposals-bar-applied {
+  color: var(--color-ink-meta);
+}
+
+.mind-editor .applied-change-block {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    left: -10px;
+    top: 3px;
+    bottom: 3px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--color-accent);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+}
+
+.mind-editor-frame[data-margin-cards] {
+  min-height: var(--change-cards-height, 0px);
+}
+
+.change-cards-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  font-family: var(--font-sans);
+  pointer-events: none;
+}
+
+.change-card-place {
+  position: absolute;
+  left: calc(100% + 64px);
+  width: 256px;
+  pointer-events: auto;
+}
+
+.change-card-narrow {
+  position: fixed;
+  z-index: 31;
+  width: min(320px, calc(100vw - 16px));
+  font-family: var(--font-sans);
+  border-radius: 8px;
+
+  & > .change-card {
+    position: relative;
+    z-index: 31;
+    gap: 4px;
+    padding: 7px 10px;
+    max-height: inherit;
+    overflow-y: auto;
+  }
+
+  & .change-card-summary {
+    -webkit-line-clamp: 2;
+  }
+
+  & .change-card-followup {
+    padding-top: 4px;
+  }
+}
+
+.change-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 9px;
+  border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
+  border-radius: 8px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-popover);
+  color: var(--color-ink);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--color-rule-strong);
+  }
+}
+
+.change-card--open {
+  border-color: var(--color-accent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent),
+    var(--shadow-popover);
+
+  &:hover {
+    border-color: var(--color-accent);
+  }
+}
+
+.change-card--applied {
+  border-inline-start: 2px solid var(--color-accent);
+}
+
+.change-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-ink-meta);
+  line-height: 16px;
+}
+
+.change-card-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.change-card-when {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.change-card-parts,
+.change-card-applied-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-chip);
+  color: var(--color-ink-secondary);
+  font-size: var(--text-small);
+  line-height: 16px;
+}
+
+.change-card-summary {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.change-card-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--color-ink-meta);
+}
+
+.change-card-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.change-card-why {
+  margin: 0;
+  color: var(--color-ink-meta);
+  overflow-wrap: anywhere;
+}
+
+.change-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.change-card-stale-label {
+  margin-right: auto;
+  color: var(--color-warning);
+  font-weight: 500;
+}
+
+.change-card-followup {
+  padding-top: 6px;
+  border-top: 1px solid var(--color-rule);
+}
+
+.change-card-followup-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.change-card-followup-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--color-rule);
+  border-radius: 6px;
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  outline: none;
+
+  &::placeholder {
+    color: var(--color-ink-meta);
+  }
+  &:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+.change-card-followup-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--color-ink);
+  color: var(--color-on-primary);
+  outline: none;
+
+  &:hover:not(:disabled) {
+    background: var(--color-ink-strong);
+  }
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+.change-card-followup-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink-secondary);
+  line-height: 18px;
+}
+
+.change-card-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--color-accent);
+}
+
+.change-card-dot--waiting {
+  background: var(--color-ink-meta);
+}
+
+.change-card-followup-error {
+  margin: 4px 0 0;
+  color: var(--color-warning);
+  overflow-wrap: anywhere;
 }

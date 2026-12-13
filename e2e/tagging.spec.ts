@@ -2,26 +2,23 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { translate } from "../src/shared/i18n";
 import {
-  acceptPlainTextKeys,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   openSettings,
   organizeRow,
-  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "./app";
 
 /*
- * Settings › AI › Organize and Tags (#2835): one model for automatic tagging and Organize, in one
- * picker grouped by who pays, its options under it. Under Automatic the picker shows what sorts
- * now. Ollama is a stand-in at its own address, with a local decision model and a chat model
- * installed; the chat model is the scripted one.
+ * Settings › AI › Organize and Tags (#2835): one model for Organize, Tags and meeting hints, in
+ * one picker grouped by who pays. Under Automatic the picker shows what sorts now. Ollama is a
+ * stand-in at its own address, with a local decision model and a chat model installed; the chat
+ * model is the scripted one.
  */
 
 let dataDir: string;
@@ -65,13 +62,6 @@ const libraryOf = (window: Page) =>
         .settings,
   );
 
-const setLocalOnly = (window: Page, enabled: boolean) =>
-  window.evaluate(
-    (value) =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setLocalOnly(value),
-    enabled,
-  );
-
 // protects=Organize and Tags shows what sorts now under Automatic, offers the models on this computer under that heading, and keeps the one chosen; fails_when=the picker shows nothing under Automatic, a choice isn't saved, or isn't shown when Settings opens again; no_claim=which model Automatic prefers.
 test("Organize and Tags shows what sorts now; another model is chosen from the picker and kept", async () => {
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
@@ -80,17 +70,14 @@ test("Organize and Tags shows what sorts now; another model is chosen from the p
     await dismissChatSetup(window);
     await addOllama(window, ollamaUrl);
     const settings = await openSettings(window, "ai");
-    const { picker, automatic } = organizeRow(settings);
+    const { picker } = organizeRow(settings);
 
-    // Automatic picks the local decision models, which run here and are on by themselves.
+    // Automatic picks the local decision models; automatic background sorting is frozen (#4169).
     await expect(picker.locator("option:checked")).toHaveText(
       "Tev1 and Clef-Flash, picked per Document",
     );
     await expect(settings.getByTestId("ai-organize-hints")).toHaveText("Also gives meeting hints");
-    await expect(automatic).toBeChecked();
-    await expect(settings.getByTestId("tagging-automatic-sends")).toHaveText(
-      "Runs on this computer.",
-    );
+    await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
     // The AI model runs on this computer, so it is offered under that heading.
     const local = picker.locator('optgroup[label="On this computer · free"] option');
     // The AI model set up, by its name.
@@ -123,134 +110,14 @@ test("in Chinese: 整理和标签, with what sorts now and the picker's groups",
     // Settings' button is named in English until the language is changed inside it.
     const settings = await openSettings(window, "ai");
     await setLanguage(window, "zh-CN");
-    const { picker, automatic } = organizeRow(settings);
+    const { picker } = organizeRow(settings);
     await expect(
       settings.getByTestId("ai-jobs").getByText("整理和标签", { exact: true }),
     ).toBeVisible();
     await expect(picker.locator('optgroup[label="在这台电脑上 · 免费"]')).toHaveCount(1);
     await expect(settings.getByTestId("ai-organize-hints")).toHaveText("也提供会议提示");
-    await expect(
-      settings.getByRole("switch", { name: "新文档到达时自动整理和打标签" }),
-    ).toBeChecked();
-    await expect(automatic).toBeChecked();
+    await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
   } finally {
     await app.close();
   }
 });
-
-// The switch for sorting and tagging new Documents as they arrive says what each one sends, and
-// to which service. With a cloud model it is on, but asks before the first Document goes:
-// choosing the model alone allows nothing (#2308, #3353). Off there is the User's no; on again is
-// the consent.
-for (const language of ["en", "zh-CN"] as const) {
-  test(`a cloud model's switch is on, says what each new Document sends and that it asks first; off is kept, on again allows it (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    try {
-      await setWindowSize(app, window, 900, 800);
-      await dismissChatSetup(window);
-      await acceptPlainTextKeys(window);
-      const provider = await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        return bridge.saveChatProvider({
-          kind: "anthropic",
-          apiKey: "sk-ant-not-a-real-key",
-          modelId: "claude-haiku-5-5",
-        });
-      });
-      const settings = await openSettings(window, "ai");
-      await setLanguage(window, language);
-      const { picker, automatic } = organizeRow(settings);
-      await picker.selectOption(
-        JSON.stringify({
-          kind: "chat",
-          choice: { providerId: provider.id, modelId: "claude-haiku-5-5" },
-        }),
-      );
-      await expect
-        .poll(async () => (await libraryOf(window)).classifier)
-        .toMatchObject({ kind: "chat", choice: { modelId: "claude-haiku-5-5" } });
-      const asks = settings.getByTestId("tagging-automatic-asks");
-      await expect(automatic).toBeChecked();
-      expect((await libraryOf(window)).automatic).toBe(false);
-      await expect(settings.getByTestId("tagging-automatic-sends")).toHaveText(
-        translate(language, "setup.sorting.sendsWhenOn", { service: "Anthropic" }),
-      );
-      await expect(asks).toHaveText(
-        translate(language, "ai.organize.automatic.asks", { service: "Anthropic" }),
-      );
-      const [line, dialog] = await Promise.all([asks.boundingBox(), settings.boundingBox()]);
-      expect(line && dialog && line.x + line.width <= dialog.x + dialog.width + 0.5).toBe(true);
-
-      await pointAndClick(window, automatic);
-      await expect(automatic).not.toBeChecked();
-      await expect(asks).toHaveCount(0);
-      expect((await libraryOf(window)).automatic).toBe(false);
-
-      await pointAndClick(window, automatic);
-      await expect(automatic).toBeChecked();
-      await expect.poll(async () => (await libraryOf(window)).automatic).toBe(true);
-      await expect(asks).toHaveCount(0);
-    } finally {
-      await app.close();
-    }
-  });
-}
-
-// Turned on in Local mode, whose line names no service, the switch names none and asks nothing:
-// once Local mode is off it asks before the first Document goes to the cloud model, with the
-// model's line (#2982, #3353).
-for (const language of ["en", "zh-CN"] as const) {
-  test(`a switch turned on in Local mode asks for a cloud model once Local mode is off (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    try {
-      await setWindowSize(app, window, 1440, 900);
-      await dismissChatSetup(window);
-      await acceptPlainTextKeys(window);
-      const provider = await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        return bridge.saveChatProvider({
-          kind: "anthropic",
-          apiKey: "sk-ant-not-a-real-key",
-          modelId: "claude-haiku-5-5",
-        });
-      });
-      const settings = await openSettings(window, "ai");
-      await setLanguage(window, language);
-      const { picker, automatic } = organizeRow(settings);
-      await picker.selectOption(
-        JSON.stringify({
-          kind: "chat",
-          choice: { providerId: provider.id, modelId: "claude-haiku-5-5" },
-        }),
-      );
-      await expect
-        .poll(async () => (await libraryOf(window)).classifier)
-        .toMatchObject({ kind: "chat", choice: { modelId: "claude-haiku-5-5" } });
-      const line = settings.getByTestId("tagging-automatic-sends");
-      const sendsToAnthropic = translate(language, "setup.sorting.sendsWhenOn", {
-        service: "Anthropic",
-      });
-
-      const asks = settings.getByTestId("tagging-automatic-asks");
-
-      await setLocalOnly(window, true);
-      await expect(line).toHaveText(translate(language, "tagging.localMode"));
-      await expect(automatic).not.toBeChecked();
-      await expect(asks).toHaveCount(0);
-      await pointAndClick(window, automatic);
-      await expect(automatic).toBeChecked();
-      await expect(line).toHaveText(translate(language, "tagging.localMode"));
-      await expect(asks).toHaveCount(0);
-
-      await setLocalOnly(window, false);
-      await expect(line).toHaveText(sendsToAnthropic);
-      await expect(automatic).toBeChecked();
-      await expect(asks).toHaveText(
-        translate(language, "ai.organize.automatic.asks", { service: "Anthropic" }),
-      );
-      expect((await libraryOf(window)).automatic).toBe(false);
-    } finally {
-      await app.close();
-    }
-  });
-}

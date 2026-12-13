@@ -10,13 +10,13 @@ import { type ComparisonTableHandle, structure } from "./comparisonStructure";
 import { fillComparisonTable } from "./comparisons";
 import { useComparisonTables } from "./comparisonTableState";
 import { core } from "./core";
+import { openDocumentBeside } from "./documentBeside";
 import { comparisonRowHere, comparisonRowStep } from "./editor/comparisonRowCommands";
 import {
   offerStructureUndo,
   releaseStructureStep,
   reserveStructureStep,
 } from "./editor/comparisonStructureUndo";
-import { openDocumentBeside } from "./verify";
 
 /** The Documents are added as rows at the end; only their cells fill. */
 export async function addDocuments(

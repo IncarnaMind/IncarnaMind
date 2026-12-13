@@ -61,7 +61,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir);
     await setWindowSize(app, window, 1100, 800);
     await dismissChatSetup(window);
-    await window.evaluate(async (chosen) => {
+    await window.evaluate(async (_chosen) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.saveChatProvider({ kind: "ollama", modelId: "test-model" });
       await bridge.saveEmbeddingProvider({ kind: "built-in" });

@@ -13,7 +13,7 @@ import type { Logger } from "../adapters";
 import type { FoundClaim, HandedCheck, HandOverDone } from "../agents/handedFiles";
 import { AgentRefusedError } from "../agents/refusals";
 import type { UnaskedCheck, UnaskedOptions } from "../answers/checks/verify";
-import type { Document, HandedFile, VerifyDocumentResult } from "../api";
+import type { Document, FileCheckMade, HandedFile } from "../api";
 import { hashBytes, hashFile, isGone } from "../documents/files";
 import { type WrittenFile, writeWholeFile } from "../documents/writeWhole";
 import type { Language } from "../language";
@@ -103,12 +103,8 @@ export interface HandOverDeps {
   announceDocument(documentId: string): void;
   rename(documentId: string, name: string): void;
   assign(documentId: string, folderId: string): void;
-  verify(input: {
-    documentId: string;
-    folderId: string | null;
-    allSheets?: boolean;
-    onCreated?: (mindId: string) => void;
-  }): Promise<VerifyDocumentResult>;
+  /** The version's check, kept with it, not in a Note (#4170). */
+  makeCheck(input: { documentId: string; allSheets?: boolean }): Promise<FileCheckMade>;
   checkUnasked(mindId: string, options: UnaskedOptions): Promise<UnaskedCheck>;
   mindTitle(mindId: string): string;
   /**
@@ -130,8 +126,6 @@ export interface HandOverDeps {
   nameMind(mindId: string, title: string): void;
   /** Tells the windows the Notes changed: which of them a later version's check now stands for. */
   notesChanged(): void;
-  /** Records the agent as the writer of the check's Note, by which one in no Folder is reached. */
-  recordWriter(mindId: string, writer: { agent: string; pairingId: string }): void;
   /** The check's Note as whoever reaches `reach` reads it. */
   marks(mindId: string, reach: ReadonlySet<string>): HandedMarks;
   say(key: MessageKey, params?: MessageParams): string;
@@ -216,6 +210,11 @@ interface Made {
   /** The item's title before this version gave it its own. */
   title: string | null;
 }
+
+const leftOf = (note: { title: string; folderId: string | null; content: string } | null): Left =>
+  note
+    ? { name: note.title, folderId: note.folderId, content: note.content }
+    : { name: "", folderId: null, content: "" };
 
 const nothingMade = (item: boolean): Made => ({
   item,
@@ -447,13 +446,16 @@ export function createHandOver(deps: HandOverDeps) {
       // Kept, so that after a quit a check that ended reads as checked and one that didn't is resumed.
       if (outcome.kind === "checked" || outcome.kind === "nothing") {
         const version = store.ofMind(mindId)?.version;
-        if (version) store.setChecked(version.id, deps.now());
+        if (version) {
+          store.setChecked(version.id, deps.now());
+          deps.notesChanged();
+        }
       }
     });
     runs.set(mindId, run);
   }
 
-  const unreadWords = (result: Exclude<VerifyDocumentResult, { ok: true }>): string => {
+  const unreadWords = (result: Exclude<FileCheckMade, { ok: true }>): string => {
     switch (result.reason) {
       case "too-many":
         return deps.say(
@@ -468,14 +470,13 @@ export function createHandOver(deps: HandOverDeps) {
       case "password-protected":
       case "no-text":
       case "range":
-      case "word":
         return deps.say(`agents.handOver.unread.${result.reason}`);
       default:
         return deps.say("agents.handOver.unread.unreadable");
     }
   };
 
-  const cardUnreadWords = (result: Exclude<VerifyDocumentResult, { ok: true }>): string => {
+  const cardUnreadWords = (result: Exclude<FileCheckMade, { ok: true }>): string => {
     if (result.reason === "too-many") {
       const most = new Intl.NumberFormat(deps.language?.() ?? "en").format(result.most);
       return deps.say(
@@ -1140,24 +1141,10 @@ export function createHandOver(deps: HandOverDeps) {
       takes.linked = { documentId, shape: deps.shapeOf(documentId) };
     }
     requireReach(input, file);
-    let createdMindId: string | null = null;
-    let made: VerifyDocumentResult;
-    try {
-      made = await deps.verify({
-        documentId,
-        folderId: file.folderId,
-        ...(file.kind === "xlsx" && { allSheets: true }),
-        // Record the Note on the version as soon as it exists so "finished" and "a check Note the
-        // User can see" are the same line (#3860).
-        onCreated: (mindId) => {
-          store.setMind(version.id, mindId);
-          createdMindId = mindId;
-        },
-      });
-    } catch (error) {
-      if (createdMindId !== null && !deps.signal.aborted) store.clearMind(version.id);
-      throw error;
-    }
+    const made = await deps.makeCheck({
+      documentId,
+      ...(file.kind === "xlsx" && { allSheets: true }),
+    });
     if (deps.signal.aborted) throw new Error("Closed.");
     stillThere(file);
     if (!made.ok) {
@@ -1167,22 +1154,15 @@ export function createHandOver(deps: HandOverDeps) {
       store.setUnread(version.id, words);
       return doneOf(file, { ...version, unread: words });
     }
-    if (createdMindId !== made.mind.id) {
-      try {
-        store.setMind(version.id, made.mind.id);
-      } catch (error) {
-        await deps.discard({ documentIds: [], mindIds: [made.mind.id], copies: [] });
-        throw error;
-      }
+    try {
+      store.setMind(version.id, made.targetId);
+    } catch (error) {
+      await deps.discard({ documentIds: [], mindIds: [made.targetId], copies: [] });
+      throw error;
     }
-    const note = deps.noteAt(made.mind.id);
     takes.checked = {
-      mindId: made.mind.id,
-      left: {
-        name: note?.title ?? "",
-        folderId: note?.folderId ?? file.folderId,
-        content: note?.content ?? "",
-      },
+      mindId: made.targetId,
+      left: leftOf(deps.noteAt(made.targetId)),
       renamed: null,
     };
     const before = store
@@ -1202,14 +1182,14 @@ export function createHandOver(deps: HandOverDeps) {
       takes.checked.renamed = { mindId: before.mindId, title: named, as };
     }
     deps.notesChanged();
-    deps.recordWriter(made.mind.id, { agent: input.agent, pairingId: input.pairingId });
+
     // A line the version before had too, checked with the same context, keeps that result while it
     // still stands (#3412): only what changed, or what its Documents changed under, is checked again.
     // With checking as it lands off, the version waits for the User's Check (#3576). Its evidence
     // is what the agent reaches now, after the wait for the Note.
     if (deps.checksWritten())
-      startCheck(made.mind.id, { carryFrom: before?.mindId ?? null, reach: input.reach() });
-    return doneOf(file, { ...version, mindId: made.mind.id });
+      startCheck(made.targetId, { carryFrom: before?.mindId ?? null, reach: input.reach() });
+    return doneOf(file, { ...version, mindId: made.targetId });
   }
 
   /**

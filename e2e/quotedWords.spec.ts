@@ -92,7 +92,11 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const width of [900, 1600]) {
     test(`words in quotation marks that the page lacks show Quote not found, and the card sets both texts side by side, at ${width}px in ${language}`, async () => {
       await writeFile(join(sources, wanted.file), wanted.contents);
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+      const { app, window } = await launchApp(dataDir, {
+        fakeChat: true,
+        home: sources,
+        assistantPanel: true,
+      });
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);
       await useLocalChatModel(window);
@@ -146,7 +150,11 @@ for (const language of ["en", "zh-CN"] as const) {
 
 test("a quote the page has, with the same Question asked without quotation marks, stays found", async () => {
   await writeFile(join(sources, CASES.en.file), CASES.en.contents);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+  const { app, window } = await launchApp(dataDir, {
+    fakeChat: true,
+    home: sources,
+    assistantPanel: true,
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

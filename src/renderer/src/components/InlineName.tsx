@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { pressesShortcut } from "../commands/keymap";
 import { nameKeyAction } from "../nameKeys";
 import { useAppStore } from "../store";
 import { rowInputClass } from "./sidebarRows";
@@ -38,6 +39,7 @@ export function InlineName({
   const [draft, setDraft] = useState(value);
   const field = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
+  const edited = useRef(false);
 
   useLayoutEffect(() => {
     field.current?.focus();
@@ -63,8 +65,20 @@ export function InlineName({
       placeholder={placeholder}
       maxLength={maxLength}
       data-testid={testId}
-      onChange={(event) => setDraft(event.target.value)}
+      onChange={(event) => {
+        edited.current = true;
+        setDraft(event.target.value);
+      }}
       onKeyDown={(event) => {
+        if (
+          !edited.current &&
+          !event.nativeEvent.isComposing &&
+          pressesShortcut("edit.undo", event.nativeEvent)
+        ) {
+          // Without its own edit, Chromium's native undo can jump focus back to a prior editor and blur this field.
+          event.preventDefault();
+          return;
+        }
         const action = nameKeyAction({
           key: event.key,
           keyCode: event.keyCode,

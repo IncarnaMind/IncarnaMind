@@ -1,0 +1,16 @@
+export const messages = {
+  "web.call.notSaved": "Couldn’t save {address}: {reason}",
+  "web.call.open": "Open",
+  "web.call.pages": "{count} pages",
+  "web.call.pages.one": "1 page",
+  "web.call.reading": "Reading {address}…",
+  "web.call.saved": "Saved “{name}”",
+  "web.call.searchFailed": "Couldn’t search the web for “{query}”",
+  "web.call.searched": "Searched the web for “{query}”",
+  "web.call.searching": "Searching the web for “{query}”…",
+  "web.settings.keepLook": "Keep pages as they look",
+  "web.settings.localMode": "Unavailable: “Keep everything on this computer” is on.",
+  "web.settings.pages.title": "Saved web pages",
+  "web.settings.supported": "{model} searches the web through {provider}.",
+  "web.settings.unsupported": "{provider} has no web search; {model} won’t search.",
+} as const satisfies Record<string, string>;

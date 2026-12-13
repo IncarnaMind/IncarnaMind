@@ -1,0 +1,16 @@
+export const messages = {
+  "signOff.action": "Checked by me",
+  "signOff.added": "Marked as checked by you",
+  "signOff.addedCount": "Marked {count} as checked by you",
+  "signOff.changed": "Checked by you before it changed",
+  "signOff.changed.theirs": "Checked by {name} before it changed",
+  "signOff.count.changed": "{count} changed since you checked",
+  "signOff.count.mine": "{count} checked by you",
+  "signOff.keywords": "sign off reviewed checked by me verify tick",
+  "signOff.markCount": "Mark {count} as checked by me",
+  "signOff.mine": "Checked by you · {time}",
+  "signOff.removed": "No longer checked by you",
+  "signOff.removedCount": "{count} no longer checked by you",
+  "signOff.theirs": "Checked by {name} · {time}",
+  "signOff.unmarkCount": "Remove your check from {count}",
+} as const satisfies Record<string, string>;
