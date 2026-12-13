@@ -17,6 +17,7 @@ import {
   passageHoldsRow,
   selectPassagesForWorkbookCell,
   stripCiteMarkers,
+  textHoldsRow,
   workbookPassagesCoverCell,
 } from "./workbookCellCover";
 import { hasWorkbookCells } from "./workbookPageSize";
@@ -187,12 +188,16 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   return sentences.map((sentence, at) => {
     const terms = keywordTerms(queries[at] ?? "");
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
-    const formatted: FormattedPassageWithSpan[] = selectSearchedCheckPassages(
-      found[at] ?? [],
+    const inScopeCandidates = (found[at] ?? []).filter((each) =>
+      state.inScope.has(each.documentId),
+    );
+    const basePicked = selectSearchedCheckPassages(
+      inScopeCandidates,
       state.inScope,
       terms,
       windowOf,
-    ).map((passage) => {
+    );
+    const formatItem = (passage: P): FormattedPassageWithSpan => {
       const win = windowOf(passage);
       const format = state.formatWindow;
       return {
@@ -203,7 +208,32 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
           format: (start, end) => format(passage, { start, end }),
         },
       };
-    });
+    };
+    const formatted: FormattedPassageWithSpan[] = basePicked.map(formatItem);
+    // Keep every in-scope Document that holds this row's label even when the generic 3-Passage
+    // selector filled its slots from earlier Documents (e.g. 2 from A + 1 from B, correction in C).
+    if (sentence.row?.trim()) {
+      const pickedIds = new Set(basePicked.map((each) => each.passageId));
+      const docsWithRow = new Set(
+        formatted
+          .filter((item) => passageHoldsRow(item.passage, sentence))
+          .map((item) => item.passage.documentId),
+      );
+      const sortedRest = [...inScopeCandidates]
+        .filter((each) => !pickedIds.has(each.passageId) && !docsWithRow.has(each.documentId))
+        .sort(
+          (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
+        );
+      for (const candidate of sortedRest) {
+        if (docsWithRow.has(candidate.documentId)) continue;
+        if (candidate.text !== undefined && !textHoldsRow(candidate.text, sentence.row)) continue;
+        const item = formatItem(candidate);
+        if (passageHoldsRow(item.passage, sentence)) {
+          formatted.push(item);
+          docsWithRow.add(candidate.documentId);
+        }
+      }
+    }
     const selected = selectPassagesForWorkbookCell(sentence, formatted);
     const spans = new Map<AgentPassage, PassageWindowSpan>();
     const required = new Set<AgentPassage>();

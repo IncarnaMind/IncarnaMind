@@ -11,24 +11,9 @@ import type {
   AgentPassage,
 } from "./access";
 import { fitCheckPassages } from "./preloadCheckPassages";
+import { withPassageRefs } from "./workbookCellCover";
 import { hasWorkbookCells, sameFirstWorkbookRow } from "./workbookPageSize";
 import type { PassageWindowSpan, WorkbookSentencePassages } from "./workbookRowPassages";
-
-function withPassageRefs(
-  sentence: AgentCheckSentence,
-  named: readonly string[],
-  cites: readonly { token: string; passage: AgentPassage }[],
-  refOf: ReadonlyMap<AgentPassage, string>,
-): AgentCheckSentence {
-  const cited = [
-    ...new Set(
-      cites
-        .filter(({ passage }) => named.includes(refOf.get(passage) ?? ""))
-        .map(({ token }) => token),
-    ),
-  ];
-  return { ...sentence, passages: [...named], ...(cited.length > 0 && { cited }) };
-}
 
 interface PlacedPassage {
   readonly index: number;
@@ -47,23 +32,28 @@ interface ExpandedPassage {
   end: number;
 }
 
+export interface FitCheckResult {
+  sentences: AgentCheckSentence[];
+  passages: AgentCheckPassage[];
+  tooLong: number[];
+  consumed: number;
+  frames?: AgentCheckFrame[];
+  evidenceOmitted?: boolean;
+}
+
 export function fitWorkbookCheckPassages(
   found: readonly WorkbookSentencePassages[],
   build: (
     sentences: AgentCheckSentence[],
     passages: AgentCheckPassage[],
     frames: AgentCheckFrame[],
+    evidenceOmitted?: boolean,
   ) => object,
   frameById: ReadonlyMap<number, AgentCheckFrame>,
   alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
   fits: (value: object) => boolean,
-): {
-  sentences: AgentCheckSentence[];
-  passages: AgentCheckPassage[];
-  tooLong: number[];
-  consumed: number;
-  frames?: AgentCheckFrame[];
-} {
+  allowDropRequired = true,
+): FitCheckResult {
   const byPassageId = new Map<string, PlacedPassage>();
   let passages: AgentCheckPassage[] = [];
   const sentences: AgentCheckSentence[] = [];
@@ -71,6 +61,7 @@ export function fitWorkbookCheckPassages(
   const sentFrames = new Set<number>();
   const tooLong: number[] = [];
   let consumed = 0;
+  let evidenceOmitted = false;
 
   for (const { sentence, passages: read, cites, spans, required } of found) {
     const candidatePassages = [...passages];
@@ -232,10 +223,24 @@ export function fitWorkbookCheckPassages(
         consumed += 1;
         continue;
       }
-      while (added.length > 0 && !fits(build([given], candidatePassages, withFrame))) {
+      while (
+        added.length > 0 &&
+        !added[added.length - 1]?.required &&
+        !fits(build([given], candidatePassages, withFrame))
+      ) {
         dropLastAdded();
       }
-      if (!fits(build([given], candidatePassages, withFrame))) break;
+      if (!fits(build([given], candidatePassages, withFrame))) {
+        if (!allowDropRequired) break;
+        while (
+          added.length > 0 &&
+          !fits(build([given], candidatePassages, withFrame, evidenceOmitted))
+        ) {
+          if (added[added.length - 1]?.required) evidenceOmitted = true;
+          dropLastAdded();
+        }
+        if (!fits(build([given], candidatePassages, withFrame, evidenceOmitted))) break;
+      }
     }
 
     if (droppedPriorRefs.size > 0) {
@@ -284,7 +289,14 @@ export function fitWorkbookCheckPassages(
     passages = candidatePassages;
   }
 
-  return { sentences, passages, tooLong, consumed, ...(frames.length > 0 && { frames }) };
+  return {
+    sentences,
+    passages,
+    tooLong,
+    consumed,
+    ...(frames.length > 0 && { frames }),
+    ...(evidenceOmitted && { evidenceOmitted: true }),
+  };
 }
 
 export function fitCheckTaskPassages(
@@ -293,12 +305,14 @@ export function fitCheckTaskPassages(
     sentences: AgentCheckSentence[],
     passages: AgentCheckPassage[],
     frames: AgentCheckFrame[],
+    evidenceOmitted?: boolean,
   ) => object,
   frameById: ReadonlyMap<number, AgentCheckFrame>,
   alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
   fits: (value: object) => boolean,
-) {
+  allowDropRequired = true,
+): FitCheckResult {
   return hasWorkbookCells(found.map((each) => each.sentence))
-    ? fitWorkbookCheckPassages(found, build, frameById, alone, fits)
+    ? fitWorkbookCheckPassages(found, build, frameById, alone, fits, allowDropRequired)
     : fitCheckPassages(found, build, frameById, alone, fits);
 }

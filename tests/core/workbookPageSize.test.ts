@@ -1068,4 +1068,258 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(Math.max(...pages.map((p) => p.bytes))).toBeLessThanOrEqual(RESULT_BYTES);
     assertNoSplitRows(pages);
   }, 60_000);
+
+  it("retries with sheets in parts instead of dropping a single cell's required Passage, and flags explicit omission if even the full bound cannot fit", async () => {
+    const reqPassage = {
+      passageId: "p-req",
+      documentId: "d-req",
+      document: "Ledger",
+      location: "§ 1",
+      text: `Terminal T001 revenue was 42 USD million. ${"x".repeat(400)}`,
+    };
+    const optPassage = {
+      passageId: "p-opt",
+      documentId: "d-opt",
+      document: "Noise",
+      location: "§ 2",
+      text: `Unrelated filler ${"y".repeat(400)}`,
+    };
+    const cellSentence = { n: 1, text: "42", cell: "Schedule!B2", row: "Terminal T001" };
+
+    // 1. Tight beside-sheets bound (allowDropRequired=false): trims optional Passage and fits.
+    const trimmedOpt = fitWorkbookCheckPassages(
+      [
+        {
+          sentence: cellSentence,
+          passages: [reqPassage, optPassage],
+          cites: [],
+          required: new Set([reqPassage]),
+        },
+      ],
+      (sentences, passages, _frames, omitted) => ({ sentences, passages, omitted }),
+      new Map(),
+      () => true,
+      (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= 750,
+      false,
+    );
+    expect(trimmedOpt.sentences).toHaveLength(1);
+    expect(trimmedOpt.passages.map((p) => p.passageId)).toEqual(["p-req"]);
+    expect(trimmedOpt.evidenceOmitted).toBeUndefined();
+
+    // 2. Tight beside-sheets bound where required Passage does not fit: returns sentences: []
+    // so access.ts retries with full bound and sheets in parts instead of silently dropping p-req.
+    const askRetry = fitWorkbookCheckPassages(
+      [
+        {
+          sentence: cellSentence,
+          passages: [reqPassage],
+          cites: [],
+          required: new Set([reqPassage]),
+        },
+      ],
+      (sentences, passages, _frames, omitted) => ({ sentences, passages, omitted }),
+      new Map(),
+      () => true,
+      (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= 250,
+      false,
+    );
+    expect(askRetry.sentences).toHaveLength(0);
+
+    // 3. Full bound (allowDropRequired=true) still too tight for required Passage: marks
+    // evidenceOmitted=true instead of returning an ordinary fitted cell.
+    let sawOmittedFlag = false;
+    const omittedFull = fitWorkbookCheckPassages(
+      [
+        {
+          sentence: cellSentence,
+          passages: [reqPassage],
+          cites: [],
+          required: new Set([reqPassage]),
+        },
+      ],
+      (sentences, passages, _frames, omitted) => {
+        if (omitted) sawOmittedFlag = true;
+        return { sentences, passages, ...(omitted && { note: "omitted" }) };
+      },
+      new Map(),
+      () => true,
+      (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= 250,
+      true,
+    );
+    expect(omittedFull.sentences).toHaveLength(1);
+    expect(omittedFull.passages).toHaveLength(0);
+    expect(omittedFull.evidenceOmitted).toBe(true);
+    expect(sawOmittedFlag).toBe(true);
+
+    // 4. Real-core end-to-end: a 1-cell draw beside large sentSheets (> half remaining bound, so
+    // beside.within leaves ~7 KB) with 3 required Passages (~8.5 KB total, fitting full 32,000 B
+    // bound with sheets in parts) retries the full bound and delivers all 3 Passages.
+    const draws: {
+      sentences?: { n: number; text: string; cell?: string; passages?: string[] }[];
+      passages?: { ref: string; document?: string; text: string }[];
+      sheetsNext?: number;
+    }[] = [];
+    const { adapter: ownAi } = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let draw = (await called(agent, "check_mind_yourself", { mindId }))
+        .given as (typeof draws)[0] & {
+        task?: string;
+      };
+      let guard = 0;
+      while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 12) {
+        guard += 1;
+        draws.push(draw);
+        const results = draw.sentences.map((s) =>
+          s.cell
+            ? { n: s.n, verdict: "not found", cites: [] }
+            : { n: s.n, verdict: "nothing to check" },
+        );
+        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+          .given as typeof draw;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const wb = new WorkbookBuilder();
+    wb.sheet("Cover")
+      .text("A1", "Northwind Terminal Review 2026")
+      .text("A2", "All figures in USD millions unless stated.");
+    wb.sheet("Schedule")
+      .text("A1", "Terminal")
+      .text("B1", "Revenue")
+      .text("A2", "Terminal T001")
+      .number("B2", 42);
+    for (const name of ["Calc1", "Calc2"]) {
+      const calc = wb.sheet(name).text("A1", "Line").text("B1", "Derived");
+      for (let i = 2; i <= 55; i += 1) {
+        calc.text(
+          `A${i}`,
+          `${name} line ${i}: derived allocation factor for regional terminal port schedule reporting`,
+        );
+        calc.formula(`B${i}`, `Schedule!B2*${i}`, 42 * i);
+      }
+    }
+    const longDetail = (tag: string, fig: number) =>
+      `# ${tag}\n\n` +
+      Array.from(
+        { length: 24 },
+        (_, i) =>
+          `Section ${i + 1}: Terminal T001 audited revenue was ${fig} USD million across coastal berth operations and quay throughput.`,
+      ).join(" ") +
+      "\n";
+    const paths = await Promise.all([
+      writeSourceFile(sources, "Source1.md", longDetail("Source 1", 42)),
+      writeSourceFile(sources, "Source2.md", longDetail("Source 2", 42)),
+      writeSourceFile(sources, "Source3.md", longDetail("Source 3", 55)),
+      writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+    ]);
+    const docs = await addAndProcess(core, paths);
+    const folder = await core.createLibraryGroup({ name: "OneCellInlineSheets", description: "" });
+    for (const d of docs) await core.assignDocumentGroup(d.id, folder.id);
+    const wbDoc = docs[3];
+    if (!wbDoc) throw new Error("Missing workbook");
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (e) => ends.push(e));
+    const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+    expect(started.kind).toBe("own-ai");
+    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+    expect(ends[0]?.outcome).toBe("landed");
+
+    const cellDraw = draws.find((d) => (d.sentences ?? []).some((s) => s.cell === "Schedule!B2"));
+    expect(cellDraw).toBeDefined();
+    const b2 = (cellDraw?.sentences ?? []).find((s) => s.cell === "Schedule!B2");
+    const byRef = new Map((cellDraw?.passages ?? []).map((p) => [p.ref, p]));
+    const docsShown = new Set((b2?.passages ?? []).map((ref) => byRef.get(ref)?.document));
+    expect(docsShown.has("Source1")).toBe(true);
+    expect(docsShown.has("Source2")).toBe(true);
+    expect(docsShown.has("Source3")).toBe(true);
+  }, 60_000);
+
+  it("keeps a third Document's row-holding correction when two Passages from Doc A and one from Doc B fill the generic 3-Passage selector", async () => {
+    const draws: {
+      sentences?: { n: number; text: string; cell?: string; row?: string; passages?: string[] }[];
+      passages?: { ref: string; document?: string; text: string }[];
+    }[] = [];
+    const { adapter: ownAi } = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let draw = (await called(agent, "check_mind_yourself", { mindId }))
+        .given as (typeof draws)[0] & {
+        task?: string;
+      };
+      let guard = 0;
+      while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 10) {
+        guard += 1;
+        draws.push(draw);
+        const results = draw.sentences.map((s) =>
+          s.cell
+            ? { n: s.n, verdict: "not found", cites: [] }
+            : { n: s.n, verdict: "nothing to check" },
+        );
+        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+          .given as typeof draw;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const wb = new WorkbookBuilder();
+    wb.sheet("Schedule")
+      .text("A1", "Terminal")
+      .text("B1", "Revenue")
+      .text("A2", "Terminal T001")
+      .number("B2", 100);
+    const pad = Array.from(
+      { length: 120 },
+      (_, i) =>
+        `Unrelated filler paragraph ${i + 1} discussing harbour tides and buoy maintenance.`,
+    ).join("\n\n");
+    const docA = `# Primary Ledger\n\n## Summary\n\nTerminal T001 revenue was 100 USD million in the primary ledger.\n\n${pad}\n\n## Breakdown\n\nTerminal T001 revenue breakdown confirms 100 USD million.\n`;
+    const docB = `# Secondary Report\n\nTerminal T001 revenue reported as 100 USD million in the secondary report.\n`;
+    const docC = `# Audit Addendum\n\nAudit addendum note: Terminal T001 was restated to 125 USD million after review.\n`;
+    const paths = await Promise.all([
+      writeSourceFile(sources, "DocA.md", docA),
+      writeSourceFile(sources, "DocB.md", docB),
+      writeSourceFile(sources, "DocC_Correction.md", docC),
+      writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+    ]);
+    const docs = await addAndProcess(core, paths);
+    const folder = await core.createLibraryGroup({ name: "ThreeDocCorrection", description: "" });
+    for (const d of docs) await core.assignDocumentGroup(d.id, folder.id);
+    const wbDoc = docs[3];
+    if (!wbDoc) throw new Error("Missing workbook");
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (e) => ends.push(e));
+    const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+    expect(started.kind).toBe("own-ai");
+    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+    expect(ends[0]?.outcome).toBe("landed");
+
+    const cellDraw = draws.find((d) => (d.sentences ?? []).some((s) => s.cell === "Schedule!B2"));
+    expect(cellDraw).toBeDefined();
+    const b2 = (cellDraw?.sentences ?? []).find((s) => s.cell === "Schedule!B2");
+    const byRef = new Map((cellDraw?.passages ?? []).map((p) => [p.ref, p]));
+    const shown = (b2?.passages ?? []).map((ref) => byRef.get(ref)).filter(Boolean);
+    expect(shown.some((p) => p?.document === "DocA")).toBe(true);
+    expect(shown.some((p) => p?.document === "DocB")).toBe(true);
+    expect(shown.some((p) => p?.document === "DocC_Correction" && p.text.includes("125"))).toBe(
+      true,
+    );
+  }, 60_000);
 });

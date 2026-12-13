@@ -74,14 +74,23 @@ function passageCoversCell(
 }
 
 /**
+ * Whether any line in `text` (after stripping cite markers) mentions all terms of `rowLabel`.
+ * Returns false when `rowLabel` has no keyword terms.
+ */
+export function textHoldsRow(text: string, rowLabel: string | undefined): boolean {
+  const rowTerms = rowLabel ? keywordTerms(rowLabel) : [];
+  if (rowTerms.length === 0) return false;
+  return stripCiteMarkers(text)
+    .split(/\r?\n/)
+    .some((line) => segmentHoldsRow(line, rowTerms));
+}
+
+/**
  * Whether any line in the Passage (after stripping cite markers) mentions all terms of the
  * cell's row label. Returns false when the cell has no row label.
  */
 export function passageHoldsRow(passage: AgentPassage, sentence: AgentCheckSentence): boolean {
-  const rowTerms = sentence.row ? keywordTerms(sentence.row) : [];
-  if (rowTerms.length === 0) return false;
-  const cleanText = stripCiteMarkers(passage.text);
-  return cleanText.split(/\r?\n/).some((line) => segmentHoldsRow(line, rowTerms));
+  return textHoldsRow(passage.text, sentence.row);
 }
 
 /**
@@ -124,4 +133,21 @@ export function selectPassagesForWorkbookCell<T extends { readonly passage: Agen
   }
   if (covering.length === 0 && rowMatching.length === 0) return [...searched];
   return [...covering, ...rowMatching];
+}
+
+/** Attaches passage refs and matching minted citation tokens to a drawn sentence. */
+export function withPassageRefs(
+  sentence: AgentCheckSentence,
+  named: readonly string[],
+  cites: readonly { token: string; passage: AgentPassage }[],
+  refOf: ReadonlyMap<AgentPassage, string>,
+): AgentCheckSentence {
+  const cited = [
+    ...new Set(
+      cites
+        .filter(({ passage }) => named.includes(refOf.get(passage) ?? ""))
+        .map(({ token }) => token),
+    ),
+  ];
+  return { ...sentence, passages: [...named], ...(cited.length > 0 && { cited }) };
 }

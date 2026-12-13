@@ -10,6 +10,10 @@
  */
 export const WORKBOOK_CELL_PAGE_CAP = 10;
 
+/** Appended to `how` only when even the full result bound cannot hold every required Passage of one cell. */
+export const WORKBOOK_EVIDENCE_OMITTED_NOTE =
+  "Some matching Passages for this page were omitted to fit the result limit; search for any missing Document before judging.";
+
 /**
  * Row key of a workbook cell coordinate (`"Fleet_Figures!B3"` -> `"Fleet_Figures!3"`),
  * or `null` for non-cell lines (sheet headings, narrative lines, Note sentences).

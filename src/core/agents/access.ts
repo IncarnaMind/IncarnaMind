@@ -407,6 +407,7 @@ import {
   hasWorkbookCells,
   splitFirstWorkbookRow,
   WORKBOOK_CELL_PAGE_CAP,
+  WORKBOOK_EVIDENCE_OMITTED_NOTE,
 } from "./workbookPageSize";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
 import {
@@ -6352,8 +6353,14 @@ export function createAgentAccess(
     });
   };
 
-  const fitted: typeof fitCheckTaskPassages = (found, build, frameById, alone, fits = resultFits) =>
-    fitCheckTaskPassages(found, build, frameById, alone, fits);
+  const fitted: typeof fitCheckTaskPassages = (
+    found,
+    build,
+    frameById,
+    alone,
+    fits = resultFits,
+    allowDropRequired = true,
+  ) => fitCheckTaskPassages(found, build, frameById, alone, fits, allowDropRequired);
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
@@ -7435,17 +7442,18 @@ export function createAgentAccess(
         within: ResultBound,
         alonePart: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes">,
         entries: typeof read = read,
+        allowDropRequired = true,
       ) =>
         fitted(
           entries,
-          (sentences, passages, sentFrames) =>
+          (sentences, passages, sentFrames, evidenceOmitted) =>
             build({
               task,
               ...(sentFrames.length > 0 && { frames: sentFrames }),
               sentences,
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
-              how,
+              how: evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
               ...sheetsPart,
             }),
           frameById,
@@ -7463,9 +7471,10 @@ export function createAgentAccess(
               }),
             ),
           (value) => resultFitsBound(value, within),
+          allowDropRequired,
         );
       const fitFor = (entries: typeof read): ReturnType<typeof fitted> => {
-        if (!sentSheets) return fitWith({}, bound, {}, entries);
+        if (!sentSheets) return fitWith({}, bound, {}, entries, true);
         const sheetNotes = omittedSheetLines(
           sentSheetFraming && sentSheetFraming.length > 0
             ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(drawn.value.sentences))
@@ -7477,13 +7486,13 @@ export function createAgentAccess(
           sentSheets,
         );
         const out = beside.whole
-          ? fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries)
-          : fitWith(paged, beside.within, paged, entries);
+          ? fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries, false)
+          : fitWith(paged, beside.within, paged, entries, false);
         // A sentence or first workbook row too long for its share beside the sheets still goes whole, with its sheets in parts (#4232).
         const retryFull =
           out.sentences.length === 0 ||
           splitFirstWorkbookRow(out.sentences, entries, out.consumed, out.tooLong.length);
-        return retryFull ? fitWith(paged, bound, paged, entries) : out;
+        return retryFull ? fitWith(paged, bound, paged, entries, true) : out;
       };
       let fit = fitFor(read);
       if (
@@ -7545,7 +7554,7 @@ export function createAgentAccess(
             ...(fit.frames && { frames: fit.frames }),
             sentences: fit.sentences,
             passages: fit.passages,
-            how,
+            how: fit.evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
             ...(buttonTooLongVerdicts.length > 0 && {
               tooLongVerdicts: buttonTooLongVerdicts,
             }),
