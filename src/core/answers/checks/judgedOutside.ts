@@ -64,7 +64,7 @@ import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
 import { admitReachDocuments } from "./chosenScopeReach";
-import { inOtherLanguage } from "./explanations";
+import { explanationLanguage } from "./explanations";
 import {
   inValueCell,
   type SentenceContext,
@@ -676,6 +676,12 @@ const explainedLanguageOf = perNote((blocks): Language | null => {
   const language = mindTextLanguage(blocks);
   return language === "Chinese" ? "zh-CN" : language === "English" ? "en" : null;
 });
+
+function inOtherLanguage(explanation: string | null, language: Language | null): boolean {
+  if (explanation === null || language === null) return false;
+  const written = explanationLanguage(explanation);
+  return written !== null && written !== language;
+}
 
 function workbookSheetsOf(
   blocks: Y.XmlFragment,
@@ -2530,7 +2536,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (
               explainAsked &&
               !explainAsked.has(item.id) &&
-              !["not-checked", "supported"].includes(item.result.verdict) &&
+              item.result.verdict !== "not-checked" &&
               inOtherLanguage(item.each.explanation, language)
             ) {
               explainAsked.add(item.id);

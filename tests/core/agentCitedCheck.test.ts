@@ -4,7 +4,7 @@
  */
 import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
-import { howToJudge } from "../../src/core/agents/ownCheck";
+import type { OwnAiRunner } from "../../src/core/adapters";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -294,13 +294,13 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
     expect(byCitedSearch.reported).toMatchObject({ marked: 4, unconfirmed: [], unreported: [] });
   });
 
-  // protects=an explanation sent anyway on a supported result (direct quote or working) is not stored on the Note or returned as check_mind claims[].says, while document/location/quote/cite stay intact and non-supported explanations are kept (#3970); fails_when=a supported explanation is stored or returned in claims[].says
-  it("does not store an explanation sent on a supported result while keeping quote/cite and non-supported explanations", async () => {
+  // protects=supported results accept omitted explanations (storing null), preserve and show an explanation when given (such as a newer dated Document replacing an older one), send back a wrong-language explanation on supported, and keep explanations on non-supported verdicts (#3970, #4299); fails_when=omitted explanation fails, a given supported explanation is dropped, or wrong-language send-back skips a present supported explanation
+  it("stores null when supported omits explanation, preserves a replaced note, and sends back a wrong-language explanation", async () => {
     const { core, agent } = await setup();
     const { mindId } = structured<{ mindId: string }>(
       await agent.callTool({
         name: "create_mind",
-        arguments: { title: "Supported drop", markdown: NOTE_TEXT },
+        arguments: { title: "Supported explanations", markdown: NOTE_TEXT },
       }),
     );
     const task = structured<CheckTaskOut>(
@@ -316,6 +316,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
     const twice = handleBefore(combined, "twice a month");
     const largest = handleBefore(combined, "largest of the month");
     const rise = handleBefore(combined, "rise 3 metres");
+    const replacedNote = "Replaced by the June 2026 amendment.";
 
     const reported = structured<ReportedOut>(
       await agent.callTool({
@@ -328,7 +329,6 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
               n: 1,
               verdict: "supported",
               cites: [twice],
-              explanation: "Model paraphrase that should not be stored.",
             },
             {
               n: 2,
@@ -345,7 +345,7 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
             {
               n: 4,
               verdict: "supported",
-              explanation: "Model working paraphrase that should not be stored.",
+              explanation: replacedNote,
               working: {
                 inputs: [
                   { name: "spring", value: 3, cite: rise },
@@ -374,21 +374,29 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
         reason: "The Document does not mention the upper quay.",
       },
     });
-    expect(marks[3]).toMatchObject({ state: "supported", says: null });
+    expect(marks[3]).toMatchObject({ state: "supported", says: replacedNote });
 
     const checked = structured<CheckMindOut>(
       await agent.callTool({ name: "check_mind", arguments: { mindId, detail: "all" } }),
     );
-    const supportedClaim = checked.claims.find(
+    const omittedClaim = checked.claims.find(
       (c) => c.sentence === "Spring tides happen twice a month.",
     );
-    expect(supportedClaim).toMatchObject({
+    expect(omittedClaim).toMatchObject({
       result: "supported",
       says: null,
       document: "Tides",
       quote: "Spring tides happen twice a month, at new moon and full moon.",
     });
-    expect(supportedClaim?.cite).toMatch(/^\[cite:/);
+    expect(omittedClaim?.cite).toMatch(/^\[cite:/);
+
+    const workingReplacedClaim = checked.claims.find(
+      (c) => c.sentence === "Spring and neap tides together rise 4 metres at the harbour.",
+    );
+    expect(workingReplacedClaim).toMatchObject({
+      result: "supported",
+      says: replacedNote,
+    });
 
     const contradictedClaim = checked.claims.find(
       (c) => c.sentence === "Neap tides have the largest range of the month.",
@@ -396,6 +404,64 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
     expect(contradictedClaim).toMatchObject({
       result: "contradicted",
       says: "The Document states spring tides have the largest range.",
+    });
+
+    // Direct-quote supported with a replaced note stores and shows it; wrong-language explanation is sent back.
+    const { mindId: replacedMindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Replaced and language",
+          markdown: [
+            "Spring tides happen twice a month.",
+            "The range of a spring tide is the largest of the month.",
+          ].join("\n\n"),
+        },
+      }),
+    );
+    const secondTask = structured<CheckTaskOut>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: replacedMindId } }),
+    );
+    const secondReport = structured<ReportedOut>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: replacedMindId,
+          task: secondTask.task,
+          results: [
+            {
+              n: 1,
+              verdict: "supported",
+              cites: [twice],
+              explanation: replacedNote,
+            },
+            {
+              n: 2,
+              verdict: "supported",
+              cites: [largest],
+              explanation: "文档写的是大潮的潮差是一个月中最大的。",
+            },
+          ],
+        },
+      }),
+    );
+    expect(secondReport).toMatchObject({ marked: 2, unconfirmed: [], unreported: [] });
+    expect(secondReport.next).toContain(
+      translate("en", "agents.check.explainInEnglish", { sentences: "2" }),
+    );
+    const replacedMarks = await snapshotMarks(core, replacedMindId);
+    expect(replacedMarks[0]).toMatchObject({ state: "supported", says: replacedNote });
+    const replacedChecked = structured<CheckMindOut>(
+      await agent.callTool({
+        name: "check_mind",
+        arguments: { mindId: replacedMindId, detail: "all" },
+      }),
+    );
+    expect(
+      replacedChecked.claims.find((c) => c.sentence === "Spring tides happen twice a month."),
+    ).toMatchObject({
+      result: "supported",
+      says: replacedNote,
     });
   });
 
@@ -522,9 +588,45 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
     expect(mismatch.handles).toBe(translate("en", "agents.read.handles.with"));
   });
 
-  // protects=check rules and MCP Tool descriptions stay aligned: search/read_passages use cited:true for report_check, cite keeps path/Canvas/deck/Word without claiming report_check, and explanation is omitted for supported (#3970); fails_when=rules or Tool descriptions contradict each other
+  // protects=check rules returned by both public check flows and MCP Tool descriptions stay aligned: search/read_passages use cited:true for report_check, cite keeps path/Canvas/deck/Word without claiming report_check, and explanation is omitted for supported except when a newer dated Document replaced an older one (#3970, #4299); fails_when=rules from the public check responses or Tool descriptions contradict each other
   it("keeps check rules and MCP tool descriptions aligned on cited search and supported explanations", async () => {
-    const { agent } = await setup();
+    let givenRules = "";
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => false,
+      purge: async () => true,
+      async run(request) {
+        request.started?.();
+        const client = await connectLegacyAgent(request.server);
+        try {
+          const targetId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          const task = structured<CheckTaskOut>(
+            await client.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }),
+          );
+          givenRules = task.how;
+        } finally {
+          await client.close();
+        }
+        return { kind: "finished", reply: "Checked." };
+      },
+    };
+    const { core } = await startAgentsCore(checkingModel({}), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
+    const [doc] = await addAndProcess(core, [filePath]);
+    if (!doc) throw new Error("Tides was not added.");
+    const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+    await core.assignDocumentGroup(doc.id, coast.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
     const { tools } = await agent.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
 
@@ -538,14 +640,37 @@ describe("cited search and read_passages in an outside check (#3970)", () => {
     expect(citeTool?.description).not.toMatch(/\([^)]*report_check[^)]*\)/);
     expect(citeTool?.description).toMatch(/report_check,\s*pass `cited: true`/);
 
-    const searchRules = howToJudge("f-1", false);
-    const givenRules = howToJudge("f-1", true);
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Rules alignment",
+          folderId: coast.id,
+          markdown: "Spring tides happen twice a month.",
+        },
+      }),
+    );
+    const searchTask = structured<CheckTaskOut>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    const searchRules = searchTask.how;
+
+    const done = new Promise<void>((resolve) => {
+      core.on("agents.ownCheck", () => resolve());
+    });
+    const started = await core.checkItem({ item: { kind: "note", mindId } });
+    expect(started.kind).toBe("own-ai");
+    await done;
+    expect(givenRules).not.toBe("");
+
     for (const rules of [searchRules, givenRules]) {
-      expect(rules).toContain('`search` (`cited: true`, folderIds ["f-1"])');
+      expect(rules).toContain(`\`search\` (\`cited: true\`, folderIds ["${coast.id}"])`);
       expect(rules).toContain("`read_passages` (`cited: true`)");
       expect(rules).toContain("with no call to `cite`");
       expect(rules).toContain("`cite` the quote that decides it with the file's `path`");
-      expect(rules).toContain("`explanation` (for verdicts other than supported:");
+      expect(rules).toContain(
+        "`explanation` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced)",
+      );
     }
     expect(searchRules).not.toContain("Get a Citation with `cite`");
     expect(givenRules).not.toContain("and `cite` the quote that decides it;");

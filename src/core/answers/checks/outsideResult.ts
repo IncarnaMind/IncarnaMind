@@ -84,7 +84,7 @@ export function workedResult(
   const result: ClaimCheckResult = {
     verdict,
     evidence: first,
-    says: verdict === "supported" ? null : judged.explanation,
+    says: judged.explanation,
     unsupported: null,
     calculation: null,
     ...(working && { working }),
@@ -195,8 +195,7 @@ function resultOf(
         ...read,
       };
     }
-    const says = verdict === "supported" ? null : explanation;
-    return { verdict, evidence: quoted, says, unsupported: null, ...judgment };
+    return { verdict, evidence: quoted, says: explanation, unsupported: null, ...judgment };
   }
   return {
     verdict: "unsupported",
