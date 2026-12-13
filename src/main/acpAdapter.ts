@@ -17,6 +17,7 @@ import {
   type OwnAiPrompt,
   resolveOwnAiPrompt,
 } from "../core/adapters";
+import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
@@ -64,6 +65,7 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
+import { acpStrayCall, bareNames, StrayRunError } from "./sealedRunCalls";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
@@ -1964,7 +1966,8 @@ async function forgetUnkeptSession<TRun extends AcpConversationRun>(
 /**
  * Runs a sealed background Check over ACP v1: only IncarnaMind's per-run grant server is attached
  * and allowed. Any permission ask or tool call outside our server fails closed immediately as
- * `"isolation"` (second net behind the program's own allowlist/policy seal).
+ * `"isolation"` (second net behind the program's own allowlist/policy seal), but for a call by the
+ * bare name of one of the run's Tools, which the program refuses itself (#4348).
  */
 export async function runAcpSealedCheck(
   program: AcpSealedCheckProgram,
@@ -2043,7 +2046,9 @@ export async function runAcpSealedCheck(
       failedAsync = end;
       cancelAndEnd();
     };
+    const bare = bareNames(agent, run.tools, run.trace);
     const stray = (what: string): OwnAiEnd => {
+      run.trace?.current()?.record("error", traceError(new StrayRunError(what, agent)));
       console.warn(`A sealed check run on ${agent} showed ${what}, so it was stopped.`);
       cancelAndEnd();
       return { kind: "failed", reason: "isolation" };
@@ -2126,10 +2131,11 @@ export async function runAcpSealedCheck(
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
-      if (directTool === null || !run.tools.includes(directTool)) {
-        return stray(
-          `a tool call outside IncarnaMind's server (${text(merged.name) || text(merged.title) || callId})`,
-        );
+      const given = directTool !== null && run.tools.includes(directTool);
+      if (given) bare.ours(directTool, callId);
+      else {
+        const over = acpStrayCall(bare, merged, callId);
+        if (over !== null) return stray(over);
       }
       const status = text(merged.status);
       if (status === "completed" || status === "failed") {
@@ -2140,6 +2146,7 @@ export async function runAcpSealedCheck(
         toldInput.delete(callId);
         return undefined;
       }
+      if (!given) return undefined;
       going.set(callId, performance.now());
       const rawInput = object(merged.rawInput);
       const hasInput = Object.keys(rawInput).length > 0;

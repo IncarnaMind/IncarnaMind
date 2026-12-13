@@ -83,6 +83,11 @@
 // many messages, and never ends.
 // Each run of a Note's conversation notes the folder it runs in, a line of "cwds" beside the mode
 // file, as the fakes of Codex and OpenCode do (#3959).
+// A check whose model names a Tool without its server's prefix (#4348), which Claude Code refuses
+// itself as a tool it doesn't have: "check-bare" calls report_check bare before each report, then
+// as "check" does; "check-bare-loop" calls it bare again and again and never reports;
+// "check-call:<name>" starts a call to <name>, then waits for ever, so only a run stopped as that
+// call starts ends.
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -1640,7 +1645,47 @@ async function run(message) {
     });
     return;
   }
+  const slip = (name) => {
+    const id = `slip-${turns}-${++toolNumber}`;
+    const block = { type: "tool_use", id, name, input: {} };
+    say({
+      type: "stream_event",
+      event: { type: "content_block_start", index: 0, content_block: block },
+    });
+    say({ type: "assistant", message: { content: [{ ...block, input: { mindId } }] } });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: true,
+            content: `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`,
+          },
+        ],
+      },
+    });
+  };
+  if (mode.startsWith("check-call:")) {
+    const name = mode.slice("check-call:".length);
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "tool_use", id: "stray", name, input: {} },
+      },
+    });
+    await new Promise(() => {});
+  }
   const given = await use("check_mind_yourself", { mindId });
+  if (mode === "check-bare-loop") {
+    for (;;) {
+      slip("report_check");
+      await sleep(20);
+    }
+  }
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
   // A Note's check gives its sentences a few at a time: each report brings the next ones (#3946).
@@ -1649,6 +1694,7 @@ async function run(message) {
     let at = 0;
     do {
       const sentences = batch.sentences ?? [];
+      if (mode === "check-bare") slip("report_check");
       batch = await use("report_check", {
         mindId,
         task: batch.task,
