@@ -4,7 +4,7 @@
  * including mid-Check between two reports of a running shared Check.
  */
 import { writeFile } from "node:fs/promises";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   ALL_SHARED_ID,
@@ -18,19 +18,39 @@ import {
 } from "../../src/core";
 import { createElement } from "../../src/core/answers/blocks";
 import { createFileChecks, routeCheckContent } from "../../src/core/answers/checks/fileChecks";
-import { createJudgedOutside } from "../../src/core/answers/checks/judgedOutside";
+import { createJudgedOutside, newCheckShare } from "../../src/core/answers/checks/judgedOutside";
 import {
   carriedMarkSignature,
+  createBasisCache,
   createShareStandingCache,
   skippedSignature,
 } from "../../src/core/answers/checks/outsideCache";
-import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
+import {
+  markedSentences,
+  markSentence,
+  unmarkSentence,
+} from "../../src/core/answers/checks/sentences";
+import * as standing from "../../src/core/answers/checks/standing";
 import { migrate } from "../../src/core/storage/migrate";
 import { migrations } from "../../src/core/storage/migrations";
 import { openNodeSqlite } from "../../src/core/storage/node-sqlite";
+import {
+  boundedCheckParts,
+  checkWithParts,
+  partWithResult,
+  resultFromParts,
+} from "../../src/shared/claimParts";
+import { readFigures } from "../../src/shared/figures";
 import { noteChangeCount, perNote } from "../../src/shared/memo";
-import { readMindCheck } from "../../src/shared/mindCheck";
+import { MIND_CHECK_KEY, readMindCheck } from "../../src/shared/mindCheck";
 import { setMindScope } from "../../src/shared/mindScope";
+import { namePartCitations } from "../../src/shared/signOffs";
+import {
+  type Verification,
+  verificationOf,
+  writeVerification,
+} from "../../src/shared/verification";
+import { workbookBases, workbookItemKey } from "../../src/shared/workbookTable";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import {
@@ -64,12 +84,16 @@ interface DrawnPayload {
   next?: string | null;
 }
 
-function makeParagraph(id: string, text: string): Y.XmlElement {
-  return createElement({
-    type: "paragraph",
+function paragraphJson(id: string, text: string) {
+  return {
+    type: "paragraph" as const,
     attrs: { [BLOCK_ID_ATTRIBUTE]: id },
-    content: [{ type: "text", text }],
-  });
+    content: text === "" ? [] : [{ type: "text" as const, text }],
+  };
+}
+
+function makeParagraph(id: string, text: string): Y.XmlElement {
+  return createElement(paragraphJson(id, text));
 }
 
 function supportedMark(id: string, text: string, request = "req-1"): ClaimCheckAttributes {
@@ -832,5 +856,1365 @@ describe("report_check cache invalidation (#4232)", () => {
     expect(landed.ok).toBe(true);
     expect(retainCalls).toBe(1);
     doc.destroy();
+  });
+
+  it("open non-check transaction returns -1 from noteChangeCount and bypasses share standing cache (M03)", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    blocks.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]);
+    const cache = createShareStandingCache();
+    const share = {};
+    expect(noteChangeCount(blocks)).toBeGreaterThanOrEqual(0);
+    expect(cache.verifiedFor(share, blocks, new Set(), null)).not.toBeNull();
+
+    let countInside = 0;
+    let verifiedInside: Map<string, { sig: string; settled: boolean }> | null = new Map();
+    doc.transact(() => {
+      blocks.insert(1, [makeParagraph("p2", "Beta output was 600 units.")]);
+      countInside = noteChangeCount(blocks);
+      verifiedInside = cache.verifiedFor(share, blocks, new Set(), null);
+    });
+    expect(countInside).toBe(-1);
+    expect(verifiedInside).toBeNull();
+    doc.destroy();
+  });
+
+  it("standingCache keys per verification identity and per workbook record across rows and blocks (M04, M05, M06)", () => {
+    const { doc, blocks, table } = makeMarkedTable([
+      { id: "r1", label: "Revenue", value: "500", checkId: "chk-val" },
+    ]);
+    // Also mark column 0 ("Revenue"): without a per-cell workbook record it is kept; with one it
+    // is recognized as a row label and filtered out by marksOfBlock (cachedPerBlockByRow).
+    const row0 = table.get(0) as Y.XmlElement;
+    const lblPara = (row0.get(0) as Y.XmlElement).get(0) as Y.XmlElement;
+    markSentence(lblPara, 0, "Revenue".length, supportedMark("chk-lbl", "Revenue"));
+
+    const baseWorkbook = {
+      sheet: "S1",
+      range: "A1:B2",
+      checked: 0,
+      unchecked: 0,
+      formulaBlocks: [],
+      typedBlocks: ["r1-val"],
+      cells: { "r1-lbl": "S1!A2", "r1-val": "S1!B2" },
+      differs: [],
+    };
+    const baseVer: Verification = {
+      documentId: "doc-wb",
+      documentName: "Schedule.xlsx",
+      pages: { "r1-lbl": 1, "r1-val": 1 },
+      claims: null,
+      comments: false,
+      sheets: { "1": 'Sheet "S1":\nRow 2: Revenue | 500' },
+      workbook: baseWorkbook,
+    };
+    const altVer: Verification = {
+      ...baseVer,
+      sheets: { "1": 'Sheet "S1":\nRow 2: Revenue | 500\nRow 99: Units: USD thousands' },
+      workbook: {
+        ...baseWorkbook,
+        cells: { "r1-lbl": "S1!A5", "r1-val": "S1!C5" },
+      },
+    };
+
+    // M04: cachedPerVerification must distinguish distinct Verification objects on unchanged blocks.
+    const t1 = standing.workbookTablesFromBlocks(blocks, baseVer);
+    const t2 = standing.workbookTablesFromBlocks(blocks, altVer);
+    expect(t1[0]?.rows[0]?.cells[1]?.cellRef).toBe("S1!B2");
+    expect(t2[0]?.rows[0]?.cells[1]?.cellRef).toBe("S1!C5");
+    const s1 = standing.liveSheetText(blocks, baseVer);
+    const s2 = standing.liveSheetText(blocks, altVer);
+    expect(s1?.["1"]).not.toBe(s2?.["1"]);
+
+    // M05 + M06: writing a per-cell workbook verification record changes marksOfBlock without
+    // touching any table element (both cachedPerBlockAndRecord and cachedPerElementAndRecord must miss).
+    const beforeRecord = markedSentences(blocks).map((m) => m.check.id);
+    expect(beforeRecord).toContain("chk-lbl");
+    expect(beforeRecord).toContain("chk-val");
+
+    const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+    writeVerification(settings, baseVer);
+    const afterRecord = markedSentences(blocks).map((m) => m.check.id);
+    expect(afterRecord).not.toContain("chk-lbl");
+    expect(afterRecord).toContain("chk-val");
+    doc.destroy();
+  });
+
+  it("two landed reports then a change of reach, scope, Folder, skipped lines, text, or title invalidates share standing on the third draw (M07, M08, M10, M11, M12, M17)", () => {
+    const createHarness = (initialKind: "note" | "workbook") => {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+      const inDoc = <T>(fn: () => T): T => {
+        const box: { value: T }[] = [];
+        doc.transact(() => {
+          box.push({ value: fn() });
+        });
+        const [first] = box;
+        if (!first) throw new Error("Transaction did not run");
+        return first.value;
+      };
+      if (initialKind === "note") {
+        inDoc(() => {
+          blocks.insert(0, [
+            makeParagraph("p1", "Alpha output was 500 units."),
+            makeParagraph("p2", "Beta output was 600 units."),
+            makeParagraph("p3", "Gamma output was 700 units."),
+          ]);
+        });
+      } else {
+        inDoc(() => {
+          const table = createElement({
+            type: "table",
+            attrs: { [BLOCK_ID_ATTRIBUTE]: "tbl-wb" },
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableHeader",
+                    content: [paragraphJson("h1", "Metric")],
+                  },
+                  {
+                    type: "tableHeader",
+                    content: [paragraphJson("h2", "Amount")],
+                  },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("u1", "Units: USD millions")],
+                  },
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("u2", "")],
+                  },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("r1-lbl", "Alpha")],
+                  },
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("r1-val", "500")],
+                  },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("r2-lbl", "Beta")],
+                  },
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("r2-val", "600")],
+                  },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("r3-lbl", "Gamma")],
+                  },
+                  {
+                    type: "tableCell",
+                    content: [paragraphJson("r3-val", "700")],
+                  },
+                ],
+              },
+            ],
+          });
+          blocks.insert(0, [table]);
+          writeVerification(settings, {
+            documentId: "wb-1",
+            documentName: "Schedule.xlsx",
+            pages: {
+              h1: 1,
+              h2: 1,
+              u1: 1,
+              u2: 1,
+              "r1-lbl": 1,
+              "r1-val": 1,
+              "r2-lbl": 1,
+              "r2-val": 1,
+              "r3-lbl": 1,
+              "r3-val": 1,
+            },
+            claims: null,
+            comments: false,
+            sheets: {
+              "1": 'Sheet "S1":\nRow 1: Metric | Amount\nRow 2: Units: USD millions\nRow 3: Alpha | 500\nRow 4: Beta | 600\nRow 5: Gamma | 700',
+            },
+            workbook: {
+              sheet: "S1",
+              range: "A1:B5",
+              checked: 0,
+              unchecked: 0,
+              formulaBlocks: [],
+              typedBlocks: ["r1-val", "r2-val", "r3-val"],
+              cells: {
+                h1: "S1!A1",
+                h2: "S1!B1",
+                u1: "S1!A2",
+                u2: "S1!B2",
+                "r1-lbl": "S1!A3",
+                "r1-val": "S1!B3",
+                "r2-lbl": "S1!A4",
+                "r2-val": "S1!B4",
+                "r3-lbl": "S1!A5",
+                "r3-val": "S1!B5",
+              },
+              differs: [],
+            },
+          });
+        });
+      }
+
+      const state = {
+        folderId: "folder-a" as string | null,
+        title: "Q1 Report",
+        scopeDocIds: ["doc-a"],
+        versions: new Map<string, string>([
+          ["doc-a", "va1"],
+          ["doc-b", "vb1"],
+        ]),
+        reach: new Set<string>(["doc-a", "doc-b"]),
+      };
+
+      const judged = createJudgedOutside({
+        content: {
+          read: (_id, fn) => fn(blocks),
+          edit: (_id, fn) => inDoc(() => fn(blocks)),
+          readSettings: (_id, fn) => fn(settings),
+          editSettings: (_id, fn) => inDoc(() => fn(settings)),
+        },
+        scopeOf: () => ({
+          searchable: state.scopeDocIds.length,
+          reading: 0,
+          empty: null,
+          folderId: state.folderId,
+          check: {
+            scope: { documentIds: [...state.scopeDocIds], excluded: new Map() },
+            wanted: { folderIds: [], tagIds: [], documentIds: [] },
+            marked: { kind: "folder", folderId: state.folderId, widened: false },
+          },
+        }),
+        documentVersions: () => new Map(state.versions),
+        searched: () => [...state.scopeDocIds],
+        citedOutside: () => false,
+        requireMind: () => undefined,
+        titleOf: () => state.title,
+        withResult: (check, result, at, _b, _m, sourceText = check.text) => {
+          const res = resultFromParts([
+            partWithResult({ kind: "fact", span: { start: 0, end: sourceText.length } }, result),
+          ]);
+          const { recordCites: _a, figures: _f, remainder: _r, ...basis } = check;
+          return checkWithParts(
+            { ...basis, checkedAt: at },
+            namePartCitations(boundedCheckParts(res.parts ?? []), check.parts ?? []),
+          );
+        },
+        keepEvidence: () => ({ ok: true }),
+        retainEvidence: () => undefined,
+        now: () => new Date("2026-11-30T00:00:00.000Z"),
+      });
+
+      const landOne = (
+        share: ReturnType<typeof newCheckShare>,
+        verdict: "supported" | "not-found",
+      ) => {
+        const d = judged.task(
+          "m",
+          state.reach,
+          false,
+          null,
+          { share, most: 1, party: "p" },
+          false,
+          "run",
+        );
+        if (!d.ok) throw new Error(d.reason);
+        const s = d.value.sentences[0];
+        if (!s) throw new Error("Expected a sentence to draw");
+        const r = judged.land(
+          "m",
+          state.reach,
+          "Prog",
+          d.value.task,
+          [
+            verdict === "supported"
+              ? {
+                  n: s.n,
+                  verdict: "supported",
+                  explanation: "ok",
+                  evidence: [
+                    {
+                      passageId: "p-a",
+                      documentId: "doc-a",
+                      documentName: "A",
+                      contentHash: "va1",
+                      pageFrom: null,
+                      pageTo: null,
+                      location: null,
+                      quote: s.text,
+                      check: "found",
+                      checkReason: null,
+                    },
+                  ],
+                }
+              : {
+                  n: s.n,
+                  verdict: "not-found",
+                  explanation: "missing",
+                  evidence: [],
+                },
+          ],
+          null,
+          share,
+          "run",
+          null,
+        );
+        if (!r.ok) throw new Error(r.reason);
+        return s;
+      };
+
+      return { doc, blocks, settings, inDoc, state, judged, landOne };
+    };
+
+    // M17: nullSlot (progress) and readerSlot (draw) stay independent on one share.
+    {
+      const cache = createShareStandingCache();
+      const share = {};
+      const d = new Y.Doc();
+      const b = d.getXmlFragment(MIND_CONTENT_FIELD);
+      b.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]);
+      const reader: standing.Reader = {
+        folderId: "f1",
+        title: "T",
+        scope: { folderIds: [], tagIds: [], documentIds: ["doc-a"] },
+        reach: new Set(["doc-a"]),
+        versions: new Map([["doc-a", "v1"]]),
+      };
+      const rMap1 = cache.verifiedFor(share, b, new Set(), reader);
+      rMap1?.set("line-1", { sig: "s1", settled: true });
+      const nMap = cache.verifiedFor(share, b, new Set(), null);
+      nMap?.set("line-1", { sig: "n1", settled: true });
+      const rMap2 = cache.verifiedFor(share, b, new Set(), reader);
+      expect(rMap2).toBe(rMap1);
+      expect(rMap2?.get("line-1")?.sig).toBe("s1");
+      d.destroy();
+    }
+
+    // M11 (reach): two landed reports cite doc-a, verified is warmed with doc-b in scope and both in reach, then removing doc-a from reach (all other reader fields identical) forces redraw.
+    {
+      const h = createHarness("note");
+      h.state.scopeDocIds = ["doc-a", "doc-b"];
+      const share = newCheckShare();
+      const s1 = h.landOne(share, "supported");
+      h.landOne(share, "supported");
+      // Narrow scopeDocIds to doc-b (still in reach) and warm verified under reach={doc-a, doc-b}.
+      h.state.scopeDocIds = ["doc-b"];
+      const before = h.judged.task(
+        "m",
+        h.state.reach,
+        false,
+        null,
+        { share, most: 5, party: "p" },
+        true,
+        "run",
+      );
+      expect(before.ok && before.value.sentences.map((x) => x.text)).toEqual([
+        "Gamma output was 700 units.",
+      ]);
+      // Drop doc-a from reach without changing versions, scope, folderId, or title.
+      h.state.reach = new Set(["doc-b"]);
+      const after = h.judged.task(
+        "m",
+        h.state.reach,
+        false,
+        null,
+        { share, most: 5, party: "p" },
+        false,
+        "run",
+      );
+      expect(after.ok && after.value.sentences.map((x) => x.text)).toContain(s1.text);
+      h.doc.destroy();
+    }
+
+    // M10 (scope): readerSignature includes reader.scope independently of noteChangeCount, and widening scope redraws not-found marks after 2 landed reports.
+    {
+      const cache = createShareStandingCache();
+      const share = {};
+      const d = new Y.Doc();
+      const b = d.getXmlFragment(MIND_CONTENT_FIELD);
+      b.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]);
+      const baseReader: standing.Reader = {
+        folderId: "f1",
+        title: "T",
+        scope: { folderIds: [], tagIds: [], documentIds: ["doc-a"] },
+        reach: new Set(["doc-a", "doc-b"]),
+        versions: new Map([
+          ["doc-a", "va1"],
+          ["doc-b", "vb1"],
+        ]),
+      };
+      const m1 = cache.verifiedFor(share, b, new Set(), baseReader);
+      m1?.set("line-1", { sig: "s1", settled: true });
+      const m2 = cache.verifiedFor(share, b, new Set(), {
+        ...baseReader,
+        scope: { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b"] },
+      });
+      expect(m2).not.toBe(m1);
+      expect(m2?.size).toBe(0);
+      d.destroy();
+
+      const h = createHarness("note");
+      const s = newCheckShare();
+      const s1 = h.landOne(s, "not-found");
+      h.landOne(s, "not-found");
+      h.inDoc(() => {
+        setMindScope(h.doc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+      });
+      h.state.scopeDocIds = ["doc-a", "doc-b"];
+      const after = h.judged.task(
+        "m",
+        h.state.reach,
+        false,
+        null,
+        { share: s, most: 5, party: "p" },
+        false,
+        "run",
+      );
+      expect(after.ok && after.value.sentences.map((x) => x.text)).toContain(s1.text);
+      h.doc.destroy();
+    }
+
+    // M12 (folderId): two landed not-found reports populate verified, then changing folderId forces redraw.
+    {
+      const h = createHarness("note");
+      const share = newCheckShare();
+      const s1 = h.landOne(share, "not-found");
+      h.landOne(share, "not-found");
+      h.state.folderId = "folder-b";
+      const after = h.judged.task(
+        "m",
+        h.state.reach,
+        false,
+        null,
+        { share, most: 5, party: "p" },
+        false,
+        "run",
+      );
+      expect(after.ok && after.value.sentences.map((x) => x.text)).toContain(s1.text);
+      h.doc.destroy();
+    }
+
+    // Title change: two landed reports populate verified, then renaming title invalidates readerSignature so the third draw re-verifies through standing.readingOf.
+    {
+      const h = createHarness("note");
+      const share = newCheckShare();
+      h.landOne(share, "supported");
+      h.landOne(share, "supported");
+      // Warm verified under "Q1 Report".
+      h.judged.task("m", h.state.reach, false, null, { share, most: 5, party: "p" }, true, "run");
+      h.state.title = "Q2 Restated Report";
+      const readingSpy = vi.spyOn(standing, "readingOf");
+      try {
+        h.judged.task(
+          "m",
+          h.state.reach,
+          false,
+          null,
+          { share, most: 5, party: "p" },
+          false,
+          "run",
+        );
+        expect(readingSpy).toHaveBeenCalled();
+      } finally {
+        readingSpy.mockRestore();
+      }
+      h.doc.destroy();
+    }
+
+    // M07 (noteChangeCount): two landed workbook reports populate verified, then editing the unit framing row (touching no landed cell's mark) forces redraw.
+    {
+      const h = createHarness("workbook");
+      const share = newCheckShare();
+      const s1 = h.landOne(share, "supported"); // "500" (or framing line)
+      const s2 = h.landOne(share, "supported");
+      // Land a third if s1 was the framing line so a typed cell is in verified.
+      const landedCell =
+        s1.cell === "S1!B3" ? s1 : s2.cell === "S1!B3" ? s2 : h.landOne(share, "supported");
+      // Trigger a draw so landedCell is cached in verified.
+      h.judged.task("m", h.state.reach, false, null, { share, most: 1, party: "p" }, true, "run");
+      // Edit the unit framing row text (non-check edit: bumps noteChangeCount without touching B3's mark).
+      h.inDoc(() => {
+        const tbl = h.blocks.get(0) as Y.XmlElement;
+        const unitRow = tbl.get(1) as Y.XmlElement;
+        const unitPara = (unitRow.get(0) as Y.XmlElement).get(0) as Y.XmlElement;
+        const textNode = unitPara.get(0) as Y.XmlText;
+        textNode.delete(0, textNode.length);
+        textNode.insert(0, "Units: USD thousands");
+      });
+      const after = h.judged.task(
+        "m",
+        h.state.reach,
+        false,
+        null,
+        { share, most: 10, party: "p" },
+        false,
+        "run",
+      );
+      expect(after.ok && after.value.sentences.map((x) => x.cell)).toContain(landedCell.cell);
+      h.doc.destroy();
+    }
+
+    // M08 (skippedSignature): two landed reports populate verified, then updating MIND_CHECK_KEY.skipped (check-only, noteChangeCount unchanged) invalidates the share standing cache so draw 3 re-verifies.
+    {
+      const cache = createShareStandingCache();
+      const s0 = {};
+      const d = new Y.Doc();
+      const b = d.getXmlFragment(MIND_CONTENT_FIELD);
+      b.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]);
+      const m1 = cache.verifiedFor(s0, b, new Set(), null);
+      m1?.set("line-1", { sig: "s1", settled: true });
+      const m2 = cache.verifiedFor(s0, b, new Set(["skip-key-1"]), null);
+      expect(m2).not.toBe(m1);
+      expect(m2?.size).toBe(0);
+      d.destroy();
+
+      const h = createHarness("workbook");
+      const share = newCheckShare();
+      h.landOne(share, "supported");
+      h.landOne(share, "supported");
+      // Warm verified under empty skipped set.
+      h.judged.task("m", h.state.reach, false, null, { share, most: 1, party: "p" }, true, "run");
+      const countBefore = noteChangeCount(h.blocks);
+      const ver = verificationOf(h.doc);
+      if (!ver) throw new Error("Missing verification");
+      const resolvedBefore = standing.resolveWorkbookBasisFromBlocks(h.blocks, ver);
+      const r3SkipKey = resolvedBefore.items.get(workbookItemKey("r3-val", 0, "700"))?.skipKey;
+      if (!r3SkipKey) throw new Error("Expected skipKey for r3-val");
+      h.inDoc(() => {
+        const cur = readMindCheck(h.settings);
+        h.settings.set(MIND_CHECK_KEY, {
+          ...cur,
+          skipped: [...(cur?.skipped ?? []), r3SkipKey],
+        });
+      });
+      expect(noteChangeCount(h.blocks)).toBe(countBefore);
+      const readingSpy = vi.spyOn(standing, "readingOf");
+      try {
+        const after = h.judged.task(
+          "m",
+          h.state.reach,
+          false,
+          null,
+          { share, most: 10, party: "p" },
+          false,
+          "run",
+        );
+        expect(after.ok && after.value.sentences.map((x) => x.cell)).not.toContain("S1!B5");
+        expect(readingSpy).toHaveBeenCalled();
+      } finally {
+        readingSpy.mockRestore();
+      }
+      h.doc.destroy();
+    }
+  });
+
+  it("carriedMarkSignature detects checkedAt, state, parts/figures/remainder, and in-place blind rewrites of reason or versions (M13, M15, M16, rvBBlindRewrite)", () => {
+    const base = supportedMark("chk-1", "Alpha output was 500 units.");
+    // M13: checkedAt
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, checkedAt: "2026-02-02T00:00:00.000Z" } }]),
+    );
+    // M15: state
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, state: "checking" } }]),
+    );
+    // M16: figures, remainder, parts
+    const reading = readFigures("Alpha output was 500 units.")[0];
+    if (!reading) throw new Error("Expected figure reading");
+    const withParts: ClaimCheckAttributes = {
+      ...base,
+      figures: [
+        {
+          ...base,
+          text: "500",
+          locator: { kind: "chart", blockId: "p1", row: 0, series: 0 },
+          reading,
+          calculated: null,
+          sourceInput: null,
+          roundedFrom: null,
+          difference: null,
+          footing: [],
+          versions: [{ documentId: "doc-a", contentHash: "va1" }],
+        },
+      ],
+      remainder: { ...base },
+      parts: [
+        {
+          kind: "fact",
+          span: { start: 0, end: base.text.length },
+          verdict: "supported",
+          reason: null,
+          detail: null,
+          evidence: [],
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          versions: [{ documentId: "doc-a", contentHash: "va1" }],
+          excluded: [],
+        },
+      ],
+    };
+    expect(carriedMarkSignature([{ check: withParts }])).not.toBe(
+      carriedMarkSignature([
+        {
+          check: {
+            ...withParts,
+            figures: withParts.figures?.map((f) => ({ ...f, kept: true })),
+          },
+        },
+      ]),
+    );
+    expect(carriedMarkSignature([{ check: withParts }])).not.toBe(
+      carriedMarkSignature([
+        {
+          check: {
+            ...withParts,
+            remainder: withParts.remainder ? { ...withParts.remainder, kept: true } : null,
+          },
+        },
+      ]),
+    );
+    expect(carriedMarkSignature([{ check: withParts }])).not.toBe(
+      carriedMarkSignature([
+        {
+          check: {
+            ...withParts,
+            parts: withParts.parts?.map((p) => ({
+              ...p,
+              versions: [{ documentId: "doc-a", contentHash: "va0" }],
+            })),
+          },
+        },
+      ]),
+    );
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, reason: "library-unsettled" } }]),
+    );
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, fromAnswer: "ans-1" } }]),
+    );
+    const { outside: _outside, ...withoutOutside } = base;
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: withoutOutside }]),
+    );
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, scope: { ...base.scope, widened: true } } }]),
+    );
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, judgedWith: { framing: "fp-1" } } }]),
+    );
+
+    // End-to-end rvBBlindRewrite + M15: after two draws populate verified, rewriting a landed mark
+    // in place with the SAME id, state, checkedAt, and kept but stale versions/parts[].versions
+    // (or changing state to "checking") must cause the next draw to re-draw the sentence.
+    const runInPlaceRewrite = (
+      rewrite: (check: ClaimCheckAttributes) => ClaimCheckAttributes,
+      peek = false,
+    ): string[] => {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+      const inDoc = <T>(fn: () => T): T => {
+        const box: { value: T }[] = [];
+        doc.transact(() => {
+          box.push({ value: fn() });
+        });
+        return (box[0] as { value: T }).value;
+      };
+      inDoc(() => blocks.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]));
+      const judged = createJudgedOutside({
+        content: {
+          read: (_i, fn) => fn(blocks),
+          edit: (_i, fn) => inDoc(() => fn(blocks)),
+          readSettings: (_i, fn) => fn(settings),
+          editSettings: (_i, fn) => inDoc(() => fn(settings)),
+        },
+        scopeOf: () => ({
+          searchable: 1,
+          reading: 0,
+          empty: null,
+          folderId: null,
+          check: {
+            scope: { documentIds: ["A"], excluded: new Map() },
+            wanted: { folderIds: [], tagIds: [], documentIds: [] },
+            marked: { kind: "folder", folderId: null, widened: false },
+          },
+        }),
+        documentVersions: () => new Map([["A", "A1"]]),
+        searched: () => ["A"],
+        citedOutside: () => false,
+        requireMind: () => undefined,
+        titleOf: () => "Note",
+        withResult: (check, result, at, _b, _m, sourceText = check.text) => {
+          const res = resultFromParts([
+            partWithResult({ kind: "fact", span: { start: 0, end: sourceText.length } }, result),
+          ]);
+          const { recordCites: _a, figures: _f, remainder: _r, ...basis } = check;
+          return checkWithParts(
+            { ...basis, checkedAt: at },
+            namePartCitations(boundedCheckParts(res.parts ?? []), check.parts ?? []),
+          );
+        },
+        keepEvidence: () => ({ ok: true }),
+        retainEvidence: () => undefined,
+        now: () => new Date("2026-11-30T00:00:00.000Z"),
+      });
+      const share = newCheckShare();
+      const reach = new Set(["A"]);
+      const d1 = judged.task("m", reach, false, null, { share, most: 5, party: "p" }, false, "run");
+      if (!d1.ok || !d1.value.sentences[0]) throw new Error("Expected sentence");
+      const first = d1.value.sentences[0];
+      const landed = judged.land(
+        "m",
+        reach,
+        "Prog",
+        d1.value.task,
+        [
+          {
+            n: first.n,
+            verdict: "supported",
+            explanation: "ok",
+            evidence: [
+              {
+                passageId: "p",
+                documentId: "A",
+                documentName: "A",
+                contentHash: "A1",
+                pageFrom: null,
+                pageTo: null,
+                location: null,
+                quote: first.text,
+                check: "found",
+                checkReason: null,
+              },
+            ],
+          },
+        ],
+        null,
+        share,
+        "run",
+        null,
+      );
+      if (!landed.ok) throw new Error(landed.reason);
+      // Second draw warms verified for p1.
+      judged.task("m", reach, false, null, { share, most: 5, party: "p" }, false, "run");
+      const [m] = markedSentences(blocks);
+      if (!m) throw new Error("Expected landed mark");
+      inDoc(() => markSentence(m.element, m.from, m.to, rewrite(m.check)));
+      if (peek) {
+        const pendingAfter = landed.value.left?.pending() ?? false;
+        doc.destroy();
+        return pendingAfter ? ["Alpha output was 500 units."] : [];
+      }
+      const after = judged.task(
+        "m",
+        reach,
+        false,
+        null,
+        { share, most: 5, party: "p" },
+        false,
+        "run",
+      );
+      doc.destroy();
+      return after.ok ? after.value.sentences.map((s) => s.text) : [];
+    };
+
+    const stale = [{ documentId: "A", contentHash: "A0" }];
+    expect(
+      runInPlaceRewrite((c) => ({
+        ...c,
+        versions: stale,
+        parts: (c.parts ?? []).map((p) => ({ ...p, versions: stale })),
+      })),
+    ).toEqual(["Alpha output was 500 units."]);
+    expect(runInPlaceRewrite(({ parts: _p, ...c }) => ({ ...c, state: "checking" }), true)).toEqual(
+      ["Alpha output was 500 units."],
+    );
+  });
+
+  it("isPending, unlandMoved, resolveActiveBasis, and liveTables handout check invalidate cleanly (M20, M27, M28, M29, M30)", () => {
+    // M20: createBasisCache.resolveActive must key on activeSkippedItems.
+    {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+      const table = createElement({
+        type: "table",
+        attrs: { [BLOCK_ID_ATTRIBUTE]: "tbl-m20" },
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              { type: "tableHeader", content: [paragraphJson("h1", "Metric")] },
+              { type: "tableHeader", content: [paragraphJson("h2", "Amount")] },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              { type: "tableCell", content: [paragraphJson("u1", "Units: USD millions")] },
+              { type: "tableCell", content: [paragraphJson("u2", "")] },
+            ],
+          },
+          {
+            type: "tableRow",
+            content: [
+              { type: "tableCell", content: [paragraphJson("r1-lbl", "Alpha")] },
+              { type: "tableCell", content: [paragraphJson("r1-val", "500")] },
+            ],
+          },
+        ],
+      });
+      blocks.insert(0, [table]);
+      const ver: Verification = {
+        documentId: "wb-m20",
+        documentName: "S.xlsx",
+        pages: { h1: 1, h2: 1, u1: 1, u2: 1, "r1-lbl": 1, "r1-val": 1 },
+        claims: null,
+        comments: false,
+        sheets: {
+          "1": 'Sheet "S1":\nRow 1: Metric | Amount\nRow 2: Units: USD millions\nRow 3: Alpha | 500',
+        },
+        workbook: {
+          sheet: "S1",
+          range: "A1:B3",
+          checked: 0,
+          unchecked: 0,
+          formulaBlocks: [],
+          typedBlocks: ["r1-val"],
+          cells: {
+            h1: "S1!A1",
+            h2: "S1!B1",
+            u1: "S1!A2",
+            u2: "S1!B2",
+            "r1-lbl": "S1!A3",
+            "r1-val": "S1!B3",
+          },
+          differs: [],
+        },
+      };
+      writeVerification(settings, ver);
+      const tables = standing.workbookTablesFromBlocks(blocks, ver);
+      const bases = workbookBases(tables, ver.sheets, new Set(["1"]));
+      const cache = createBasisCache(() => bases);
+      const r1Key = workbookItemKey("r1-val", 0, "500");
+      const emptyActive = cache.resolveActive(new Set());
+      const skippedActive = cache.resolveActive(new Set([r1Key]));
+      expect(emptyActive?.isSkipped("r1-val", 0, "500")).toBe(false);
+      expect(skippedActive?.isSkipped("r1-val", 0, "500")).toBe(true);
+      doc.destroy();
+    }
+
+    // M27 (isPending honors sig on peek), M28 (unlandMoved evicts verified), M29 (unlandMoved honors sig/empty).
+    {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+      const inDoc = <T>(fn: () => T): T => {
+        const box: { value: T }[] = [];
+        doc.transact(() => {
+          box.push({ value: fn() });
+        });
+        return (box[0] as { value: T }).value;
+      };
+      inDoc(() => blocks.insert(0, [makeParagraph("p1", "Alpha output was 500 units.")]));
+      const judged = createJudgedOutside({
+        content: {
+          read: (_i, fn) => fn(blocks),
+          edit: (_i, fn) => inDoc(() => fn(blocks)),
+          readSettings: (_i, fn) => fn(settings),
+          editSettings: (_i, fn) => inDoc(() => fn(settings)),
+        },
+        scopeOf: () => ({
+          searchable: 1,
+          reading: 0,
+          empty: null,
+          folderId: null,
+          check: {
+            scope: { documentIds: ["A"], excluded: new Map() },
+            wanted: { folderIds: [], tagIds: [], documentIds: [] },
+            marked: { kind: "folder", folderId: null, widened: false },
+          },
+        }),
+        documentVersions: () => new Map([["A", "A1"]]),
+        searched: () => ["A"],
+        citedOutside: () => false,
+        requireMind: () => undefined,
+        titleOf: () => "Note",
+        withResult: (check, result, at, _b, _m, sourceText = check.text) => {
+          const res = resultFromParts([
+            partWithResult({ kind: "fact", span: { start: 0, end: sourceText.length } }, result),
+          ]);
+          const { recordCites: _a, figures: _f, remainder: _r, ...basis } = check;
+          return checkWithParts(
+            { ...basis, checkedAt: at },
+            namePartCitations(boundedCheckParts(res.parts ?? []), check.parts ?? []),
+          );
+        },
+        keepEvidence: () => ({ ok: true }),
+        retainEvidence: () => undefined,
+        now: () => new Date("2026-11-30T00:00:00.000Z"),
+      });
+      const share = newCheckShare();
+      const reach = new Set(["A"]);
+      const d1 = judged.task("m", reach, false, null, { share, most: 5, party: "p" }, false, "run");
+      if (!d1.ok || !d1.value.sentences[0]) throw new Error("Expected sentence");
+      const first = d1.value.sentences[0];
+      const landed = judged.land(
+        "m",
+        reach,
+        "Prog",
+        d1.value.task,
+        [
+          {
+            n: first.n,
+            verdict: "supported",
+            explanation: "ok",
+            evidence: [
+              {
+                passageId: "p",
+                documentId: "A",
+                documentName: "A",
+                contentHash: "A1",
+                pageFrom: null,
+                pageTo: null,
+                location: null,
+                quote: first.text,
+                check: "found",
+                checkReason: null,
+              },
+            ],
+          },
+        ],
+        null,
+        share,
+        "run",
+        null,
+      );
+      if (!landed.ok) throw new Error(landed.reason);
+      // Warm verified for p1.
+      judged.task("m", reach, false, null, { share, most: 5, party: "p" }, false, "run");
+      const [orig] = markedSentences(blocks);
+      if (!orig) throw new Error("Expected landed mark");
+
+      // M27: rewrite mark in place to state: "checking" and call left.pending() (skips unlandMoved, calls isPending directly against verified).
+      expect(landed.value.left?.pending()).toBe(false);
+      inDoc(() => {
+        const { parts: _p, ...withoutParts } = orig.check;
+        markSentence(orig.element, orig.from, orig.to, { ...withoutParts, state: "checking" });
+      });
+      expect(landed.value.left?.pending()).toBe(true);
+
+      // Restore original mark, then remove it and call non-peek task -> unlandMoved must unland (M29) and delete verified entry (M28).
+      inDoc(() => markSentence(orig.element, orig.from, orig.to, orig.check));
+      inDoc(() => unmarkSentence(orig.element, orig.from, orig.to, orig.check.action));
+      const afterClear = judged.task(
+        "m",
+        reach,
+        false,
+        null,
+        { share, most: 5, party: "p" },
+        false,
+        "run",
+      );
+      expect(share.landed.size).toBe(0);
+      expect(afterClear.ok && afterClear.value.sentences.map((s) => s.text)).toEqual([
+        "Alpha output was 500 units.",
+      ]);
+
+      // M28: restore the exact original mark without bumping noteChangeCount/reader, then peek:
+      // because unlandMoved evicted p1 from verified, isPending must call standing.readingOf to re-verify it.
+      inDoc(() => markSentence(orig.element, orig.from, orig.to, orig.check));
+      const readingSpy = vi.spyOn(standing, "readingOf");
+      try {
+        judged.task("m", reach, false, null, { share, most: 5, party: "p" }, true, "run");
+        expect(readingSpy).toHaveBeenCalled();
+      } finally {
+        readingSpy.mockRestore();
+      }
+      doc.destroy();
+    }
+
+    // M30: editing an unmarked row above a drawn workbook cell invalidates handoutEval / unmarkedRowAboveChanged on land.
+    {
+      const doc = new Y.Doc();
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const settings = doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+      const inDoc = <T>(fn: () => T): T => {
+        const box: { value: T }[] = [];
+        doc.transact(() => {
+          box.push({ value: fn() });
+        });
+        return (box[0] as { value: T }).value;
+      };
+      inDoc(() => {
+        const table = createElement({
+          type: "table",
+          attrs: { [BLOCK_ID_ATTRIBUTE]: "tbl-m30" },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [paragraphJson("h1", "Metric")] },
+                { type: "tableHeader", content: [paragraphJson("h2", "Amount")] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [paragraphJson("r1-lbl", "Alpha")] },
+                { type: "tableCell", content: [paragraphJson("r1-val", "500")] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [paragraphJson("r2-lbl", "Beta")] },
+                { type: "tableCell", content: [paragraphJson("r2-val", "600")] },
+              ],
+            },
+          ],
+        });
+        blocks.insert(0, [table]);
+        writeVerification(settings, {
+          documentId: "wb-m30",
+          documentName: "S.xlsx",
+          pages: { h1: 1, h2: 1, "r1-lbl": 1, "r1-val": 1, "r2-lbl": 1, "r2-val": 1 },
+          claims: null,
+          comments: false,
+          sheets: {
+            "1": 'Sheet "S1":\nRow 1: Metric | Amount\nRow 2: Alpha | 500\nRow 3: Beta | 600',
+          },
+          workbook: {
+            sheet: "S1",
+            range: "A1:B3",
+            checked: 0,
+            unchecked: 0,
+            formulaBlocks: [],
+            typedBlocks: ["r1-val", "r2-val"],
+            cells: {
+              h1: "S1!A1",
+              h2: "S1!B1",
+              "r1-lbl": "S1!A2",
+              "r1-val": "S1!B2",
+              "r2-lbl": "S1!A3",
+              "r2-val": "S1!B3",
+            },
+            differs: [],
+          },
+        });
+      });
+      const judged = createJudgedOutside({
+        content: {
+          read: (_i, fn) => fn(blocks),
+          edit: (_i, fn) => inDoc(() => fn(blocks)),
+          readSettings: (_i, fn) => fn(settings),
+          editSettings: (_i, fn) => inDoc(() => fn(settings)),
+        },
+        scopeOf: () => ({
+          searchable: 1,
+          reading: 0,
+          empty: null,
+          folderId: null,
+          check: {
+            scope: { documentIds: ["A"], excluded: new Map() },
+            wanted: { folderIds: [], tagIds: [], documentIds: [] },
+            marked: { kind: "folder", folderId: null, widened: false },
+          },
+        }),
+        documentVersions: () => new Map([["A", "A1"]]),
+        searched: () => ["A"],
+        citedOutside: () => false,
+        requireMind: () => undefined,
+        titleOf: () => "S",
+        withResult: (check, result, at) => ({
+          ...check,
+          state: result.verdict === "supported" ? "supported" : "not-checked",
+          checkedAt: at,
+        }),
+        keepEvidence: () => ({ ok: true }),
+        retainEvidence: () => undefined,
+        now: () => new Date("2026-11-30T00:00:00.000Z"),
+      });
+      const reach = new Set(["A"]);
+      const share = newCheckShare();
+      // Task 1 holds S1!B2 (unmarked); Task 2 holds ONLY S1!B3 so editing S1!B2 reaches line 1994/2009.
+      const drawn1 = judged.task(
+        "m",
+        reach,
+        false,
+        null,
+        { share, most: 1, party: "p" },
+        false,
+        "run",
+      );
+      if (!drawn1.ok) throw new Error(drawn1.reason);
+      const drawn2 = judged.task(
+        "m",
+        reach,
+        false,
+        null,
+        { share, most: 1, party: "p" },
+        false,
+        "run",
+      );
+      if (!drawn2.ok) throw new Error(drawn2.reason);
+      const beta = drawn2.value.sentences.find((s) => s.cell === "S1!B3");
+      if (!beta) throw new Error("Expected S1!B3 on task 2");
+      // Edit unmarked row above Beta (held by task 1, not in task 2) before landing task 2.
+      inDoc(() => {
+        const tbl = blocks.get(0) as Y.XmlElement;
+        const row1 = tbl.get(1) as Y.XmlElement;
+        const p = (row1.get(1) as Y.XmlElement).get(0) as Y.XmlElement;
+        const t = p.get(0) as Y.XmlText;
+        t.delete(0, t.length);
+        t.insert(0, "999");
+      });
+      const landed = judged.land(
+        "m",
+        reach,
+        "Prog",
+        drawn2.value.task,
+        [{ n: beta.n, verdict: "not-found", evidence: [], explanation: null }],
+        null,
+        share,
+        "run",
+        null,
+      );
+      expect(landed).toEqual({ ok: false, reason: "changed" });
+      doc.destroy();
+    }
+  });
+
+  it("fileChecks batch persists on throw, keeps discarded or replaced checks removed, protects open batch docs from eviction, preserves the first error, and clears meta on close (M25, M26, batch safety)", () => {
+    const db = openNodeSqlite(":memory:");
+    migrate(db, migrations);
+    let tick = 1;
+    const changedIds: string[] = [];
+    const checks = createFileChecks({
+      db,
+      now: () => `2026-01-01T00:00:${String(tick++).padStart(2, "0")}.000Z`,
+      newId: () => `fc-${tick}`,
+      changed: (fc) => changedIds.push(fc.id),
+    });
+
+    // M25: edits inside a throwing batch are still persisted on exit.
+    const cThrow = checks.create("doc-throw", "v1");
+    expect(() =>
+      checks.content.batch?.(cThrow.targetId, () => {
+        checks.content.edit(cThrow.targetId, (blocks) => {
+          blocks.insert(0, [makeParagraph("p-throw", "Saved despite throw.")]);
+        });
+        throw new Error("batch-body-boom");
+      }),
+    ).toThrow("batch-body-boom");
+    const freshReader = createFileChecks({
+      db,
+      now: () => "2026-01-01T00:00:00.000Z",
+      newId: () => "unused",
+    });
+    expect(freshReader.content.read(cThrow.targetId, (blocks) => blocks.length)).toBe(1);
+    freshReader.close();
+
+    // Point 3a (discard inside batch): removed check stays removed, save skips soft-deleted row.
+    const cDiscard = checks.create("doc-discard", "v1");
+    changedIds.length = 0;
+    checks.content.batch?.(cDiscard.targetId, () => {
+      checks.content.edit(cDiscard.targetId, (blocks) => {
+        blocks.insert(0, [makeParagraph("p-d", "Temp line.")]);
+      });
+      checks.discard(cDiscard.targetId);
+    });
+    expect(checks.ofTarget(cDiscard.targetId)).toBeNull();
+    expect(changedIds).not.toContain(cDiscard.id);
+
+    // Point 3a (create replacing same check inside batch): old check stays removed.
+    const cOld = checks.create("doc-replace", "v1");
+    let cNewId = "";
+    changedIds.length = 0;
+    checks.content.batch?.(cOld.targetId, () => {
+      checks.content.edit(cOld.targetId, (blocks) => {
+        blocks.insert(0, [makeParagraph("p-old", "Old line.")]);
+      });
+      cNewId = checks.create("doc-replace", "v1").targetId;
+    });
+    expect(checks.ofTarget(cOld.targetId)).toBeNull();
+    expect(checks.ofTarget(cNewId)).not.toBeNull();
+    expect(changedIds).not.toContain(cOld.id);
+
+    // Point 3b: loading 20 other check docs (> KEPT_DOCS = 16) inside an open batch never evicts
+    // the batch's own doc or drops its first deferred edit.
+    const cPin = checks.create("doc-pin", "v1");
+    const others = Array.from({ length: 20 }, (_, i) => checks.create(`doc-other-${i}`, "v1"));
+    checks.content.batch?.(cPin.targetId, () => {
+      checks.content.edit(cPin.targetId, (blocks) => {
+        blocks.insert(0, [makeParagraph("p-pin-1", "First edit before loads.")]);
+      });
+      for (const other of others) {
+        checks.content.read(other.targetId, (b) => b.length);
+      }
+      checks.content.edit(cPin.targetId, (blocks) => {
+        blocks.insert(1, [makeParagraph("p-pin-2", "Second edit after loads.")]);
+      });
+    });
+    const afterPin = createFileChecks({
+      db,
+      now: () => "2026-01-01T00:00:00.000Z",
+      newId: () => "unused",
+    });
+    expect(afterPin.content.read(cPin.targetId, (blocks) => blocks.length)).toBe(2);
+    afterPin.close();
+
+    // Docs pinned past KEPT_DOCS (16) during concurrent batches are evicted again once a batch ends.
+    const origGet = db.get.bind(db);
+    const origRunForCount = db.run.bind(db);
+    const docLoads: string[] = [];
+    let nestedUpdateCount = 0;
+    const countedDb: typeof db = {
+      ...db,
+      get: (sql, params) => {
+        if (sql === "SELECT doc FROM file_checks WHERE id = ?" && typeof params?.[0] === "string") {
+          docLoads.push(params[0]);
+        }
+        return origGet(sql, params);
+      },
+      all: db.all.bind(db),
+      transaction: db.transaction.bind(db),
+      close: db.close.bind(db),
+      run: (sql, params) => {
+        if (sql.startsWith("UPDATE file_checks SET doc")) nestedUpdateCount += 1;
+        return origRunForCount(sql, params);
+      },
+    };
+    const countedChanged: string[] = [];
+    const countedChecks = createFileChecks({
+      db: countedDb,
+      now: () => "2026-01-01T00:00:00.000Z",
+      newId: () => `fc-cnt-${tick++}`,
+      changed: (fc) => countedChanged.push(fc.id),
+    });
+    const concurrent = Array.from({ length: 17 }, (_, i) =>
+      countedChecks.create(`doc-conc-${i}`, "v1"),
+    );
+    docLoads.length = 0;
+    const openNested = (index: number): void => {
+      const target = concurrent[index];
+      if (!target) return;
+      countedChecks.content.batch?.(target.targetId, () => {
+        countedChecks.content.edit(target.targetId, (blocks) => {
+          blocks.insert(0, [makeParagraph(`p-c-${index}`, `Batch ${index}`)]);
+        });
+        openNested(index + 1);
+      });
+    };
+    openNested(0);
+    const lastConcurrent = concurrent[16];
+    if (!lastConcurrent) throw new Error("Expected 17th check");
+    docLoads.length = 0;
+    expect(countedChecks.content.read(lastConcurrent.targetId, (blocks) => blocks.length)).toBe(1);
+    expect(docLoads).toContain(lastConcurrent.id);
+
+    // Nested batch on the same target saves only at the outermost end.
+    const cNested = countedChecks.create("doc-nested", "v1");
+    nestedUpdateCount = 0;
+    countedChanged.length = 0;
+    countedChecks.content.batch?.(cNested.targetId, () => {
+      countedChecks.content.edit(cNested.targetId, (blocks) => {
+        blocks.insert(0, [makeParagraph("p-nest-1", "Outer edit.")]);
+      });
+      countedChecks.content.batch?.(cNested.targetId, () => {
+        countedChecks.content.edit(cNested.targetId, (blocks) => {
+          blocks.insert(1, [makeParagraph("p-nest-2", "Inner edit.")]);
+        });
+      });
+      expect(nestedUpdateCount).toBe(0);
+      expect(countedChanged).toEqual([]);
+    });
+    expect(nestedUpdateCount).toBe(1);
+    expect(countedChanged).toEqual([cNested.id]);
+    const afterNested = createFileChecks({
+      db,
+      now: () => "2026-01-01T00:00:00.000Z",
+      newId: () => "unused",
+    });
+    expect(afterNested.content.read(cNested.targetId, (blocks) => blocks.length)).toBe(2);
+    afterNested.close();
+    countedChecks.close();
+
+    // M26: close() clears meta cache so deleted SQL rows are not returned stale.
+    const cClose = checks.create("doc-close", "v1");
+    expect(checks.ofTarget(cClose.targetId)).not.toBeNull();
+    checks.close();
+    db.run("DELETE FROM file_checks WHERE id = ?", [cClose.id]);
+    expect(checks.ofTarget(cClose.targetId)).toBeNull();
+
+    // Point 3c: when run throws and then save also throws, the first error is reported.
+    const cErr = checks.create("doc-err", "v1");
+    const origRun = db.run.bind(db);
+    let failUpdate = false;
+    const flakyDb: typeof db = {
+      ...db,
+      get: db.get.bind(db),
+      all: db.all.bind(db),
+      transaction: db.transaction.bind(db),
+      close: db.close.bind(db),
+      run: (sql, params) => {
+        if (failUpdate && sql.startsWith("UPDATE file_checks SET doc")) {
+          throw new Error("save-boom");
+        }
+        return origRun(sql, params);
+      },
+    };
+    const flakyChecks = createFileChecks({
+      db: flakyDb,
+      now: () => "2026-01-01T00:00:00.000Z",
+      newId: () => "fc-err",
+    });
+    expect(() =>
+      flakyChecks.content.batch?.(cErr.targetId, () => {
+        flakyChecks.content.edit(cErr.targetId, (blocks) => {
+          blocks.insert(0, [makeParagraph("p-err", "Dirty before throw.")]);
+        });
+        failUpdate = true;
+        throw new Error("first-body-error");
+      }),
+    ).toThrow("first-body-error");
+    expect(() =>
+      flakyChecks.content.batch?.(cErr.targetId, () => {
+        flakyChecks.content.edit(cErr.targetId, (blocks) => {
+          blocks.insert(0, [makeParagraph("p-err-2", "Dirty before save error.")]);
+        });
+      }),
+    ).toThrow("save-boom");
+    flakyChecks.close();
+    checks.close();
+    db.close();
   });
 });
