@@ -43,7 +43,7 @@ import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
-import { mindCheckOf, sentenceKey } from "../../shared/mindCheck";
+import { isSkippedLine, mindCheckOf, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import {
   type CheckRow,
@@ -980,13 +980,12 @@ export function readRecord(sources: RecordSources): {
   const every = everySentence(fragment);
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
   const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
-    (workbookCells
-      ? workbookClaim !== undefined
-        ? resolvedBasis
-          ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text)
-          : skipped.has(sentenceKey(workbookClaim))
-        : skipped.has(sentenceKey(sentence.text))
-      : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
+    (workbookCells && workbookClaim !== undefined
+      ? resolvedBasis
+        ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text)
+        : skipped.has(sentenceKey(workbookClaim))
+      : isSkippedLine(skipped, sentence.blockId, sentenceKey(sentence.text)) &&
+        (workbookCells !== undefined || !inValueCell(sentence.figures))) ||
     opinions.some(
       (each) =>
         each.blockId === sentence.blockId &&

@@ -106,6 +106,7 @@ import type {
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import * as narrowCheck from "../answers/checks/narrowCheck";
+import type { ReferenceAsked } from "../answers/checks/referenceEntries";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -348,6 +349,7 @@ import {
   type PartDocument,
   type PartSegment,
   planParts,
+  wordsPrint,
 } from "./readParts";
 import { createReadManyPassages, readStartingRef } from "./readPassageIds";
 import {
@@ -406,6 +408,7 @@ import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
+import { within } from "./within";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
 import {
   type AgentAnalysed,
@@ -1048,6 +1051,8 @@ export interface AgentCheckTask {
   /** Distinct Note framing entries referenced by `sentences[].frame`, sent once per result (#3973). */
   frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
+  /** In a file's check, Blocks of its reference list the page asks about, by number (#4244). */
+  references?: ReferenceAsked[];
   /** In a check IncarnaMind started, the Passages its sentences name (#3946). */
   passages?: AgentCheckPassage[];
   /** In a check IncarnaMind started, how many sentences are still to be given out after these. */
@@ -1094,6 +1099,8 @@ export interface AgentReportInput {
    * what can't be read is said back, and its rows count for every figure.
    */
   rows?: unknown;
+  /** Of the reference-list Blocks the page asked about, the numbers of those that are entries. */
+  references?: unknown;
 }
 
 export interface AgentReported {
@@ -1120,6 +1127,7 @@ export interface AgentReported {
   task?: string;
   frames?: AgentCheckFrame[];
   sentences?: AgentCheckSentence[];
+  references?: ReferenceAsked[];
   passages?: AgentCheckPassage[];
   left?: number;
   /** How to judge the next sentences: the rules, or that this check gave them (#3948). */
@@ -1171,6 +1179,7 @@ interface DrawnTask {
   task: string;
   frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
+  references?: ReferenceAsked[];
   passages?: AgentCheckPassage[];
   /** How to judge them: the rules, or that they were given (#3948). */
   how?: string;
@@ -1198,6 +1207,7 @@ interface DrawnPart {
   task: string;
   frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
+  references?: ReferenceAsked[];
   passages?: AgentCheckPassage[];
   left: number;
   how?: string;
@@ -1918,6 +1928,8 @@ export interface AgentAccessDeps {
   clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void;
+  /** Takes the model's answer on the reference-list Blocks a task's page asked about (#4244). */
+  answerReferences?(mindId: string, share: CheckShare, task: string, answer: unknown): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
   /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
@@ -2124,24 +2136,6 @@ export const createCheckRuns = (): CheckRuns => ({
 
 // ---------------------------------------------------------------------------
 // Helpers
-
-/** What `run` gives before the time limit or cancellation, otherwise null. */
-async function within<T>(run: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | null> {
-  if (signal?.aborted) return null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let cancel = () => {};
-  const late = new Promise<null>((resolve) => {
-    cancel = () => resolve(null);
-    timer = setTimeout(cancel, ms);
-    signal?.addEventListener("abort", cancel, { once: true });
-  });
-  try {
-    return await Promise.race([run, late]);
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", cancel);
-  }
-}
 
 /** How a Check that sent something to the AI model ended. */
 const SENT: ReadonlySet<string> = new Set(["checked", "failed", "cancelled"]);
@@ -2646,15 +2640,6 @@ interface CountedDocument {
 
 function samePlan(a: PartPlan, b: PartPlan): boolean {
   return JSON.stringify([a.ids, a.plan]) === JSON.stringify([b.ids, b.plan]);
-}
-
-/** A short fingerprint of a Passage's words, to tell one that changed from one only stored again. */
-function wordsPrint(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let at = 0; at < text.length; at += 1) {
-    hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
-  }
-  return `${text.length}:${(hash >>> 0).toString(36)}`;
 }
 
 /** The Documents a plan's parts were asked for by. */
@@ -6428,6 +6413,8 @@ export function createAgentAccess(
       ids: partials.map((each) => each.id),
     };
   };
+  const asks = (part: Pick<DrawnPart, "references">) =>
+    part.references ? `\n${t("agents.check.references")}` : "";
   /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
   const drawnTask = (mind: Mind, part: DrawnPart, notRead: string | null): AgentCheckTask => ({
     mindId: mind.id,
@@ -6435,9 +6422,10 @@ export function createAgentAccess(
     task: part.task,
     ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
     sentences: part.sentences,
+    ...(part.references && { references: part.references }),
     ...(part.passages !== undefined && { passages: part.passages }),
     left: part.left,
-    how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes),
+    how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + asks(part),
     ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
     ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
     ...(notRead !== null && { notRead }),
@@ -7040,7 +7028,7 @@ export function createAgentAccess(
         }
         const allPending = peeked.value.sentences;
         const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
-        const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
+        const { sheets, framingSheets, sheetFraming, frames, references } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
           sheets,
@@ -7177,6 +7165,7 @@ export function createAgentAccess(
             task: provisionalTask,
             ...(sentFrames.length > 0 && { frames: sentFrames }),
             sentences,
+            ...(references && { references }),
             left: leftNow,
             how,
             ...(facts !== undefined && { facts }),
@@ -7317,6 +7306,7 @@ export function createAgentAccess(
             task: claimedTask,
             ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
             sentences: offerWithPassages ? offerWithPassages.sentences : finalSentences,
+            ...(claimed.value.references && { references: claimed.value.references }),
             ...(offerWithPassages && { passages: offerWithPassages.passages }),
             how: offerWithPassages ? offerWithPassages.how : how,
             ...(finalFacts !== undefined && { facts: finalFacts }),
@@ -7359,7 +7349,7 @@ export function createAgentAccess(
           : drawn;
       }
       draws += 1;
-      const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
+      const { task, sheets, framingSheets, sheetFraming, frames, references } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
@@ -7406,6 +7396,7 @@ export function createAgentAccess(
               task,
               ...(sentFrames.length > 0 && { frames: sentFrames }),
               sentences,
+              ...(references && { references }),
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
               how,
@@ -7497,6 +7488,7 @@ export function createAgentAccess(
             task,
             ...(fit.frames && { frames: fit.frames }),
             sentences: fit.sentences,
+            ...(references && { references }),
             passages: fit.passages,
             how,
             ...(buttonTooLongVerdicts.length > 0 && {
@@ -7948,10 +7940,11 @@ export function createAgentAccess(
     build: (part: DrawnPart) => R,
   ): R => {
     const { sentences, passages, sheets, framingSheets, sheetFraming, inheritedSheets } = drawn;
-    const { task, frames, how, facts, redoLead } = drawn;
+    const { task, frames, how, facts, redoLead, references } = drawn;
     const head = {
       task,
       ...(frames && frames.length > 0 && { frames }),
+      ...(references && { references }),
       ...(how !== undefined && { how }),
       ...(facts !== undefined && { facts }),
       ...(redoLead !== undefined && { redoLead }),
@@ -15170,6 +15163,7 @@ export function createAgentAccess(
             throw notJudged(landed.reason, mind);
           }
           deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
+          if (share) deps.answerReferences?.(mind.id, share, task, input.references);
           const {
             marked,
             unconfirmed,
@@ -15542,6 +15536,7 @@ export function createAgentAccess(
                 part.redoLead,
                 shareReportBase.next ?? undefined,
                 isConversation ? undefined : t("agents.check.more"),
+                part.references && t("agents.check.references"),
                 part.sheetsNext !== undefined
                   ? t("agents.check.sheetsMore", { from: part.sheetsNext })
                   : undefined,
@@ -15551,6 +15546,7 @@ export function createAgentAccess(
             ...(part.how !== undefined && { how: part.how }),
             ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
             sentences: part.sentences,
+            ...(part.references && { references: part.references }),
             ...(part.passages !== undefined && { passages: part.passages }),
             left: part.left,
             ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),

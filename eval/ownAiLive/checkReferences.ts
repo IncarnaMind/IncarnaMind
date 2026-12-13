@@ -1,0 +1,358 @@
+/**
+ * `check-references` shape for `npm run eval:live:profile` (#4244): a file's Check, as its Check
+ * button runs it on the User's own AI, of a report that ends in forty references and of the same
+ * report without them, in English and Simplified Chinese. For each: seconds, requests to the
+ * model, the sentences marked, the entries judged as sentences and the entries left out.
+ */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { getSchema } from "@tiptap/core";
+import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
+import * as Y from "yjs";
+import { type AgentClientId, MIND_CONTENT_FIELD, type OwnAiCheckEnd } from "../../src/core/api";
+import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { mindCheckOf } from "../../src/shared/mindCheck";
+import {
+  delay,
+  readLatestCheckTracePrompt,
+  readWireLines,
+  sumTokensFromWire,
+  waitForDocumentsReady,
+  waitWithTimeout,
+} from "./checkOne";
+import type { LiveProgramId, PromptLang } from "./fixtures";
+import type { LiveCoreHost } from "./hostTypes";
+
+const mindSchema = getSchema(noteExtensions());
+
+type ReferenceFile = "forty-references" | "no-references";
+
+interface Pack {
+  folder: string;
+  log: { filename: string; content: string };
+  title: string;
+  prose: readonly string[];
+  heading: string;
+  entries: readonly string[];
+}
+
+const EN_TOPICS = [
+  "Tidal sediment transport in harbour basins",
+  "Berth occupancy and vessel turnaround",
+  "Shore power uptake at container terminals",
+  "Seasonal dredging cycles in estuary ports",
+  "Breakwater overtopping under storm surge",
+  "Port emissions inventories",
+  "Pilotage delays in congested approaches",
+  "Quay wall corrosion in brackish water",
+];
+const EN_SUBTITLES = [
+  "A field study",
+  "Evidence from twelve ports",
+  "A ten-year record",
+  "New measurements",
+  "Methods revisited",
+];
+const EN_NAMES = [
+  ["Aldridge", "A."],
+  ["Bhatia", "R."],
+  ["Castellano", "M."],
+  ["Dubois", "C."],
+  ["Eriksen", "L."],
+  ["Fujimoto", "K."],
+  ["Gallagher", "S."],
+  ["Haddad", "N."],
+  ["Ivanova", "T."],
+  ["Jansen", "P."],
+] as const;
+const EN_JOURNALS = [
+  "Journal of Coastal Research",
+  "Maritime Policy & Management",
+  "Ocean Engineering",
+  "Coastal Engineering",
+];
+
+const ZH_TOPICS = [
+  "港池潮汐泥沙输移研究",
+  "泊位占用率与船舶周转",
+  "集装箱码头岸电使用情况",
+  "河口港季节性疏浚周期",
+  "风暴潮下防波堤越浪",
+  "港口排放清单编制",
+  "拥挤航道引航延误",
+  "咸淡水环境码头岸壁腐蚀",
+];
+const ZH_SUBTITLES = [
+  "现场调查",
+  "基于十二个港口的证据",
+  "十年观测记录",
+  "新的测量结果",
+  "方法再探",
+];
+const ZH_NAMES = ["张伟", "李娜", "王芳", "刘洋", "陈静", "杨磊", "赵敏", "黄涛", "周婷", "吴强"];
+const ZH_JOURNALS = ["海洋工程", "水运工程", "港口科技", "海岸工程"];
+
+const year = (at: number) => 2004 + (at % 20);
+const pages = (at: number) => `${100 + at * 7}–${112 + at * 7}`;
+
+const enEntry = (at: number) => {
+  const [first, firstInitial] = EN_NAMES[at % 10] ?? EN_NAMES[0];
+  const [second, secondInitial] = EN_NAMES[(at + 3) % 10] ?? EN_NAMES[0];
+  return `${first}, ${firstInitial}, & ${second}, ${secondInitial} (${year(at)}). ${EN_TOPICS[at % 8]}: ${EN_SUBTITLES[Math.floor(at / 8)]}. ${EN_JOURNALS[at % 4]}, ${10 + at}(${1 + (at % 4)}), ${pages(at)}. https://doi.org/10.5555/harbour.${year(at)}.${at + 1}`;
+};
+const zhEntry = (at: number) =>
+  `[${at + 1}] ${ZH_NAMES[at % 10]}, ${ZH_NAMES[(at + 3) % 10]}. ${ZH_TOPICS[at % 8]}：${ZH_SUBTITLES[Math.floor(at / 8)]}[J]. ${ZH_JOURNALS[at % 4]}, ${year(at)}, ${10 + at}(${1 + (at % 4)}): ${pages(at)}.`;
+
+const PACKS: Record<PromptLang, Pack> = {
+  en: {
+    folder: "Harbour reports",
+    log: {
+      filename: "Harbour-Log-2025.md",
+      content: [
+        "# Harbour log 2025",
+        "Berth 1 handled 511 vessels in 2025, up from 468 in 2024.",
+        "Maintenance dredging at Berth 2 finished in May 2025 and cost $4.2 million.",
+        "Shore power was installed at Berths 3 and 4 in March 2025.",
+        "Average vessel turnaround fell from 31 hours in 2024 to 27 hours in 2025.",
+        "The east breakwater was overtopped twice during the January 2025 storms.",
+        "Container throughput reached 1.84 million TEU in 2025.",
+        "Pilotage delays averaged 2.1 hours per arrival in 2025.",
+        "Quay wall inspections at Berth 5 found corrosion along 120 metres.",
+      ].join("\n\n"),
+    },
+    title: "Harbour review 2025",
+    prose: [
+      "The harbour had a busy year. Berth 1 handled 511 vessels in 2025, up from 468 the year before.",
+      "Maintenance dredging at Berth 2 finished in May 2025. It cost $4.2 million.",
+      "Shore power came into use at Berths 3 and 4 in March 2025. Earlier studies found that shore power cuts emissions at berth (Bhatia & Eriksen, 2009).",
+      "Average vessel turnaround fell to 27 hours in 2025. That is four hours faster than in 2024.",
+      "The east breakwater was overtopped three times during the January 2025 storms. Overtopping of this kind is well described (Dubois & Haddad, 2011).",
+      "Container throughput reached 1.84 million TEU in 2025. Pilotage delays averaged 2.1 hours per arrival.",
+      "Inspections at Berth 5 found corrosion along 120 metres of quay wall. Repairs are planned for 2026.",
+      "We recommend extending shore power to Berth 5 next year.",
+    ],
+    heading: "References",
+    entries: Array.from({ length: 40 }, (_, at) => enEntry(at)),
+  },
+  zh: {
+    folder: "港口报告",
+    log: {
+      filename: "港口日志-2025.md",
+      content: [
+        "# 港口日志 2025",
+        "2025 年一号泊位接待船舶 511 艘，2024 年为 468 艘。",
+        "二号泊位的维护性疏浚于 2025 年 5 月完成，花费 420 万美元。",
+        "三号和四号泊位于 2025 年 3 月安装了岸电。",
+        "船舶平均周转时间从 2024 年的 31 小时降至 2025 年的 27 小时。",
+        "2025 年 1 月风暴期间，东防波堤发生两次越浪。",
+        "2025 年集装箱吞吐量达到 184 万标准箱。",
+        "2025 年每艘到港船舶的平均引航延误为 2.1 小时。",
+        "五号泊位码头岸壁检查发现 120 米腐蚀。",
+      ].join("\n\n"),
+    },
+    title: "2025 年港口回顾",
+    prose: [
+      "港口度过了忙碌的一年。2025 年一号泊位接待船舶 511 艘，高于前一年的 468 艘。",
+      "二号泊位的维护性疏浚于 2025 年 5 月完成。花费为 420 万美元。",
+      "三号和四号泊位于 2025 年 3 月开始使用岸电。已有研究发现岸电能减少船舶靠泊排放（李娜、陈静，2009）。",
+      "2025 年船舶平均周转时间降至 27 小时。比 2024 年快了四个小时。",
+      "2025 年 1 月风暴期间，东防波堤发生三次越浪。此类越浪在文献中已有充分描述（刘洋、黄涛，2011）。",
+      "2025 年集装箱吞吐量达到 184 万标准箱。每艘到港船舶的平均引航延误为 2.1 小时。",
+      "五号泊位检查发现 120 米码头岸壁腐蚀。维修计划于 2026 年进行。",
+      "我们建议明年将岸电扩展到五号泊位。",
+    ],
+    heading: "参考文献",
+    entries: Array.from({ length: 40 }, (_, at) => zhEntry(at)),
+  },
+};
+
+export interface ReferenceFileRun {
+  repeat: number;
+  lang: PromptLang;
+  file: ReferenceFile;
+  wallSec: number;
+  aiRequests: number;
+  tokensIn: number | null;
+  tokensOut: number | null;
+  sentencesMarked: number;
+  entriesJudged: number;
+  entriesLeftOut: number;
+  errors: string[];
+}
+
+export interface CheckReferencesReport {
+  program: LiveProgramId;
+  title: string;
+  host: "app" | "source";
+  dryRun: boolean;
+  repeats: number;
+  langs: readonly PromptLang[];
+  startedAt: string;
+  finishedAt: string;
+  runs: ReferenceFileRun[];
+}
+
+const reportText = (pack: Pack, file: ReferenceFile) =>
+  [
+    `# ${pack.title}`,
+    ...pack.prose,
+    ...(file === "forty-references" ? [`## ${pack.heading}`, ...pack.entries] : []),
+  ].join("\n\n");
+
+/** What the file's check document shows: its marks, the entries judged and the entries left out. */
+function readCheck(state: Uint8Array, entries: readonly string[]) {
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    const root = yXmlFragmentToProseMirrorRootNode(
+      doc.getXmlFragment(MIND_CONTENT_FIELD),
+      mindSchema,
+    );
+    const marked = claimSpans(root, null).map(({ sentence }) => sentence.text.trim());
+    const judged = entries.filter((entry) => marked.some((text) => entry.includes(text)));
+    return {
+      sentencesMarked: marked.length,
+      entriesJudged: judged.length,
+      entriesLeftOut: mindCheckOf(doc)?.referenceEntries ?? 0,
+    };
+  } finally {
+    doc.destroy();
+  }
+}
+
+export async function runCheckReferencesRepeat(options: {
+  repeat: number;
+  host: LiveCoreHost;
+  programId: LiveProgramId;
+  docsDir: string;
+  runDataDir: string;
+  wireOut: string;
+  langs: readonly PromptLang[];
+  timeoutMs: number;
+}): Promise<ReferenceFileRun[]> {
+  const { host, repeat, wireOut, runDataDir, timeoutMs } = options;
+  await host.setAgentsEnabled(true);
+  await host.setOwnAiProgram(options.programId as AgentClientId, true);
+  const runs: ReferenceFileRun[] = [];
+  let added = 0;
+  for (const lang of options.langs) {
+    const pack = PACKS[lang];
+    const files: ReferenceFile[] =
+      repeat % 2 === 1
+        ? ["forty-references", "no-references"]
+        : ["no-references", "forty-references"];
+    const paths = [join(options.docsDir, `${lang}-r${repeat}-${pack.log.filename}`)];
+    await writeFile(paths[0] ?? "", pack.log.content, "utf8");
+    for (const file of files) {
+      const path = join(options.docsDir, `${lang}-r${repeat}-${file}.md`);
+      await writeFile(path, reportText(pack, file), "utf8");
+      paths.push(path);
+    }
+    const folderId = await host.createFolder(`${pack.folder} ${repeat}`);
+    const ids = await host.addDocuments(paths);
+    for (const id of ids) await host.assignDocumentGroup(id, folderId);
+    added += ids.length;
+    await waitForDocumentsReady(host, added);
+    for (const [at, file] of files.entries()) {
+      const documentId = ids[at + 1];
+      const errors: string[] = [];
+      const wireStart = (await readWireLines(wireOut)).length;
+      const since = new Date().toISOString();
+      const t0 = Date.now();
+      let ended: (end: OwnAiCheckEnd) => void = () => {};
+      const end = new Promise<OwnAiCheckEnd>((resolve) => {
+        ended = resolve;
+      });
+      let targetId: string | null = null;
+      const unsubscribe = await host.onOwnCheck((each) => {
+        if (each.mindId === targetId) ended(each);
+      });
+      try {
+        if (!documentId) throw new Error(`${file} (${lang}) wasn't added.`);
+        const start = await host.checkItem({ item: { kind: "file", documentId } });
+        if (start.kind === "ask") {
+          errors.push(
+            `${options.programId} checks a file in its own app, where its entries are checked as sentences as before; this shape measures only a Check the app runs itself`,
+          );
+        } else if (start.kind !== "own-ai" || start.start.kind !== "started") {
+          errors.push(`The Check didn't start on the own AI: ${JSON.stringify(start)}`);
+        } else {
+          targetId = start.targetId;
+          const waited = await waitWithTimeout(end, timeoutMs);
+          if (waited.status === "timeout") {
+            errors.push(`The Check timed out after ${Math.round(timeoutMs / 1000)}s`);
+          } else if (waited.value.outcome !== "landed") {
+            errors.push(`The Check ended ${waited.value.outcome}: ${waited.value.problem}`);
+          }
+        }
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      } finally {
+        unsubscribe();
+      }
+      const wallSec = Number(((Date.now() - t0) / 1000).toFixed(2));
+      await delay(100);
+      const stats = sumTokensFromWire((await readWireLines(wireOut)).slice(wireStart));
+      const trace = await readLatestCheckTracePrompt(runDataDir, since);
+      const state = documentId ? await host.readFileCheckState(documentId) : null;
+      const entries = file === "forty-references" ? pack.entries : [];
+      runs.push({
+        repeat,
+        lang,
+        file,
+        wallSec,
+        aiRequests: trace.modelRequests > 0 ? trace.modelRequests : stats.aiRequests,
+        tokensIn: stats.tokensIn,
+        tokensOut: stats.tokensOut,
+        ...(state
+          ? readCheck(state, entries)
+          : { sentencesMarked: 0, entriesJudged: 0, entriesLeftOut: 0 }),
+        errors,
+      });
+    }
+  }
+  return runs;
+}
+
+const median = (values: readonly number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? (sorted[middle] ?? 0)
+    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+};
+
+export function renderCheckReferencesMarkdown(report: CheckReferencesReport): string {
+  const cells = report.langs.flatMap((lang) =>
+    (["forty-references", "no-references"] as const).map((file) => ({
+      lang,
+      file,
+      runs: report.runs.filter((run) => run.lang === lang && run.file === file),
+    })),
+  );
+  return [
+    `# File Check with a reference list — ${report.title} (\`${report.program}\`)`,
+    "",
+    `Host: ${report.host}${report.dryRun ? " (dry run)" : ""} · repeats: ${report.repeats} · ${report.startedAt} → ${report.finishedAt}`,
+    "",
+    "## Medians",
+    "",
+    "| Lang | File | Seconds | AI requests | Sentences marked | Entries judged | Entries left out |",
+    "|---|---|---:|---:|---:|---:|---:|",
+    ...cells.map(
+      ({ lang, file, runs }) =>
+        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} |`,
+    ),
+    "",
+    "## Runs",
+    "",
+    "| Repeat | Lang | File | Seconds | AI requests | Tokens in | Tokens out | Marked | Judged | Left out | Errors |",
+    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+    ...report.runs.map(
+      (run) =>
+        `| ${run.repeat} | ${run.lang} | ${run.file} | ${run.wallSec} | ${run.aiRequests} | ${run.tokensIn ?? "—"} | ${run.tokensOut ?? "—"} | ${run.sentencesMarked} | ${run.entriesJudged} | ${run.entriesLeftOut} | ${run.errors.join("; ") || "—"} |`,
+    ),
+    "",
+  ].join("\n");
+}

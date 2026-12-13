@@ -285,6 +285,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       const snapshots = await core.readMindContents([mindId]);
       return snapshots[0] ?? null;
     },
+    async readFileCheckState(documentId) {
+      return (await core.readCheckDoc({ kind: "file", documentId }))?.state ?? null;
+    },
     applyMindUpdate: (mindId, update) => core.applyMindUpdate(mindId, update),
     async onNoteTurn(listener: (event: NoteTurnEvent) => void) {
       return core.on("agents.noteTurn", listener);
