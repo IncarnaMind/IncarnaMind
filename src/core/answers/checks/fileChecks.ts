@@ -75,13 +75,27 @@ export type FileChecks = ReturnType<typeof createFileChecks>;
 export function createFileChecks(options: FileChecksOptions) {
   const { db } = options;
   const docs = new Map<string, Y.Doc>();
+  const meta = new Map<string, FileCheck>();
+
+  const keepMeta = (check: FileCheck): FileCheck => {
+    meta.delete(check.id);
+    meta.set(check.id, check);
+    while (meta.size > KEPT_DOCS * 4) {
+      const oldest = meta.keys().next().value;
+      if (oldest === undefined) break;
+      meta.delete(oldest);
+    }
+    return check;
+  };
 
   const byId = (id: string): FileCheck | null => {
+    const kept = meta.get(id);
+    if (kept) return kept;
     const row = db.get<Row>(
       `SELECT ${COLUMNS} FROM file_checks WHERE id = ? AND deleted_at IS NULL`,
       [id],
     );
-    return row ? fileCheckOf(row) : null;
+    return row ? keepMeta(fileCheckOf(row)) : null;
   };
 
   const required = (targetId: string): FileCheck => {
@@ -117,8 +131,14 @@ export function createFileChecks(options: FileChecksOptions) {
       at,
       check.id,
     ]);
-    options.changed?.({ ...check, updatedAt: at });
+    const updated = keepMeta({ ...check, updatedAt: at });
+    options.changed?.(updated);
   };
+
+  const batches = new Map<
+    string,
+    { depth: number; dirty: { check: FileCheck; doc: Y.Doc } | null }
+  >();
 
   /** Runs `change` on the check's document and keeps what it changed. */
   const edit = <T>(targetId: string, change: (doc: Y.Doc) => T): T => {
@@ -131,20 +151,44 @@ export function createFileChecks(options: FileChecksOptions) {
     doc.on("update", mark);
     try {
       const result = doc.transact(() => change(doc));
-      if (changed) save(check, doc);
+      if (changed) {
+        const open = batches.get(check.id);
+        if (open) open.dirty = { check, doc };
+        else save(check, doc);
+      }
       return result;
     } finally {
       doc.off("update", mark);
     }
   };
 
-  const content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> = {
+  /** Runs `run` and writes the check's document once at the end when any edit changed it (#4232). */
+  const batch = <T>(targetId: string, run: () => T): T => {
+    const id = fileCheckIdOf(targetId);
+    if (id === null) return run();
+    const existing = batches.get(id);
+    const entry = existing ?? { depth: 0, dirty: null };
+    entry.depth += 1;
+    if (!existing) batches.set(id, entry);
+    try {
+      return run();
+    } finally {
+      entry.depth -= 1;
+      if (entry.depth === 0) {
+        batches.delete(id);
+        if (entry.dirty) save(entry.dirty.check, entry.dirty.doc);
+      }
+    }
+  };
+
+  const content: CheckContent = {
     read: (targetId, look) => look(loaded(required(targetId)).getXmlFragment(MIND_CONTENT_FIELD)),
     edit: (targetId, change) =>
       edit(targetId, (doc) => change(doc.getXmlFragment(MIND_CONTENT_FIELD))),
     readSettings: (targetId, look) => look(loaded(required(targetId)).getMap(MIND_SETTINGS_FIELD)),
     editSettings: (targetId, change) =>
       edit(targetId, (doc) => change(doc.getMap(MIND_SETTINGS_FIELD))),
+    batch,
   };
 
   return {
@@ -195,14 +239,23 @@ export function createFileChecks(options: FileChecksOptions) {
           [id, kind, itemId, version, Y.encodeStateAsUpdate(new Y.Doc()), at, at],
         );
       });
-      return fileCheckOf({
-        id,
-        item_kind: kind,
-        item_id: itemId,
-        version,
-        created_at: at,
-        updated_at: at,
-      });
+      for (const [keptId, kept] of meta) {
+        if (kept.kind === kind && kept.itemId === itemId && kept.version === version) {
+          meta.delete(keptId);
+          docs.get(keptId)?.destroy();
+          docs.delete(keptId);
+        }
+      }
+      return keepMeta(
+        fileCheckOf({
+          id,
+          item_kind: kind,
+          item_id: itemId,
+          version,
+          created_at: at,
+          updated_at: at,
+        }),
+      );
     },
 
     /** The whole document of a check, encoded as one update. */
@@ -220,30 +273,41 @@ export function createFileChecks(options: FileChecksOptions) {
         at,
         check.id,
       ]);
+      meta.delete(check.id);
       docs.get(check.id)?.destroy();
       docs.delete(check.id);
     },
 
     close(): void {
+      meta.clear();
       for (const doc of docs.values()) doc.destroy();
       docs.clear();
     },
   };
 }
 
-type CheckContent = Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+export type CheckContent = Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> & {
+  batch?: <T>(targetId: string, run: () => T) => T;
+};
+
+/** Routes check-content calls across targets (`reply:`, `file:`, or Note) while keeping `batch`. */
+export function routeCheckContent(targetOf: (targetId: string) => CheckContent): CheckContent {
+  return {
+    read: (targetId, look) => targetOf(targetId).read(targetId, look),
+    edit: (targetId, change) => targetOf(targetId).edit(targetId, change),
+    readSettings: (targetId, look) => targetOf(targetId).readSettings(targetId, look),
+    editSettings: (targetId, change) => targetOf(targetId).editSettings(targetId, change),
+    batch: (targetId, run) => targetOf(targetId).batch?.(targetId, run) ?? run(),
+  };
+}
 
 /** The Notes' content with files' checks (`file:<id>`) read and written where they are kept. */
 export function withFileChecks(
   notes: CheckContent & Partial<Pick<MindContent, "cachedStateHolds">>,
   files: CheckContent,
 ): CheckContent & Partial<Pick<MindContent, "cachedStateHolds">> {
-  const of = (targetId: string) => (fileCheckIdOf(targetId) !== null ? files : notes);
   return {
-    read: (targetId, look) => of(targetId).read(targetId, look),
-    edit: (targetId, change) => of(targetId).edit(targetId, change),
-    readSettings: (targetId, look) => of(targetId).readSettings(targetId, look),
-    editSettings: (targetId, change) => of(targetId).editSettings(targetId, change),
+    ...routeCheckContent((targetId) => (fileCheckIdOf(targetId) !== null ? files : notes)),
     ...(notes.cachedStateHolds && {
       cachedStateHolds: (targetId, state) =>
         fileCheckIdOf(targetId) !== null
