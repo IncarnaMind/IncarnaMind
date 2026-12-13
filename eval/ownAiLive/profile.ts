@@ -84,6 +84,8 @@ interface ProfileArgs {
   repeats: number;
   langs: PromptLang[];
   shapes: PromptShape[];
+  workbookCaps?: number[];
+  workbookCells?: (100 | 500)[];
   timeoutSec: number;
   dryRun: boolean;
   keepData: boolean;
@@ -239,6 +241,22 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
         .split(",")
         .map((v) => v.trim().toLowerCase())
         .filter((v): v is PromptShape => shapeByName.has(v));
+    } else if (arg === "--cap" || arg === "--workbook-cap") {
+      const parsed = next()
+        .split(",")
+        .map((v) => Number(v.trim()));
+      if (parsed.length === 0 || parsed.some((n) => !Number.isInteger(n) || n < 1)) {
+        throw new Error(`${arg} must be a positive integer (or comma-separated list)`);
+      }
+      out.workbookCaps = parsed;
+    } else if (arg === "--cells") {
+      const parsed = next()
+        .split(",")
+        .map((v) => Number(v.trim()));
+      if (parsed.length === 0 || parsed.some((n): n is never => n !== 100 && n !== 500)) {
+        throw new Error("--cells must be 100, 500, or 100,500");
+      }
+      out.workbookCells = parsed as (100 | 500)[];
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -1585,6 +1603,9 @@ async function main() {
         tapCommand: tapShim,
         timeoutMs,
         ...(hostOpts.enableSeededMeetings ? { enableSeededMeetings: true } : {}),
+        ...(hostOpts.workbookCellPageCap !== undefined
+          ? { workbookCellPageCap: hostOpts.workbookCellPageCap }
+          : {}),
       });
     };
 
@@ -1601,6 +1622,8 @@ async function main() {
         langs: args.langs,
         ...(args.mode ? { mode: args.mode } : {}),
         ...(args.model ? { model: args.model } : {}),
+        ...(args.workbookCaps ? { workbookCaps: args.workbookCaps } : {}),
+        ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
         timeoutMs,
         startedAt,
         workspaceDir,

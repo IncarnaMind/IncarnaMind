@@ -77,6 +77,7 @@ export interface SourceHostOptions {
   tapCommand: string;
   timeoutMs: number;
   enableSeededMeetings?: boolean;
+  workbookCellPageCap?: number;
 }
 
 export async function openSourceHost(options: SourceHostOptions): Promise<LiveCoreHost> {
@@ -161,6 +162,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     build: "tests",
     requestTraces: createRequestTraceStore(dataDir, traceLog),
     traceAllOwnAiPrograms: true,
+    ...(options.workbookCellPageCap !== undefined && {
+      workbookCellPageCap: options.workbookCellPageCap,
+    }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",
     keychain: createMemoryKeychain(),
@@ -255,6 +259,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     async setOwnAiProgram(client: AgentClientId, enabled: boolean) {
       await core.setOwnAiProgram(client, enabled);
     },
+    connectAgent: (input) => core.connectAgent(input),
     async setCustomAcpCommand(command: string) {
       const fn = dynamicCore.setCustomAcpCommand;
       if (typeof fn !== "function") {
@@ -299,6 +304,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     },
     searchPassages: (query, opts) => core.searchPassages(query, opts),
     checkItem: (input) => core.checkItem(input),
+    readCheckDoc: (item) => core.readCheckDoc(item),
+    askAgent: (input) => core.askAgent(input),
+    stopItemCheck: (item) => core.stopItemCheck(item),
     checkSentences: (input) => core.checkSentences(input),
     async cancelCheck(requestId) {
       core.cancelCheck(requestId);

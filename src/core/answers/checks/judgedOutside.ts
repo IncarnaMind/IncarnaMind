@@ -42,6 +42,7 @@ import {
   workbookRowsApplying,
   workbookSkipKey,
 } from "../../../shared/workbookTable";
+import { alignWorkbookRowBoundaryLazy } from "../../agents/workbookPageSize";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
@@ -245,6 +246,8 @@ export const newCheckNumbering = (): CheckNumbering => ({
 export interface CheckDraw {
   share: CheckShare;
   most: number;
+  /** Per-cell workbook page cap, used instead of `most` on per-cell workbooks (#4232). */
+  workbookMost?: number;
   /** Sentence line ids placed first in the draw, such as sentences to report again (#4057). */
   prioritize?: ReadonlySet<string>;
   /** Draw only these sentence line ids after sizing a page from a peek (#4057). */
@@ -1502,10 +1505,23 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           draw && !narrow && draw.taskSuffix === undefined
             ? besideReferences(note.references(), draw.share, open, unheld, notHeld, lineId)
             : { lines: notHeld, offer: null };
-        const sentences = draw ? beside.lines.slice(0, draw.most) : open;
-        const offer = sentences.length > 0 ? beside.offer : null;
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
+        const takeCount = draw
+          ? perCellWorkbook && !draw.onlyIds
+            ? alignWorkbookRowBoundaryLazy(
+                beside.lines.length,
+                Math.min(beside.lines.length, draw.workbookMost ?? draw.most),
+                (i) => {
+                  const item = beside.lines[i];
+                  return item ? contextOf(item.element).cell : undefined;
+                },
+                true,
+              )
+            : draw.most
+          : beside.lines.length;
+        const sentences = draw ? beside.lines.slice(0, takeCount) : open;
+        const offer = sentences.length > 0 ? beside.offer : null;
         const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
         const contextKeys = sentenceContexts.map(contextKeyOf);
         const contextKeyBySentence = new Map(

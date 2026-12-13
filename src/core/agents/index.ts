@@ -1761,6 +1761,7 @@ export function createAgents(options: AgentsOptions) {
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
+      firstWorker?: boolean,
     ) {
       askedChecks.withdraw(mindId);
       return checkGrantFor(pairingId, {
@@ -1776,6 +1777,7 @@ export function createAgents(options: AgentsOptions) {
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
         ...(narrow && { narrow }),
+        ...(firstWorker !== undefined && { firstWorker }),
       });
     },
 
