@@ -244,6 +244,44 @@ it.each(CLIENTS)(
   60_000,
 );
 
+// protects=a model that names report_check bare once between right calls, which starts the count in a row again each time, isn't left to run for the run's fifteen minutes: the tenth bare name in the run ends the Check, and the stop says so in the run's own record and the log (#4348); fails_when=slips between right calls run until the run's time
+it.each(CLIENTS)(
+  "ends a Check on %s whose model names report_check bare between right calls at the tenth",
+  async (client) => {
+    const { checked, program } = await connected(client);
+    const between = await checked("check-bare-between");
+    const what = "report_check without its prefix 10 times in the run";
+    expect(between.end).toMatchObject({ outcome: "failed", problem: program.stopped });
+    expect(between.marks).toEqual([]);
+    const slips = between.record.filter(({ event }) => event === "tool.bareName");
+    expect(slips.map(({ data }) => data)).toEqual(
+      Array.from({ length: 9 }, (_, at) => ({ name: "report_check", inARow: 1, total: at + 1 })),
+    );
+    expect(between.record.find(({ event }) => event === "error")?.data).toMatchObject({
+      message: `A check run on ${program.name} showed ${what}, so it was stopped.`,
+    });
+    expect(between.log).toContain(program.logged(what));
+  },
+  60_000,
+);
+
+// protects=a bare call its program shows as more than refused (answered as done, going ahead, or carrying more than its name) says a tool of that name ran, so the Check ends there as a stray call does, before anything it gave back is used, and says so in the run's own record and the log (#4348); fails_when=a bare call that ran lets the Check go on
+it.each(CLIENTS)(
+  "ends a Check on %s at a bare report_check that ran",
+  async (client) => {
+    const { checked, program } = await connected(client);
+    const ran = await checked("check-bare-ran");
+    const what = `a call to report_check without its prefix that ${program.name} ran`;
+    expect(ran.end).toMatchObject({ outcome: "failed", problem: program.stopped });
+    expect(ran.marks).toEqual([]);
+    expect(ran.record.find(({ event }) => event === "error")?.data).toMatchObject({
+      message: `A check run on ${program.name} showed ${what}, so it was stopped.`,
+    });
+    expect(ran.log).toContain(program.logged(what));
+  },
+  60_000,
+);
+
 // protects=a call to a tool of the program's own, another server's Tool or a name of IncarnaMind's the run wasn't given still ends the Check before anything could run it, and the stop names the tool in the run's own record and the log (#4348); fails_when=the bare-name exception lets another name through, or a stop doesn't say which tool it was
 it.each(
   CLIENTS.flatMap((client) =>

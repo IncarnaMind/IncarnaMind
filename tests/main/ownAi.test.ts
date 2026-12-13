@@ -494,6 +494,101 @@ describe("a check run on the User's own Claude Code", () => {
     );
   });
 
+  const right = (id: string) => ({
+    type: "assistant",
+    message: {
+      content: [{ type: "tool_use", id, name: "mcp__incarnamind__read_passages", input: {} }],
+    },
+  });
+
+  // protects=a model that names a Tool bare between right calls isn't left to run for the run's fifteen minutes either: each right call starts the count in a row again, and the tenth bare name in the run stops it (#4348); fails_when=slips between right calls run until the run's time
+  it("stops a run at the tenth bare name in it, whatever right calls come between", async () => {
+    const warn = quietWarnings();
+    const between = Array.from({ length: 10 }, (_, at) => [
+      ...bare("report_check", `b${at}`),
+      right(`r${at}`),
+    ]);
+    useClaude({ run: session([init(), ...between.flat(), done]) });
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
+    const lines = warn.mock.calls.map((each) => each.join(" "));
+    expect(lines.slice(0, -1).map((line) => line.match(/\(.*\)/)?.[0])).toEqual(
+      Array.from({ length: 9 }, (_, at) => `(1 in a row, ${at + 1} in all)`),
+    );
+    expect(lines.at(-1)).toBe(
+      "A run of the User's own AI failed: StrayRunError (report_check without its prefix 10 times in the run)",
+    );
+  });
+
+  // protects=only a new call by the right name starts the count in a row again, and every new bare call counts, whatever id it carries (#4348); fails_when=a right call with no id or told again resets the count for nothing, or a bare call under an id seen before goes uncounted, so a loop of slips runs to the run's limit
+  it.each([
+    [
+      "a right call with no id",
+      [...bare("report_check", "b1"), right(""), ...bare("report_check", "b2"), right("")],
+    ],
+    [
+      "a bare call asked for again under the id it was refused under",
+      [...bare("report_check", "b1"), ...bare("report_check", "b1")],
+    ],
+    [
+      "a bare call under a right call's id, and that right call told again",
+      [right("x"), ...bare("report_check", "x"), right("x"), ...bare("report_check", "y")],
+    ],
+  ])("stops a run at the third bare name in a row past %s", async (_name, after) => {
+    const warn = quietWarnings();
+    useClaude({ run: session([init(), ...after, ...bare("report_check", "z"), done]) });
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
+    expect(warn.mock.calls.map((each) => each.join(" ")).at(-1)).toBe(
+      "A run of the User's own AI failed: StrayRunError (report_check without its prefix 3 times in a row)",
+    );
+  });
+
+  // protects=Claude Code answers a call by a name it has no tool by with an error; any other answer to a bare call says a tool of that name ran, so the run stops there and says so, before the model reads it (#4348); fails_when=a bare call that ran lets the Check go on with what it gave back
+  it.each([
+    ["with no error", { content: "Reported." }],
+    ["that isn't an error", { is_error: false, content: "Reported." }],
+  ])("stops a run at an answer to a bare call %s", async (_name, answer) => {
+    const warn = quietWarnings();
+    const { trace, events } = runRecord("claude-code");
+    const [start, whole] = bare("report_check", "b1");
+    const answered = { type: "tool_result", tool_use_id: "b1", ...answer };
+    useClaude({
+      run: session([
+        init(),
+        start,
+        whole,
+        { type: "user", message: { content: [answered] } },
+        call("mcp__incarnamind__report_check"),
+        done,
+      ]),
+    });
+    await expect(run(undefined, trace)).resolves.toEqual({ kind: "failed", reason: "other" });
+    const what = "a call to report_check without its prefix that Claude Code ran";
+    expect(warn.mock.calls.map((each) => each.join(" ")).at(-1)).toBe(
+      `A run of the User's own AI failed: StrayRunError (${what})`,
+    );
+    expect(events.find((each) => each.event === "error")?.data).toEqual({
+      name: `StrayRunError (${what})`,
+      message: `A check run on Claude Code showed ${what}, so it was stopped.`,
+    });
+  });
+
+  // protects=a bare call Claude Code hasn't answered holds nothing off: silence after it counts towards the stall limit, so a run stuck there ends in minutes, not at the run's own limit (#4348); fails_when=a bare call with no answer keeps a stuck run going for the run's fifteen minutes
+  it("counts silence after a bare call with no answer towards the stall limit", async () => {
+    quietWarnings();
+    const [start, whole] = bare("report_check", "b1");
+    useClaude({ run: `${session([init(), start, whole])}; setInterval(() => undefined, 1000);` });
+    await expect(
+      createOwnAi({ stallMs: 500, runMs: 8_000 }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: TOOLS,
+        instructions: INSTRUCTIONS,
+        prompt: "Check my note “Tides” in IncarnaMind (mindId: m1).",
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ kind: "failed", reason: "stalled" });
+  });
+
   // protects=every stop for a tool a sealed run may not have or call writes the tool's or server's name, never a call's input, into the run's own record and the log, so one stop is enough to know what it was (#4348); fails_when=a stop says only that it was a tool of its own
   it.each([
     [

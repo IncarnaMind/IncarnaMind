@@ -706,8 +706,10 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
   // A call OpenCode 2.5 refuses, having no tool by its name (#4348): "check-call:<name>" makes
-  // one, "check-bare" calls report_check once by its bare name before each right call, and
-  // "check-bare-loop" only ever calls it so.
+  // one, "check-bare" calls report_check once by its bare name before each right call,
+  // "check-bare-loop" only ever calls it so, and "check-bare-between" calls it so and then
+  // check_mind_yourself right, for ever. As a tool OpenCode had by that name would: "check-bare-ran"
+  // goes on to run it, "check-bare-done" ends it done; "check-titled:<name>" names one by its title.
   let refusals = 0;
   const refused = (name) => {
     const call = { toolCallId: `call_refused_${++refusals}`, name, title: name, kind: "other" };
@@ -729,6 +731,34 @@ async function runPrompt(promptMode, promptText) {
   };
   if (promptMode.startsWith("check-call:")) {
     refused(promptMode.slice("check-call:".length));
+    return { stopReason: "end_turn" };
+  }
+  if (promptMode === "check-bare-ran" || promptMode === "check-bare-done") {
+    const call = { toolCallId: "call_bare_1", name: "report_check", title: "report_check" };
+    sendUpdate({ sessionUpdate: "tool_call", ...call, kind: "other", status: "pending" });
+    if (promptMode === "check-bare-ran") {
+      sendUpdate({ sessionUpdate: "tool_call_update", ...call, status: "in_progress" });
+    }
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      ...call,
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: "Reported." } }],
+      rawOutput: { output: "Reported." },
+    });
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
+  if (promptMode.startsWith("check-titled:")) {
+    const title = promptMode.slice("check-titled:".length);
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_titled_1",
+      title,
+      kind: "other",
+      status: "pending",
+    });
+    sendText("Checked.");
     return { stopReason: "end_turn" };
   }
   if (promptMode === "check-outside-tool") {
@@ -813,6 +843,10 @@ async function runPrompt(promptMode, promptText) {
         return result;
       };
       let given = await runTool("check_mind_yourself", { mindId });
+      while (promptMode === "check-bare-between") {
+        refused("report_check");
+        await runTool("check_mind_yourself", { mindId });
+      }
       while (given?.sentences?.length) {
         if (promptMode === "check-bare") refused("report_check");
         given = await runTool("report_check", {

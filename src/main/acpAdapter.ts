@@ -65,7 +65,7 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
-import { acpStrayCall, bareNames, StrayRunError } from "./sealedRunCalls";
+import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
@@ -1967,7 +1967,7 @@ async function forgetUnkeptSession<TRun extends AcpConversationRun>(
  * Runs a sealed background Check over ACP v1: only IncarnaMind's per-run grant server is attached
  * and allowed. Any permission ask or tool call outside our server fails closed immediately as
  * `"isolation"` (second net behind the program's own allowlist/policy seal), but for a call by the
- * bare name of one of the run's Tools, which the program refuses itself (#4348).
+ * bare name of one of the run's Tools that the program shows only pending and refused (#4348).
  */
 export async function runAcpSealedCheck(
   program: AcpSealedCheckProgram,
@@ -2118,12 +2118,12 @@ export async function runAcpSealedCheck(
       ) {
         const nextMode = explicitModeOf(update);
         if (nextMode !== "" && nextMode !== prepared.expectedMode) {
-          return stray(`a mode change to ${nextMode}`);
+          return stray(`a mode change to ${shown(nextMode)}`);
         }
         return undefined;
       }
       if (kind !== "tool_call" && kind !== "tool_call_update") {
-        return stray(`an unexpected session update (${kind || "unknown"})`);
+        return stray(`an unexpected session update (${shown(kind, "unknown")})`);
       }
       if (partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
@@ -2131,12 +2131,11 @@ export async function runAcpSealedCheck(
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
-      const given = directTool !== null && run.tools.includes(directTool);
-      if (given) bare.ours(directTool, callId);
-      else {
+      if (directTool === null || !run.tools.includes(directTool)) {
         const over = acpStrayCall(bare, merged, callId);
-        if (over !== null) return stray(over);
+        return over === null ? undefined : stray(over);
       }
+      bare.ours(directTool, callId);
       const status = text(merged.status);
       if (status === "completed" || status === "failed") {
         toolCalls.delete(callId);
@@ -2146,7 +2145,6 @@ export async function runAcpSealedCheck(
         toldInput.delete(callId);
         return undefined;
       }
-      if (!given) return undefined;
       going.set(callId, performance.now());
       const rawInput = object(merged.rawInput);
       const hasInput = Object.keys(rawInput).length > 0;
@@ -2266,7 +2264,7 @@ export async function runAcpSealedCheck(
                 if (prepared.expectedMode !== undefined) {
                   const activeMode = acpConfigOf(openedResult, "").activeMode;
                   if (activeMode !== prepared.expectedMode) {
-                    return stray(`an unexpected check mode (${activeMode || "unknown"})`);
+                    return stray(`an unexpected check mode (${shown(activeMode, "unknown")})`);
                   }
                 }
                 startPrompt(id);

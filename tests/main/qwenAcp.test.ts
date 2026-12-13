@@ -1098,8 +1098,8 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(end).toEqual({ kind: "failed", reason: "isolation" });
   });
 
-  // protects=a call Qwen Code refused by the bare name of one of the run's Tools ran nothing, so the check goes on, writing the slip down by name and counting slips in a row from the last right call; any other name, or a third bare name in a row, still stops it; fails_when=a model's slip it corrects ends the check, a stray call goes on, or a loop of slips runs to the run's limit (#4348)
-  it("goes on past a call Qwen Code refused by the bare name of one of the run's Tools, and stops at any other", async () => {
+  // protects=a call Qwen Code refused by the bare name of one of the run's Tools ran nothing, so the check goes on, writing the slip down by name and counting slips in a row from the last right call; any other name, a call named by its title alone, a third bare name in a row, or a bare call shown going ahead or done, as a tool of that name would be, still stops it; fails_when=a model's slip it corrects ends the check, a stray call or one that ran goes on, or a loop of slips runs to the run's limit (#4348)
+  it("goes on past a call Qwen Code refused by the bare name of one of the run's Tools, and stops at any other, or at one that ran", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     onTestFinished(() => warn.mockRestore());
     const dir = await makeTempDir("incarnamind-qwen-bare-");
@@ -1202,6 +1202,38 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(looped.slips).toHaveLength(2);
     expect(looped.warned).toBe(
       "A sealed check run on Qwen Code showed report_check without its prefix 3 times in a row, so it was stopped.",
+    );
+
+    const asked = {
+      sessionUpdate: "tool_call",
+      toolCallId: "bare-1",
+      status: "pending",
+      kind: "other",
+      _meta: { toolName: "report_check" },
+    };
+    for (const next of [
+      { status: "in_progress" },
+      {
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "Reported." } }],
+      },
+    ]) {
+      const ran = await check([
+        asked,
+        { sessionUpdate: "tool_call_update", toolCallId: "bare-1", ...next },
+      ]);
+      expect(ran.end).toEqual({ kind: "failed", reason: "isolation" });
+      expect(ran.warned).toBe(
+        "A sealed check run on Qwen Code showed a call to report_check without its prefix that Qwen Code ran, so it was stopped.",
+      );
+    }
+
+    const titled = await check([
+      { sessionUpdate: "tool_call", toolCallId: "t-1", title: "report_check", status: "pending" },
+    ]);
+    expect(titled.end).toEqual({ kind: "failed", reason: "isolation" });
+    expect(titled.warned).toBe(
+      "A sealed check run on Qwen Code showed a tool call outside IncarnaMind's server (a tool with no name), so it was stopped.",
     );
   });
 
