@@ -1,8 +1,9 @@
 /**
- * Per-row Passage preloading for sealed workbook Checks (#4232):
- * runs one search per workbook row (from its heading, row label, and cell figures), and adds a
- * per-cell fallback search only when no single Passage window of the row holds the cell's row
- * label and figure (or text terms) together after stripping cite markers.
+ * Passage preloading for sealed workbook Checks (#4232):
+ * runs each cell's search (reusing identical queries), keeps every Passage holding the cell's row
+ * label (covering Passages first, then same-Document corrections and other-Document restatements)
+ * while trimming same-Document non-row noise, and returns window spans so `fitWorkbookCheckPassages`
+ * deduplicates Passages once per page with in-place window widening.
  */
 import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckFrame, AgentCheckSentence, AgentPassage } from "./access";
@@ -13,11 +14,12 @@ import {
 } from "./diversePassages";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
 import {
+  passageHoldsRow,
   selectPassagesForWorkbookCell,
   stripCiteMarkers,
   workbookPassagesCoverCell,
 } from "./workbookCellCover";
-import { hasWorkbookCells, workbookRowKeyOf } from "./workbookPageSize";
+import { hasWorkbookCells } from "./workbookPageSize";
 
 export { stripCiteMarkers, workbookPassagesCoverCell };
 
@@ -29,6 +31,8 @@ export interface PassageWindowSpan {
 
 export interface WorkbookSentencePassages extends SentencePassages {
   readonly spans?: ReadonlyMap<AgentPassage, PassageWindowSpan>;
+  /** Passages that hold the sentence's row label (never dropped to keep a row on one page). */
+  readonly required?: ReadonlySet<AgentPassage>;
 }
 
 /**
@@ -136,66 +140,38 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
 }
 
 /**
- * Resolves Passages for a task containing workbook cells: one search per workbook row (plus one
- * per non-cell line), followed by per-cell fallback searches only for cells not covered by any
- * single row Passage window.
+ * Resolves Passages for a task containing workbook cells: runs each sentence's own search (so no
+ * same-Document correction or other-Document restatement is ranked below row-level noise), keeps
+ * every Passage holding the cell's row label plus unseen Documents, and attaches window spans for
+ * page-level deduplication and widening in `fitWorkbookCheckPassages`.
  */
 export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   deps: ResolveWorkbookPassagesDeps<P>,
 ): Promise<WorkbookSentencePassages[]> {
-  type Group =
-    | { readonly kind: "row"; readonly key: string; readonly indices: number[] }
-    | { readonly kind: "single"; readonly index: number };
-
-  const groups: Group[] = [];
-  const rowGroupByKey = new Map<
-    string,
-    { readonly kind: "row"; readonly key: string; readonly indices: number[] }
-  >();
-  for (let i = 0; i < sentences.length; i += 1) {
-    const sentence = sentences[i];
-    if (!sentence) continue;
-    const rowKey = workbookRowKeyOf(sentence.cell);
-    if (rowKey === null) {
-      groups.push({ kind: "single", index: i });
-      continue;
-    }
-    let group = rowGroupByKey.get(rowKey);
-    if (!group) {
-      group = { kind: "row", key: rowKey, indices: [] };
-      rowGroupByKey.set(rowKey, group);
-      groups.push(group);
-    }
-    group.indices.push(i);
-  }
-
-  const groupQueries = groups.map((group) => {
-    if (group.kind === "single") {
-      const sentence = sentences[group.index];
-      return sentence ? searchTextForSentence(sentence, deps.frameById) : "";
-    }
-    const rowSentences = group.indices
-      .map((idx) => sentences[idx])
-      .filter((each): each is AgentCheckSentence => each !== undefined);
-    return searchTextForWorkbookRow(rowSentences, deps.frameById);
-  });
-
-  const groupCandidates = await Promise.all(
-    groupQueries.map((query) =>
-      deps.scope.length === 0 || query === ""
-        ? Promise.resolve<readonly P[]>([])
-        : deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS),
-    ),
+  const queries = sentences.map((sentence) => searchTextForSentence(sentence, deps.frameById));
+  const pendingByQuery = new Map<string, Promise<readonly P[]>>();
+  const found = await Promise.all(
+    queries.map((query) => {
+      if (deps.scope.length === 0 || query === "") return Promise.resolve<readonly P[]>([]);
+      let pending = pendingByQuery.get(query);
+      if (!pending) {
+        pending = deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
+        pendingByQuery.set(query, pending);
+      }
+      return pending;
+    }),
   );
 
-  let state = deps.refreshScope();
-  const selectAndFormat = (
-    candidates: readonly P[],
-    terms: readonly string[],
-  ): FormattedPassageWithSpan[] =>
-    selectSearchedCheckPassages(candidates, state.inScope, terms, (passage) =>
-      deps.windowFor(passage, terms),
+  const state = deps.refreshScope();
+  const ofCitations = state.resolveCited(sentences);
+  return sentences.map((sentence, at) => {
+    const terms = keywordTerms(queries[at] ?? "");
+    const formatted: FormattedPassageWithSpan[] = selectSearchedCheckPassages(
+      found[at] ?? [],
+      state.inScope,
+      terms,
+      (passage) => deps.windowFor(passage, terms),
     ).map((passage) => {
       const win = deps.windowFor(passage, terms);
       const format = state.formatWindow;
@@ -208,84 +184,21 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
         },
       };
     });
-  const groupFormatted: FormattedPassageWithSpan[][] = groups.map((_, at) =>
-    selectAndFormat(groupCandidates[at] ?? [], keywordTerms(groupQueries[at] ?? "")),
-  );
-
-  const fallbackJobs: { readonly index: number; readonly query: string }[] = [];
-  for (let g = 0; g < groups.length; g += 1) {
-    const group = groups[g];
-    if (group?.kind !== "row") continue;
-    const rowPassages = (groupFormatted[g] ?? []).map((each) => each.passage);
-    for (const idx of group.indices) {
-      const sentence = sentences[idx];
-      if (!sentence) continue;
-      if (!workbookPassagesCoverCell(sentence, rowPassages)) {
-        const query = searchTextForSentence(sentence, deps.frameById);
-        if (deps.scope.length > 0 && query !== "") {
-          fallbackJobs.push({ index: idx, query });
-        }
-      }
-    }
-  }
-
-  const fallbackByIndex = new Map<number, FormattedPassageWithSpan[]>();
-  if (fallbackJobs.length > 0) {
-    const fallbackCandidates = await Promise.all(
-      fallbackJobs.map((job) =>
-        deps.search(job.query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS),
-      ),
-    );
-    state = deps.refreshScope();
-    for (let g = 0; g < groups.length; g += 1) {
-      groupFormatted[g] = selectAndFormat(
-        groupCandidates[g] ?? [],
-        keywordTerms(groupQueries[g] ?? ""),
-      );
-    }
-    for (let j = 0; j < fallbackJobs.length; j += 1) {
-      const job = fallbackJobs[j];
-      if (!job) continue;
-      fallbackByIndex.set(
-        job.index,
-        selectAndFormat(fallbackCandidates[j] ?? [], keywordTerms(job.query)),
-      );
-    }
-  }
-
-  const ofCitations = state.resolveCited(sentences);
-  const groupIndexBySentence = new Array<number>(sentences.length);
-  for (let g = 0; g < groups.length; g += 1) {
-    const group = groups[g];
-    if (!group) continue;
-    if (group.kind === "single") groupIndexBySentence[group.index] = g;
-    else for (const idx of group.indices) groupIndexBySentence[idx] = g;
-  }
-
-  const groupHasFallbacks = new Set<number>();
-  for (const job of fallbackJobs) {
-    const g = groupIndexBySentence[job.index];
-    if (g !== undefined) groupHasFallbacks.add(g);
-  }
-
-  return sentences.map((sentence, at) => {
-    const entry = ofCitations[at];
-    const groupIndex = groupIndexBySentence[at] ?? 0;
-    const base = groupFormatted[groupIndex] ?? [];
-    const extras = fallbackByIndex.get(at) ?? [];
-    const combined = selectPassagesForWorkbookCell(
-      sentence,
-      base,
-      extras,
-      groupHasFallbacks.has(groupIndex),
-    );
+    const selected = selectPassagesForWorkbookCell(sentence, formatted);
     const spans = new Map<AgentPassage, PassageWindowSpan>();
-    for (const item of combined) spans.set(item.passage, item.span);
+    const required = new Set<AgentPassage>();
+    for (const item of selected) {
+      spans.set(item.passage, item.span);
+      if (passageHoldsRow(item.passage, sentence)) required.add(item.passage);
+    }
+    const entry = ofCitations[at];
+    for (const cited of entry?.cited ?? []) required.add(cited);
     return {
       sentence: entry?.sentence ?? sentence,
-      passages: [...(entry?.cited ?? []), ...combined.map((item) => item.passage)],
+      passages: [...(entry?.cited ?? []), ...selected.map((item) => item.passage)],
       cites: entry?.cites ?? [],
       spans,
+      required,
     };
   });
 }

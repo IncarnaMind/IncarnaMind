@@ -409,6 +409,7 @@ import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./
 import {
   alignWorkbookRowBoundary,
   hasWorkbookCells,
+  splitFirstWorkbookRow,
   WORKBOOK_CELL_PAGE_CAP,
 } from "./workbookPageSize";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
@@ -7485,8 +7486,11 @@ export function createAgentAccess(
         const out = beside.whole
           ? fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries)
           : fitWith(paged, beside.within, paged, entries);
-        // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
-        return out.sentences.length === 0 ? fitWith(paged, bound, paged, entries) : out;
+        // A sentence or first workbook row too long for its share beside the sheets still goes whole, with its sheets in parts (#4232).
+        const retryFull =
+          out.sentences.length === 0 ||
+          splitFirstWorkbookRow(out.sentences, entries, out.consumed, out.tooLong.length);
+        return retryFull ? fitWith(paged, bound, paged, entries) : out;
       };
       let fit = fitFor(read);
       if (

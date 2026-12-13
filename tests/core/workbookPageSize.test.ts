@@ -6,6 +6,7 @@
  * - Sheet framing lines are sent once per page at top level, never per cell.
  * - Non-workbook Notes keep FIRST_DRAW = 3 and NEXT_DRAW = 10 unchanged.
  */
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { fitWorkbookCheckPassages } from "../../src/core/agents/fitWorkbookPassages";
 import { ANTIGRAVITY_RESULT_BYTES, RESULT_BYTES } from "../../src/core/agents/resultBound";
@@ -20,6 +21,7 @@ import {
   workbookPassagesCoverCell,
 } from "../../src/core/agents/workbookRowPassages";
 import type { OwnAiCheckEnd } from "../../src/core/api";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -84,6 +86,39 @@ function assertNoSplitRows(pages: readonly PageSnapshot[]): void {
       expect(seenRows.has(row), `Row ${row} was split across two pages`).toBe(false);
       seenRows.add(row);
     }
+  }
+}
+
+/**
+ * Allows a row to span two pages only when that row alone exceeded the result bound (never dropping
+ * evidence Passages to squeeze a multi-section row onto one page, and never splitting a second row).
+ */
+function assertOnlyOversizeSingleRowSplits(pages: readonly PageSnapshot[]): void {
+  const rowPages = new Map<string, number[]>();
+  for (let i = 0; i < pages.length; i += 1) {
+    const rowsOnPage = new Set<string>();
+    for (const cell of pages[i]?.cells ?? []) {
+      const row = workbookRowKeyOf(cell);
+      if (row) rowsOnPage.add(row);
+    }
+    for (const row of rowsOnPage) {
+      const list = rowPages.get(row) ?? [];
+      list.push(i);
+      rowPages.set(row, list);
+    }
+  }
+  for (const [row, indices] of rowPages) {
+    if (indices.length <= 1) continue;
+    const firstPage = pages[indices[0] ?? 0];
+    const rowsOnFirst = new Set(
+      (firstPage?.cells ?? [])
+        .map((c) => workbookRowKeyOf(c))
+        .filter((r): r is string => r !== null),
+    );
+    expect(
+      rowsOnFirst.size,
+      `Row ${row} was split while sharing a page with ${rowsOnFirst.size - 1} other row(s)`,
+    ).toBe(1);
   }
 }
 
@@ -298,9 +333,10 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     assertNoSplitRows(pages);
   }, 60_000);
 
-  it("runs one search per workbook row, falls back per cell only when uncovered, and deduplicates Passages once per page with window widening", async () => {
+  it("runs per-cell searches, drops non-row noise, and deduplicates Passages once per page with window widening", async () => {
     const longText = `${"Terminal T001 revenue was 14.4 million, cargo 197. ".padEnd(1300, "x")}\nTerminal T002 revenue was 18.2 million, cargo 240.`;
     const crewText = "Terminal T001 headcount report: assigned crew totaled 72.";
+    const noiseText = "Terminal T099 unrelated harbour maintenance memo.";
     const queries: string[] = [];
     const sentences = [
       { n: 1, text: "14.4", cell: "Schedule!B2", row: "Terminal T001", column: "Revenue" },
@@ -316,26 +352,21 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         queries.push(query);
         if (query.includes("Crew")) {
           return [
-            {
-              passageId: "p-crew",
-              documentId: "doc-crew",
-              rank: 1,
-              text: crewText,
-            },
+            { passageId: "p-crew", documentId: "doc-crew", rank: 1, text: crewText },
+            { passageId: "p-noise", documentId: "doc-ledger", rank: 2, text: noiseText },
           ];
         }
         return [
-          {
-            passageId: "p-ledger",
-            documentId: "doc-ledger",
-            rank: 1,
-            text: longText,
-          },
+          { passageId: "p-ledger", documentId: "doc-ledger", rank: 1, text: longText },
+          { passageId: "p-noise", documentId: "doc-ledger", rank: 2, text: noiseText },
         ];
       },
       windowFor(passage, terms) {
         if (passage.passageId === "p-crew") {
           return { start: 0, end: crewText.length };
+        }
+        if (passage.passageId === "p-noise") {
+          return { start: 0, end: noiseText.length };
         }
         if (terms.includes("t002")) {
           return { start: longText.length - 1200, end: longText.length };
@@ -346,7 +377,12 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         return {
           inScope: new Set(["doc-ledger", "doc-crew"]),
           formatWindow(passage, win) {
-            const full = passage.passageId === "p-crew" ? crewText : longText;
+            const full =
+              passage.passageId === "p-crew"
+                ? crewText
+                : passage.passageId === "p-noise"
+                  ? noiseText
+                  : longText;
             return {
               passageId: passage.passageId,
               documentId: passage.documentId,
@@ -360,34 +396,8 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       },
     });
 
-    // Two row searches (T001, T002) + exactly one per-cell fallback (Crew cell D2, uncovered by p-ledger).
-    expect(queries).toHaveLength(3);
+    expect(queries).toHaveLength(5);
     expect(queries[2]).toContain("Crew");
-    const firstSentence = sentences[0];
-    const crewSentence = sentences[2];
-    if (!firstSentence || !crewSentence) throw new Error("Missing test sentences");
-    expect(
-      workbookPassagesCoverCell(firstSentence, [
-        {
-          passageId: "p-ledger",
-          documentId: "doc-ledger",
-          document: "L",
-          location: null,
-          text: longText.slice(0, 1200),
-        },
-      ]),
-    ).toBe(true);
-    expect(
-      workbookPassagesCoverCell(crewSentence, [
-        {
-          passageId: "p-ledger",
-          documentId: "doc-ledger",
-          document: "L",
-          location: null,
-          text: longText.slice(0, 1200),
-        },
-      ]),
-    ).toBe(false);
 
     const packed = fitWorkbookCheckPassages(
       resolved,
@@ -396,13 +406,13 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       () => true,
       () => true,
     );
-    // p-ledger appears ONCE on the page, widened to include BOTH T001 and T002; p-crew appears ONCE for D2.
+    // p-noise (wrong row) is dropped; p-ledger appears ONCE, widened to include BOTH T001 and T002; p-crew appears ONCE for D2.
     expect(packed.passages.map((p) => p.passageId)).toEqual(["p-ledger", "p-crew"]);
     expect(packed.passages[0]?.text).toContain("Terminal T001");
     expect(packed.passages[0]?.text).toContain("Terminal T002");
     expect(packed.sentences[0]?.passages).toEqual(["P1"]);
     expect(packed.sentences[1]?.passages).toEqual(["P1"]);
-    expect(packed.sentences[2]?.passages).toEqual(["P2", "P1"]);
+    expect(packed.sentences[2]?.passages).toEqual(["P2"]);
     expect(packed.sentences[3]?.passages).toEqual(["P1"]);
     expect(packed.sentences[4]?.passages).toEqual(["P1"]);
   });
@@ -590,7 +600,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         cellHeld.set(s.cell, Boolean(cellHeld.get(s.cell)) || held);
       }
     }
-    assertNoSplitRows(pages);
+    assertOnlyOversizeSingleRowSplits(pages);
     const heldCount = [...cellHeld.values()].filter(Boolean).length;
     expect(cellHeld.size).toBe(161);
     expect(heldCount).toBeGreaterThanOrEqual(160);
@@ -697,4 +707,353 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(Math.min(...atRaised)).toBeLessThanOrEqual(3);
     expect(Math.max(...atRaised)).toBeGreaterThan(10);
   }, 90_000);
+
+  it("keeps both Documents' Passages when two Documents disagree on a workbook row", async () => {
+    const rows = 10;
+    const { xlsx, ledger } = buildFourColumnWorkbook(rows);
+    const restatedLines = ["# Restated Terminal Figures 2026", ""];
+    for (let i = 1; i <= rows; i += 1) {
+      const code = `T${String(i).padStart(3, "0")}`;
+      restatedLines.push(
+        `Terminal ${code}: revenue was restated to ${1010 + i} USD million in the audited accounts.`,
+      );
+    }
+
+    interface DisagreeDraw {
+      task?: string;
+      sentences?: { n: number; text: string; cell?: string; row?: string; passages?: string[] }[];
+      passages?: { ref: string; passageId?: string; document?: string; text: string }[];
+    }
+    const draws: DisagreeDraw[] = [];
+    const { adapter: ownAi } = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let draw = (await called(agent, "check_mind_yourself", { mindId })).given as DisagreeDraw;
+      let guard = 0;
+      while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 40) {
+        guard += 1;
+        draws.push(JSON.parse(JSON.stringify(draw)) as DisagreeDraw);
+        const results = draw.sentences.map((s) =>
+          s.cell
+            ? { n: s.n, verdict: "not found", cites: [] }
+            : { n: s.n, verdict: "nothing to check" },
+        );
+        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+          .given as DisagreeDraw;
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const [ledgerPath, restatedPath, wbPath] = await Promise.all([
+      writeSourceFile(sources, "Ledger.md", ledger),
+      writeSourceFile(sources, "Restated.md", `${restatedLines.join("\n")}\n`),
+      writeSourceFile(sources, "Schedule.xlsx", xlsx),
+    ]);
+    const added = await addAndProcess(core, [ledgerPath, restatedPath, wbPath]);
+    const wbDoc = added[2];
+    if (!wbDoc) throw new Error("Documents missing");
+    const folder = await core.createLibraryGroup({ name: "Terminals", description: "" });
+    for (const doc of added) await core.assignDocumentGroup(doc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (end) => ends.push(end));
+    const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+    expect(started.kind).toBe("own-ai");
+    await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
+    expect(ends[0]?.outcome).toBe("landed");
+
+    let truthShown = 0;
+    let restatedShown = 0;
+    for (const draw of draws) {
+      const byRef = new Map((draw.passages ?? []).map((p) => [p.ref, p]));
+      for (const s of draw.sentences ?? []) {
+        if (!s.cell?.startsWith("Schedule!B")) continue;
+        const row = s.row ?? "";
+        const fig = s.text;
+        const alt = String(1000 + Number(fig));
+        const texts = (s.passages ?? []).map((ref) => stripCiteMarkers(byRef.get(ref)?.text ?? ""));
+        const hasLine = (target: string) =>
+          texts.some((t) =>
+            t
+              .split(/\r?\n/)
+              .some(
+                (ln) =>
+                  ln.includes(row) &&
+                  new RegExp(`(?<![\\d.,])${target}(?!\\d)`).test(ln.slice(ln.indexOf(row))),
+              ),
+          );
+        if (hasLine(fig)) truthShown += 1;
+        if (hasLine(alt)) restatedShown += 1;
+      }
+    }
+    expect(truthShown).toBe(rows);
+    expect(restatedShown).toBe(rows);
+  }, 60_000);
+
+  it("keeps same-Document Corrections Passages for every row in both per-metric and plain layouts", async () => {
+    const runCorrectionLayout = async (layout: "per-metric" | "plain") => {
+      const rows = 25;
+      const wb = new WorkbookBuilder();
+      wb.sheet("Cover_Units")
+        .text("A1", "Northwind Regional Terminal Schedule 2026")
+        .text("A2", "Units: Revenue in USD millions; Cargo in thousand metric tons; Berths; Crew.");
+      const sheet = wb
+        .sheet("Schedule")
+        .text("A1", "Terminal")
+        .text("B1", "Revenue")
+        .text("C1", "Cargo")
+        .text("D1", "Berths")
+        .text("E1", "Crew");
+      const lines = ["# Regional Terminal Ledger 2026", ""];
+      const sections: string[][] = [[], [], [], []];
+      for (let i = 1; i <= rows; i += 1) {
+        const code = `T${String(i).padStart(3, "0")}`;
+        const r = i + 1;
+        const rev = 10 + i;
+        const cargo = 200 + i * 5;
+        const berths = 3 + (i % 6);
+        const crew = layout === "per-metric" ? 5 + ((i * 3) % 9) : 80 + i * 2;
+        sheet
+          .text(`A${r}`, `Terminal ${code}`)
+          .number(`B${r}`, rev)
+          .number(`C${r}`, cargo)
+          .number(`D${r}`, berths)
+          .number(`E${r}`, crew);
+        if (layout === "per-metric") {
+          sections[0]?.push(
+            `Terminal ${code}: revenue was ${rev} USD million for the year under review.`,
+          );
+          sections[1]?.push(
+            `Terminal ${code}: cargo handled was ${cargo} thousand metric tons in total.`,
+          );
+          sections[2]?.push(`Terminal ${code}: berths in service numbered ${berths} at year end.`);
+          sections[3]?.push(
+            `Terminal ${code}: crew on payroll numbered ${crew} people on average.`,
+          );
+        } else {
+          lines.push(
+            `Terminal ${code}: revenue was ${rev} USD million, cargo was ${cargo} thousand metric tons, berths ${berths}, crew ${crew}.`,
+          );
+        }
+      }
+      if (layout === "per-metric") {
+        ["Revenue", "Cargo", "Berths", "Crew"].forEach((heading, idx) => {
+          lines.push(`## ${heading}`, "", ...(sections[idx] ?? []), "");
+        });
+      }
+      lines.push("## Corrections", "");
+      for (let i = 1; i <= rows; i += 1) {
+        const code = `T${String(i).padStart(3, "0")}`;
+        const rev = 10 + i;
+        lines.push(
+          layout === "per-metric"
+            ? `Terminal ${code}: revenue was ${rev} USD million as first reported, corrected to ${1000 + rev} USD million after audit.`
+            : `Terminal ${code}: revenue was corrected to ${1000 + rev} USD million after audit.`,
+        );
+      }
+
+      interface CorrDraw {
+        task?: string;
+        sentences?: { n: number; text: string; cell?: string; row?: string; passages?: string[] }[];
+        passages?: { ref: string; passageId?: string; text: string }[];
+      }
+      const draws: CorrDraw[] = [];
+      const { adapter: ownAi } = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        let draw = (await called(agent, "check_mind_yourself", { mindId })).given as CorrDraw;
+        let guard = 0;
+        while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 80) {
+          guard += 1;
+          draws.push(JSON.parse(JSON.stringify(draw)) as CorrDraw);
+          const results = draw.sentences.map((s) =>
+            s.cell
+              ? { n: s.n, verdict: "not found", cites: [] }
+              : { n: s.n, verdict: "nothing to check" },
+          );
+          draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+            .given as CorrDraw;
+        }
+        return { kind: "finished", reply: "" };
+      });
+
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        { ownAi },
+        { modelSetUp: false },
+      );
+      const sources = await createSourceFolder();
+      const [ledgerPath, wbPath] = await Promise.all([
+        writeSourceFile(sources, "Ledger.md", `${lines.join("\n")}\n`),
+        writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+      ]);
+      const [ledgerDoc, wbDoc] = await addAndProcess(core, [ledgerPath, wbPath]);
+      if (!ledgerDoc || !wbDoc) throw new Error("Documents missing");
+      const folder = await core.createLibraryGroup({ name: "Terminals", description: "" });
+      await core.assignDocumentGroup(ledgerDoc.id, folder.id);
+      await core.assignDocumentGroup(wbDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+
+      const ends: OwnAiCheckEnd[] = [];
+      core.on("agents.ownCheck", (end) => ends.push(end));
+      const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+      expect(started.kind).toBe("own-ai");
+      await expect.poll(() => ends.length, { timeout: 60_000 }).toBe(1);
+      expect(ends[0]?.outcome).toBe("landed");
+
+      let truthShown = 0;
+      let correctionShown = 0;
+      for (const draw of draws) {
+        expect(Buffer.byteLength(JSON.stringify(draw), "utf8")).toBeLessThanOrEqual(RESULT_BYTES);
+        const pids = (draw.passages ?? []).map((p) => p.passageId).filter(Boolean);
+        expect(new Set(pids).size).toBe(pids.length);
+        const byRef = new Map((draw.passages ?? []).map((p) => [p.ref, p.text]));
+        for (const s of draw.sentences ?? []) {
+          if (!s.cell?.startsWith("Schedule!B")) continue;
+          const row = s.row ?? "";
+          const fig = s.text;
+          const corr = String(1000 + Number(fig));
+          const texts = (s.passages ?? []).map((ref) => stripCiteMarkers(byRef.get(ref) ?? ""));
+          const hasLine = (target: string) =>
+            texts.some((t) =>
+              t
+                .split(/\r?\n/)
+                .some(
+                  (ln) =>
+                    ln.includes(row) &&
+                    new RegExp(`(?<![\\d.,])${target}(?!\\d)`).test(ln.slice(ln.indexOf(row))),
+                ),
+            );
+          if (hasLine(fig)) truthShown += 1;
+          if (hasLine(corr)) correctionShown += 1;
+        }
+      }
+      expect(truthShown, layout).toBe(rows);
+      expect(correctionShown, layout).toBe(rows);
+    };
+
+    await runCorrectionLayout("per-metric");
+    await runCorrectionLayout("plain");
+  }, 90_000);
+
+  it("leaves a Note-conversation Check of a workbook uncapped by workbookCellPageCap under default adapters", async () => {
+    const sources = await createSourceFolder();
+    const { xlsx, ledger } = buildFourColumnWorkbook(25);
+    const [ledgerPath, wbPath] = await Promise.all([
+      writeSourceFile(sources, "Ledger.md", ledger),
+      writeSourceFile(sources, "Schedule.xlsx", xlsx),
+    ]);
+
+    const pages: PageSnapshot[] = [];
+    let runnerFailure: string | null = null;
+    const { adapter: baseOwnAi } = runner(async (agent) => {
+      const handedRes = await called(agent, "hand_over_file", { path: wbPath });
+      if (handedRes.refused) {
+        runnerFailure = `hand_over_file refused: ${handedRes.text}`;
+        return { kind: "finished", reply: runnerFailure };
+      }
+      const handed = handedRes.given as { mindId: string };
+      const targetId = handed.mindId;
+      let drawRes = await called(agent, "check_mind_yourself", { mindId: targetId });
+      if (drawRes.refused) {
+        runnerFailure = `check_mind_yourself refused: ${drawRes.text}`;
+        return { kind: "finished", reply: runnerFailure };
+      }
+      let draw = drawRes.given as {
+        task?: string;
+        sentences?: { n: number; text: string; cell?: string }[];
+        sheets?: string[];
+        more?: string;
+      };
+      for (let hops = 0; hops < 6; hops += 1) {
+        if ((draw.sentences?.length ?? 0) > 0 || !draw.task || !draw.more) break;
+        drawRes = await called(agent, "check_mind_yourself", { mindId: targetId, task: draw.task });
+        if (drawRes.refused) {
+          runnerFailure = `check_mind_yourself(hop) refused: ${drawRes.text}`;
+          return { kind: "finished", reply: runnerFailure };
+        }
+        draw = drawRes.given as typeof draw;
+      }
+      let guard = 0;
+      while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 20) {
+        guard += 1;
+        pages.push({
+          bytes: Buffer.byteLength(JSON.stringify(draw), "utf8"),
+          cells: draw.sentences.flatMap((s) => (s.cell ? [s.cell] : [])),
+          hasSheets: Array.isArray(draw.sheets) && draw.sheets.length > 0,
+          sentenceCount: draw.sentences.length,
+        });
+        const results = draw.sentences.map((s) =>
+          s.cell
+            ? { n: s.n, verdict: "not found", cites: [] }
+            : { n: s.n, verdict: "nothing to check" },
+        );
+        drawRes = await called(agent, "report_check", {
+          mindId: targetId,
+          task: draw.task,
+          results,
+        });
+        if (drawRes.refused) {
+          runnerFailure = `report_check refused: ${drawRes.text}`;
+          return { kind: "finished", reply: runnerFailure };
+        }
+        draw = drawRes.given as typeof draw;
+      }
+      return { kind: "finished", reply: "Checked the workbook." };
+    });
+
+    const ownAi = { ...baseOwnAi, folder: async () => sources };
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, canvasFiles: createCanvasFiles(join(sources, "canvases")) },
+      { modelSetUp: false },
+    );
+    const [ledgerDoc] = await addAndProcess(core, [ledgerPath]);
+    if (!ledgerDoc) throw new Error("Document missing");
+    const folder = await core.createLibraryGroup({ name: "Terminals", description: "" });
+    await core.assignDocumentGroup(ledgerDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const connected = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const noteMind = await core.createMind({ title: "Workbook conversation", folderId: folder.id });
+
+    const done: string[] = [];
+    core.on("agents.noteTurn", (ev) => {
+      if (ev.state !== "working") done.push(ev.state);
+    });
+    const asked = await core.askInNote({
+      mindId: noteMind.id,
+      words: "Check the workbook",
+      pairingId: connected.pairing.id,
+      conversationId: null,
+    });
+    expect(asked.kind).toBe("started");
+    await expect.poll(() => done.length, { timeout: 30_000 }).toBe(1);
+    expect(runnerFailure).toBeNull();
+    expect(done[0]).toBe("landed");
+
+    // Conversation path uses CONVERSATION_CHECK_PAGE_SENTENCES (90), NOT workbookCellPageCap (10):
+    // fails immediately if access.ts's conversation branch caps workbook pages at 10.
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...pages.map((p) => p.cells.length))).toBeGreaterThan(40);
+    expect(Math.max(...pages.map((p) => p.bytes))).toBeLessThanOrEqual(RESULT_BYTES);
+    assertNoSplitRows(pages);
+  }, 60_000);
 });

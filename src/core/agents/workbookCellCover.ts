@@ -104,52 +104,24 @@ export function workbookPassagesCoverCell(
   );
 }
 
-function addUnseenDocuments<T extends { readonly passage: AgentPassage }>(
-  target: T[],
-  seenDocs: Set<string>,
-  items: readonly T[],
-): void {
-  for (const item of items) {
-    if (seenDocs.has(item.passage.documentId)) continue;
-    seenDocs.add(item.passage.documentId);
-    target.push(item);
-  }
-}
-
 /**
- * Selects the ordered Passages for one workbook cell when the row ran one or more per-cell
- * fallback searches: puts covering Passages first (at most one per Document) and keeps Passages
- * from any other Document so a restatement or contradiction in another file is never dropped.
+ * Selects the ordered Passages for one workbook cell from its searched Passages:
+ * keeps every Passage that holds the cell's row label (covering Passages first, then all other
+ * row-matching Passages — including same-Document corrections and other-Document restatements),
+ * dropping non-row noise so a row stays whole without losing evidence. When no Passage holds the
+ * row label (or the cell has no row label), keeps every searched Passage unchanged.
  */
 export function selectPassagesForWorkbookCell<T extends { readonly passage: AgentPassage }>(
   sentence: AgentCheckSentence,
-  base: readonly T[],
-  extras: readonly T[],
-  rowHasFallbacks: boolean,
+  searched: readonly T[],
 ): T[] {
-  if (!rowHasFallbacks) return [...base];
-  const primary = extras.length > 0 ? extras : base;
+  if (!sentence.row?.trim() || searched.length === 0) return [...searched];
   const covering: T[] = [];
   const rowMatching: T[] = [];
-  const other: T[] = [];
-  for (const item of primary) {
+  for (const item of searched) {
     if (workbookPassagesCoverCell(sentence, [item.passage])) covering.push(item);
     else if (passageHoldsRow(item.passage, sentence)) rowMatching.push(item);
-    else other.push(item);
   }
-  if (covering.length > 0) {
-    const picked: T[] = [];
-    const seenDocs = new Set<string>();
-    addUnseenDocuments(picked, seenDocs, covering);
-    addUnseenDocuments(picked, seenDocs, rowMatching);
-    addUnseenDocuments(picked, seenDocs, other);
-    if (extras.length > 0) addUnseenDocuments(picked, seenDocs, base);
-    return picked;
-  }
-  const ordered = [...rowMatching, ...other];
-  if (extras.length > 0) {
-    const seenDocs = new Set(ordered.map((item) => item.passage.documentId));
-    addUnseenDocuments(ordered, seenDocs, base);
-  }
-  return ordered;
+  if (covering.length === 0 && rowMatching.length === 0) return [...searched];
+  return [...covering, ...rowMatching];
 }

@@ -82,3 +82,15 @@ export function sameFirstWorkbookRow(
     placed.every((each) => workbookRowKeyOf(each.cell) === firstRow)
   );
 }
+
+/** Whether a partial fit stopped in the middle of the page's very first workbook row. */
+export function splitFirstWorkbookRow(
+  placed: readonly { cell?: string }[],
+  entries: readonly { sentence: { cell?: string } }[],
+  consumed: number,
+  tooLongCount: number,
+): boolean {
+  if (tooLongCount > 0 || consumed <= 0 || consumed >= entries.length) return false;
+  const next = entries[consumed]?.sentence;
+  return next !== undefined && sameFirstWorkbookRow(placed, next);
+}
