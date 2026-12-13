@@ -162,8 +162,11 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
   }
 
   return {
-    async addDocuments(paths) {
-      const result = await callBridge<{ documents: { id: string }[] }>("addDocuments", [paths]);
+    async addDocuments(paths, options) {
+      const result = await callBridge<{ documents: { id: string }[] }>(
+        "addDocuments",
+        options ? [paths, options] : [paths],
+      );
       return result.documents.map((doc) => doc.id);
     },
     addLinkedFolder: (path) => callBridge("addLinkedFolder", [path]),

@@ -81,6 +81,8 @@ export interface DedicatedShapeContext {
   dryRun: boolean;
   repeats: number;
   langs: readonly PromptLang[];
+  docCounts?: readonly number[];
+  questions?: number;
   mode?: LiveConversationMode;
   model?: string;
   timeoutMs: number;
