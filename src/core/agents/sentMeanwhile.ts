@@ -17,7 +17,9 @@ export const checkTaskAtDelivery = (
 /**
  * How a run hands its AI the requests sent while it goes (#3765), oldest first. A Check sent
  * meanwhile carries the Note's check data as one asked on its own does, drawn before it is handed,
- * and the requests after it wait for it (#4343). One its AI has not taken can be taken back.
+ * and the requests after it wait for it. A request of another Note is never handed: the run's grant
+ * is its own Note's, so that one and those after it go once the run ends, in a request of their own
+ * (#4343). One its AI has not taken can be taken back.
  */
 export function createSentHanding<E extends SentRequest>(deps: {
   sent: E[];
@@ -25,6 +27,8 @@ export function createSentHanding<E extends SentRequest>(deps: {
   /** Whether this run's program and Note take check data with a Check. */
   drawsChecks(): boolean;
   drawCheck(again: boolean): Promise<string | null>;
+  /** Whether it is of the run's own Note. */
+  goesHere(entry: E): boolean;
   log: Logger;
 }) {
   let write: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
@@ -49,6 +53,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
     if (!write) return;
     for (const entry of deps.sent) {
       if (handed.has(entry)) continue;
+      if (!deps.goesHere(entry)) return;
       const { purpose } = entry;
       if (purpose?.kind === "check" && entry.checkTask === undefined && deps.drawsChecks()) {
         if (!drawing.has(entry)) {
@@ -75,6 +80,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
     end(): void {
       write = null;
       withdraw = null;
+      handed.clear();
     },
     /** Takes back a request sent meanwhile that its AI has not taken; whether it did. */
     takeBack(turnId: string, told: () => void): boolean {

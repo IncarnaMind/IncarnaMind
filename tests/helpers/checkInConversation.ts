@@ -169,24 +169,43 @@ export async function setup(
   for (const program of extra.programs ?? ["antigravity"]) {
     await core.setOwnAiProgram(program as Parameters<typeof core.setOwnAiProgram>[0], true);
   }
-  const mind = await core.createMind({ title: "Kestrel notes", folderId: bay.id });
-  const client = await connectToMind(core, mind.id);
-  const blocks = [note(FERRY), note(OFFICE)];
-  writeMind(client, blocks);
-  await client.settled();
-  await core.chooseNoteMode(mind.id, null, "auto");
+  /** A Note of the two Harbour sentences in the Folder. */
+  const addNote = async (title: string) => {
+    const mind = await core.createMind({ title, folderId: bay.id });
+    const client = await connectToMind(core, mind.id);
+    const blocks = [note(FERRY), note(OFFICE)];
+    writeMind(client, blocks);
+    await client.settled();
+    await core.chooseNoteMode(mind.id, null, "auto");
+    return { mindId: mind.id, blockIds: blocks.map((each) => String(each.attrs?.id)) };
+  };
+  const { mindId, blockIds } = await addNote("Kestrel notes");
   const ends: OwnAiCheckEnd[] = [];
   core.on("agents.ownCheck", (end) => ends.push(end));
   const told: OwnAiCheckStarted[] = [];
   core.on("agents.ownCheckStarted", (each) => told.push(each));
-  const press = (again = false) =>
-    core.checkItem({ item: { kind: "note", mindId: mind.id }, ...(again && { again: true }) });
-  const states = async () =>
-    (await core.checkStates([{ kind: "note", mindId: mind.id }])).map(
+  const pressOn = (id: string, again = false) =>
+    core.checkItem({ item: { kind: "note", mindId: id }, ...(again && { again: true }) });
+  const statesOf = async (id: string) =>
+    (await core.checkStates([{ kind: "note", mindId: id }])).map(
       (each) => `${each.kind} ${each.done}/${each.total}`,
     );
-  const blockIds = blocks.map((each) => String(each.attrs?.id));
-  return { core, harbour, bay, mindId: mind.id, blockIds, ends, told, press, states };
+  const press = (again = false) => pressOn(mindId, again);
+  const states = () => statesOf(mindId);
+  return {
+    core,
+    harbour,
+    bay,
+    mindId,
+    blockIds,
+    ends,
+    told,
+    press,
+    states,
+    addNote,
+    pressOn,
+    statesOf,
+  };
 }
 
 export const startedIn = (start: CheckItemStart) => {

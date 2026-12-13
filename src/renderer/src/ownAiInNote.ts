@@ -1217,11 +1217,16 @@ export async function editHeldInNote(
     editingHere.delete(turnId);
     if (edit.kind === "save" && held) {
       const prior = sentHere.get(turnId);
+      // As the core keeps it: a Check whose words became another question is that question (#4343).
+      const purpose =
+        prior?.purpose?.kind === "check" && prior.words.trim() !== edit.words.trim()
+          ? undefined
+          : prior?.purpose;
       sentHere.set(turnId, {
         words: edit.words,
         quote: "",
         selection: null,
-        ...(prior?.purpose && { purpose: prior.purpose }),
+        ...(purpose && { purpose }),
       });
     }
     readAgain();

@@ -383,3 +383,107 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+// protects=#4343: with one conversation shared by two Notes (ADR-0034), a Check pressed in one Note while the other Note's request runs there waits behind it, says Queued…, and then checks the Note it was pressed in, the other Note keeping its own marks, in English and Chinese; fails_when=the press fails at once as busy, or the Check runs against the other Note
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a Check pressed while another Note's request runs in their conversation waits, then checks its own Note (#4343, ${language})`, async () => {
+    test.setTimeout(300_000);
+    const doc = join(sources, "Harbour.md");
+    await writeFile(doc, `# Harbour\n\n${FERRY}\n\n${OFFICE}\n`);
+    const hold = join(ownBin, "hold");
+    const agy = await installAcpDryRunShim(ownBin, { INCARNAMIND_DRY_PROMPT_HOLD_FILE: hold });
+    const { app, window } = await launchApp(dataDir, {
+      extraEnv: { INCARNAMIND_TEST_OWN_ANTIGRAVITY: agy },
+    });
+    const zh = language === "zh-CN";
+    const harbour = zh ? "港口笔记" : "Harbour notes";
+    const tide = zh ? "潮汐笔记" : "Tide notes";
+    const queued = zh ? "排队中…" : "Queued…";
+    try {
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setLanguage(window, language);
+      await setWindowSize(app, window, 1440, 900);
+      const bridge = await core(window);
+      const folderId = await bridge.evaluate(async (incarnamind, file) => {
+        const folder = await incarnamind.createLibraryGroup({
+          name: "Kestrel Bay",
+          description: "",
+        });
+        await incarnamind.addDocuments([file], { groupId: folder.id });
+        await incarnamind.setOwnAiProgram("antigravity", true);
+        return folder.id;
+      }, doc);
+      await expectReadyDocuments(window, 1);
+      const stateOf = async (mindId: string) => {
+        const [state] = await bridge.evaluate(
+          (c, id) => c.checkStates([{ kind: "note", mindId: id }]),
+          mindId,
+        );
+        return state ? `${state.kind} ${state.done}/${state.total}` : "none";
+      };
+      const turnsOf = (mindId: string) =>
+        bridge.evaluate((c, id) => c.noteTurnsForMind(id), mindId);
+      const landed = (mindId: string, count: number) =>
+        expect
+          .poll(
+            async () => (await turnsOf(mindId)).filter((each) => each.outcome === "landed").length,
+            { timeout: 60_000 },
+          )
+          .toBe(count);
+      const shown = async (name: string) => {
+        await motionSettled(window);
+        await test.info().attach(`${name} (${language})`, {
+          body: await window.screenshot(),
+          contentType: "image/png",
+        });
+      };
+      const first = await writeNote(window, harbour, [{ text: FERRY }, { text: OFFICE }], {
+        folderId,
+      });
+      const second = await writeNote(window, tide, [{ text: FERRY }, { text: OFFICE }], {
+        folderId,
+      });
+
+      // The stand-in asks to run a command on a question; in auto the program goes on by itself.
+      await bridge.evaluate((c, id) => c.chooseNoteMode(id, null, "auto"), first);
+      await openKestrelNote(window, first);
+      await askInNote(window, zh ? "第一班渡轮几点开？" : "When does the first crossing leave?");
+      await landed(first, 1);
+      await openKestrelNote(window, second);
+      await askInNote(window, zh ? "办公室几点开门？" : "When does the office open?");
+      await landed(second, 1);
+      await checkNote(window);
+      await expect.poll(() => stateOf(second), { timeout: 60_000 }).toBe("checked 2/2");
+
+      await writeFile(hold, "");
+      const { box } = await askInNote(
+        window,
+        zh ? "北码头有氢能加注泊位吗？" : "Is there a hydrogen fuel berth at the north quay?",
+      );
+      await expect(box.getByTestId("note-ask-stop")).toBeVisible({ timeout: 15_000 });
+      await openKestrelNote(window, first);
+      await checkNote(window);
+      await expect(noteCheck(window)).toHaveText(queued);
+      await shown("waiting behind the other Note's request");
+
+      await rm(hold, { force: true });
+      await expect.poll(() => stateOf(first), { timeout: 60_000 }).toBe("checked 2/2");
+      await expect(noteCheck(window)).toHaveAttribute("data-state", "checked");
+      expect(await stateOf(second)).toBe("checked 2/2");
+      const checksOf = async (mindId: string) =>
+        (await turnsOf(mindId)).filter((each) => each.purpose?.kind === "check");
+      expect(await checksOf(first)).toEqual([
+        expect.objectContaining({ mindTitle: harbour, outcome: "landed" }),
+      ]);
+      expect(await checksOf(second)).toEqual([
+        expect.objectContaining({ mindTitle: tide, outcome: "landed" }),
+      ]);
+      await shown("checked in its own Note");
+    } finally {
+      await rm(hold, { force: true });
+      await app.close();
+    }
+  });
+}

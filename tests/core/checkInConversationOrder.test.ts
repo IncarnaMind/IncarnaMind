@@ -10,6 +10,7 @@ import {
   isNoteConversationClient,
   isSealedCheckClient,
 } from "../../src/core/agents/clientDefinitions";
+import { InvalidInputError } from "../../src/core/errors";
 import { buildAgentShim } from "../helpers/agents";
 import {
   checkEvery,
@@ -116,6 +117,35 @@ describe("the Note's conversation Check, in any order (#4343)", () => {
     expect(ends).toEqual([]);
     expect(await core.noteTurnsForMind(mindId)).toEqual([]);
     expect((await states())[0]).not.toMatch(/^checking/);
+  }, 90_000);
+
+  // protects=#4343: Stop pressed while the press looks for a program, which then finds none installed, answers stopped, not that the program is missing; fails_when=the press the User stopped reports a missing program
+  it("answers stopped when Stop comes while it finds no program", async () => {
+    const choosing = gate();
+    let held = false;
+    const run = makeRunner(checkEvery);
+    const { core, mindId, ends, told, press } = await setup(run.adapter);
+    run.adapter.installed = async () => {
+      held = true;
+      await choosing.opened;
+      return false;
+    };
+    const pressed = press();
+    await expect.poll(() => held, SECONDS).toBe(true);
+    await core.stopItemCheck({ kind: "note", mindId });
+    choosing.open();
+
+    expect(await pressed).toMatchObject({ kind: "own-ai", start: { kind: "stopped" } });
+    expect(run.runs).toHaveLength(0);
+    expect(told).toEqual([]);
+    expect(ends).toEqual([]);
+  }, 90_000);
+
+  // protects=#4343: a request with no input at all is refused as one, whichever program the User has; fails_when=it throws a TypeError reading the missing request
+  it("refuses a request with no input as an invalid one", async () => {
+    const { core } = await setup(makeRunner(checkEvery).adapter);
+    const none = undefined as unknown as Parameters<typeof core.askInNote>[0];
+    await expect(core.askInNote(none)).rejects.toBeInstanceOf(InvalidInputError);
   }, 90_000);
 
   // protects=#4343: Send now on a waiting Check hands its program the Note's check data as an unsteered Check does, so the Check it runs lands its marks; fails_when=the steered request carries no sentences, rules or Passages

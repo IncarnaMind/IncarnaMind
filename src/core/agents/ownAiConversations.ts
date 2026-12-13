@@ -1988,12 +1988,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
 
+    // A Check stays its own Note's wherever it waits (#4343); another request sent into a run of
+    // another Note is a follow-up about that Note, as the input says while it runs (#3731).
     const into = (
       pairing: AgentPairing,
       conversationId: string,
-      targetMindId: string,
+      runningMindId: string,
     ): NoteRequestStart => {
-      if (options.lifetime.aborted || options.heldBack(pairing, targetMindId))
+      const heldMindId = purpose?.kind === "check" ? mindId : runningMindId;
+      if (options.lifetime.aborted || options.heldBack(pairing, heldMindId))
         return { kind: "link" };
       const targetClient = clientOf(pairing);
       if (model !== undefined && !targetClient) {
@@ -2002,20 +2005,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const queuedModel = targetClient
         ? model !== undefined
           ? resolveExplicitModel(targetClient, model)
-          : resolveStoredModel(targetMindId, conversationId, pairing.id, targetClient)
+          : resolveStoredModel(heldMindId, conversationId, pairing.id, targetClient)
         : undefined;
       if (isDeleting(conversationId) || (quote !== "" && !reviseProposal) || selection !== null)
         return { kind: "busy", pairing };
       const turnId = options.newId();
       const at = options.now();
       // By the time the AI takes a held request, the Check it was sent during may have ended.
-      const checkAtSend = options.checkInProgress?.(targetMindId);
-      const noteTitle = options.titleOf(targetMindId);
-      const turnRequest = requestFor(pairing, targetMindId);
+      const checkAtSend = options.checkInProgress?.(heldMindId);
+      const noteTitle = options.titleOf(heldMindId);
+      const turnRequest = requestFor(pairing, heldMindId);
       insertTurn(
         turnId,
         conversationId,
-        targetMindId,
+        heldMindId,
         noteTitle,
         turnRequest,
         reviseProposal ? quote : "",
@@ -2028,7 +2031,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         {
           turnId,
           conversationId,
-          mindId: targetMindId,
+          mindId: heldMindId,
           words: turnRequest,
           pairing,
           model: queuedModel,
@@ -2984,7 +2987,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
-    const sent: (SentRequest & { words: string } & SentMeta)[] = [];
+    const sent: (SentRequest & { words: string; mindId: string } & SentMeta)[] = [];
     const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
       const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
       entry.words = wordsNow;
@@ -3020,6 +3023,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       promptFor: promptForSent,
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
+      goesHere: (entry) => entry.mindId === mindId,
       log: options.log,
     });
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
@@ -3710,7 +3714,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!carrying) {
         let firstWords: string;
         try {
-          firstWords = first.fix ? fixWordsFor(pairing.id, mindId, first.fix) : first.words;
+          firstWords = first.fix ? fixWordsFor(pairing.id, first.mindId, first.fix) : first.words;
         } catch (error) {
           options.log.warn("agents.ownAiConversation.carriedFormatFailed", {
             turnId: first.turnId,
@@ -3726,7 +3730,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           [firstWords, options.now(), first.turnId],
         );
         carrying = begin({
-          mindId,
+          mindId: first.mindId,
           pairing,
           turnId: first.turnId,
           conversation: conversationById(conversation.id) ?? conversation,
@@ -4198,10 +4202,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       waiting.give(answer);
     };
     turn.live.send = (id, sentWords, meta = {}) => {
-      const checkAtSend = meta.checkAtSend ?? options.checkInProgress?.(mindId);
+      const entryMindId = meta.mindId ?? mindId;
+      const checkAtSend = meta.checkAtSend ?? options.checkInProgress?.(entryMindId);
       const entry: (typeof sent)[number] = {
         turnId: id,
         words: sentWords,
+        mindId: entryMindId,
         ...(meta.scope && { scope: meta.scope }),
         ...(meta.fixAsk && { fixAsk: true as const }),
         ...(meta.fix !== undefined && { fix: meta.fix }),
@@ -5626,10 +5632,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!discarded) return false;
       options.changed?.(conversationId);
       if (!wasHeld) return true;
-      if (unhold(conversationId, turnId)) {
-        askers.delete(turnId);
-        windowless.delete(turnId);
-      }
+      unhold(conversationId, turnId);
+      askers.delete(turnId);
+      windowless.delete(turnId);
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
@@ -6405,6 +6410,8 @@ interface TurnRunRecord {
 }
 
 interface SentMeta {
+  /** The Note it was asked from, when not the run's own. */
+  mindId?: string;
   scope?: SearchScope;
   fixAsk?: true;
   fix?: NoteFixRequest;

@@ -69,8 +69,8 @@ const outcomeOf = (event: NoteTurnEvent): Outcome | null => {
   return { outcome: "failed", problem: problemOf(event.problem) };
 };
 
-export const isCheckRequest = (input: Pick<NoteRequestInput, "purpose">): boolean =>
-  input.purpose?.kind === "check";
+export const isCheckRequest = (input: Pick<NoteRequestInput, "purpose"> | undefined): boolean =>
+  input?.purpose?.kind === "check";
 
 export function createConversationNoteChecks(options: ConversationNoteChecksOptions) {
   const running = new Map<string, Asked>();
@@ -179,15 +179,18 @@ export function createConversationNoteChecks(options: ConversationNoteChecksOpti
     const pairing = (await options.candidates(mindId)).find(
       (each) => pairingId === undefined || each.id === pairingId,
     );
-    if (!pairing) return null;
     if (stopping.has(mindId)) return { kind: "stopped" };
+    if (!pairing) return null;
+    // While a request of another Note runs in the conversation, the Check waits behind it there, as
+    // a typed one does: the conversation is the User's across Notes (ADR-0034).
     const { start, followed } = await askAsCheck({
       mindId,
       pairingId: pairing.id,
       words: options.words(),
       purpose: { kind: "check", ...(again && { again: true }) },
+      intoRunning: true,
     });
-    if (start.kind === "link") return null;
+    if (start.kind === "link") return stopping.has(mindId) ? { kind: "stopped" } : null;
     if (start.kind === "problem") {
       return {
         kind: "problem",
