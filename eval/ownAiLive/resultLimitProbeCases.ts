@@ -161,8 +161,9 @@ const OVER_LIMIT_NOTICE_RE =
  */
 export function toolResultLooksCut(text: string): boolean {
   if (TRUNCATION_NOTICE_RE.test(text) || OVER_LIMIT_NOTICE_RE.test(text)) return true;
+  // Only a result that is JSON can come back as JSON cut short: a refusal is words.
   const first = text.indexOf("{");
-  if (first === -1) return false;
+  if (first === -1 || text.slice(0, first).trim() !== "") return false;
   try {
     JSON.parse(text.slice(first, text.lastIndexOf("}") + 1));
     return false;

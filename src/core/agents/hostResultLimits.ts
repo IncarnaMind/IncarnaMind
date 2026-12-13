@@ -110,10 +110,12 @@ interface HostLimits {
   /** A part's, where IncarnaMind starts the program for a Note's conversation (#3970). */
   readonly started?: ResultBound;
   /**
-   * The most of a stopped meeting's Transcript put whole into a Write notes request (#4341); none:
-   * `result`, the bound it was read under before it had one of its own.
+   * The most UTF-8 bytes of a stopped meeting's Transcript, as a Write notes request carries it
+   * with its sentence handles (#4341); none: it goes only when `result` holds it whole.
    */
-  readonly transcriptPreload?: ResultBound;
+  readonly transcriptPreload?: number;
+  /** The most UTF-8 bytes of a whole request, past which the program cuts it without saying (#4341). */
+  readonly request?: number;
 }
 
 /**
@@ -132,6 +134,8 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
     // conversation starts none older than 2.1.248). Ten long Documents then come in two parts, not
     // eleven, each far inside the 1M tokens its models hold by default (#3970).
     started: { tokens: 144_000, bytes: 288_000, ceiling: true, declaredChars: 300_000 },
+    // It took every request whole up to 512 kB, English and Chinese alike (#4341).
+    transcriptPreload: 288_000,
   },
   // Past `tool_output_token_limit`, 10,000 tokens counted as UTF-8 bytes / 4, the middle of a
   // result is cut out, and Codex 0.170.0 caps default `exec` and yielded `wait` at 10,000 tokens
@@ -153,9 +157,13 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
   // Antigravity keeps MCP tool results whole up to 10,000 UTF-8 bytes of result text and cuts
   // larger results to ~4,848 bytes (#4339); keep both single-call results and parts inside
   // `ANTIGRAVITY_RESULT_BYTES`.
+  // A request, though, it took whole up to 176 kB and cut silently from 192 kB, the same in
+  // English and Chinese at the same bytes (Antigravity 1.5.20, #4341).
   antigravity: {
     result: ANTIGRAVITY_RESULT_BOUND,
     parts: ANTIGRAVITY_RESULT_BOUND,
+    transcriptPreload: 120_000,
+    request: 160_000,
   },
 };
 
@@ -165,11 +173,20 @@ export function resultBoundFor(client: string | null | undefined): ResultBound {
 }
 
 /**
- * The bound a stopped meeting's Transcript must fit whole to go into a Write notes request for the
- * connected AI program (#4341); a larger one is read with `read_passages` instead.
+ * The most UTF-8 bytes a stopped meeting's Transcript may take in a Write notes request to the
+ * connected AI program (#4341); undefined: it goes when `resultBoundFor` holds it whole. A larger
+ * one is read with `read_passages` instead.
  */
-export function transcriptPreloadBoundFor(client: string | null | undefined): ResultBound {
-  return (client ? HOST_LIMITS[client]?.transcriptPreload : undefined) ?? resultBoundFor(client);
+export function transcriptPreloadBytesFor(client: string | null | undefined): number | undefined {
+  return client ? HOST_LIMITS[client]?.transcriptPreload : undefined;
+}
+
+/**
+ * The most UTF-8 bytes of a whole request to the connected AI program, its instructions with it
+ * (#4341); undefined: the program takes any request IncarnaMind makes whole.
+ */
+export function requestBytesFor(client: string | null | undefined): number | undefined {
+  return client ? HOST_LIMITS[client]?.request : undefined;
 }
 
 /**

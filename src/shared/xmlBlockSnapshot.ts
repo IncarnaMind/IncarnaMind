@@ -10,6 +10,7 @@ import {
 } from "../core/api";
 import { keyedMarkOf } from "./markKeys";
 import { readProposalAttribute, readProposalRef } from "./proposals";
+import { canonicalize, stableJson } from "./stableJson";
 
 export interface XmlTextRunSnapshot {
   text: string;
@@ -28,18 +29,6 @@ const MASK_64 = 0xffff_ffff_ffff_ffffn;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (!isRecord(value)) return value;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value).sort()) {
-    if (value[key] !== undefined) out[key] = canonicalize(value[key]);
-  }
-  return out;
-}
-
-const stableJson = (value: unknown): string => JSON.stringify(canonicalize(value));
 
 function hash64(text: string, seed: bigint, prime: bigint): string {
   let h = seed;

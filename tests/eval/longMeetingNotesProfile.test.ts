@@ -21,7 +21,7 @@ afterEach(async () => {
   }
 });
 
-async function runDryProfile(program: "claude-code" | "antigravity") {
+async function runDryProfile(program: "claude-code" | "antigravity", minutes?: string) {
   const dir = await mkdtemp(join(tmpdir(), `long-meeting-eval-${program}-`));
   createdDirs.push(dir);
   const outMd = join(dir, "report.md");
@@ -40,7 +40,12 @@ async function runDryProfile(program: "claude-code" | "antigravity") {
       "--out",
       outMd,
     ],
-    { cwd: REPO_ROOT, encoding: "utf8", timeout: 240_000 },
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      timeout: 240_000,
+      env: { ...process.env, ...(minutes !== undefined && { EVAL_LONG_MEETING_MINUTES: minutes }) },
+    },
   );
   const outJson = join(dir, "report.json");
   const raw = await readFile(outJson, "utf8").catch(() => {
@@ -55,6 +60,16 @@ async function runDryProfile(program: "claude-code" | "antigravity") {
 }
 
 describe("the long meeting's speech (#4341)", () => {
+  test("a one-minute meeting still holds each fact in a third of its own", () => {
+    const transcript = longMeetingTranscript(1);
+    expect(new Set(transcript.facts.map((fact) => fact.lineIndex)).size).toBe(3);
+    for (const fact of transcript.facts) {
+      expect(Math.floor((fact.lineIndex * 3) / transcript.lines.length)).toBe(fact.third);
+      expect(transcript.lines[fact.lineIndex]).toBe(fact.text);
+      expect(fact.lineIndex % 2).toBe(fact.side === "me" ? 0 : 1);
+    }
+  });
+
   test.each([10, 30, 60])(
     "a %i-minute meeting has that much speech, a fact in each third",
     (minutes) => {
@@ -92,9 +107,10 @@ describe("a tool result that came back cut (#4341)", () => {
         "Error: MCP tool response (31000 tokens) exceeds maximum allowed tokens (25000).",
       ),
     ).toBe(true);
+    expect(toolResultLooksCut("Refused: {mindId} is not a Note shared with you.")).toBe(false);
   });
 
-  test("is counted once per tool call from either program's wire", () => {
+  test("is counted once per tool call from each program's wire", () => {
     const results = summarizeWireToolResults([
       { kind: "tool_call", toolCallId: "a" },
       {
@@ -113,8 +129,18 @@ describe("a tool result that came back cut (#4341)", () => {
         toolCallId: "d",
         output: { content: [{ type: "text", text: '{"pas' }] },
       },
+      {
+        kind: "codex.toolResult",
+        toolCallId: "e",
+        output: { content: [{ type: "text", text: '{"ok":1}' }] },
+      },
+      {
+        kind: "codex.toolResult",
+        toolCallId: "f",
+        output: { content: [{ type: "text", text: '{"passages":[' }] },
+      },
     ]);
-    expect(results).toEqual({ seen: 4, cut: 2, cutToolCallIds: ["b", "d"] });
+    expect(results).toEqual({ seen: 6, cut: 3, cutToolCallIds: ["b", "d", "f"] });
   });
 });
 
@@ -133,26 +159,35 @@ describe("eval:live:profile --shapes long-meeting-notes (#4341)", () => {
       expect(run.toolResultsCut).toBe(0);
       expect(run.modelRequests).toBeGreaterThan(0);
     }
-    const [ten, thirty, sixty] = report.runs;
-    expect(ten?.preloaded).toBe(true);
-    expect(ten?.readCalls).toBe(0);
-    expect(thirty?.preloaded).toBe(false);
-    expect(sixty?.preloaded).toBe(false);
-    expect(sixty?.readCalls).toBeGreaterThan(0);
+    for (const run of report.runs) {
+      expect(run.preloaded).toBe(true);
+      expect(run.readCalls).toBe(0);
+    }
+    expect(report.runs[2]?.preloadedBytes).toBeLessThanOrEqual(288_000);
     expect(markdown).toContain("| 60 min | 386 / 8689 |");
   }, 300_000);
 
-  test("reads the Transcript in parts under Antigravity's smaller result bound", async () => {
+  test("puts each Transcript in Antigravity's request, the 60-minute one under 120,000 bytes", async () => {
     const { status, output, report } = await runDryProfile("antigravity");
     expect(status, output).toBe(0);
     for (const run of report.runs) {
       expect(run.errors).toEqual([]);
-      expect(run.preloaded).toBe(false);
+      expect(run.preloaded).toBe(true);
+      expect(run.readCalls).toBe(0);
       expect(run.citesLastThird).toBe(true);
+      expect(run.requestBytes ?? Number.POSITIVE_INFINITY).toBeLessThan(160_000);
     }
-    const reads = report.runs.map((run) => run.readCalls);
-    expect(reads[0]).toBeGreaterThan(1);
-    expect(reads[1]).toBeGreaterThan(reads[0] ?? 0);
-    expect(reads[2]).toBeGreaterThan(reads[1] ?? 0);
+    expect(report.runs[2]?.preloadedBytes).toBeLessThanOrEqual(120_000);
+  }, 300_000);
+
+  test("runs a length asked twice in folders of its own, a one-minute meeting with its three facts", async () => {
+    const { status, output, report } = await runDryProfile("claude-code", "1,1");
+    expect(status, output).toBe(0);
+    expect(report.runs.map((run) => run.minutes)).toEqual([1, 1]);
+    for (const run of report.runs) {
+      expect(run.errors).toEqual([]);
+      expect(run.missingLines).toBe(0);
+      expect(run.citationsByThird.every((count) => count > 0)).toBe(true);
+    }
   }, 300_000);
 });

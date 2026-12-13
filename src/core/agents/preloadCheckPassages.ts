@@ -29,6 +29,8 @@ export interface PreparedPreloadDelivery<R> {
   mindTitle: string;
   taskJson: string;
   plainFallbackJson: string | null;
+  /** The rules that go with `taskJson`, and with `plainFallbackJson`. */
+  sent: R | undefined;
   plainSent: R | undefined;
   passageDocIds: readonly string[];
   passageVersions: ReadonlyMap<string, string | undefined>;
@@ -239,12 +241,14 @@ export function createPreparedPreloadDelivery<R>(
   task: { title: string; passages?: readonly { documentId: string }[] },
   plainFallback: { task: object; sent: R | undefined } | null,
   passageVersions: ReadonlyMap<string, string | undefined> = new Map(),
+  sent?: R,
 ): PreparedPreloadDelivery<R> {
   return {
     mindId,
     mindTitle: task.title,
     taskJson: JSON.stringify(task),
     plainFallbackJson: plainFallback ? JSON.stringify(plainFallback.task) : null,
+    sent,
     plainSent: plainFallback?.sent,
     passageDocIds: [...new Set((task.passages ?? []).map((each) => each.documentId))],
     passageVersions,
@@ -257,14 +261,15 @@ export function createPreparedPreloadDelivery<R>(
  * Revalidates live Document reach and content versions right before prompt delivery and records
  * session disclosure plus activity rows once when Passage text is sent (whether or not the AI
  * later claims the offer). Falls back to the plain no-Passages offer if any offered Document left
- * reach or changed since draw (#4213, #4253).
+ * reach or changed since draw (#4213, #4253). Each delivery says which rules went with it: a
+ * second attempt can send the offer a first one fell back from (#4341).
  */
 export function resolvePreparedPreloadDelivery<R>(
   prepared: PreparedPreloadDelivery<R>,
   liveReach: ReadonlySet<string>,
   liveVersions: ReadonlyMap<string, string | undefined>,
   callbacks: {
-    onFallback(plainSent: R | undefined): void;
+    onSent(sent: R | undefined): void;
     onDisclose(docIds: readonly string[], passageCount: number): void;
   },
   record = true,
@@ -278,12 +283,15 @@ export function resolvePreparedPreloadDelivery<R>(
       liveVersions.get(id) === prepared.passageVersions.get(id),
   );
   if (!fresh) {
-    if (record) callbacks.onFallback(prepared.plainSent);
+    if (record) callbacks.onSent(prepared.plainSent);
     return prepared.plainFallbackJson;
   }
-  if (record && !prepared.delivered) {
-    prepared.delivered = true;
-    callbacks.onDisclose(prepared.passageDocIds, prepared.passageCount);
+  if (record) {
+    callbacks.onSent(prepared.sent);
+    if (!prepared.delivered) {
+      prepared.delivered = true;
+      callbacks.onDisclose(prepared.passageDocIds, prepared.passageCount);
+    }
   }
   return prepared.taskJson;
 }
@@ -313,14 +321,21 @@ export async function attachPreloadOfferPassages(params: {
     params.onLoadError(error);
     return null;
   }
-  const attached = tryAttachOfferPassages({
+  return tryAttachOfferPassages({
     entries,
-    givenHow: params.givenHow,
+    givenHow: () => {
+      const given = params.givenHow();
+      return {
+        how: given.how,
+        // The plain offer keeps the rules it was drawn with, before those with Passages replace them.
+        commit: () => {
+          params.onPlainFallback(params.makeCandidate(params.plainSentences, params.plainHow));
+          given.commit();
+        },
+      };
+    },
     buildCandidate: (sentences, passages, candidateHow) =>
       params.makeCandidate(sentences, candidateHow, passages),
     resultFits: params.resultFits,
   });
-  if (attached)
-    params.onPlainFallback(params.makeCandidate(params.plainSentences, params.plainHow));
-  return attached;
 }

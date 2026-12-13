@@ -121,21 +121,18 @@ export interface WireToolResults {
   cutToolCallIds: string[];
 }
 
+const TOOL_RESULT_KINDS = new Set(["tool_call_update", "claude.toolResult", "codex.toolResult"]);
+
 /**
- * Tool results as the program passed them on: ACP `tool_call_update` output and Claude Code's
- * `tool_result` blocks, both logged by `wireTap.mjs`. The dry-run stand-ins call tools out of
- * band, so their runs see none.
+ * Tool results as the program passed them on: ACP `tool_call_update` output, Claude Code's
+ * `tool_result` blocks and Codex's finished `mcpToolCall` items, all logged by `wireTap.mjs`. The
+ * dry-run stand-ins call tools out of band, so their runs see none.
  */
 export function summarizeWireToolResults(entries: readonly RawWireEntry[]): WireToolResults {
   const texts = new Map<string, string>();
   let anonymous = 0;
   for (const entry of entries) {
-    if (
-      (entry.kind !== "tool_call_update" && entry.kind !== "claude.toolResult") ||
-      !entry.output
-    ) {
-      continue;
-    }
+    if (!TOOL_RESULT_KINDS.has(entry.kind ?? "") || !entry.output) continue;
     const text = extractWireToolText(entry.output);
     if (!text) continue;
     const id = entry.toolCallId ?? `anonymous-${anonymous++}`;

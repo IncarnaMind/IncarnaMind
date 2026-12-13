@@ -22,11 +22,11 @@ export const shape: LiveShape = {
     );
     const minutes = minutesWanted();
     const report = await runLongMeetingNotes({
-      async openHost(length) {
-        const runDataDir = join(ctx.workspaceDir, `data-long-meeting-${length}`);
+      async openHost(length, run) {
+        const runDataDir = join(ctx.workspaceDir, `data-long-meeting-${run}-${length}`);
         const host = await ctx.openHost({
           dataDir: runDataDir,
-          appHome: join(ctx.workspaceDir, `app-home-long-meeting-${length}`),
+          appHome: join(ctx.workspaceDir, `app-home-long-meeting-${run}-${length}`),
           sourceOnly: true,
           sourceOnlyReason:
             "--shapes long-meeting-notes requires source mode (omit --app) so it can seed a meeting Transcript.",
