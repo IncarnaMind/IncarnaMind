@@ -1300,4 +1300,136 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
       await agent.close();
     }
   });
+
+  // protects=end-to-end scanned report_check merges adjacent unsure words into one stretch in Chinese and English and joins separate stretches per language via reasonText (#4346); fails_when=adjacent CJK characters or English words split by comma or separate stretches ignore the display language's list separator
+  it("groups adjacent unsure words into one stretch and joins separate stretches per language end to end", async () => {
+    const zhAdjacentLine = "本月门店总客流量环比增长百分之八点六。";
+    const zhSeparateLine = "十二万三千人次中，线上复购率达百分之八点六。";
+    const enAdjacentLine = "The Berth 4 shore-power upgrade cost £2.4 million in total.";
+    const enSeparateLine = "Audit line 55 confirmed £2.4 in depot fees.";
+    const recognizer = recognizerFor({
+      pages: {
+        "1": {
+          lines: [
+            { text: zhAdjacentLine, unsure: ["八点六"] },
+            { text: zhSeparateLine, unsure: ["十二", "八点六"] },
+            { text: enAdjacentLine, unsure: ["£2.4", "million"] },
+            { text: enSeparateLine, unsure: ["55", "£2.4"] },
+          ],
+        },
+      },
+    });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { textRecognizer: recognizer, textRecognitionModelSource: NO_MODEL_FILES },
+      { modelSetUp: false },
+    );
+    const folder = await core.createLibraryGroup({ name: "StretchScans", description: "" });
+    const sources = await createSourceFolder();
+    const pdfPath = join(sources, "Combined-Scan.pdf");
+    await writeFile(pdfPath, buildPdf([{ scan: picture("zh-noisy") }]));
+    const [scanDoc] = await addAndProcess(core, [pdfPath]);
+    if (!scanDoc) throw new Error("Combined-Scan.pdf wasn't added.");
+    await core.assignDocumentGroup(scanDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const readOut = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: scanDoc.id, cited: true },
+        }),
+      );
+      const joined = readOut.passages.map((p) => p.text).join("\n");
+      const handleFor = (line: string) => {
+        const at = joined.indexOf(line);
+        expect(at).toBeGreaterThanOrEqual(0);
+        const found = handlesIn(joined.slice(0, at)).at(-1);
+        if (!found) throw new Error(`Missing handle before ${line}`);
+        return found;
+      };
+      const lines = [zhAdjacentLine, zhSeparateLine, enAdjacentLine, enSeparateLine];
+      const noteMade = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Stretch check",
+            folderId: folder.id,
+            markdown: lines.join("\n\n"),
+          },
+        }),
+      );
+      const task = structured<DrawnTask>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: noteMade.mindId },
+        }),
+      );
+      const reported = structured<ReportOut>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: noteMade.mindId,
+            task: task.task,
+            results: lines.map((line, i) => ({
+              n: task.sentences[i]?.n ?? i + 1,
+              verdict: "supported",
+              cites: [handleFor(line)],
+            })),
+          },
+        }),
+      );
+      expect(reported.unconfirmed).toEqual([]);
+      expect(reported.unreported).toEqual([]);
+
+      const client = await connectToMind(core, noteMade.mindId);
+      await client.settled();
+      const marks = claimSpans(readMind(client), null);
+      const byText = (line: string) => marks.find((m) => m.check.text === line)?.check;
+      const tZh = (
+        key: Parameters<typeof translate>[1],
+        params?: Parameters<typeof translate>[2],
+      ) => translate("zh-CN", key, params);
+      const tEn = (
+        key: Parameters<typeof translate>[1],
+        params?: Parameters<typeof translate>[2],
+      ) => translate("en", key, params);
+
+      const zhAdj = byText(zhAdjacentLine);
+      expect(zhAdj?.detail).toBe("八点六");
+      expect(reasonText(tZh, "zh-CN", "unsure-word", zhAdj?.detail ?? null)).toBe(
+        "无法核对这段引文：扫描件中的\u201c八点六\u201d可能识别有误，请对照原页核对。",
+      );
+
+      const zhSep = byText(zhSeparateLine);
+      expect(reasonText(tZh, "zh-CN", "unsure-word", zhSep?.detail ?? null)).toBe(
+        "无法核对这段引文：扫描件中的\u201c十二、八点六\u201d可能识别有误，请对照原页核对。",
+      );
+      expect(reasonText(tEn, "en", "unsure-word", zhSep?.detail ?? null)).toBe(
+        "Can’t check this quote: the scan may have misread “十二, 八点六”. Check it on the page.",
+      );
+
+      const enAdj = byText(enAdjacentLine);
+      expect(enAdj?.detail).toBe("£2.4 million");
+      expect(reasonText(tEn, "en", "unsure-word", enAdj?.detail ?? null)).toBe(
+        "Can’t check this quote: the scan may have misread “£2.4 million”. Check it on the page.",
+      );
+
+      const enSep = byText(enSeparateLine);
+      expect(reasonText(tEn, "en", "unsure-word", enSep?.detail ?? null)).toBe(
+        "Can’t check this quote: the scan may have misread “55, £2.4”. Check it on the page.",
+      );
+      expect(reasonText(tZh, "zh-CN", "unsure-word", enSep?.detail ?? null)).toBe(
+        "无法核对这段引文：扫描件中的\u201c55、£2.4\u201d可能识别有误，请对照原页核对。",
+      );
+    } finally {
+      await agent.close();
+    }
+  });
 });

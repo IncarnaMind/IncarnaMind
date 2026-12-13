@@ -3,6 +3,7 @@
  */
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
+import { unsureStretches, unsureWordsDetail } from "../../../shared/unsureWords";
 import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
 import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
@@ -80,10 +81,10 @@ export function evidenceFallbackFor(
   ) {
     const firstUnsure = inScopeUnsure[0];
     if (firstUnsure) {
-      const words = [...new Set(firstUnsure.unsure ?? [])];
+      const stretches = unsureStretches(firstUnsure.quote, firstUnsure.unsure ?? []);
       return {
         reason: "unsure-word",
-        detail: words.length > 0 ? words.join(", ") : null,
+        detail: unsureWordsDetail(stretches),
         evidence: firstUnsure,
         versions: [{ documentId: firstUnsure.documentId, contentHash: firstUnsure.contentHash }],
       };

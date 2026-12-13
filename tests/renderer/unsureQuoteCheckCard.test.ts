@@ -18,6 +18,7 @@ import type { Language } from "../../src/core/language";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { reasonText } from "../../src/shared/claimReason";
 import { translate } from "../../src/shared/i18n";
+import { unsureStretches, unsureWordsDetail, unsureWordsOf } from "../../src/shared/unsureWords";
 
 const PNG_1X1 = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -382,4 +383,135 @@ describe("Check card scan and lookup reasons (#4346)", () => {
       );
     },
   );
+
+  // protects=adjacent unsure words in a quote are named as one stretch in both Chinese and English, separate stretches join with 、 in Chinese and ", " in English, and the Chinese closing quotation mark is U+201D ” (#4346); fails_when=adjacent CJK characters or English words are split by commas, Chinese uses an English comma, or the closing quote is wrong
+  test("groups adjacent unsure words into one stretch and joins separate stretches per language on the Check card", async () => {
+    // Adjacent Chinese characters ("八", "点", "六") read as one stretch "八点六" with U+201C/U+201D quotes.
+    const zhQuote = "本月门店总客流量为十二万三千人次，环比增长百分之八点六。";
+    const zhAdjacentUnsure = ["八", "点", "六"];
+    const zhAdjacentDetail = unsureWordsDetail(unsureStretches(zhQuote, zhAdjacentUnsure));
+    expect(zhAdjacentDetail).toBe("八点六");
+
+    bridgeAnswers.readScannedQuote = async () => ({ from: "scan", unsure: zhAdjacentUnsure });
+    bridgeAnswers.readScannedText = async () => ({
+      documentId: "doc-zh",
+      contentHash: "hash-zh",
+      pages: [
+        {
+          page: 1,
+          text: zhQuote,
+          label: null,
+          unsure: [
+            [zhQuote.indexOf("八"), zhQuote.indexOf("八") + 1],
+            [zhQuote.indexOf("点"), zhQuote.indexOf("点") + 1],
+            [zhQuote.indexOf("六"), zhQuote.indexOf("六") + 1],
+          ],
+          anchors: [
+            {
+              start: 0,
+              end: zhQuote.length,
+              target: "line-1",
+              quad: [0.1, 0.2, 0.9, 0.2, 0.9, 0.28, 0.1, 0.28],
+            },
+          ],
+        },
+      ],
+    });
+    bridgeAnswers.readCitedPage = async () => ({
+      data: PNG_1X1,
+      type: "image/png",
+      width: 100,
+      height: 100,
+    });
+
+    await renderCard({
+      language: "zh-CN",
+      reason: "unsure-word",
+      detail: zhAdjacentDetail,
+      sentence: "本月门店总客流量环比增长百分之八点六。",
+      evidence: {
+        passageId: "p-zh",
+        documentId: "doc-zh",
+        documentName: "三月运营报告",
+        contentHash: "hash-zh",
+        pageFrom: 1,
+        pageTo: 1,
+        location: { kind: "page", from: 1, to: 1 },
+        quote: zhQuote,
+        check: "cant-check",
+        checkReason: "unsure-word",
+        unsure: zhAdjacentUnsure,
+      },
+      documents: [{ id: "doc-zh", name: "三月运营报告", contentHash: "hash-zh" }],
+    });
+    const zhReason = container.querySelector('[data-testid="claim-reason"]')?.textContent ?? "";
+    expect(zhReason).toBe(
+      "无法核对这段引文：扫描件中的\u201c八点六\u201d可能识别有误，请对照原页核对。",
+    );
+    expect(container.querySelector('[data-testid="citation-scan"]')?.textContent).toBe(
+      translate("zh-CN", "citation.scan.unsure.other", { count: 3 }),
+    );
+    expect(
+      [...container.querySelectorAll('[data-testid="citation-unsure-word"]')].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["八", "点", "六"]);
+
+    // Two separate Chinese stretches ("十二" and "八点六") join with Chinese enumeration comma "、".
+    const zhTwoUnsure = ["十", "二", "八", "点", "六"];
+    const zhTwoDetail = unsureWordsDetail(unsureStretches(zhQuote, zhTwoUnsure));
+    bridgeAnswers.readScannedQuote = async () => ({ from: "scan", unsure: zhTwoUnsure });
+    await renderCard({
+      language: "zh-CN",
+      reason: "unsure-word",
+      detail: zhTwoDetail,
+      sentence: "本月门店总客流量环比增长百分之八点六。",
+      evidence: {
+        passageId: "p-zh",
+        documentId: "doc-zh",
+        documentName: "三月运营报告",
+        contentHash: "hash-zh",
+        pageFrom: 1,
+        pageTo: 1,
+        location: { kind: "page", from: 1, to: 1 },
+        quote: zhQuote,
+        check: "cant-check",
+        checkReason: "unsure-word",
+        unsure: zhTwoUnsure,
+      },
+      documents: [{ id: "doc-zh", name: "三月运营报告", contentHash: "hash-zh" }],
+    });
+    expect(container.querySelector('[data-testid="claim-reason"]')?.textContent).toBe(
+      "无法核对这段引文：扫描件中的\u201c十二、八点六\u201d可能识别有误，请对照原页核对。",
+    );
+
+    // Adjacent English words read as one stretch ("£2.4 million"); separate ones join with ", " in EN and "、" in ZH.
+    const enQuote = "Water charges for Q3 totalled £2.4 million across 55 depots.";
+    const enAdjacentDetail = unsureWordsDetail(unsureStretches(enQuote, ["£2.4", "million"]));
+    expect(enAdjacentDetail).toBe("£2.4 million");
+    const enSeparateDetail = unsureWordsDetail(unsureStretches(enQuote, ["£2.4", "55"]));
+    const tEn = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("zh-CN", key, params);
+    expect(reasonText(tEn, "en", "unsure-word", enAdjacentDetail)).toBe(
+      "Can’t check this quote: the scan may have misread “£2.4 million”. Check it on the page.",
+    );
+    expect(reasonText(tEn, "en", "unsure-word", enSeparateDetail)).toBe(
+      "Can’t check this quote: the scan may have misread “£2.4, 55”. Check it on the page.",
+    );
+    expect(reasonText(tZh, "zh-CN", "unsure-word", enSeparateDetail)).toBe(
+      "无法核对这段引文：扫描件中的\u201c£2.4、55\u201d可能识别有误，请对照原页核对。",
+    );
+
+    // Edge cases: repeated earlier character, line-break inside a stretch, and literal bracketed token.
+    expect(unsureStretches("十八万三千人次，环比增长百分之八点六。", ["八", "点", "六"])).toEqual([
+      "八点六",
+    ]);
+    expect(unsureStretches("同比增长百分之八点\n六。", ["八", "点", "六"])).toEqual(["八点六"]);
+    expect(unsureStretches("The upgrade cost £2.4\nmillion.", ["£2.4", "million."])).toEqual([
+      "£2.4 million.",
+    ]);
+    expect(unsureWordsOf(unsureWordsDetail(["[30]"]))).toEqual(["[30]"]);
+  });
 });

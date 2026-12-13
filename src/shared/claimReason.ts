@@ -30,6 +30,7 @@ import { budgetStopOf } from "./readBudget";
 import { signWordOf } from "./signWord";
 import { readingText, twoReadingsOf } from "./twoReadings";
 import { unreadFiguresOf } from "./unreadFigures";
+import { unsureWordReason } from "./unsureWords";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -74,15 +75,12 @@ export function reasonText(
   if (reason === "figures-not-read") return figuresNotReadText(t, detail);
   if (reason === "two-readings") return twoReadingsText(t, language, detail);
   if (reason === "sign-word") return signWordText(t, detail);
+  if (reason === "unsure-word") return unsureWordReason(t, language, detail, params);
   const trimmed = detail?.trim() ?? "";
-  switch (reason) {
-    case "outside-scope":
-    case "beyond-reach":
-    case "signed-out":
-    case "unsure-word":
-      return trimmed === ""
-        ? t(`claim.reason.${reason}.unnamed`)
-        : t(`claim.reason.${reason}`, { detail: trimmed, ...params });
+  if (reason === "outside-scope" || reason === "beyond-reach" || reason === "signed-out") {
+    return trimmed === ""
+      ? t(`claim.reason.${reason}.unnamed`)
+      : t(`claim.reason.${reason}`, { detail: trimmed, ...params });
   }
   if (reason === "plan-limit")
     return trimmed
