@@ -6255,10 +6255,14 @@ export function createAgentAccess(
     };
   };
 
+  const citeBest = (passage: WindowedPassage, terms: readonly string[]) =>
+    citeSentence(passage, bestSentence(passage.text, terms));
+
   /**
    * A Passage as a search result: its text around `quote` when given and found there, else around
    * the sentence that best matches the search, and that sentence's Location when the check finds it
-   * there. No Citation: `cite` makes each one.
+   * there. No Citation: `cite` makes each one. `best` is `citeBest`'s answer for it when already
+   * made.
    */
   const asResult = (
     pairing: AdmittedPairing,
@@ -6267,16 +6271,20 @@ export function createAgentAccess(
     cited: boolean,
     quote?: string,
     ownStart = 0,
+    best?: Citation | null,
   ): AgentPassage => {
     const trimmed = ownStart > 0 && ownStart < passage.text.length;
     const own = trimmed ? passage.text.slice(ownStart) : passage.text;
     const quoted = quote === undefined ? null : citeSentence(passage, quote);
-    const ownSentence = quoted?.check === "found" ? null : bestSentence(own, terms);
+    const known = !trimmed && best !== undefined;
+    const ownSentence = quoted?.check === "found" || known ? null : bestSentence(own, terms);
     const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
     const citation =
       quoted?.check === "found"
         ? quoted
-        : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
+        : known
+          ? best
+          : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
     const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
     const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
@@ -6320,17 +6328,30 @@ export function createAgentAccess(
     const scope = task.drawn?.documentIds ?? [];
     const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
     const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
+    const windowCache = new WeakMap<
+      readonly string[],
+      Map<WindowedPassage, { start: number; end: number; location?: string | null }>
+    >();
     return resolveCheckTaskPassages(publicSentences, {
       scope,
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
       windowFor: (passage, terms) => {
-        const c = citeSentence(passage, bestSentence(passage.text, terms));
+        let byPassage = windowCache.get(terms);
+        if (!byPassage) {
+          byPassage = new Map();
+          windowCache.set(terms, byPassage);
+        }
+        const hit = byPassage.get(passage);
+        if (hit) return hit;
+        const c = citeBest(passage, terms);
         const found = c?.check === "found" ? c : null;
         const loc = found
           ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
           : undefined;
-        return { ...excerptWindow(passage.text, found?.quote ?? null), location: loc };
+        const computed = { ...excerptWindow(passage.text, found?.quote ?? null), location: loc };
+        byPassage.set(passage, computed);
+        return computed;
       },
       refreshScope: () => {
         // What the agent reaches may have changed during the search: only what it reaches now is sent.
