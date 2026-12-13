@@ -18,6 +18,7 @@ import { heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
+import { type CheckedItem, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
 import { heardReplyStart } from "./replyCheck";
@@ -197,6 +198,9 @@ async function follow(
   }
 }
 
+const versionedOf = (item: CheckedItem, hash?: string): CheckedItem =>
+  item.kind === "file" && !item.contentHash && hash ? { ...item, contentHash: hash } : item;
+
 /**
  * Checks the item, one press: its claims found and checked, as the core decides. `pairingId`:
  * on that AI of the User's, in the background. `page`: a Canvas's text, for its first check.
@@ -220,7 +224,13 @@ export async function pressCheck(
       ...(page && { page }),
       ...(allDocuments && { allDocuments: true }),
     });
-    if (runs) setRunning(key, false);
+    if (runs && start.kind !== "refused") {
+      const versioned = versionedOf(item, startHash);
+      noteItemTarget(versioned, start.targetId, item);
+      if (start.kind === "app" || (start.kind === "own-ai" && start.start.kind === "stopped")) {
+        await readCheckDocNow(versioned, start.targetId, item);
+      }
+    }
     return await follow(
       item,
       start,
@@ -245,6 +255,11 @@ export async function checkInBackground(item: CheckItem, pairingId: string): Pro
   if (start.kind === "refused") {
     useAppStore.getState().reportError(new Error(refusalWords(start.made)));
     return true;
+  }
+  if (start.kind === "own-ai" && (item.kind === "file" || item.kind === "canvas")) {
+    const versioned = versionedOf(item, startHash);
+    noteItemTarget(versioned, start.targetId, item);
+    if (start.start.kind === "stopped") await readCheckDocNow(versioned, start.targetId, item);
   }
   return start.kind === "own-ai" && (await follow(item, start, undefined, startHash));
 }
