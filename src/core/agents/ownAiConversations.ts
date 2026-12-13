@@ -1326,12 +1326,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return gone ?? null;
   };
   /**
-   * No run can take the conversation's held messages now: each is kept as never sent. Whether there
-   * was one, which the windows must then hear of. If that can't be written, they stay held, and
-   * none goes by itself: Send now, Edit and Discard still reach each.
+   * No run can take the conversation's held messages now, or those `only` picks: each is kept as
+   * never sent, and the conversation told changed, so a Note's Check waiting there ends (#4343).
+   * Whether there was one, which the windows must then hear of. If that can't be written, they stay
+   * held, and none goes by itself: Send now, Edit and Discard still reach each.
    */
-  const heldUnsent = (conversationId: string): boolean => {
-    const list = held.get(conversationId) ?? [];
+  const heldUnsent = (conversationId: string, only: (each: Held) => boolean = () => true) => {
+    const list = (held.get(conversationId) ?? []).filter(only);
     const ids = list.map((each) => each.turnId);
     if (ids.length === 0) return false;
     // Quitting, the database may be closed; the next start keeps them as never sent.
@@ -1353,11 +1354,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const each of list) each.stays = true;
       return false;
     }
-    held.delete(conversationId);
     for (const id of ids) {
+      unhold(conversationId, id);
       askers.delete(id);
       windowless.delete(id);
     }
+    options.changed?.(conversationId);
     return true;
   };
   /** By conversation, the end of its last request every window was told, while none runs. */
@@ -2883,13 +2885,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   function startHeld(conversationId: string, message: Held): boolean {
     if (isDeleting(conversationId)) return true;
     const conversation = conversationById(conversationId);
-    if (
-      !conversation ||
-      options.lifetime.aborted ||
-      options.heldBack(message.pairing, message.mindId) !== null
-    ) {
-      if (!heldUnsent(conversationId)) return false;
+    const cannot = (each: Held) =>
+      options.lifetime.aborted || options.heldBack(each.pairing, each.mindId) !== null;
+    if (!conversation || cannot(message)) {
+      // Only the messages of a Note the program can't run in now stay unsent; the rest still go (#4343).
+      if (!heldUnsent(conversationId, (each) => !conversation || cannot(each))) return false;
       toldHeld(conversationId);
+      nextHeld(conversationId);
       return true;
     }
     const wordsNow = message.fix
@@ -3687,6 +3689,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           error: error instanceof Error ? error.name : "unknown",
         });
       }
+      options.changed?.(conversation.id);
       return true;
     };
     /**
@@ -3699,7 +3702,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (isDeleting(conversation.id)) return [];
       const can = goesOn && !options.lifetime.aborted && options.heldBack(pairing, mindId) === null;
       if (!can) heldCleared = heldUnsent(conversation.id);
-      return can ? sent.splice(0) : [];
+      // One sent from a Note the program can no longer run in stays, to be kept as never sent (#4343).
+      const goes = sent.filter((each) => can && options.heldBack(pairing, each.mindId) === null);
+      for (const each of goes) sent.splice(sent.indexOf(each), 1);
+      return goes;
     };
     /** Sends on what the run handed on, in a run begun with the first; with none, the oldest held. */
     const handOn = (next: typeof sent) => {
