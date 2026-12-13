@@ -4,11 +4,16 @@
  * Intl.Segmenter a bounded number of times), and asserts live Find does not yank scroll on arrival.
  */
 import { DOMParser } from "linkedom";
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Document, Meeting } from "../../src/core/api";
 import type { ViewerTarget } from "../../src/renderer/src/store";
+import {
+  type LineAnchors,
+  useLineAnchor,
+  useLineAnchors,
+} from "../../src/renderer/src/viewer/lineAnchors";
 import { findTranscriptMatches } from "../../src/renderer/src/viewer/transcriptFind";
 import type { PartRow } from "../../src/renderer/src/viewer/transcriptTurnRows";
 import { wordPieces } from "../../src/renderer/src/viewer/transcriptWords";
@@ -58,7 +63,6 @@ function liveMeeting(lines: number): Meeting {
   return {
     id: "meeting-600",
     mindId: "mind-600",
-    documentId: "doc-600",
     status: "recording",
     startedAt: "2026-10-14T09:00:00.000Z",
     stoppedAt: null,
@@ -68,7 +72,8 @@ function liveMeeting(lines: number): Meeting {
     systemAudioState: "recording",
     systemAudioProblem: null,
     transcript: {
-      state: "transcribing",
+      state: "live",
+      documentId: "doc-600",
       lines,
       problem: null,
       route: "local",
@@ -226,19 +231,15 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     expect(speakerSpy.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
-  // protects=a live Transcript part is one text run, so a turn adds no element per word (Chromium walks every layout object after each layout, so each one slowed every arriving line, #4351), the jump-to-live button stays in the page, hidden, while it records (its coming and going restyled the whole Transcript, #4351), and the words come back once the Meeting stops; fails_when=a live part renders a [data-word] element again, a live turn's text differs from the cue's, the jump button leaves the page while the view follows the newest line, or a stopped Meeting's Transcript loses its word elements (play from a word, split at a word)
-  test("a live part is one text run and a stopped Meeting's words are elements again", async () => {
+  // protects=a live Transcript part is one text run, so a turn adds no element per word (Chromium walks every layout object after each layout, so each one slowed every arriving line, #4351), Pause and Resume leave every line's nodes where they are, the jump-to-live button stays in the page, hidden, while it records (its coming and going restyled the whole Transcript, #4351), and the words come back once the Meeting stops and go again when it records more; fails_when=a live part renders a [data-word] element again, a live turn's text differs from the cue's, Pause or Resume replaces a line's text node, the jump button leaves the page while the view follows the newest line, or a stopped Meeting's Transcript loses its word elements (play from a word, split at a word)
+  test("a live part is one text run, pausing keeps it, and a stopped Meeting's words are elements", async () => {
     const { TranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");
     const { useMeetings } = await import("../../src/renderer/src/meetings");
 
     const recording = liveMeeting(600);
-    const recordingHere = {
-      ...recording,
-      transcript: { ...recording.transcript, state: "live", documentId: "doc-600" },
-    } as unknown as Meeting;
     servedVtt = makeVtt(600);
     await act(async () => {
-      useMeetings.setState({ meetings: [recordingHere] });
+      useMeetings.setState({ meetings: [recording] });
       root?.render(
         createElement(TranscriptView, { document: transcriptDoc("v600"), target: TARGET }),
       );
@@ -260,21 +261,85 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     const jump = container.querySelector('[data-testid="transcript-follow"]');
     expect(jump?.hasAttribute("hidden")).toBe(true);
 
-    const stopped = {
-      ...recordingHere,
-      status: "stopped",
-      stoppedAt: "2026-10-14T10:00:00.000Z",
-      transcript: { ...recordingHere.transcript, state: "saved" },
-    } as unknown as Meeting;
+    const firstText = lines[0]?.querySelector("span")?.firstChild;
+    expect(firstText?.nodeType).toBe(3);
+    const withStatus = (status: "paused" | "recording" | "stopped"): Meeting =>
+      ({
+        ...recording,
+        status,
+        stoppedAt: status === "stopped" ? "2026-10-14T10:00:00.000Z" : null,
+        transcript: { ...recording.transcript, state: status === "stopped" ? "saved" : "live" },
+      }) as unknown as Meeting;
+    for (const status of ["paused", "recording"] as const) {
+      await act(async () => {
+        useMeetings.setState({ meetings: [withStatus(status)] });
+      });
+      await flush();
+      expect(container.querySelectorAll("[data-word]")).toHaveLength(0);
+      expect(container.querySelector('[data-testid="transcript-line"] span')?.firstChild).toBe(
+        firstText,
+      );
+      expect(container.querySelector('[data-testid="transcript-follow"]')).toBe(jump);
+    }
+
     await act(async () => {
-      useMeetings.setState({ meetings: [stopped] });
+      useMeetings.setState({ meetings: [withStatus("stopped")] });
     });
     await flush();
     expect(container.querySelectorAll("[data-word]").length).toBeGreaterThan(600 * 5);
-    expect(container.querySelector('[data-testid="transcript-follow"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="transcript-follow"]')?.hasAttribute("hidden"),
+    ).toBe(true);
     expect(container.querySelectorAll('[data-testid="transcript-line"]')[0]?.textContent).toContain(
       "Turn number 1 discusses Rotterdam roof budget item 1.",
     );
+
+    await act(async () => {
+      useMeetings.setState({ meetings: [withStatus("recording")] });
+    });
+    await flush();
+    expect(container.querySelectorAll("[data-word]")).toHaveLength(0);
+    expect(container.querySelectorAll('[data-testid="transcript-line"]')[0]?.textContent).toContain(
+      "Turn number 1 discusses Rotterdam roof budget item 1.",
+    );
+  });
+
+  // protects=whatever is anchored in a Transcript line's text is put back once when the lines change form, a mark before a range, and not when the form stays or once the anchor has unmounted (#4351); fails_when=an anchor registered with useLineAnchor is missed on a flip, put back out of order, or put back when nothing changed
+  test("what is anchored in the lines is put back once for each change of form, marks first", async () => {
+    const listEl = document.createElement("ol") as unknown as HTMLOListElement;
+    const calls: string[] = [];
+    function Ranges({ anchors }: { anchors: LineAnchors }) {
+      useLineAnchor(anchors, "ranges", () => calls.push("ranges"));
+      return null;
+    }
+    function Marks({ anchors }: { anchors: LineAnchors }) {
+      useLineAnchor(anchors, "marks", () => calls.push("marks"));
+      return null;
+    }
+    function Harness({ form, ranges }: { form: string; ranges: boolean }) {
+      const anchors = useLineAnchors({ current: listEl }, form);
+      return createElement(
+        Fragment,
+        null,
+        ranges ? createElement(Ranges, { anchors }) : null,
+        createElement(Marks, { anchors }),
+      );
+    }
+    const show = async (form: string, ranges: boolean) => {
+      await act(async () => {
+        root?.render(createElement(Harness, { form, ranges }));
+      });
+    };
+
+    await show("text", true);
+    await show("text", true);
+    expect(calls).toEqual([]);
+    await show("words", true);
+    expect(calls).toEqual(["marks", "ranges"]);
+    await show("words", true);
+    expect(calls).toEqual(["marks", "ranges"]);
+    await show("text", false);
+    expect(calls).toEqual(["marks", "ranges", "marks"]);
   });
 
   // protects=findTranscriptMatches matches English and Chinese case-insensitively and ignores blank queries; fails_when=substring search misses repeated hits or Chinese text
@@ -352,11 +417,13 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
 
     let latestApi: ReturnType<typeof useTranscriptFind> | null = null;
     function Harness({ parts }: { parts: PartRow[] }) {
+      const anchors = useLineAnchors({ current: listEl }, "words");
       latestApi = useTranscriptFind({
         owner: "live-find-test",
         container: { current: scrollerEl },
         list: { current: listEl },
         parts,
+        anchors,
         onNavigate,
       });
       return null;

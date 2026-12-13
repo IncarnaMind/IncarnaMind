@@ -34,6 +34,7 @@ import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, citedPlaceGoneLine } from "./citedPlace";
 import { markQuote, textNodes, unmarkQuote } from "./domQuote";
 import { FileStates } from "./FileStates";
+import { useLineAnchor, useLineAnchors } from "./lineAnchors";
 import { PdfFindBar } from "./PdfFindBar";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
 import { CURRENT_QUOTE, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
@@ -213,11 +214,13 @@ function TranscriptContent({
   const language = useLanguage();
   const meeting = useMeetings((state) => state.meetings.find((each) => each.id === meetingId));
   const live = meeting?.status === "recording";
+  const inProgress = isLive(meeting);
   const state = meeting?.transcript?.state;
   const partials = (live && state === "live" && meeting?.transcript?.partials) || NOT_SAID;
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
+  const anchors = useLineAnchors(list, inProgress ? "text" : "words");
   const following = useRef(true);
   const [atEnd, setAtEnd] = useState(true);
   const [highlighted, setHighlighted] = useState(0);
@@ -233,6 +236,10 @@ function TranscriptContent({
   const [caret, setCaret] = useState<{ line: string; at: number } | null>(null);
   const caretRef = useRef(caret);
   caretRef.current = caret;
+  // Recording again, the words the caret sat before are text: nothing is left to split at.
+  useEffect(() => {
+    if (inProgress) setCaret(null);
+  }, [inProgress]);
   const [rest, setRest] = useState<{ line: string; step: SpeakersStep; done(): void } | null>(null);
   const [added, setAdded] = useState<MessageKey | null>(null);
   const frame = useContext(ViewerFrameContext);
@@ -563,6 +570,7 @@ function TranscriptContent({
     container: scroller,
     list,
     parts,
+    anchors,
     tabId: frame?.tabId,
     onNavigate: pauseFollowing,
   });
@@ -648,57 +656,65 @@ function TranscriptContent({
   // Opened at a Citation: the quote washed in the cited lines; the view goes there,
   // once for each open request: lines arriving afterwards don't pull the view back.
   const shownRequest = useRef<string | null>(null);
+  const markCited = useCallback(
+    (body: HTMLElement) => {
+      const cue = target.transcriptCue;
+      const quote = target.quote;
+      if (!quote) return null;
+      unmarkQuote(body);
+      const cueLines = cue ? quoteLinesAt(body, cue, quote) : null;
+      const lines = cueLines ?? citedLines();
+      let range: Range | undefined;
+      const first = lines[0];
+      const last = lines.at(-1);
+      if (first && last) {
+        range = body.ownerDocument.createRange();
+        range.setStartBefore(first);
+        range.setEndAfter(last);
+      }
+      const marks = markEachQuote({ quote, quotes: target.quotes }, (each) =>
+        cueLines && cue?.excerpt && each === quote
+          ? markTranscriptExcerpt(cueLines, partsRef.current, cue, cue.excerpt, each)
+          : cueLines
+            ? markQuote(
+                cueLines.flatMap((line) => textNodes(line)),
+                each,
+              )
+            : target.pageFrom === undefined
+              ? markQuote(textNodes(body), each)
+              : ((range && markQuote(textNodes(body, range), each)) ?? null),
+      );
+      return { marks, anchor: marks?.[0] ?? (cue?.excerpt ? null : first) };
+    },
+    [citedLines, target.quote, target.quotes, target.pageFrom, target.transcriptCue],
+  );
   useLayoutEffect(() => {
     const body = list.current;
     const container = scroller.current;
-    const cue = target.transcriptCue;
     const request = JSON.stringify([
       target.request,
       target.quote,
       target.quotes,
       target.pageFrom,
       target.pageTo,
-      cue,
+      target.transcriptCue,
     ]);
     if (!body || !container || !target.quote || shownRequest.current === request) return;
     if (units.length === 0) return;
     shownRequest.current = request;
-    unmarkQuote(body);
-    const cueLines = cue ? quoteLinesAt(body, cue, target.quote) : null;
-    const lines = cueLines ?? citedLines();
-    let range: Range | undefined;
-    const first = lines[0];
-    const last = lines.at(-1);
-    if (first && last) {
-      range = body.ownerDocument.createRange();
-      range.setStartBefore(first);
-      range.setEndAfter(last);
-    }
-    const marks = markEachQuote({ quote: target.quote, quotes: target.quotes }, (quote) =>
-      cueLines && cue?.excerpt && quote === target.quote
-        ? markTranscriptExcerpt(cueLines, partsRef.current, cue, cue.excerpt, quote)
-        : cueLines
-          ? markQuote(
-              cueLines.flatMap((line) => textNodes(line)),
-              quote,
-            )
-          : target.pageFrom === undefined
-            ? markQuote(textNodes(body), quote)
-            : ((range && markQuote(textNodes(body, range), quote)) ?? null),
-    );
-    setHighlighted((count) => (marks?.length ? count + 1 : 0));
-    const anchor = marks?.[0] ?? (cue?.excerpt ? null : first);
-    if (anchor) {
+    const placed = markCited(body);
+    setHighlighted((count) => (placed?.marks?.length ? count + 1 : 0));
+    if (placed?.anchor) {
       following.current = false;
       const top =
-        anchor.getBoundingClientRect().top -
+        placed.anchor.getBoundingClientRect().top -
         container.getBoundingClientRect().top +
         container.scrollTop;
       container.scrollTop = Math.max(0, top - container.clientHeight / 3);
     }
   }, [
     units,
-    citedLines,
+    markCited,
     target.request,
     target.quote,
     target.quotes,
@@ -706,6 +722,12 @@ function TranscriptContent({
     target.pageTo,
     target.transcriptCue,
   ]);
+  useLineAnchor(anchors, "marks", () => {
+    const body = list.current;
+    if (!body || shownRequest.current === null) return;
+    const placed = markCited(body);
+    setHighlighted((count) => (placed?.marks?.length ? count + 1 : 0));
+  });
 
   const { step, stepper } = useQuoteSteps({ target, root: list, drawn: highlighted });
 
@@ -902,7 +924,7 @@ function TranscriptContent({
                       caret={caret && turnHasLine(row.turn, caret.line) ? caret : null}
                       rest={rest?.line === row.turn.id ? rest : null}
                       saying={row.turn === lastTurn && goesOn ? goesOn : null}
-                      recording={live}
+                      plainText={inProgress}
                       onFocus={onFocusRow}
                       onKeyDown={onLineKey}
                       onWord={onWord}
@@ -996,19 +1018,17 @@ function TranscriptContent({
             </div>
           </article>
         </div>
-        {live && (
-          // Hidden, not unmounted: a sibling coming after the scroller made it stop being the last
-          // child, and Chromium restyled the whole Transcript for the :last-child rules (#4351).
-          <button
-            type="button"
-            hidden={atEnd}
-            data-testid="transcript-follow"
-            onClick={toEnd}
-            className="transcript-follow"
-          >
-            {t("transcript.follow")}
-          </button>
-        )}
+        {/* Always in the page, hidden: a sibling coming after the scroller made it stop being the
+            last child, and Chromium restyled the whole Transcript for the :last-child rules (#4351). */}
+        <button
+          type="button"
+          hidden={!live || atEnd}
+          data-testid="transcript-follow"
+          onClick={toEnd}
+          className="transcript-follow"
+        >
+          {t("transcript.follow")}
+        </button>
         <TranscriptPlayerBar owner={owner} />
       </div>
     </>

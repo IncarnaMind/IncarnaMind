@@ -10,6 +10,7 @@ import {
   type RunningApp,
   recordMeeting,
   removeDataFolder,
+  setLanguage,
   setWindowSize,
 } from "../../app";
 import { configureLocalMeetings, installScriptedCapture } from "./harness";
@@ -197,9 +198,11 @@ export async function frameGaps(window: Page, run: () => Promise<void>): Promise
     requestAnimationFrame(tick);
   });
   await run();
-  const deltas = await window.evaluate(() => {
+  const deltas = await window.evaluate(async () => {
     const probe = (globalThis as unknown as { __frameGaps: { deltas: number[]; running: boolean } })
       .__frameGaps;
+    // The frame after the last step is the one that lays it out: it counts too.
+    for (let frame = 0; frame < 2; frame++) await new Promise((r) => requestAnimationFrame(r));
     probe.running = false;
     return probe.deltas;
   });
@@ -237,31 +240,42 @@ export interface LiveTranscript extends RunningApp {
   close(): Promise<void>;
 }
 
+export interface LiveTranscriptOptions {
+  /** The words of each side's nth turn, from 1; the scripted English turns when absent. */
+  turns?: { mine(n: number): string; theirs(n: number): string };
+  /** The language of the interface; English when absent. */
+  language?: "en" | "zh-CN";
+}
+
 /**
  * A scripted meeting that records with its sheet open, to which `growTo` adds turns one at a time
  * from the scripted capture (no speech model, no AI), for up to `maxTurns` turns.
  */
-export async function openLiveTranscript(maxTurns: number): Promise<LiveTranscript> {
+export async function openLiveTranscript(
+  maxTurns: number,
+  { turns, language }: LiveTranscriptOptions = {},
+): Promise<LiveTranscript> {
   const dataDir = await mkdtemp(join(tmpdir(), "transcript-style-recalc-"));
   const sideLines = Math.ceil(maxTurns / 2) + 5;
+  const mine =
+    turns?.mine ??
+    ((n: number) =>
+      `Speaker one turn ${n} discussing Rotterdam cold chain logistics, solar roof savings, and quarterly compliance targets.`);
+  const theirs =
+    turns?.theirs ??
+    ((n: number) =>
+      `Speaker two turn ${n} confirming operating margin improvements, warehouse capacity schedules, and board signoff timelines.`);
   const running = await launchApp(dataDir, {
     transcriber: {
-      lines: Array.from(
-        { length: sideLines },
-        (_, i) =>
-          `Speaker one turn ${i + 1} discussing Rotterdam cold chain logistics, solar roof savings, and quarterly compliance targets.`,
-      ),
-      theirLines: Array.from(
-        { length: sideLines },
-        (_, i) =>
-          `Speaker two turn ${i + 1} confirming operating margin improvements, warehouse capacity schedules, and board signoff timelines.`,
-      ),
+      lines: Array.from({ length: sideLines }, (_, i) => mine(i + 1)),
+      theirLines: Array.from({ length: sideLines }, (_, i) => theirs(i + 1)),
     },
   });
   const { app, window } = running;
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
+    if (language) await setLanguage(window, language);
     await configureLocalMeetings(window);
     await installScriptedCapture(app);
     await app.evaluate(() => {

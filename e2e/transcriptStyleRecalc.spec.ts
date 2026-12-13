@@ -47,6 +47,20 @@ test("live Transcript style and layout per arriving line stays O(1) from 100 to 
       description: `100 turns ${m100.totalMs}, 300 turns ${m300.totalMs}, 600 turns ${m600.totalMs}; ${elementsPerTurn.toFixed(1)} elements per turn`,
     });
 
+    // The view follows the newest line at the bottom. The jump button stays in the page, hidden,
+    // while it does: its coming and going changed which child of its parent the scroller is last,
+    // and Chromium restyled the whole Transcript for it (#4351).
+    const scroller = sheet.getByTestId("viewer-transcript");
+    const follow = sheet.getByTestId("transcript-follow");
+    await expect(follow).toBeAttached();
+    await expect(follow).toBeHidden();
+    expect(
+      await scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
+    ).toBeLessThanOrEqual(48);
+    expect(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(
+      5000,
+    );
+
     // Verify full-Transcript Find (CSS Custom Highlights) and scroll-to-newest still work at 600 turns.
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-find"));
     const findBar = sheet.getByTestId("transcript-find-bar");
@@ -60,7 +74,7 @@ test("live Transcript style and layout per arriving line stays O(1) from 100 to 
         ),
       )
       .toBe(1);
-    await findInput.fill("turn 300 confirming");
+    await findInput.fill("turn 150 discussing");
     await expect(findBar.getByTestId("transcript-find-count")).toContainText("1 of 1");
     await expect
       .poll(() =>
@@ -71,12 +85,9 @@ test("live Transcript style and layout per arriving line stays O(1) from 100 to 
       .toBe(1);
     await window.keyboard.press("Escape");
 
-    // The view follows the newest line at the bottom. The jump button stays in the page, hidden,
-    // while it does: its coming and going changed which child of its parent the scroller is last,
-    // and Chromium restyled the whole Transcript for it (#4351).
-    const scroller = sheet.getByTestId("viewer-transcript");
-    const follow = sheet.getByTestId("transcript-follow");
-    await expect(follow).toBeAttached();
+    // Find scrolled the view to a line in the middle: back at the newest, the jump button goes.
+    await expect(follow).toBeVisible();
+    await pointAndClick(window, follow);
     await expect(follow).toBeHidden();
     expect(
       await scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
