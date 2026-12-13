@@ -229,8 +229,8 @@ export function createConversationLease(
         },
         prepareCheckTask: (again?: boolean) =>
           deps.prepareCheckTask(turnAccess, pairingId, front.mindId, again),
-        deliverPreloadedCheckTask: (record?: boolean) =>
-          turnAccess.deliverPreloadedCheckTask?.(record) ?? null,
+        deliverPreloadedCheckTask: (drawn: string, record?: boolean) =>
+          turnAccess.deliverPreloadedCheckTask?.(drawn, record) ?? null,
         prepareMeetingTranscript: (documentId: string) =>
           deps.prepareMeetingTranscript?.(turnAccess, documentId) ?? Promise.resolve(null),
         deliverPreloadedMeetingTranscript: (record?: boolean) =>

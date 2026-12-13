@@ -24,6 +24,7 @@ import {
   sentQueue,
   setup,
   startedIn,
+  structured,
   untilStopped,
 } from "../helpers/checkInConversation";
 
@@ -234,18 +235,38 @@ describe("the Note's conversation Check, in any order (#4343)", () => {
     expect(await states()).toEqual(["checked 2/2"]);
   }, 90_000);
 
-  // protects=#4343: Check again on a checked Note gives its program every sentence again, as a background Check again does; fails_when=the request carries only sentences not yet judged, none here
-  it("gives every sentence again with Check again", async () => {
-    const run = makeRunner(checkEvery);
-    const { ends, press, states } = await setup(run.adapter);
+  // protects=#4343: Check again on a checked Note gives its program every sentence again, as a background Check again does, and its report replaces the old marks; fails_when=the request carries only sentences not yet judged, or report_check refuses them as taken and the old marks stay
+  it("gives every sentence again with Check again, and marks them anew", async () => {
+    const marked: number[] = [];
+    const run = makeRunner(async (agent, request) => {
+      const offer = offerIn(request);
+      if (!offer || run.runs.length === 1) return checkEvery(agent, request);
+      const report = await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: offer.mindId,
+          task: offer.task,
+          results: offer.sentences.map(({ n }) => ({ n, verdict: "not found", cites: [] })),
+        },
+      });
+      marked.push(structured<{ marked: number }>(report).marked);
+      return { kind: "finished", reply: "Neither is in the Harbour file now." };
+    });
+    const { core, mindId, ends, press, states } = await setup(run.adapter);
+    const look = async () =>
+      (await core.checkStates([{ kind: "note", mindId }])).map((each) => each.look);
     startedIn(await press());
     await expect.poll(() => ends.length, SECONDS).toBe(1);
     expect(await states()).toEqual(["checked 2/2"]);
+    expect(await look()).toEqual([0]);
 
     startedIn(await press(true));
     await expect.poll(() => ends.length, SECONDS).toBe(2);
     expect(offerIn(run.runs[1] as RunRequest)?.sentences).toHaveLength(2);
+    expect(marked).toEqual([2]);
+    expect(ends[1]).toMatchObject({ mindId, outcome: "landed" });
     expect(await states()).toEqual(["checked 2/2"]);
+    expect(await look()).toEqual([2]);
   }, 90_000);
 
   // protects=#4343: a waiting Check whose words are edited into another question is that question: no longer the Note's Check, and sent with no check data; fails_when=the button stays Queued… or the edited question still carries the Note's sentences

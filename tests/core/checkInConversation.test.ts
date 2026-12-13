@@ -78,7 +78,7 @@ describe("the Note's Check in its conversation (#4343)", () => {
     await expect.poll(() => run.runs.length, { timeout: 30_000 }).toBe(1);
     await expect
       .poll(async () => (await core.noteTurnsForMind(mindId)).at(-1)?.outcome, { timeout: 30_000 })
-      .toBe("landed");
+      .toBe("failed");
     const unmarked = await core.askInNote({ mindId, words });
     expect(unmarked.kind).toBe("started");
     await expect.poll(() => run.runs.length, { timeout: 30_000 }).toBe(2);

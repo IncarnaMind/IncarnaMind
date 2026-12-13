@@ -4,7 +4,7 @@
  * request's preloaded check data gives it.
  */
 import { expect } from "vitest";
-import type { OwnAiPrompt, OwnAiRunner } from "../../src/core/adapters";
+import type { Embedder, OwnAiPrompt, OwnAiRunner } from "../../src/core/adapters";
 import type { CheckItemStart, OwnAiCheckEnd, OwnAiCheckStarted } from "../../src/core/api";
 import { connectLegacyAgent, resultText, startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
@@ -152,11 +152,19 @@ export function sentQueue(request: RunRequest) {
 /** A core with no model, Antigravity as the User's program, a Harbour file and a Note. */
 export async function setup(
   ownAi: OwnAiRunner,
-  extra: { openLink?: (url: string) => Promise<void>; programs?: readonly string[] } = {},
+  extra: {
+    openLink?: (url: string) => Promise<void>;
+    programs?: readonly string[];
+    embedder?: Embedder;
+  } = {},
 ) {
-  const { core } = await startAgentsCore(
+  const { core, dataDir } = await startAgentsCore(
     checkingModel({}),
-    { ownAi, ...(extra.openLink && { agents: { openLink: extra.openLink } }) },
+    {
+      ownAi,
+      ...(extra.openLink && { agents: { openLink: extra.openLink } }),
+      ...(extra.embedder && { embedder: extra.embedder }),
+    },
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
@@ -194,6 +202,7 @@ export async function setup(
   const states = () => statesOf(mindId);
   return {
     core,
+    dataDir,
     harbour,
     bay,
     mindId,

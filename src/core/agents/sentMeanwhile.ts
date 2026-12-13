@@ -11,8 +11,8 @@ export interface SentRequest {
 /** A Check's check data as its request goes, through the run's own delivery when it has one. */
 export const checkTaskAtDelivery = (
   task: string | null | undefined,
-  deliver: ((record?: boolean) => string | null) | undefined,
-): string | undefined => (task ? ((deliver ? deliver(true) : task) ?? undefined) : undefined);
+  deliver: ((drawn: string, record?: boolean) => string | null) | undefined,
+): string | undefined => (task ? ((deliver ? deliver(task, true) : task) ?? undefined) : undefined);
 
 /**
  * How a run hands its AI the requests sent while it goes (#3765), oldest first. A Check sent
@@ -82,15 +82,25 @@ export function createSentHanding<E extends SentRequest>(deps: {
       withdraw = null;
       handed.clear();
     },
-    /** Takes back a request sent meanwhile that its AI has not taken; whether it did. */
-    takeBack(turnId: string, told: () => void): boolean {
-      const at = deps.sent.findIndex((each) => each.turnId === turnId);
-      const entry = deps.sent[at];
-      if (!entry || (handed.has(entry) && !withdraw?.(turnId))) return false;
-      deps.sent.splice(at, 1);
+    /**
+     * Takes back a request sent meanwhile that its AI has not taken, once `record` has written it
+     * gone: null when there is none to take; else what `record` answered. When `record` throws, the
+     * request stays and is handed again, where a second try finds it (#4343).
+     */
+    takeBack(turnId: string, told: () => void, record: () => boolean): boolean | null {
+      const entry = deps.sent.find((each) => each.turnId === turnId);
+      if (!entry || (handed.has(entry) && !withdraw?.(turnId))) return null;
       handed.delete(entry);
+      let recorded: boolean;
+      try {
+        recorded = record();
+      } catch (error) {
+        flush();
+        throw error;
+      }
+      deps.sent.splice(deps.sent.indexOf(entry), 1);
       told();
-      return true;
+      return recorded;
     },
   };
 }

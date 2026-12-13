@@ -139,7 +139,8 @@ import { createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
 import { type NoteChangesState, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
-import { persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
+import { discardTurn, persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
+import { checkCameBack } from "./ownCheckProblems";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
@@ -2780,7 +2781,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       answer: () => undefined,
       now: () => null,
       send: () => undefined,
-      takeBack: () => false,
+      takeBack: () => null,
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
@@ -2986,6 +2987,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const initial = turn.live.usage();
     let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     latest.checkAtSend = turn.checkAtSend;
+    if (turn.purpose?.kind === "check") latest.checked = false;
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
@@ -3488,7 +3490,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ? { state: "failed", problem: "read-only" }
           : of.keptYours && !landedIn(of)
             ? { state: "failed", problem: "kept-yours" }
-            : { state: "landed", problem: null };
+            : of.checked === false && of.landedOnNote !== "checked"
+              ? { state: "failed", problem: "no-marks" }
+              : { state: "landed", problem: null };
     /**
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
@@ -3661,6 +3665,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         taken?.scope,
       );
       latest.checkAtSend = taken?.checkAtSend;
+      if (taken?.purpose?.kind === "check") latest.checked = false;
       current = latest;
       try {
         db.run(
@@ -4226,7 +4231,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       handing.flush();
       turn.live.told();
     };
-    turn.live.takeBack = (id) => !over && handing.takeBack(id, turn.live.told);
+    turn.live.takeBack = (id, write) => (over ? null : handing.takeBack(id, turn.live.told, write));
     // Every window hears at once of a message sent or held, while the request before still runs
     // or after it ended.
     turn.live.told = () => {
@@ -4335,6 +4340,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (started) runSteps.discardCall(of.steps, started);
         return;
       }
+      if (of.checked === false && checkCameBack(call)) of.checked = true;
       if (call.outcome === "refused" && call.problem === "read-only") of.readOnly = true;
       if (call.outcome === "refused" && call.writeProblem === "keep-yours") of.keptYours = true;
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
@@ -4855,7 +4861,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sealedCheck,
         preloadedCheckTask
           ? grant.deliverPreloadedCheckTask
-            ? (grant.deliverPreloadedCheckTask(recordDelivery) ?? undefined)
+            ? (grant.deliverPreloadedCheckTask(preloadedCheckTask, recordDelivery) ?? undefined)
             : preloadedCheckTask
           : undefined,
         s.searchScope,
@@ -5618,26 +5624,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * into its run that its AI hasn't taken, which then is never sent, as a deletion to sync (#3765).
      */
     discard(conversationId: string, turnId: string): boolean {
-      const wasHeld =
-        (held.get(conversationId) ?? []).some((each) => each.turnId === turnId) ||
-        (running.get(conversationId)?.live.takeBack(turnId) ?? false);
       const at = options.now();
-      let discarded: { id: string } | undefined;
-      try {
-        discarded = db.all<{ id: string }>(
-          `UPDATE own_ai_turns SET request = '', selection = '', reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
-          [at, at, turnId, conversationId, wasHeld ? "waiting" : "unsent"],
-        )[0];
-      } catch (error) {
-        options.log.warn("agents.ownAiConversation.notDiscarded", {
-          turnId,
-          error: error instanceof Error ? error.name : "unknown",
-        });
-        throw new TranslatableError({ key: "error.noteAsk.notDiscarded" });
-      }
-      if (!discarded) return false;
+      const write = (waiting: boolean) =>
+        discardTurn(db, options.log, { conversationId, turnId, at, waiting });
+      const waiting = (held.get(conversationId) ?? []).some((each) => each.turnId === turnId);
+      // One sent into its run leaves it only once its deletion is written, for a second try (#4343).
+      const live = waiting ? undefined : running.get(conversationId)?.live;
+      const taken = live?.takeBack(turnId, () => write(true)) ?? null;
+      if (!(taken ?? write(waiting))) return false;
       options.changed?.(conversationId);
-      if (!wasHeld) return true;
+      if (!waiting && taken === null) return true;
       unhold(conversationId, turnId);
       askers.delete(turnId);
       windowless.delete(turnId);
@@ -6433,7 +6429,8 @@ interface Live {
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
   send(turnId: string, words: string, meta?: SentMeta): void;
-  takeBack(turnId: string): boolean;
+  /** Null when it holds no such request its AI hasn't taken; else whether `write` recorded it gone. */
+  takeBack(turnId: string, write: () => boolean): boolean | null;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
@@ -6541,6 +6538,8 @@ interface Taken extends NoteChangesState {
   wroteNote: boolean;
   /** Whether `propose_changes` or `create_mind` carried verified Citations (#4048). */
   wroteCitations: boolean;
+  /** A Check's request: whether its marks came back, or nothing was left to check (#4343). */
+  checked?: boolean;
   /** Whether `propose_changes` or `report_check` already landed its result on this Note (#4213). */
   landedOnNote: "written" | "checked" | null;
   /** Checks run via `check_mind_yourself` + `report_check` in this turn, keyed by Note id (#4048). */
