@@ -9,6 +9,7 @@ import { realpath } from "node:fs/promises";
 import type { Writable } from "node:stream";
 import {
   type OwnAiAsk,
+  type OwnAiDeliverPrompt,
   type OwnAiEnd,
   type OwnAiFailure,
   type OwnAiLimit,
@@ -18,7 +19,6 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
-import { withoutPreloadedData } from "../core/agents/preloadedRequest";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
@@ -109,7 +109,7 @@ export interface CodexConversation {
   instructions: string;
   prompt: string;
   trace?: import("../core/agents/requestTrace").RequestTraceChannel;
-  deliverPrompt?: () => string;
+  deliverPrompt?: OwnAiDeliverPrompt;
   /** The thread Codex keeps the conversation as, to continue; null for a new one. */
   thread: string | null;
   /** Told the thread's id once Codex opened it, before the prompt goes. */
@@ -363,7 +363,7 @@ export async function runCodexConversation(
       return run.deliverPrompt();
     } catch (error) {
       console.warn("Could not deliver Codex turn prompt:", error);
-      return withoutPreloadedData(run.prompt);
+      return run.deliverPrompt.plain;
     }
   };
 

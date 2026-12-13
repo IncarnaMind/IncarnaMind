@@ -50,12 +50,22 @@ export interface AgentPreloadAccess extends PreloadTranscriptAccess {
   deliverPreloadedCheckTask?(record?: boolean): string | null;
 }
 
+const utf8 = new TextEncoder();
+
+/**
+ * Reads a Transcript whole, with `most`, the UTF-8 bytes it may take as sent where the program has
+ * a number (#4341).
+ */
+type ReadWhole = (
+  documentId: string,
+) => Promise<{ result: AgentReadResult; read: RunCallRead; most: number | undefined }>;
+
 export function createPreloadTranscriptState(deps: {
   pairingId: string;
   readDocumentsEffect: Effect;
   clipSummary: (title: string) => string;
   canReadPassages: () => boolean;
-  readWhole: (documentId: string) => Promise<{ result: AgentReadResult; read: RunCallRead }>;
+  readWhole: ReadWhole;
   liveReach: () => ReadonlySet<string>;
   currentContentHash: (documentId: string) => string | null;
   recordDisclosure: (documentId: string) => void;
@@ -69,7 +79,7 @@ export function createPreloadTranscriptState(deps: {
       prepared = null;
       if (!documentId || !deps.canReadPassages()) return null;
       try {
-        const { result, read } = await deps.readWhole(documentId);
+        const { result, read, most } = await deps.readWhole(documentId);
         if (
           result.next !== null ||
           result.notRead !== undefined ||
@@ -78,8 +88,9 @@ export function createPreloadTranscriptState(deps: {
         ) {
           return null;
         }
-        const contentHash = deps.currentContentHash(result.documentId) ?? read.contentHash;
         const json = JSON.stringify(result);
+        if (most !== undefined && utf8.encode(json).length > most) return null;
+        const contentHash = deps.currentContentHash(result.documentId) ?? read.contentHash;
         prepared = {
           documentId: result.documentId,
           documentName: result.document.trim(),
@@ -247,7 +258,7 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
   checkReach: () => ReadonlySet<string>;
   readReach: () => ReadonlySet<string>;
   canReadPassages: () => boolean;
-  readWhole: (documentId: string) => Promise<{ result: AgentReadResult; read: RunCallRead }>;
+  readWhole: ReadWhole;
   passagesBetween: (documentId: string, from: number, to: number) => readonly P[];
   passageReading: (passage: P) => { timedText?: string };
   documentsNamed: (documentIds: readonly string[]) => { id: string; contentHash?: string }[];

@@ -99,7 +99,13 @@ export function createPreloadOfferState<R>(deps: {
         if (!state.accepted) return null;
         const versions =
           task.passages && task.passages.length > 0 ? drawnVersions(task.passages) : new Map();
-        prepared = createPreparedPreloadDelivery(mindId, task, plainFallback, versions);
+        prepared = createPreparedPreloadDelivery(
+          mindId,
+          task,
+          plainFallback,
+          versions,
+          state.accepted.sent,
+        );
         pending = state.accepted;
         return prepared.taskJson;
       } finally {
@@ -125,8 +131,8 @@ export function createPreloadOfferState<R>(deps: {
         reach,
         versions,
         {
-          onFallback: (plainSent) => {
-            if (pending?.mindId === current.mindId) pending = { ...pending, sent: plainSent };
+          onSent: (sent) => {
+            if (pending?.mindId === current.mindId) pending = { ...pending, sent };
           },
           onDisclose: (docIds, count) => {
             deps.recordDisclosure(docIds);

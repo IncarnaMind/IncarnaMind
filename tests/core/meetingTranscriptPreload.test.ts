@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import type { AgentCheckTask, AgentProposed, AgentReadResult } from "../../src/core/agents/access";
 import { AGENT_CLIENT_DEFINITIONS } from "../../src/core/agents/clients";
-import { resultBoundFor, transcriptPreloadBoundFor } from "../../src/core/agents/resultBound";
+import { requestBytesFor, transcriptPreloadBytesFor } from "../../src/core/agents/resultBound";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { checkReadOf } from "../../src/shared/checkRead";
 import { translate } from "../../src/shared/i18n";
@@ -1036,6 +1036,81 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
     }
   });
 
+  // protects=speaker names saved again unchanged, only in another order, between draw and delivery change nothing the AI is sent: the Check offer keeps its Transcript Passages and the Transcript stays in the request, and the names expected before the save match in any order (#4341); fails_when=the order of the speakers' names alone drops either preload or refuses the save
+  test("keeps both preloads when the same speaker names are saved again in another order", async () => {
+    const line = "We confirm the September release.";
+    let transcriptId = "";
+    let drawnPrompt = "";
+    let deliveredPrompt = "";
+    const runner = ownAi(
+      async (_agent, request) => {
+        drawnPrompt = request.prompt;
+        const reordered = { labels: { Guest: "Sam Lee", Them: "Dr. Chen" }, lines: {} };
+        await started.core.setTranscriptSpeakers({
+          documentId: transcriptId,
+          speakers: reordered,
+          expectedSpeakers: reordered,
+        });
+        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Delivered after the names were saved again." };
+      },
+      { autoDeliver: false },
+    );
+    const started = await startLiveAgentMeeting(vi.fn<Summarize>(), false, [line], "antigravity", {
+      ownAi: runner.adapter,
+    });
+    let mindClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(3000, "system");
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      transcriptId = await waitTranscriptReady(started.core, started.meeting.id, saved.documentId);
+      await started.core.setTranscriptSpeakers({
+        documentId: transcriptId,
+        speakers: { labels: { Them: "Dr. Chen", Guest: "Sam Lee" }, lines: {} },
+      });
+      const transcript = (await started.core.listDocuments()).find(
+        (each) => each.id === transcriptId,
+      );
+      if (!transcript) throw new Error("Expected the saved Transcript.");
+      mindClient = await connectToMind(started.core, started.meeting.mindId);
+      writeMind(mindClient, [
+        citedParagraph("The September release is confirmed.", [
+          await citationOf(started.core, transcript, line),
+        ]),
+      ]);
+      await mindClient.settled();
+
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Check this note against the documents.",
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      await ended();
+      runner.rethrowIfFailed();
+
+      const drawn = parsePreloadedCheck(drawnPrompt);
+      expect(JSON.stringify(drawn?.passages ?? [])).toContain("Dr. Chen");
+      const offer = parsePreloadedCheck(deliveredPrompt);
+      expect(offer?.passages).toEqual(drawn?.passages);
+      expect(parsePreloadedTranscript(deliveredPrompt)).toEqual(
+        parsePreloadedTranscript(drawnPrompt),
+      );
+      expect(parsePreloadedTranscript(deliveredPrompt)).not.toBeNull();
+    } finally {
+      mindClient?.doc.destroy();
+      started.core.close();
+    }
+  });
+
   // protects=with the Transcript put into a Write notes request, the AI is still told which Documents of the Note's Folder were not read (#4341); fails_when=the preloaded request drops the Folder's "Not read" line
   test("still names the Folder's Documents not read when the Transcript is preloaded", async () => {
     const runner = ownAi(async () => ({ kind: "finished", reply: "Wrote the meeting notes." }));
@@ -1086,12 +1161,16 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
     }
   });
 
-  // protects=each program's bound for a Transcript put whole into a request has its own place among the program's limits and is still the result bound it was read under, for every program and an unknown one (#4341); fails_when=any program's preload bound moves without a decision
-  test("bounds the preloaded Transcript by each program's result bound, unchanged", () => {
+  // protects=the measured limits: a Transcript of up to 288,000 bytes into Claude Code's request, 120,000 into Antigravity's with the whole request under 160,000, and every other program, an unknown one too, still on its result bound with no request bound (#4341); fails_when=any program's limit moves without a measurement
+  test("keeps each program's Transcript limit and whole-request bound as measured", () => {
+    const measured: Record<string, { transcript: number; request?: number }> = {
+      "claude-code": { transcript: 288_000 },
+      antigravity: { transcript: 120_000, request: 160_000 },
+    };
     for (const client of [...AGENT_CLIENT_DEFINITIONS.map((each) => each.id), "unknown", null]) {
-      expect(transcriptPreloadBoundFor(client)).toEqual(resultBoundFor(client));
+      const limits = client === null ? undefined : measured[client];
+      expect(transcriptPreloadBytesFor(client)).toBe(limits?.transcript);
+      expect(requestBytesFor(client)).toBe(limits?.request);
     }
-    expect(transcriptPreloadBoundFor("antigravity").bytes).toBe(10_000);
-    expect(transcriptPreloadBoundFor("claude-code").bytes).toBe(32_000);
   });
 });

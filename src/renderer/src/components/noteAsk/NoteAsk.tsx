@@ -63,6 +63,7 @@ import { ChevronRightLineIcon } from "../icons";
 import { useTabPlace } from "../tabs/tabItems";
 import { WindowColumnContext } from "../tabs/windowColumn";
 import { ConversationMenu } from "./ConversationMenu";
+import { useLineBackOnRedo } from "./lineBackOnRedo";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
@@ -133,6 +134,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const upward = place === "upward" || slot === null;
 
   useEffect(listen, []);
+  useLineBackOnRedo(mindId);
   // First open after upgrade or launch: seed from this Note's newest conversation (#3731).
   useEffect(() => {
     if (!pairingId) return;

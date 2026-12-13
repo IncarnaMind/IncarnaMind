@@ -506,10 +506,13 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         own: DUMMY_OWN,
         instructions: "Be brief.",
         prompt: "Turn 2",
-        deliverPrompt: () => {
-          warmDeliverCalls++;
-          return "Turn 2 delivered";
-        },
+        deliverPrompt: Object.assign(
+          () => {
+            warmDeliverCalls++;
+            return "Turn 2 delivered";
+          },
+          { plain: "Turn 2" },
+        ),
         conversation: { key: "codex-conv-1", sessionId: "s1", resume: true },
         leaseKey: "lease-codex",
         signal: new AbortController().signal,

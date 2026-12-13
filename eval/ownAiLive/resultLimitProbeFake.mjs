@@ -33,17 +33,20 @@ function measureUnit(text) {
   return cutUnit === "chars" ? text.length : Buffer.byteLength(text, "utf8");
 }
 
-function sliceToUnit(text, maxAmount) {
-  if (cutUnit === "chars") return text.slice(0, maxAmount);
+function sliceToBytes(text, maxBytes) {
   let out = "";
   let bytes = 0;
   for (const ch of text) {
     const chBytes = Buffer.byteLength(ch, "utf8");
-    if (bytes + chBytes > maxAmount) break;
+    if (bytes + chBytes > maxBytes) break;
     out += ch;
     bytes += chBytes;
   }
   return out;
+}
+
+function sliceToUnit(text, maxAmount) {
+  return cutUnit === "chars" ? text.slice(0, maxAmount) : sliceToBytes(text, maxAmount);
 }
 
 async function openMcpClient(serverSpec) {
@@ -73,7 +76,8 @@ function answerRequest(promptText) {
   if (bytes > requestLimit && requestOver === "refuse") {
     return { error: `Prompt is too long: ${bytes} bytes > ${requestLimit} maximum` };
   }
-  const seen = bytes > requestLimit ? sliceToUnit(promptText, requestLimit) : promptText;
+  // A request's limit is in bytes whatever unit tool results are cut in.
+  const seen = bytes > requestLimit ? sliceToBytes(promptText, requestLimit) : promptText;
   const caseId = promptText.match(/"caseId"\s*:\s*"([^"]+)"/)?.[1] ?? "";
   const marker = (name) => seen.match(new RegExp(`${name}_[A-Z0-9_]+`))?.[0] ?? null;
   return {

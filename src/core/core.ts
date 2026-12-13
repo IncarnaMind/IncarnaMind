@@ -78,6 +78,7 @@ import { isPaperOrBook, referenceFieldOrder } from "../shared/references";
 import { RESEARCH_TASK } from "../shared/research";
 import { folderScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../shared/speakers";
+import { stableJson } from "../shared/stableJson";
 import { cueTarget } from "../shared/units";
 import { isOlderOffice, newerFormatOf } from "../shared/unreadFiles";
 import { readVerification, verificationOf, writeVerification } from "../shared/verification";
@@ -9276,7 +9277,7 @@ export function createCore(adapters: CoreAdapters): Core {
           (input.expectedContentHash !== undefined &&
             input.expectedContentHash !== current.contentHash) ||
           (Object.hasOwn(input, "expectedSpeakers") &&
-            JSON.stringify(input.expectedSpeakers) !== JSON.stringify(current.speakers))
+            stableJson(input.expectedSpeakers) !== stableJson(current.speakers))
         ) {
           throw new InvalidInputError({ key: "error.meeting.reviewChanged" });
         }

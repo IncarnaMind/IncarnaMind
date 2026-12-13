@@ -78,6 +78,7 @@ import {
   waitingChanges,
 } from "../../shared/proposals";
 import { shownSpeaker } from "../../shared/speakers";
+import { stableJson } from "../../shared/stableJson";
 import { setTextOrigin } from "../../shared/textOrigins";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../adapters";
 import type { OutsideAnswer } from "../answers";
@@ -1956,8 +1957,11 @@ export interface AgentAccessDeps {
   citations: AgentCitations;
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
-  /** The bound a Transcript put into a Write notes request fits whole (#4341), else `resultBound`'s. */
-  transcriptPreloadBound?(pairingId: string): ResultBound;
+  /**
+   * The most UTF-8 bytes a Transcript put into a Write notes request takes (#4341); undefined: it
+   * goes when `resultBound` holds it whole.
+   */
+  transcriptPreloadBytes?(pairingId: string): number | undefined;
   /**
    * The connected AI program's bound of a part of Documents (#3970), else `resultBound`'s;
    * `started`: IncarnaMind started the program for a Note's conversation.
@@ -3591,22 +3595,26 @@ export function createAgentAccess(
     checkReach: () => checkReach(deps.admit(pairingId)),
     readReach: () => new Set(scopeOf(deps.admit(pairingId), undefined)),
     canReadPassages: () => !grant || grant.tools.includes("read_passages"),
-    readWhole: (documentId) => {
+    readWhole: async (documentId) => {
       const pairing = deps.admit(pairingId);
-      return readStart(
+      const most = deps.transcriptPreloadBytes?.(pairingId);
+      const whole = await readStart(
         pairing,
         new Set(scopeOf(pairing, undefined)),
         documentId,
         true,
-        deps.transcriptPreloadBound?.(pairingId) ?? bound,
+        // A read keeps room for its longest `state` line and a `next`, so under `most` itself a
+        // Transcript that fits as sent could come back in part: read past it, and its bytes decide.
+        most === undefined ? bound : { tokens: Number.POSITIVE_INFINITY, bytes: 2 * most },
       );
+      return { ...whole, most };
     },
     passagesBetween: deps.passagesBetween,
     passageReading: (each) => passageReading(each),
     documentsNamed: deps.documentsNamed,
     passage: deps.passage,
     speakersOf: (documentId) =>
-      JSON.stringify(liveDocumentOf({ documentId }, deps.liveDocuments())?.speakers ?? null),
+      stableJson(liveDocumentOf({ documentId }, deps.liveDocuments())?.speakers ?? null),
     recordDisclosure: (tool, documentIds) =>
       recordToolDisclosure(
         tool,
