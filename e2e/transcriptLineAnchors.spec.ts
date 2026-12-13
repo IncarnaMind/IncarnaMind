@@ -19,6 +19,7 @@ const LANGUAGES = {
     find: "Rotterdam",
     quote: "Speaker one turn 3 discussing Rotterdam cold chain logistics",
     label: "turn 3",
+    across: "Speaker one turn 3 discussing Rotterdam cold chain logistics",
     turns: {
       mine: (n: number) =>
         `Speaker one turn ${n} discussing Rotterdam cold chain logistics, solar roof savings, and quarterly compliance targets.`,
@@ -30,6 +31,7 @@ const LANGUAGES = {
     find: "鹿特丹",
     quote: "我方第3轮讨论鹿特丹冷链物流",
     label: "第3轮",
+    across: "我方第3轮讨论鹿特丹冷链物流、屋顶太阳能节省和季度合规目标",
     turns: {
       mine: (n: number) => `我方第${n}轮讨论鹿特丹冷链物流、屋顶太阳能节省和季度合规目标。`,
       theirs: (n: number) => `对方第${n}轮确认鹿特丹运营利润率改善、仓库容量安排和董事会签字时间。`,
@@ -299,6 +301,54 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
             .toBe(true);
         }
       }
+      await finish(live);
+    } finally {
+      await live.close();
+    }
+  });
+
+  // protects=a Citation opened twice on a stopped Meeting's Transcript, then Record more, leaves the Transcript on screen with its quote marked and no error (#4351); fails_when=taking the quote's marks out and putting them in again leaves nodes the lines' words are made of detached, and the lines changing form then throws and empties the Transcript; no_claim=the milliseconds of a line arriving
+  test(`${language}: a Citation opened twice on a stopped Meeting keeps the Transcript through Record more`, async () => {
+    test.setTimeout(420_000);
+    const live = await openLiveTranscript(12, { turns: words.turns, language });
+    try {
+      const { window, meetingId } = live;
+      const errors: string[] = [];
+      window.on("pageerror", (error) => errors.push(error.message));
+      window.on("console", (message) => {
+        if (message.type() === "error") errors.push(message.text().slice(0, 300));
+      });
+      await live.growTo(12);
+      await installReaders(window);
+      await perform(live, "stop");
+      await expect
+        .poll(
+          async () => {
+            const { transcript } = await meetingOf(window, meetingId);
+            return transcript?.state === "saved" && !transcript.separating;
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true);
+      const documentId = (await meetingOf(window, meetingId)).transcript?.documentId;
+      if (!documentId) throw new Error("The Meeting's Transcript has no Document yet.");
+      const lines = window.locator('[data-testid="transcript-line"]');
+      for (let opening = 0; opening < 2; opening++) {
+        await openDocumentAt(window, {
+          documentId,
+          quote: words.across,
+          citation: { check: "found", number: 1, label: words.label },
+        });
+        await expect.poll(async () => (await anchoredNow(window)).quoteText).not.toBe("");
+      }
+      const before = await anchoredNow(window);
+      const shown = await lines.count();
+
+      await perform(live, "record more");
+      await expectForm(live, "record more");
+      expect(await lines.count()).toBe(shown);
+      expect(await anchoredNow(window)).toEqual(before);
+      expect(errors).toEqual([]);
       await finish(live);
     } finally {
       await live.close();

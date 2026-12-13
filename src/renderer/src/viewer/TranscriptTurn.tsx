@@ -70,9 +70,17 @@ const PartWords = memo(function PartWords({
       scroller.scrollTop += shown.top - view.top - view.height / 3;
     }
   }, [reached]);
-  if (plainText) return <span ref={text}>{row.pieces.map((piece) => piece.text).join("")}</span>;
+  // A key for each form: putting a quote's marks in and out leaves nodes React still holds
+  // detached, and it throws removing them one by one; it takes the whole span out instead (#4351).
+  if (plainText) {
+    return (
+      <span key="text" ref={text}>
+        {row.pieces.map((piece) => piece.text).join("")}
+      </span>
+    );
+  }
   return (
-    <span ref={text}>
+    <span key="words" ref={text}>
       {row.pieces.map((piece) =>
         piece.word ? (
           <span
