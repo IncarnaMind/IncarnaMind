@@ -1095,6 +1095,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
       liveReach: () => new Set(["doc-1"]),
       documentsNamed: () => [{ id: "doc-1", contentHash: "hash-new" }],
       passage: () => null,
+      speakersOf: () => "null",
       recordDisclosure: (ids) => disclosed.push([...ids]),
       recordActivity: (entry) => activity.push(entry),
       reportError: () => {},
