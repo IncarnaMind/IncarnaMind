@@ -7,6 +7,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
 import {
+  FERRY,
   gate,
   makeRunner,
   offerIn,
@@ -234,6 +235,117 @@ describe("a Check or request from one Note while another Note's runs in their co
     expect(s.ends[1]).toMatchObject({ mindId: s.B, outcome: "landed" });
     expect(await s.statesOf(s.B)).toEqual(["checked 2/2"]);
     expect((await s.statesOf(s.A))[0]).not.toMatch(/^check(ed|ing)/);
+  }, 90_000);
+});
+
+describe("a Note taken away while its Check waits behind another Note's request (#4343)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  const deleted = {
+    away: (s: Shared) => s.core.deleteMind(s.A),
+    back: async (s: Shared) => {
+      await s.core.restore([{ kind: "mind", id: s.A }]);
+    },
+  };
+  const outOfReach = {
+    away: async (s: Shared) => {
+      const walled = await s.core.createLibraryGroup({
+        name: "Private",
+        description: "",
+        keepInside: true,
+      });
+      await s.core.moveToFolder({ mindIds: [s.A], folderId: walled.id });
+    },
+    back: async (s: Shared) => {
+      await s.core.moveToFolder({ mindIds: [s.A], folderId: s.bay.id });
+    },
+  };
+
+  /** Kestrel's Check ended as never sent, no request ran on Kestrel, and nothing shows it running. */
+  async function kestrelCheckDropped(s: Shared, turnId: string) {
+    await expect.poll(() => s.ends.filter((end) => end.mindId === s.A).length, SECONDS).toBe(1);
+    expect(s.ends.find((end) => end.mindId === s.A)).toMatchObject({ outcome: "stopped" });
+    expect((await s.core.listRunningChecks()).ownAi).toEqual([]);
+    expect(s.run.runs.filter((request) => offerIn(request)?.mindId === s.A)).toEqual([]);
+    return async () => expect((await s.turnOf(s.A, turnId))?.outcome).toBe("unsent");
+  }
+
+  /** Back in reach, Kestrel's Check and one sentence's Check each run and land. */
+  async function kestrelChecksAgain(s: Shared) {
+    startedIn(await s.press());
+    await expect.poll(() => s.ends.filter((end) => end.mindId === s.A).length, SECONDS).toBe(2);
+    expect(s.ends.filter((end) => end.mindId === s.A).at(-1)).toMatchObject({ outcome: "landed" });
+    expect(await s.statesOf(s.A)).toEqual(["checked 2/2"]);
+    const blockId = s.blockIds[0] ?? "";
+    const sentence = await s.core.checkSentences({
+      requestId: crypto.randomUUID(),
+      mindId: s.A,
+      action: "check-against-documents",
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: FERRY.length },
+    });
+    expect(sentence).toMatchObject({ kind: "checked", checked: 1 });
+  }
+
+  for (const [how, move] of [
+    ["deleted", deleted],
+    ["moved out of reach", outOfReach],
+  ] as const) {
+    // protects=#4343: a Check waiting behind another Note's request ends as never sent when its Note is deleted or moved out of the program's reach, so the Note shows Check again and its next Checks run; fails_when=it stays Queued for ever, Check again returns the dead request, or one sentence's Check is cancelled as running
+    it(`ends Kestrel's waiting Check when Kestrel is ${how}, and checks it again once back`, async () => {
+      const s = await twoNotesOneConversation();
+      const tide = await tideTyped(s);
+      const turnId = await kestrelCheckWaits(s);
+
+      await move.away(s);
+      tide.going.open();
+      await s.landed(s.B, tide.turnId);
+      const unsent = await kestrelCheckDropped(s, turnId);
+
+      await move.back(s);
+      await unsent();
+      await kestrelChecksAgain(s);
+    }, 90_000);
+  }
+
+  // protects=#4343: only the waiting messages of the Note taken away are kept unsent; Tide's own follow-up waiting after Kestrel's Check still runs; fails_when=Tide's follow-up is kept unsent with Kestrel's Check
+  it("still sends Tide's waiting follow-up when Kestrel's waiting Check is dropped", async () => {
+    const s = await twoNotesOneConversation();
+    const tide = await tideTyped(s);
+    const turnId = await kestrelCheckWaits(s);
+    const followUp = await s.core.askInNote({
+      mindId: s.B,
+      words: "When does the office open?",
+      conversationId: s.conversationId,
+      intoRunning: true,
+    });
+    if (followUp.kind !== "sent")
+      throw new Error(`Tide's follow-up did not wait: ${followUp.kind}`);
+
+    await deleted.away(s);
+    tide.going.open();
+    await s.landed(s.B, followUp.turnId);
+    const unsent = await kestrelCheckDropped(s, turnId);
+    await deleted.back(s);
+    await unsent();
+  }, 90_000);
+
+  // protects=#4343: Kestrel's Check sent on Send now into Tide's request, and Kestrel then taken away, is kept never sent when Tide's ends, not begun on Kestrel to fail; fails_when=a request begins on the deleted Note and ends failed
+  it("keeps Kestrel's sent Check never sent when Kestrel is deleted before Tide's ends", async () => {
+    const s = await twoNotesOneConversation();
+    const tide = await tideTyped(s);
+    const turnId = await kestrelCheckWaits(s);
+    await tide.queue();
+    await s.core.sendNowInNote(s.conversationId, turnId);
+
+    await deleted.away(s);
+    tide.going.open();
+    await s.landed(s.B, tide.turnId);
+    const unsent = await kestrelCheckDropped(s, turnId);
+    await deleted.back(s);
+    await unsent();
   }, 90_000);
 });
 
