@@ -94,11 +94,13 @@ export function bareNames(
     /**
      * A call that isn't one of the run's Tools by its right name: `what` the run stops for, or null
      * while it is the bare `name` of one of them that its program `shows` asked for or refused. A
-     * call told again by its `id` counts once, and one asked for again once refused, again.
+     * call told again by its `id` counts once, and one asked for again once refused, again. One
+     * asked for with no id can't be followed to its answer.
      */
     stray(name: unknown, id: string, what: string, shows: CallShown): string | null {
       if (typeof name !== "string" || !given.has(name)) return what;
       if (shows === "ran") return ran(name);
+      if (id === "" && shows === "asked") return `a call to ${name} without its prefix or an id`;
       const before = bare.get(id);
       if (id !== "") bare.set(id, { name, refused: shows === "refused" });
       const again =
@@ -146,10 +148,12 @@ export const codexStrayItem = (
         : "asked",
   );
 
+const something = (value: unknown) =>
+  value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
+
 /** Whether an ACP call gave anything back: what it found, or what it did. */
 const gaveBack = (call: Record<string, unknown>) =>
-  call.rawOutput !== undefined ||
-  (Array.isArray(call.content) ? call.content.length > 0 : call.content !== undefined);
+  something(call.rawOutput) || something(call.content);
 
 /**
  * A call over ACP, named by `name` or its `_meta`, never by its title, which may hold its input:

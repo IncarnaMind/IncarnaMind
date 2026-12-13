@@ -242,6 +242,63 @@ async function writeFakeCli(dir: string, name: string, source: string): Promise<
   return file;
 }
 
+let sealedQwenRuns = 0;
+
+/** A sealed Check on a pretend Qwen Code that sends `updates`, then replies "Checked.". */
+async function sealedQwen(dir: string, updates: readonly Record<string, unknown>[]) {
+  const { trace, events } = runRecord("qwen-code");
+  sealedQwenRuns += 1;
+  const cli = await writeFakeCli(
+    dir,
+    `fake-qwen-${sealedQwenRuns}.mjs`,
+    `
+    import { createInterface } from "node:readline";
+    if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+    const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+    const rl = createInterface({ input: process.stdin });
+    rl.on("line", (line) => {
+      const msg = JSON.parse(line);
+      if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+      else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c1" } });
+      else if (msg.method === "session/prompt") {
+        for (const update of ${JSON.stringify(updates)}) send({ method: "session/update", params: { sessionId: "c1", update } });
+        send({ method: "session/update", params: { sessionId: "c1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checked." } } } });
+        send({ id: msg.id, result: { stopReason: "end_turn" } });
+      }
+    });
+    `,
+  );
+  const end = await runQwenSealedCheck({
+    path: cli,
+    server: DUMMY_SERVER,
+    tools: ["check_mind_yourself", "cite", "report_check"],
+    instructions: "Check only.",
+    prompt: "Check note.",
+    systemSettingsPath: join(dir, "absent.json"),
+    systemDefaultsPath: join(dir, "absent-defaults.json"),
+    scratchRoot: dir,
+    signal: AbortSignal.timeout(10_000),
+    maxBytes: 1024 * 1024,
+    stallMs: 10_000,
+    trace,
+  });
+  return { end, events };
+}
+
+/** As Qwen Code 0.29 tells a call it has no tool by: failed, with nothing but that. */
+const refused = (name: string, n: number) => ({
+  sessionUpdate: "tool_call_update",
+  toolCallId: `${name}-${n}-1`,
+  status: "failed",
+  content: [
+    {
+      type: "content",
+      content: { type: "text", text: `Tool "${name}" not found in registry.` },
+    },
+  ],
+  _meta: { toolName: name },
+});
+
 describe("acpConfigOf with models/modes fallback", () => {
   it("reads ACP session/new models and modes when configOptions is absent", () => {
     const parsed = acpConfigOf(
@@ -1103,19 +1160,6 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     onTestFinished(() => warn.mockRestore());
     const dir = await makeTempDir("incarnamind-qwen-bare-");
-    // As Qwen Code 0.29 tells a call it has no tool by: one failed update, with no call before it.
-    const refused = (name: string, n: number) => ({
-      sessionUpdate: "tool_call_update",
-      toolCallId: `${name}-${n}-1`,
-      status: "failed",
-      content: [
-        {
-          type: "content",
-          content: { type: "text", text: `Tool "${name}" not found in registry.` },
-        },
-      ],
-      _meta: { toolName: name },
-    });
     const ours = (tool: string, n: number) =>
       ["in_progress", "completed"].map((status) => ({
         sessionUpdate: status === "completed" ? "tool_call_update" : "tool_call",
@@ -1126,41 +1170,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         _meta: { toolName: `mcp__${QWEN_SERVER}__${tool}` },
       }));
     const check = async (updates: readonly Record<string, unknown>[]) => {
-      const { trace, events } = runRecord("qwen-code");
-      const cli = await writeFakeCli(
-        dir,
-        `fake-qwen-${updates.length}-${warn.mock.calls.length}.mjs`,
-        `
-        import { createInterface } from "node:readline";
-        if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
-        const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
-        const rl = createInterface({ input: process.stdin });
-        rl.on("line", (line) => {
-          const msg = JSON.parse(line);
-          if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
-          else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c1" } });
-          else if (msg.method === "session/prompt") {
-            for (const update of ${JSON.stringify(updates)}) send({ method: "session/update", params: { sessionId: "c1", update } });
-            send({ method: "session/update", params: { sessionId: "c1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checked." } } } });
-            send({ id: msg.id, result: { stopReason: "end_turn" } });
-          }
-        });
-        `,
-      );
-      const end = await runQwenSealedCheck({
-        path: cli,
-        server: DUMMY_SERVER,
-        tools: ["check_mind_yourself", "cite", "report_check"],
-        instructions: "Check only.",
-        prompt: "Check note.",
-        systemSettingsPath: join(dir, "absent.json"),
-        systemDefaultsPath: join(dir, "absent-defaults.json"),
-        scratchRoot: dir,
-        signal: AbortSignal.timeout(10_000),
-        maxBytes: 1024 * 1024,
-        stallMs: 10_000,
-        trace,
-      });
+      const { end, events } = await sealedQwen(dir, updates);
       const slips = events
         .filter((each) => each.event === "tool.bareName")
         .map((each) => each.data);
@@ -1234,6 +1244,55 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(titled.end).toEqual({ kind: "failed", reason: "isolation" });
     expect(titled.warned).toBe(
       "A sealed check run on Qwen Code showed a tool call outside IncarnaMind's server (a tool with no name), so it was stopped.",
+    );
+  });
+
+  // protects=a pending bare call whose output or content is null gave nothing back, so it is asked for, not run, and Qwen Code's refusal of it lets the check go on (#4348); fails_when=a null output, which ACP allows, reads as a tool that ran and ends a check over a slip it corrects
+  it.each([
+    ["output", { rawOutput: null, content: [] }],
+    ["content", { content: null }],
+  ])("takes a pending bare call whose %s is null as asked for, not run", async (_name, given) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const dir = await makeTempDir("incarnamind-qwen-null-");
+    const { end, events } = await sealedQwen(dir, [
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "report_check-1-1",
+        status: "pending",
+        kind: "other",
+        _meta: { toolName: "report_check" },
+        ...given,
+      },
+      refused("report_check", 1),
+    ]);
+    expect(end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(
+      events.filter((each) => each.event === "tool.bareName").map((each) => each.data),
+    ).toEqual([{ name: "report_check", inARow: 1, total: 1 }]);
+  });
+
+  // protects=ACP gives every tool call an id, and a sealed check can only follow a call by it, so one with no id stops the check as isolation (#4348); fails_when=a tool call with no id or an empty one goes by unseen and runs to its end inside a sealed check
+  it.each([
+    ["no id", {}],
+    ["an empty id", { toolCallId: "" }],
+  ])("stops a sealed check at a tool call with %s", async (_name, id) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const dir = await makeTempDir("incarnamind-qwen-no-id-");
+    const { end } = await sealedQwen(dir, [
+      {
+        sessionUpdate: "tool_call",
+        ...id,
+        status: "completed",
+        title: "read_file",
+        kind: "read",
+        content: [{ type: "content", content: { type: "text", text: "Private tide table" } }],
+      },
+    ]);
+    expect(end).toEqual({ kind: "failed", reason: "isolation" });
+    expect(warn.mock.calls.at(-1)?.join(" ")).toBe(
+      "A sealed check run on Qwen Code showed a tool call with no id, so it was stopped.",
     );
   });
 
