@@ -209,10 +209,11 @@ async function written(ownAi?: OwnAiRunner, { codex = false }: { codex?: boolean
   const ends: OwnAiCheckEnd[] = [];
   core.on("agents.ownCheck", (end) => ends.push(end));
   const ended = () =>
-    expect
-      .poll(() => ends.length)
-      .toBeGreaterThan(0)
-      .then(() => ends[0]);
+    vi.waitFor(() => {
+      const [first] = ends;
+      if (!first) throw new Error("The Check has not ended.");
+      return first;
+    });
   const marks = async () => {
     await client.settled();
     const versions = new Map(
@@ -617,7 +618,7 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     await again.core.checkWithOwnAi(again.mindId);
     expect(await again.ended()).toMatchObject({ outcome: "landed" });
     await again.core.checkWithOwnAi(again.mindId);
-    await expect.poll(() => again.ends.length).toBe(2);
+    await vi.waitFor(() => expect(again.ends).toHaveLength(2));
     expect(again.ends[1]).toMatchObject({ outcome: "failed", problem: "too-much", marked: true });
 
     // A report that marked nothing, then the limit: nothing stays to speak of.
@@ -979,7 +980,7 @@ describe("a Check run on the User's own Codex in the background (#3639)", () => 
     const run = preflightFails(["codex"], gate);
     const { core, mindId, ends } = await written(run.adapter, { codex: true });
     const first = core.checkWithOwnAi(mindId);
-    await expect.poll(() => run.runs.length).toBe(1);
+    await vi.waitFor(() => expect(run.runs).toHaveLength(1));
     const second = core.checkWithOwnAi(mindId);
     open();
     expect(await Promise.all([first, second])).toEqual([{ kind: "link" }, { kind: "link" }]);
