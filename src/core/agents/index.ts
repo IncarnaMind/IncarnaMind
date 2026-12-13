@@ -1761,7 +1761,6 @@ export function createAgents(options: AgentsOptions) {
       onShareTask?: (task: string) => void,
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
-      firstWorker?: boolean,
       onShareChanged?: CheckRun["onShareChanged"],
     ) {
       askedChecks.withdraw(mindId);
@@ -1779,7 +1778,6 @@ export function createAgents(options: AgentsOptions) {
         ...(onRepeated && { onRepeated }),
         ...(runPrefix && { runPrefix }),
         ...(narrow && { narrow }),
-        ...(firstWorker !== undefined && { firstWorker }),
       });
     },
 

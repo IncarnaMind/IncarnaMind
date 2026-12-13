@@ -31,6 +31,7 @@ import {
 import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
+import { hydrateEarlyCheck } from "./earlyChecks";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
 import { useAppStore } from "./store";
@@ -328,9 +329,12 @@ export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   put(key, backgroundStartedEntry(started, useAgentAsked.getState().byKey[key]));
 }
 
-/** Seeds background own-AI checks already running when a window opens (#3937). */
+/** Seeds background own-AI checks already running when a window opens (#3937, #4036). */
 export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[]): void {
-  for (const each of list) heardOwnCheckStarted(each);
+  for (const each of list) {
+    heardOwnCheckStarted(each);
+    if (each.early && each.early.sentences.length > 0) hydrateEarlyCheck(each.early);
+  }
 }
 
 function listen(): void {

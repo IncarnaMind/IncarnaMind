@@ -17,11 +17,15 @@ export interface SharedDrawLimits {
 
 /**
  * Computes the sentence/cell caps for one draw of a shared Check (#4036, #4232).
- * Only the first arriving draw in the share takes the small first draw; every later draw — parallel
- * sessions racing beside it, recovery workers, and follow-up pages — takes a full page.
+ * By default (`firstSessionOnly` off), every session's first draw uses `checkFirstDraw` (default 3)
+ * and later draws take full pages; with `firstSessionOnly` on, only the first arriving draw in the
+ * share takes `checkFirstDraw` while parallel sibling sessions and recovery workers take full pages.
+ * When `workbookCellPageCap` is raised above 10, sibling workbook workers still draw at the raised cap.
  */
 export function sharedDrawLimits(options: {
-  readonly isFirstArrival: boolean;
+  readonly isConnectionFirstDraw: boolean;
+  readonly isShareFirstArrival: boolean;
+  readonly firstSessionOnly?: boolean;
   readonly checkFirstDraw?: number;
   readonly workbookCellPageCap?: number;
 }): SharedDrawLimits {
@@ -30,15 +34,52 @@ export function sharedDrawLimits(options: {
     1,
     Math.floor(options.workbookCellPageCap ?? WORKBOOK_CELL_PAGE_CAP),
   );
-  if (options.isFirstArrival) {
+  const useSmallFirstDraw = options.firstSessionOnly
+    ? options.isShareFirstArrival
+    : options.isConnectionFirstDraw;
+  if (useSmallFirstDraw) {
+    const workbookMost =
+      workbookCap > SHARED_CHECK_NEXT_DRAW && !options.isShareFirstArrival
+        ? workbookCap
+        : Math.min(firstDraw, workbookCap);
     return {
       proseMost: firstDraw,
-      workbookMost: Math.min(firstDraw, workbookCap),
+      workbookMost,
       oneTurnUpTo: Math.max(ONE_TURN_NOTE_MAX_SENTENCES, firstDraw),
     };
   }
   return {
     proseMost: SHARED_CHECK_NEXT_DRAW,
     workbookMost: workbookCap,
+  };
+}
+
+/**
+ * Claims the share's first-arrival slot if still open, computes the draw limits for this turn, and
+ * returns `rollback` to release the first-arrival claim when the draw delivers nothing (#4036).
+ */
+export function claimSharedDraw(
+  share: { firstDrawClaimed: boolean },
+  draws: number,
+  options: {
+    readonly checkFirstDraw?: number;
+    readonly checkFirstDrawFirstSessionOnly?: boolean;
+    readonly workbookCellPageCap?: number;
+  },
+): { limits: SharedDrawLimits; rollback: () => void } {
+  const claimedFirst = !share.firstDrawClaimed;
+  if (claimedFirst) share.firstDrawClaimed = true;
+  const limits = sharedDrawLimits({
+    isConnectionFirstDraw: draws === 0,
+    isShareFirstArrival: claimedFirst,
+    firstSessionOnly: options.checkFirstDrawFirstSessionOnly,
+    checkFirstDraw: options.checkFirstDraw,
+    workbookCellPageCap: options.workbookCellPageCap,
+  });
+  return {
+    limits,
+    rollback: () => {
+      if (claimedFirst) share.firstDrawClaimed = false;
+    },
   };
 }

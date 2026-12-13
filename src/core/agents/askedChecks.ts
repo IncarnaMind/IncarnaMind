@@ -90,8 +90,6 @@ export interface CheckRun {
   reply?: { turnId: string; scopeMindId: string };
   /** Present when checking specific sentence(s) rather than the whole Note (#4265). */
   narrow?: SingleSentenceCheckScope;
-  /** False for parallel workers spawned beside worker 1 on a shared Check (#4232). */
-  firstWorker?: boolean;
   tools: readonly AgentToolName[];
   /**
    * Whether the User stopped the check, or it is over: a call heard after Stop writes nothing and

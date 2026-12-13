@@ -48,11 +48,13 @@ export const shape: LiveShape = {
             sourceOnlyReason:
               "check-large sets checkFirstDraw through CoreAdapters and requires source mode (omit --app).",
             checkFirstDraw: firstDraw,
+            ...(ctx.firstDrawFirstSessionOnly && { checkFirstDrawFirstSessionOnly: true }),
           });
           try {
             const result = await runCheckLargeCase({
               repeat,
               firstDraw,
+              firstDrawFirstSessionOnly: Boolean(ctx.firstDrawFirstSessionOnly),
               lang,
               host,
               programId: ctx.programId,
@@ -76,6 +78,7 @@ export const shape: LiveShape = {
       dryRun: ctx.dryRun,
       repeats: ctx.repeats,
       firstDraws,
+      firstDrawFirstSessionOnly: Boolean(ctx.firstDrawFirstSessionOnly),
       langs: [...ctx.langs],
       sentenceCount: CHECK_LARGE_SENTENCES,
       startedAt: ctx.startedAt,

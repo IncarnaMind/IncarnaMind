@@ -62,6 +62,7 @@ import {
   stopCheck,
   useChecks,
 } from "../../src/renderer/src/checks";
+import { useEarlyChecks } from "../../src/renderer/src/earlyChecks";
 import { stopItemCheck } from "../../src/renderer/src/itemCheck";
 
 describe("running check sync across windows (#3937)", () => {
@@ -69,6 +70,7 @@ describe("running check sync across windows (#3937)", () => {
     resetCheckSync();
     useChecks.setState({ running: {}, background: {}, problems: {} });
     useAgentAsked.setState({ byKey: {} });
+    useEarlyChecks.setState({ byMind: {} });
     cancelCheck.mockClear();
     coreStop.mockClear();
   });
@@ -236,9 +238,56 @@ describe("running check sync across windows (#3937)", () => {
     });
     expect(useAgentAsked.getState().byKey["mind:mind-1"]).toBeUndefined();
 
-    // Hydration for a window opened mid-check.
-    hydrateOwnAiChecks([{ mindId: "mind-2", pairing: PAIRING, at: "2026-11-29T10:01:00.000Z" }]);
+    // Hydration for a window opened mid-check seeds progress and live checking marks immediately (#4036).
+    const earlyPayload = {
+      mindId: "mind-2",
+      requestId: "pressed-1:",
+      sentences: [
+        {
+          from: { blockId: "b-1", offset: 0 },
+          to: { blockId: "b-1", offset: 24 },
+          text: "First held sentence text.",
+          occurrence: 0,
+        },
+      ],
+    };
+    hydrateOwnAiChecks([
+      {
+        mindId: "mind-2",
+        pairing: PAIRING,
+        at: "2026-11-29T10:01:00.000Z",
+        progress: { done: 3, total: 12 },
+        early: earlyPayload,
+      },
+    ]);
     expect(useAgentAsked.getState().byKey["mind:mind-2"]?.state).toBe("working");
+    expect(useAgentAsked.getState().byKey["mind:mind-2"]?.progress).toEqual({ done: 3, total: 12 });
+    expect(useEarlyChecks.getState().byMind["mind-2"]).toEqual(earlyPayload);
+
+    // Hydration never clobbers a newer live mindCheck.early event already received by the window.
+    const newerEarly = {
+      mindId: "mind-2",
+      requestId: "pressed-1:",
+      sentences: [
+        {
+          from: { blockId: "b-2", offset: 0 },
+          to: { blockId: "b-2", offset: 25 },
+          text: "Second held sentence text.",
+          occurrence: 0,
+        },
+      ],
+    };
+    emit("mindCheck.early", newerEarly);
+    hydrateOwnAiChecks([
+      {
+        mindId: "mind-2",
+        pairing: PAIRING,
+        at: "2026-11-29T10:01:00.000Z",
+        progress: { done: 3, total: 12 },
+        early: earlyPayload,
+      },
+    ]);
+    expect(useEarlyChecks.getState().byMind["mind-2"]).toEqual(newerEarly);
 
     // Direct helper call also populates working state.
     heardOwnCheckStarted({

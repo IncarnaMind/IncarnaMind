@@ -44,6 +44,7 @@ export type CheckLargeEndStatus = "ended" | "stopped" | "time-limit" | "failed";
 export interface CheckLargeRunResult {
   repeat: number;
   firstDraw: number;
+  firstDrawFirstSessionOnly: boolean;
   lang: PromptLang;
   sentenceCount: number;
   endStatus: CheckLargeEndStatus;
@@ -70,6 +71,7 @@ export interface CheckLargeReport {
   dryRun: boolean;
   repeats: number;
   firstDraws: number[];
+  firstDrawFirstSessionOnly: boolean;
   langs: PromptLang[];
   sentenceCount: number;
   startedAt: string;
@@ -82,6 +84,7 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export async function runCheckLargeCase(options: {
   repeat: number;
   firstDraw: number;
+  firstDrawFirstSessionOnly?: boolean;
   lang: PromptLang;
   host: LiveCoreHost;
   programId: LiveProgramId;
@@ -93,6 +96,7 @@ export async function runCheckLargeCase(options: {
   const {
     repeat,
     firstDraw,
+    firstDrawFirstSessionOnly = false,
     lang,
     host,
     programId,
@@ -299,6 +303,7 @@ export async function runCheckLargeCase(options: {
   return {
     repeat,
     firstDraw,
+    firstDrawFirstSessionOnly,
     lang,
     sentenceCount: CHECK_LARGE_SENTENCES,
     endStatus,
@@ -326,7 +331,7 @@ export function renderCheckLargeMarkdown(report: CheckLargeReport): string {
     "",
     `- Host: \`${report.host}\`${report.dryRun ? " (dry-run stand-in)" : ""}`,
     `- Note size: ${report.sentenceCount} sentences (100 supported, 40 contradicted, 40 not-found, 20 own-view) over 300-page PDF + 50-page DOCX + 1,200-row XLSX + 220-fact register`,
-    `- First-draw sweep: ${report.firstDraws.join(", ")} · Languages: ${report.langs.join(", ")} · Repeats: ${report.repeats}`,
+    `- First-draw sweep: ${report.firstDraws.join(", ")} · First session only: ${report.firstDrawFirstSessionOnly ? "yes" : "no (default)"} · Languages: ${report.langs.join(", ")} · Repeats: ${report.repeats}`,
     `- Started: ${report.startedAt}`,
     `- Finished: ${report.finishedAt}`,
     "",

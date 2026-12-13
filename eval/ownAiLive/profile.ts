@@ -87,6 +87,7 @@ interface ProfileArgs {
   workbookCaps?: number[];
   workbookCells?: (100 | 500)[];
   firstDraws?: number[];
+  firstDrawFirstSessionOnly?: boolean;
   timeoutSec: number;
   dryRun: boolean;
   keepData: boolean;
@@ -266,6 +267,8 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
         throw new Error("--first-draw must be a positive integer (or comma-separated list)");
       }
       out.firstDraws = parsed;
+    } else if (arg === "--first-draw-first-session-only") {
+      out.firstDrawFirstSessionOnly = true;
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -1419,6 +1422,7 @@ async function main() {
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
         `  --shapes <list>     Comma-separated shapes: ${allShapeNames} (default: ${defaultShapeNames})`,
         "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
+        "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1619,6 +1623,9 @@ async function main() {
         ...(hostOpts.checkFirstDraw !== undefined
           ? { checkFirstDraw: hostOpts.checkFirstDraw }
           : {}),
+        ...(hostOpts.checkFirstDrawFirstSessionOnly !== undefined
+          ? { checkFirstDrawFirstSessionOnly: hostOpts.checkFirstDrawFirstSessionOnly }
+          : {}),
       });
     };
 
@@ -1638,6 +1645,7 @@ async function main() {
         ...(args.workbookCaps ? { workbookCaps: args.workbookCaps } : {}),
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
         ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
+        ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
         timeoutMs,
         startedAt,
         workspaceDir,

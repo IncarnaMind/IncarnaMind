@@ -1,14 +1,16 @@
 /**
  * First-mark latency and live progress for background whole-Note Checks (#4036):
- * - Only the first arriving draw in a shared Check takes `checkFirstDraw` (default 3; configurable
- *   to 1 or 2 for live measurements); parallel sessions, follow-up pages, and recovery workers take
- *   full pages (`NEXT_DRAW = 10`, bound-fitted).
+ * - By default (`checkFirstDraw = 3`, `checkFirstDrawFirstSessionOnly` off), every session's first
+ *   draw takes 3 sentences and later draws take full pages, identical to main.
+ * - With `checkFirstDrawFirstSessionOnly: true`, only the first arriving draw in a shared Check
+ *   takes `checkFirstDraw` (1, 2, or 3); parallel sibling sessions, follow-up pages, and recovery
+ *   workers take full pages (`NEXT_DRAW = 10`, bound-fitted).
  * - Notes with 3 or fewer sentences finish in one turn even when `checkFirstDraw` is 1 or 2.
  * - Progress starts at `0 / total` as soon as the run starts, and moves right after marks land
  *   (before the next draw's Passage searches complete).
- * - Held sentences show `mindCheck.early` checking marks (zero Yjs writes), follow edits, vanish
- *   immediately when edited or deleted, clear on land / give-back / Stop / failure / end, and stay
- *   strictly isolated across two Notes checking at once.
+ * - Held sentences show `mindCheck.early` checking marks (zero Yjs writes), hydrate mid-run via
+ *   `listRunningChecks()`, follow edits, vanish immediately when edited or deleted, clear on land
+ *   / give-back / Stop / failure / end, and stay strictly isolated across two Notes checking at once.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
@@ -43,12 +45,44 @@ describe("background Check first draw, early checking marks, and immediate progr
     await buildAgentShim();
   }, 60_000);
 
-  // protects=only the first arriving session takes checkFirstDraw (even when worker 2 beats worker 1) while every other session and follow-up draw takes full pages in EN and ZH; fails_when=a later session takes a small draw or worker 1 steals the small draw after worker 2 arrived first
+  // protects=defaults match main so a 60-sentence Note with four parallel sessions draws 3 sentences on every session's first draw; fails_when=default sibling draws diverge from [3, 3, 3, 3]
+  it("keeps every session's first draw at 3 by default on a 60-sentence Note", async () => {
+    const allDrew = gate();
+    const firstDraws: number[] = [];
+    const lines = Array.from(
+      { length: 60 },
+      (_, at) => `Berth ${at + 1} recorded ${at + 11} high tides in March.`,
+    );
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const first = await called(agent, "check_mind_yourself", { mindId });
+      firstDraws.push(first.given.sentences?.length ?? 0);
+      if (firstDraws.length >= 4) allDrew.open();
+      await allDrew.shut;
+      let given = first.given;
+      while ((given.sentences ?? []).length > 0 && given.task) {
+        const rep = await called(agent, "report_check", {
+          mindId,
+          task: given.task,
+          results: supportedFrom(given),
+        });
+        given = rep.given;
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, ended } = await written(run.adapter, lines, { log: lines });
+    await core.checkItem({ item: { kind: "note", mindId } });
+    expect((await ended())[0]?.outcome).toBe("landed");
+    expect(firstDraws).toEqual([3, 3, 3, 3]);
+  }, 60_000);
+
+  // protects=with checkFirstDrawFirstSessionOnly enabled, only the first arriving session takes checkFirstDraw (even when worker 2 beats worker 1) while every other session and follow-up draw takes full pages in EN and ZH; fails_when=a later session takes a small draw or worker 1 steals the small draw after worker 2 arrived first
   it.each([
     { lang: "en", lines: STATIONS.slice(0, 32), log: LOG, firstDraw: 1 },
     { lang: "zh-CN", lines: ZH_LOG.slice(0, 32), log: ZH_LOG, firstDraw: 2 },
   ])(
-    "gives checkFirstDraw=$firstDraw to whichever session arrives first ($lang) and full pages to the rest",
+    "gives checkFirstDraw=$firstDraw to whichever session arrives first ($lang) and full pages to the rest when checkFirstDrawFirstSessionOnly is enabled",
     async ({ lines, log: docLog, firstDraw }) => {
       const worker2Drew = gate();
       const allDrew = gate();
@@ -82,7 +116,7 @@ describe("background Check first draw, early checking marks, and immediate progr
 
       const { core, mindId, ended, marks } = await written(run.adapter, lines, {
         log: docLog,
-        overrides: { checkFirstDraw: firstDraw },
+        overrides: { checkFirstDraw: firstDraw, checkFirstDrawFirstSessionOnly: true },
       });
 
       await core.checkItem({ item: { kind: "note", mindId } });
@@ -162,7 +196,7 @@ describe("background Check first draw, early checking marks, and immediate progr
 
     const lines = STATIONS.slice(0, 10);
     const { core, mindId, ended, marks } = await written(run.adapter, lines, {
-      overrides: { checkFirstDraw: 1 },
+      overrides: { checkFirstDraw: 1, checkFirstDrawFirstSessionOnly: true },
     });
     core.on("mindCheck.early", (ev) => {
       if (ev.mindId === mindId) {
@@ -264,11 +298,14 @@ describe("background Check first draw, early checking marks, and immediate progr
     });
     unsubPre();
 
-    // Release draw 0 and verify mindCheck.early holds sentence 1 while Yjs still has 0 marks.
+    // Release draw 0 and verify mindCheck.early holds sentence 1 (also hydrated via listRunningChecks) while Yjs still has 0 marks.
     startGate.open();
     await draw0Seen.shut;
     expect(earlyEvents.at(-1)?.sentences).toHaveLength(1);
     expect(earlyEvents.at(-1)?.sentences[0]?.text).toBe(lines[0]);
+    const midRun = await env.core.listRunningChecks();
+    expect(midRun.ownAi[0]?.early?.mindId).toBe(env.mindId);
+    expect(midRun.ownAi[0]?.early?.sentences.map((s) => s.text)).toEqual([lines[0]]);
     await clientRef.settled();
     expect(claimSpans(readMind(clientRef), null)).toHaveLength(0);
 

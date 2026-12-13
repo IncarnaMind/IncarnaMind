@@ -75,6 +75,7 @@ import {
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
+import { heldEarlySentences } from "./heldEarly";
 import {
   createCheckAnywayTracker,
   isLineSkipped,
@@ -1899,24 +1900,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
      */
     heldEarly(mindId: string, share: CheckShare): MindCheckEarly["sentences"] {
       options.requireMind(mindId);
-      return content.read(mindId, (blocks) => {
-        const note = noteReadOf(blocks);
-        if (note.verification !== null) return [];
-        const byId = note.byId();
-        const out: MindCheckEarly["sentences"] = [];
-        for (const line of share.held.keys()) {
-          if (share.landed.has(line) || share.refused.has(line)) continue;
-          const current = byId.get(line);
-          if (!current) continue;
-          out.push({
-            from: { blockId: current.blockId, offset: current.from },
-            to: { blockId: current.blockId, offset: current.to },
-            text: current.text,
-            occurrence: current.occurrence,
-          });
-        }
-        return out;
-      });
+      if (share.held.size === 0) return [];
+      return content.read(mindId, (blocks) => heldEarlySentences(blocks, share, lineId));
     },
 
     /** Marks the task's sentences with `judged`, naming the agent and optional model that judged. */

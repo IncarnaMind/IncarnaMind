@@ -72,6 +72,7 @@ export interface OpenHostOptions {
   enableSeededMeetings?: boolean;
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
+  checkFirstDrawFirstSessionOnly?: boolean;
 }
 
 export interface DedicatedShapeContext {
@@ -88,6 +89,7 @@ export interface DedicatedShapeContext {
   workbookCaps?: readonly number[];
   workbookCells?: readonly (100 | 500)[];
   firstDraws?: readonly number[];
+  firstDrawFirstSessionOnly?: boolean;
   timeoutMs: number;
   startedAt: string;
   workspaceDir: string;

@@ -60,9 +60,8 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
       expect.objectContaining({ mindId, outcome: "landed", problem: null }),
     ]);
     expect(await marks()).toEqual(STATIONS.map((line) => [line, "supported"]));
-    // The first marks come soon: only the first arriving draw is small (3); parallel workers take full pages (#4036).
-    expect(firsts.filter((count) => count === 3)).toHaveLength(1);
-    expect(firsts.filter((count) => count > 3 && count <= 10)).toHaveLength(run.runs.length - 1);
+    // The first marks come soon: each run's first draw is small.
+    expect(firsts).toEqual(run.runs.map(() => 3));
     const given = log.drawn.flat();
     expect([...given].sort()).toEqual([...STATIONS].sort());
     expect(run.runs).toHaveLength(wanted);

@@ -2892,8 +2892,6 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     await expect.poll(() => buttonEnds.length, { timeout: 5_000 }).toBe(1);
     expect(buttonProgress.map(({ done, total }) => ({ done, total }))).toEqual([
       { done: 90, total: 120 },
-      { done: 90, total: 120 },
-      { done: 30, total: 60 },
       { done: 30, total: 60 },
       { done: 60, total: 60 },
     ]);

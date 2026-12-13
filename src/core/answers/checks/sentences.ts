@@ -639,39 +639,38 @@ export function topLevelBlockId(sentence: Pick<SelectedSentence, "element" | "bl
  */
 export function everySentence(
   blocks: Y.XmlFragment,
-  { headings = false }: { headings?: boolean } = {},
+  options: { headings?: boolean; onlyBlockIds?: ReadonlySet<string> } = {},
 ): SelectedSentence[] {
-  const figures = figuresByBlock(blocks);
+  const figures = options.onlyBlockIds ? null : figuresByBlock(blocks);
   const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   return textBlocks(blocks, { charts: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-    if (busy || typeof blockId !== "string") return [];
+    if (busy || typeof blockId !== "string" || options.onlyBlockIds?.has(blockId) === false)
+      return [];
     if (element.nodeName === CHART_NODE) {
-      const sentence = chartSentence(element, figures.get(blockId) ?? []);
+      const sentence = chartSentence(element, figures?.get(blockId) ?? []);
       return sentence && changesIn(element, 0, 1).length === 0 ? [sentence] : [];
     }
-    const read = element.nodeName === "paragraph" || (headings && element.nodeName === "heading");
+    const read =
+      element.nodeName === "paragraph" || (options.headings && element.nodeName === "heading");
     if (!read || notSentences(element)) return [];
     const frame = claimFrame(element, isPerCellWorkbook);
-    return checkableSentenceSpans(frame).flatMap((span) =>
-      namesItsSourceOnly(span)
-        ? []
-        : [
-            {
-              element,
-              blockId,
-              occurrence: span.occurrence,
-              from: span.from,
-              to: span.to,
-              text: span.text,
-              context: frame.text,
-              cited: span.cited,
-              citations: span.citations,
-              projection: span.projection,
-              figures: inSpan(figures.get(blockId) ?? [], span.from, span.to),
-            },
-          ],
-    );
+    const blockFigures = figures?.get(blockId) ?? [];
+    return checkableSentenceSpans(frame)
+      .filter((span) => !namesItsSourceOnly(span))
+      .map((span) => ({
+        element,
+        blockId,
+        occurrence: span.occurrence,
+        from: span.from,
+        to: span.to,
+        text: span.text,
+        context: frame.text,
+        cited: span.cited,
+        citations: span.citations,
+        projection: span.projection,
+        figures: figures ? inSpan(blockFigures, span.from, span.to) : [],
+      }));
   });
 }
 

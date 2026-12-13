@@ -10,6 +10,7 @@ import type {
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
+import type { OwnAiCheckStarted } from "./agents/ownCheckTypes";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -13735,13 +13736,7 @@ export type OwnAiCheckStart =
       versions?: { found: string; lowest: string };
     };
 
-/** A check on the User's own AI started in the background (#3937). */
-export interface OwnAiCheckStarted {
-  mindId: string;
-  pairing: AgentPairing;
-  at: string;
-  progress?: { done: number; total: number };
-}
+export type { OwnAiCheckStarted };
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
 export interface OwnAiCheckEnd {

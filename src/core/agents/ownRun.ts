@@ -94,7 +94,6 @@ export interface OwnAiChecksOptions {
     onShareTask?: (task: string) => void,
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
-    firstWorker?: boolean,
     onShareChanged?: CheckRun["onShareChanged"],
   ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
@@ -181,6 +180,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       at: string;
       begun: boolean;
       progress(): { done: number; total: number } | undefined;
+      early(): MindCheckEarly | undefined;
       stopping(): boolean;
       ended: Promise<void>;
     }
@@ -230,8 +230,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       return deciding;
     const already = running.get(target.targetId);
     if (already && !already.stopping() && already.narrow === isNarrow) {
+      const progress = already.progress();
       return {
-        started: Promise.resolve({ kind: "started", pairing: already.pairing }),
+        started: Promise.resolve({
+          kind: "started",
+          pairing: already.pairing,
+          ...(progress && { progress }),
+        }),
         observation: already.observation,
         narrow: already.narrow,
       };
@@ -406,6 +411,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       at,
       begun: false,
       progress: () => feedback?.currentProgress(),
+      early: () => feedback?.currentEarly(),
       stopping: stopped,
       ended,
     };
@@ -691,7 +697,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               },
               runTrace?.current,
               narrow,
-              first,
               (kind) => feedback?.onShareChanged(kind),
             );
       runGrants.add(runGrant);

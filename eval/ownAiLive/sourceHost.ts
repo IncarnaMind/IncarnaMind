@@ -79,6 +79,7 @@ export interface SourceHostOptions {
   enableSeededMeetings?: boolean;
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
+  checkFirstDrawFirstSessionOnly?: boolean;
 }
 
 export async function openSourceHost(options: SourceHostOptions): Promise<LiveCoreHost> {
@@ -168,6 +169,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     }),
     ...(options.checkFirstDraw !== undefined && {
       checkFirstDraw: options.checkFirstDraw,
+    }),
+    ...(options.checkFirstDrawFirstSessionOnly !== undefined && {
+      checkFirstDrawFirstSessionOnly: options.checkFirstDrawFirstSessionOnly,
     }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",

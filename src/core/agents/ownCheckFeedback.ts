@@ -18,6 +18,8 @@ export interface OwnCheckFeedback {
   seedInitial(total: number): ProgressFloor | undefined;
   /** Latest monotonic `{ done, total }` for hydrating windows opened mid-check. */
   currentProgress(): ProgressFloor | undefined;
+  /** Currently held checking marks for hydrating windows opened mid-check (#4036). */
+  currentEarly(): MindCheckEarly | undefined;
   /** Re-reads the share's progress and emits `agents.ownCheckProgress` if the count moved. */
   syncProgress(): ProgressFloor | null;
   /** Re-reads held unlanded sentences and emits `mindCheck.early` if the shown set changed. */
@@ -55,6 +57,7 @@ export function createOwnCheckFeedback(options: {
 }): OwnCheckFeedback {
   let progressFloor: ProgressFloor | undefined;
   let lastProgress: ProgressFloor | undefined;
+  let lastEarly: EarlyCheckSentence[] = [];
   let lastEarlyKey = "";
   let active = true;
 
@@ -96,6 +99,7 @@ export function createOwnCheckFeedback(options: {
     const key = earlyKeyOf(sentences);
     if (key === lastEarlyKey) return;
     lastEarlyKey = key;
+    lastEarly = sentences;
     options.checkingEarly({
       mindId: options.mindId,
       requestId: options.requestId,
@@ -117,6 +121,14 @@ export function createOwnCheckFeedback(options: {
     currentProgress(): ProgressFloor | undefined {
       return progressFloor;
     },
+    currentEarly(): MindCheckEarly | undefined {
+      if (!active || !options.wholeNote || lastEarly.length === 0) return undefined;
+      return {
+        mindId: options.mindId,
+        requestId: options.requestId,
+        sentences: [...lastEarly],
+      };
+    },
     syncProgress,
     syncEarly,
     onShareChanged(kind: OwnCheckShareChangeKind): void {
@@ -132,6 +144,7 @@ export function createOwnCheckFeedback(options: {
       if (!active) return;
       active = false;
       offMindUpdate();
+      lastEarly = [];
       if (lastEarlyKey !== "") {
         lastEarlyKey = "";
         options.checkingEarly?.({
@@ -213,7 +226,7 @@ export function startOwnCheckFeedback(
   }
 }
 
-/** Collects active whole-Note background Checks with their current monotonic progress (#4036). */
+/** Collects active whole-Note background Checks with their current progress and checking marks (#4036). */
 export function collectRunningOwnChecks(
   entries: Iterable<{
     readonly kind: string;
@@ -223,17 +236,20 @@ export function collectRunningOwnChecks(
     readonly pairing: AgentPairing;
     readonly at: string;
     progress(): { done: number; total: number } | undefined;
+    early?(): MindCheckEarly | undefined;
   }>,
 ): OwnAiCheckStarted[] {
   const list: OwnAiCheckStarted[] = [];
   for (const entry of entries) {
     if (entry.kind !== "note" || entry.narrow || !entry.begun) continue;
     const progress = entry.progress();
+    const early = entry.early?.();
     list.push({
       mindId: entry.mindId,
       pairing: entry.pairing,
       at: entry.at,
       ...(progress && { progress }),
+      ...(early && { early }),
     });
   }
   return list;

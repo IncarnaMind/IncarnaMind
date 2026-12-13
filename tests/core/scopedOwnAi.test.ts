@@ -376,7 +376,11 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       covered.core.on("agents.ownCheck", (end) => ended.push(end));
 
       const started = await covered.core.checkWithOwnAi(mind.id);
-      expect(started).toEqual({ kind: "started", pairing: covered.pairing });
+      expect(started).toEqual({
+        kind: "started",
+        pairing: covered.pairing,
+        progress: { done: 0, total: 1 },
+      });
       const deadline = Date.now() + 15_000;
       while (ended.length === 0 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));

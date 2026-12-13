@@ -182,7 +182,7 @@ import {
   canvasReached,
   createCanvasTools,
 } from "./canvases";
-import { sharedDrawLimits } from "./checkFirstDraw";
+import { claimSharedDraw } from "./checkFirstDraw";
 import {
   createCheckRulesTracker,
   type RulesDeliveryOutcome,
@@ -1955,6 +1955,8 @@ export interface AgentAccessDeps {
   workbookCellPageCap?: number;
   /** Eval-only: override the first-draw sentence cap on shared Checks (#4036). */
   checkFirstDraw?: number;
+  /** Eval-only: limit the small first draw to the first arriving session on a shared Check (#4036). */
+  checkFirstDrawFirstSessionOnly?: boolean;
   /** Whether what is written is checked as it lands (Settings › AI), else it waits for the User's Check. */
   checksWritten(): boolean;
   citations: AgentCitations;
@@ -6546,6 +6548,8 @@ export function createAgentAccess(
   };
   /** Every task this connection was given in a check IncarnaMind started, in the order given. */
   const tasksGiven: string[] = [];
+  /** How many draws this connection made: each run's first is small by default, so its first marks come soon. */
+  let draws = 0;
   const shareChanged = (kind: "drawn" | "landed" | "given-back") => {
     if (grant?.kind === "check") grant.onShareChanged?.(kind);
   };
@@ -7374,26 +7378,23 @@ export function createAgentAccess(
       }
     }
 
-    const take = (isFirstArrival: boolean) => {
-      const limits = sharedDrawLimits({
-        isFirstArrival,
-        checkFirstDraw: deps.checkFirstDraw,
-        workbookCellPageCap: deps.workbookCellPageCap,
-      });
-      return deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
-        ...sharedTask,
-        most: limits.proseMost,
-        workbookMost: limits.workbookMost,
-        ...(limits.oneTurnUpTo !== undefined && { oneTurnUpTo: limits.oneTurnUpTo }),
-      });
-    };
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
-      const claimedFirst = !share.firstDrawClaimed;
-      if (claimedFirst) share.firstDrawClaimed = true;
-      const drawn = take(claimedFirst);
+      const { limits, rollback } = claimSharedDraw(share, draws, deps);
+      const drawn = deps.checkTask(
+        mindId,
+        checkReach(pairing),
+        every,
+        libraryVersionOf(pairing, mindId),
+        {
+          ...sharedTask,
+          most: limits.proseMost,
+          workbookMost: limits.workbookMost,
+          ...(limits.oneTurnUpTo !== undefined && { oneTurnUpTo: limits.oneTurnUpTo }),
+        },
+      );
       if (!drawn.ok || drawn.value.sentences.length === 0) {
-        if (claimedFirst) share.firstDrawClaimed = false;
+        rollback();
         return drawn.ok
           ? {
               ok: true,
@@ -7411,6 +7412,7 @@ export function createAgentAccess(
             }
           : drawn;
       }
+      draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
       if (!sheets || sheets.length === 0) {
@@ -7443,6 +7445,8 @@ export function createAgentAccess(
       } catch (error) {
         // A draw that can't be sent leaves its sentences to another run (#3946).
         releaseTask(mindId, task, share);
+        draws -= 1;
+        rollback();
         throw error;
       }
       const fitWith = (
@@ -7571,7 +7575,8 @@ export function createAgentAccess(
       if (fit.tooLong.length === 0) {
         releaseTask(mindId, task, share);
         // A draw that gave none isn't counted, so the first delivered draw stays small.
-        if (claimedFirst) share.firstDrawClaimed = false;
+        draws -= 1;
+        rollback();
         return {
           ok: true,
           value: {

@@ -44,19 +44,21 @@ export const shape: LiveShape = {
     for (let repeat = 1; repeat <= ctx.repeats; repeat += 1) {
       for (const firstDraw of firstDraws) {
         const suffix =
-          firstDraw !== undefined || ctx.repeats > 1
-            ? `-fd${firstDraw ?? DEFAULT_CHECK_FIRST_DRAW}-r${repeat}`
+          firstDraw !== undefined || ctx.firstDrawFirstSessionOnly || ctx.repeats > 1
+            ? `-fd${firstDraw ?? DEFAULT_CHECK_FIRST_DRAW}${ctx.firstDrawFirstSessionOnly ? "-fso" : ""}-r${repeat}`
             : "";
         const runDataDir = join(ctx.workspaceDir, `data-check-one${suffix}`);
         const runAppHome = join(ctx.workspaceDir, `app-home-check-one${suffix}`);
+        const needsSource = firstDraw !== undefined || Boolean(ctx.firstDrawFirstSessionOnly);
         const host = await ctx.openHost({
           dataDir: runDataDir,
           appHome: runAppHome,
-          ...(firstDraw !== undefined && {
+          ...(needsSource && {
             sourceOnly: true,
             sourceOnlyReason:
-              "--first-draw sets checkFirstDraw through CoreAdapters and requires source mode (omit --app).",
-            checkFirstDraw: firstDraw,
+              "--first-draw and --first-draw-first-session-only set CoreAdapters options and require source mode (omit --app).",
+            ...(firstDraw !== undefined && { checkFirstDraw: firstDraw }),
+            ...(ctx.firstDrawFirstSessionOnly && { checkFirstDrawFirstSessionOnly: true }),
           }),
         });
         try {
@@ -74,6 +76,7 @@ export const shape: LiveShape = {
             ...(ctx.mode && { mode: ctx.mode }),
             ...(ctx.model && { model: ctx.model }),
             ...(firstDraw !== undefined && { firstDraw }),
+            ...(ctx.firstDrawFirstSessionOnly && { firstDrawFirstSessionOnly: true }),
             repeat,
             timeoutMs: ctx.timeoutMs,
           });
@@ -105,6 +108,7 @@ export const shape: LiveShape = {
         dryRun: ctx.dryRun,
         repeats: ctx.repeats,
         firstDraws: firstDraws.map((each) => each ?? DEFAULT_CHECK_FIRST_DRAW),
+        firstDrawFirstSessionOnly: Boolean(ctx.firstDrawFirstSessionOnly),
         startedAt: ctx.startedAt,
         finishedAt: new Date().toISOString(),
         runs: reports,

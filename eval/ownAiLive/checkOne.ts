@@ -282,6 +282,7 @@ export interface CheckOneReport {
   dryRun: boolean;
   mode?: LiveConversationMode;
   firstDraw?: number;
+  firstDrawFirstSessionOnly?: boolean;
   repeat?: number;
   startedAt: string;
   finishedAt: string;
@@ -797,6 +798,7 @@ export async function runCheckOne(options: {
   mode?: LiveConversationMode;
   model?: string;
   firstDraw?: number;
+  firstDrawFirstSessionOnly?: boolean;
   repeat?: number;
   timeoutMs: number;
 }): Promise<CheckOneReport> {
@@ -1395,6 +1397,7 @@ export async function runCheckOne(options: {
     dryRun: options.dryRun,
     ...(options.mode && { mode: options.mode }),
     ...(options.firstDraw !== undefined && { firstDraw: options.firstDraw }),
+    ...(options.firstDrawFirstSessionOnly && { firstDrawFirstSessionOnly: true }),
     ...(options.repeat !== undefined && { repeat: options.repeat }),
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -1431,9 +1434,9 @@ export function renderCheckOneMarkdown(report: CheckOneReport): string {
       "",
       "## Whole-Note first-mark and truth metrics",
       "",
-      "| First draw setting | firstMarkMs | longestGapMs | totalMs | Draw-0 sents | Draw-0 bytes | Right | Wrong | Never reported | Requests by Tool |",
-      "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
-      `| ${report.firstDraw ?? "default (3)"} | ${fmtMs(m.firstMarkMs)} | ${fmtMs(m.longestGapMs)} | ${fmtMs(m.totalMs)} | ${m.firstDrawSentences ?? "—"} | ${m.firstDrawBytes ?? "—"} | ${m.right} | ${m.wrong} | ${m.neverReported} | ${formatToolCounts(m.requestsByTool).replaceAll("|", "\\|")} |`,
+      "| First draw setting | First session only | firstMarkMs | longestGapMs | totalMs | Draw-0 sents | Draw-0 bytes | Right | Wrong | Never reported | Requests by Tool |",
+      "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+      `| ${report.firstDraw ?? "default (3)"} | ${report.firstDrawFirstSessionOnly ? "yes" : "no (default)"} | ${fmtMs(m.firstMarkMs)} | ${fmtMs(m.longestGapMs)} | ${fmtMs(m.totalMs)} | ${m.firstDrawSentences ?? "—"} | ${m.firstDrawBytes ?? "—"} | ${m.right} | ${m.wrong} | ${m.neverReported} | ${formatToolCounts(m.requestsByTool).replaceAll("|", "\\|")} |`,
     );
   }
   const stretchProfiles = report.steps

@@ -7726,6 +7726,7 @@ export function createCore(adapters: CoreAdapters): Core {
         checkRecord.build(mindId, reach, libVersion ?? null),
       workbookCellPageCap: adapters.workbookCellPageCap,
       checkFirstDraw: adapters.checkFirstDraw,
+      checkFirstDrawFirstSessionOnly: adapters.checkFirstDrawFirstSessionOnly,
       allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
       show: (place) => events.emit("agents.citationShown", place),
       opened: (opened) => events.emit("agents.opened", opened),
