@@ -488,13 +488,29 @@ describe("a done step with no name", () => {
 describe("what a note's request sends, once taken back", () => {
   // protects=every program's words for what a note's request sends say that taking it back can't recall a request already sent, or what it carried, such as a Transcript put into it (#4341); fails_when=a program's line leaves that out
   test.each([
-    ["en", "Taking this back can’t recall a request already sent, or what it carried"],
-    ["zh-CN", "在这里撤回无法收回已经发出的请求及其附带的内容"],
+    ["en", /Taking this back [^.]*can’t recall a request already sent, or what it carried/],
+    ["zh-CN", /在这里撤回[^。]*无法收回已经发出的请求及其附带的内容/],
   ] as const)("%s", (language, words) => {
     for (const client of NOTE_CONVERSATION_CLIENTS) {
-      expect(translate(language, dataKindKey("hosted-agents", "note-requests", client))).toContain(
+      expect(translate(language, dataKindKey("hosted-agents", "note-requests", client))).toMatch(
         words,
       );
+    }
+  });
+
+  // protects=for a program whose conversations IncarnaMind deletes, the line says taking it back stops running and queued requests and keeps saved conversations, as the core does (#4088); fails_when=it names taking it back among what deletes a conversation
+  test.each([
+    [
+      "en",
+      "Taking this back stops running and queued requests and keeps saved conversations",
+      "take this back",
+    ],
+    ["zh-CN", "在这里撤回会停止正在运行和排队中的请求，但不会删除已保存的对话", "或在这里撤回"],
+  ] as const)("keeps saved conversations in %s", (language, stops, deletes) => {
+    for (const client of ["claude-code", "codex", "opencode"] as const) {
+      const line = translate(language, dataKindKey("hosted-agents", "note-requests", client));
+      expect(line, client).toContain(stops);
+      expect(line, client).not.toContain(deletes);
     }
   });
 });

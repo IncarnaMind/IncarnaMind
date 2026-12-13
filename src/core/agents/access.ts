@@ -407,11 +407,7 @@ import { recordToolDisclosure } from "./toolDisclosure";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
-import {
-  alignWorkbookRowBoundary,
-  hasWorkbookCells,
-  WORKBOOK_CELL_PAGE_CAP,
-} from "./workbookPageSize";
+import { alignWorkbookRowBoundary, hasWorkbookCells } from "./workbookPageSize";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
 import {
   type AgentAnalysed,
@@ -7075,14 +7071,8 @@ export function createAgentAccess(
             : peeked;
         }
         const allPending = peeked.value.sentences;
-        const workbookCap = Math.max(
-          1,
-          Math.floor(deps.workbookCellPageCap ?? WORKBOOK_CELL_PAGE_CAP),
-        );
         const isWorkbookPage = hasWorkbookCells(allPending);
-        const pageCap = isWorkbookPage
-          ? alignWorkbookRowBoundary(allPending, Math.min(allPending.length, workbookCap), true)
-          : Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
+        const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
@@ -7897,17 +7887,10 @@ export function createAgentAccess(
             how === pointer ? said : leadOf(said, list),
           );
         };
-        const workbookCap = Math.max(
-          1,
-          Math.floor(deps.workbookCellPageCap ?? WORKBOOK_CELL_PAGE_CAP),
-        );
         const isWorkbookDirect = hasWorkbookCells(eligible);
-        const directCap = isWorkbookDirect
-          ? alignWorkbookRowBoundary(eligible, Math.min(eligible.length, workbookCap), true)
-          : eligible.length;
         const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number => {
           if (!sheets || sheets.length === 0) {
-            return fitWhile(directCap, (count) =>
+            return fitWhile(eligible.length, (count) =>
               wrap(pageOf(count, undefined, undefined, [], how)),
             ).count;
           }
@@ -7920,11 +7903,23 @@ export function createAgentAccess(
             wrap(pageOf(count, [], Number.MAX_SAFE_INTEGER, sheetNotes, how));
           const beside = sentencesBesideSheets(paged(0), sheets);
           const count = beside.whole
-            ? fitWhile(directCap, (each) => wrap(pageOf(each, sheets, undefined, sheetNotes, how)))
-                .count
-            : fitWhileBound(directCap, paged, beside.within).count;
+            ? fitWhile(eligible.length, (each) =>
+                wrap(pageOf(each, sheets, undefined, sheetNotes, how)),
+              ).count
+            : fitWhileBound(eligible.length, paged, beside.within).count;
+          if (
+            isWorkbookDirect &&
+            !beside.whole &&
+            count === eligible.length &&
+            !resultFitsBound(wrap(pageOf(count, sheets, undefined, sheetNotes, how)), bound)
+          ) {
+            const withFull = fitWhile(eligible.length, (each) =>
+              wrap(pageOf(each, sheets, undefined, sheetNotes, how)),
+            ).count;
+            if (withFull > 0) return withFull;
+          }
           // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
-          return count > 0 ? count : fitWhile(directCap, paged).count;
+          return count > 0 ? count : fitWhile(eligible.length, paged).count;
         };
         const rawShownCount = fitting(rules.how, handedOn);
         const shownCount =

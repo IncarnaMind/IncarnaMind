@@ -1,10 +1,10 @@
 /**
  * Per-row Passage preloading for sealed workbook Checks (#4232):
  * runs one search per workbook row (from its heading, row label, and cell figures), and adds a
- * per-cell fallback search only when none of the row's Passages holds the cell's figure or
- * column words.
+ * per-cell fallback search only when no single Passage window of the row holds the cell's row
+ * label and figure (or text terms) together after stripping cite markers.
  */
-import { keywordTerms, keywordText } from "../documents/keywords";
+import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckFrame, AgentCheckSentence, AgentPassage } from "./access";
 import {
   CHECK_PASSAGE_SEARCH_PARAMETERS,
@@ -12,7 +12,14 @@ import {
   selectSearchedCheckPassages,
 } from "./diversePassages";
 import { type SentencePassages, searchTextForSentence } from "./preloadCheckPassages";
+import {
+  selectPassagesForWorkbookCell,
+  stripCiteMarkers,
+  workbookPassagesCoverCell,
+} from "./workbookCellCover";
 import { hasWorkbookCells, workbookRowKeyOf } from "./workbookPageSize";
+
+export { stripCiteMarkers, workbookPassagesCoverCell };
 
 export interface PassageWindowSpan {
   readonly start: number;
@@ -51,55 +58,6 @@ export function searchTextForWorkbookRow(
   for (const sentence of sentences) add(sentence.row);
   for (const sentence of sentences) add(sentence.text);
   return parts.join(" ");
-}
-
-function numericFiguresOf(text: string): string[] {
-  const matches = text.match(/\d(?:[\d,]*\d)?(?:\.\d+)?/g) ?? [];
-  return [...new Set(matches.map((each) => each.replaceAll(",", "")))];
-}
-
-function containsStandaloneFigure(normalizedText: string, figure: string): boolean {
-  const escaped = figure.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?<!\\d)${escaped}(?!\\d)`).test(normalizedText);
-}
-
-/**
- * Whether any of the row's Passages already holds the cell's figure (or text terms when the cell
- * has no numeric figure) or its column's words. Cells not covered trigger a per-cell fallback.
- */
-export function workbookPassagesCoverCell(
-  sentence: AgentCheckSentence,
-  rowPassages: readonly AgentPassage[],
-): boolean {
-  if (rowPassages.length === 0) return false;
-  const texts = rowPassages.map((each) => each.text);
-  const numericTexts = texts.map((each) => each.replace(/(\d),(\d)/g, "$1$2"));
-  const figures = numericFiguresOf(sentence.text);
-  if (figures.length > 0) {
-    if (figures.every((figure) => numericTexts.some((t) => containsStandaloneFigure(t, figure)))) {
-      return true;
-    }
-  } else {
-    const textTerms = keywordTerms(sentence.text);
-    if (textTerms.length > 0) {
-      const padded = texts.map((each) => ` ${keywordText(each)} `);
-      if (textTerms.some((term) => padded.some((p) => p.includes(` ${term} `)))) {
-        return true;
-      }
-    }
-  }
-  if (sentence.column) {
-    const allColTerms = keywordTerms(sentence.column);
-    const significant = allColTerms.filter((term) => term.length >= 2);
-    const colTerms = significant.length > 0 ? significant : allColTerms;
-    if (colTerms.length > 0) {
-      const padded = texts.map((each) => ` ${keywordText(each)} `);
-      if (colTerms.some((term) => padded.some((p) => p.includes(` ${term} `)))) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 export interface WorkbookPassageCandidate extends DiversePassageCandidate {
@@ -179,8 +137,8 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
 
 /**
  * Resolves Passages for a task containing workbook cells: one search per workbook row (plus one
- * per non-cell line), followed by per-cell fallback searches only for cells whose row Passages
- * hold neither their figure nor their column words.
+ * per non-cell line), followed by per-cell fallback searches only for cells not covered by any
+ * single row Passage window.
  */
 export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
@@ -304,11 +262,23 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     else for (const idx of group.indices) groupIndexBySentence[idx] = g;
   }
 
+  const groupHasFallbacks = new Set<number>();
+  for (const job of fallbackJobs) {
+    const g = groupIndexBySentence[job.index];
+    if (g !== undefined) groupHasFallbacks.add(g);
+  }
+
   return sentences.map((sentence, at) => {
     const entry = ofCitations[at];
-    const base = groupFormatted[groupIndexBySentence[at] ?? 0] ?? [];
+    const groupIndex = groupIndexBySentence[at] ?? 0;
+    const base = groupFormatted[groupIndex] ?? [];
     const extras = fallbackByIndex.get(at) ?? [];
-    const combined = [...base, ...extras];
+    const combined = selectPassagesForWorkbookCell(
+      sentence,
+      base,
+      extras,
+      groupHasFallbacks.has(groupIndex),
+    );
     const spans = new Map<AgentPassage, PassageWindowSpan>();
     for (const item of combined) spans.set(item.passage, item.span);
     return {

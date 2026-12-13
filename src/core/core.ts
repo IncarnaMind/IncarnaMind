@@ -8567,7 +8567,8 @@ export function createCore(adapters: CoreAdapters): Core {
   claudeCodeInstallLocalModeChanged = () => {
     void claudeCodeInstall.onLocalOnlyChanged();
   };
-  // A connection's conversations go with the connection, and with its consent to start it (ADR-0034).
+  // A connection's conversations go with the connection (ADR-0034); its consent taken back only
+  // stops their requests, below (#4088).
   agents.watch({
     connected: () => undefined,
     disconnected: async (pairingId, disconnectOptions) => {
