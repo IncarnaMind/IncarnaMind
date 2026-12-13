@@ -127,6 +127,8 @@ export interface SentenceInput {
   verification?: Verification | null;
   /** A verified workbook's cells when no full `Verification` is supplied (unit tests). */
   workbook?: WorkbookCheck | null;
+  /** Whether heading blocks count as sentences, as a file's check reads them (#3412, #4374). */
+  headings?: boolean;
 }
 
 export interface NoteHealthInput extends SentenceInput {
@@ -509,7 +511,8 @@ function eachSentence(
         walk(child, pos + 1 + offset, blockId, nextTable);
       });
     };
-    if (UNCOUNTED.has(node.type.name) || hasWaitingProposal(node)) return;
+    const isHeading = input.headings === true && node.type.name === "heading";
+    if ((UNCOUNTED.has(node.type.name) && !isHeading) || hasWaitingProposal(node)) return;
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&
@@ -633,7 +636,7 @@ function eachSentence(
       descend();
       return;
     }
-    if (node.type.name !== "paragraph") return;
+    if (node.type.name !== "paragraph" && !isHeading) return;
     const ownId = node.attrs[BLOCK_ID_ATTRIBUTE];
     if (
       typedIds === null &&

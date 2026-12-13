@@ -977,7 +977,7 @@ export function readRecord(sources: RecordSources): {
     verification && perCellWorkbook
       ? resolveWorkbookBasisFromBlocks(fragment, verification, skipped)
       : null;
-  const every = everySentence(fragment);
+  const every = everySentence(fragment, { headings: verification !== null });
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
   const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
     (workbookCells

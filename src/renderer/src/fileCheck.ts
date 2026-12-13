@@ -12,6 +12,7 @@ import {
 } from "../../shared/referenceList";
 import { readVerification, type Verification } from "../../shared/verification";
 import type { ShownClaim } from "./editor/claimChecks";
+import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { type CheckedItem, useCheckDoc } from "./fileCheckStore";
 import {
   type CheckContext,
@@ -167,7 +168,12 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
   const parsed = parseCheckRoot(checkDoc.state);
   try {
     const verification = readVerification(parsed.doc.getMap(MIND_SETTINGS_FIELD));
-    const evaluation = evaluateCheck(parsed, context);
+    const evaluation = evaluateCheck(parsed, {
+      ...context,
+      headings: true,
+      verification,
+      omitted: opinionSentenceRanges(parsed.root, parsed.doc),
+    });
     const { references, cellNames } = structureOf(
       checkDoc.targetId,
       parsed.root,

@@ -145,6 +145,7 @@ export function useHealth(
             tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
           tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
           verification: verificationOf(doc),
+          headings: verificationOf(doc) !== null,
         }),
       });
     };
