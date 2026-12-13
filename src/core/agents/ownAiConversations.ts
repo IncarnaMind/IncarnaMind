@@ -6324,7 +6324,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       options.moded(null, "");
     },
 
-    /** Deletes a connection's conversations: it was removed, or its consent taken back. */
+    /** Deletes a connection's conversations once the connection is removed. */
     async forgetPairing(pairingId: string): Promise<void> {
       for (const [conversationId, run] of running) {
         if (run.pairing.id === pairingId) stop(conversationId);

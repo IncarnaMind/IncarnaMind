@@ -51,8 +51,19 @@ async function signatureOf(path: string): Promise<string> {
   }
 }
 
-/** Watches with `fs.watch`, reporting each path once it has settled for `settleMs`. */
-export function fsWatchFolder(settleMs: number): WatchFolder {
+/**
+ * How long after a watch starts its folder is reported as changed once, whatever was heard. macOS
+ * can drop the change to a file written just before a watch began (the folder had been read
+ * already, and the OS says nothing of the loss), so a change made while the watch was starting
+ * would stay unseen until the next start (#4352).
+ */
+const START_LOOK_MS = 2000;
+
+/**
+ * Watches with `fs.watch`, reporting each path once it has settled for `settleMs`, and the whole
+ * folder once `lookMs` after it started.
+ */
+export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFolder {
   return (root, listener, options = {}) => {
     interface Pending {
       timer: ReturnType<typeof setTimeout>;
@@ -61,9 +72,11 @@ export function fsWatchFolder(settleMs: number): WatchFolder {
     const pending = new Map<string, Pending>();
     let closed = false;
     let watcher: FSWatcher | undefined;
+    let startLook: ReturnType<typeof setTimeout> | undefined;
 
     const stop = () => {
       closed = true;
+      clearTimeout(startLook);
       watcher?.close();
       for (const entry of pending.values()) clearTimeout(entry.timer);
       pending.clear();
@@ -114,6 +127,10 @@ export function fsWatchFolder(settleMs: number): WatchFolder {
         touched(filename ? join(root, filename.toString()) : root);
       });
       watcher.on("error", fail);
+      startLook = setTimeout(() => {
+        if (!closed) listener.onChange([root]);
+      }, lookMs);
+      startLook.unref?.();
     } catch (error) {
       queueMicrotask(() => fail(error));
     }
