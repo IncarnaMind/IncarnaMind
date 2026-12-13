@@ -129,14 +129,26 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(workbookRowKeyOf("'Q3 Sheet'!AA12")).toBe("'Q3 Sheet'!12");
     expect(workbookRowKeyOf(undefined)).toBeNull();
 
-    // 4 columns per row: cap 10 trims back to 8 (2 full rows), never splitting row 4.
+    // 4 columns per row: cap 10 is half-way through row 3 (2 of 4 cells), so draw alignment
+    // rounds to the nearest whole row (12 = 3 full rows), while cap 9 trims back to 8 (1 of 4)
+    // and byte-bound alignment (allowExtend=false) always trims back to 8.
     const fourCol = Array.from({ length: 20 }, (_, i) => {
       const row = Math.floor(i / 4) + 2;
       const col = ["B", "C", "D", "E"][i % 4];
       return { cell: `Schedule!${col}${row}` };
     });
-    expect(alignWorkbookRowBoundary(fourCol, 10, true)).toBe(8);
+    expect(alignWorkbookRowBoundary(fourCol, 10, true)).toBe(12);
+    expect(alignWorkbookRowBoundary(fourCol, 9, true)).toBe(8);
     expect(alignWorkbookRowBoundary(fourCol, 10, false)).toBe(8);
+
+    // 9 columns per row: cap 10 has only 1 of 9 cells of row 2, so draw alignment trims back to 9.
+    const nineCol = Array.from({ length: 18 }, (_, i) => {
+      const row = Math.floor(i / 9) + 2;
+      const col = ["B", "C", "D", "E", "F", "G", "H", "I", "J"][i % 9];
+      return { cell: `Schedule!${col}${row}` };
+    });
+    expect(alignWorkbookRowBoundary(nineCol, 10, true)).toBe(9);
+    expect(alignWorkbookRowBoundary(nineCol, 3, true)).toBe(9);
 
     // First row wider than cap (5 cols, count 3): extends to 5 when extendFirstRow=true,
     // keeps 3 when extendFirstRow=false (row itself doesn't fit byte bound).
@@ -217,9 +229,9 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     await expect.poll(() => ends.length, { timeout: 30_000 }).toBe(1);
     expect(ends[0]?.outcome).toBe("landed");
 
-    // Cap 25 on 4-column rows -> max 24 typed cells per page (6 whole rows), <= 32,000 B, zero split rows.
+    // Cap 25 on 4-column rows -> max 25 typed cells per page (1 cover cell + 6 whole rows), <= 32,000 B, zero split rows.
     expect(pages.length).toBeGreaterThan(0);
-    expect(Math.max(...pages.map((p) => p.cells.length))).toBeLessThanOrEqual(24);
+    expect(Math.max(...pages.map((p) => p.cells.length))).toBeLessThanOrEqual(25);
     expect(Math.max(...pages.map((p) => p.cells.length))).toBeGreaterThan(10);
     expect(Math.max(...pages.map((p) => p.bytes))).toBeLessThanOrEqual(RESULT_BYTES);
     assertNoSplitRows(pages);

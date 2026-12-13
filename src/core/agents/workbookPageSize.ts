@@ -30,16 +30,18 @@ export function hasWorkbookCells(lines: readonly { cell?: string }[]): boolean {
 /**
  * Adjusts a tentative prefix length `count` over an indexed sequence of `length` items so a
  * workbook row is never split across two pages when it can stay whole:
- * - If item `count - 1` and item `count` share a workbook row key, trims back to that row's start.
- * - If trimming back would leave 0 items (the very first row on the page is wider than `count`),
- *   extends forward to the end of that row when `extendFirstRow` is true, or keeps `count` when
- *   `extendFirstRow` is false (the single row does not fit the byte/token bound on its own).
+ * - When `allowExtend` is false (a byte/token bound fit), trims back to `rowStart` whenever
+ *   `rowStart > 0`, or keeps `count` when the very first row alone exceeds the bound.
+ * - When `allowExtend` is true (a cell-count draw cap before byte-bound fitting), extends to
+ *   `rowEnd` whenever `rowStart === 0` (first row wider than `count`) or at least half of the
+ *   straddling row is already inside `count` (`count - rowStart >= rowEnd - count`), avoiding
+ *   20–40% packing loss on 4- or 6-column tables at cap 10 without doubling wide rows.
  */
 export function alignWorkbookRowBoundaryLazy(
   length: number,
   count: number,
   cellAt: (index: number) => string | undefined,
-  extendFirstRow: boolean,
+  allowExtend: boolean,
 ): number {
   if (count <= 0 || count >= length) return count;
   const lastRow = workbookRowKeyOf(cellAt(count - 1));
@@ -51,23 +53,23 @@ export function alignWorkbookRowBoundaryLazy(
   while (rowStart > 0 && workbookRowKeyOf(cellAt(rowStart - 1)) === lastRow) {
     rowStart -= 1;
   }
-  if (rowStart > 0) return rowStart;
-  if (!extendFirstRow) return count;
+  if (!allowExtend) return rowStart > 0 ? rowStart : count;
 
   let rowEnd = count;
   while (rowEnd < length && workbookRowKeyOf(cellAt(rowEnd)) === lastRow) {
     rowEnd += 1;
   }
-  return rowEnd;
+  if (rowStart === 0 || count - rowStart >= rowEnd - count) return rowEnd;
+  return rowStart;
 }
 
 /** Array convenience wrapper around `alignWorkbookRowBoundaryLazy`. */
 export function alignWorkbookRowBoundary(
   items: readonly { cell?: string }[],
   count: number,
-  extendFirstRow: boolean,
+  allowExtend: boolean,
 ): number {
-  return alignWorkbookRowBoundaryLazy(items.length, count, (i) => items[i]?.cell, extendFirstRow);
+  return alignWorkbookRowBoundaryLazy(items.length, count, (i) => items[i]?.cell, allowExtend);
 }
 
 /** Whether `next` belongs to the same workbook row as every item already placed in `placed`. */
