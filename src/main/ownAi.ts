@@ -2345,6 +2345,7 @@ export function createOwnAi({
               const content = object(message.message).content;
               for (const part of Array.isArray(content) ? content.map(object) : []) {
                 if (part.type !== "tool_result") continue;
+                if (!own) strays.answered(part);
                 const id = String(part.tool_use_id);
                 running.delete(id);
                 commands.delete(id);
@@ -2478,9 +2479,9 @@ export function createOwnAi({
               const isToolUse = typeof part.type === "string" && part.type.endsWith("tool_use");
               if (!isToolUse) continue;
               if (part.type === "tool_use") whole(part);
-              if (part.type === "tool_use" && (ours(part.name) || !own)) {
+              if (part.type === "tool_use" && ours(part.name)) {
                 running.add(String(part.id));
-                if (ours(part.name) && typeof part.id === "string" && part.id !== "") {
+                if (typeof part.id === "string" && part.id !== "") {
                   const name = String(part.name).slice(`mcp__${SERVER}__`.length);
                   if (!ourTools.has(part.id)) {
                     progress?.({ kind: "tool", name, id: part.id, input: object(part.input) });

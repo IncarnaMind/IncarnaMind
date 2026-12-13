@@ -1013,9 +1013,9 @@ async function execute(
           progress?.({ kind: "thinking" });
           return undefined;
         }
-        const id = String(item.id);
+        const id = typeof item.id === "string" ? item.id : "";
         if (!allowed(item)) {
-          const over = codexStrayItem(bare, item, id);
+          const over = codexStrayItem(bare, item, id, message.type === "item.completed");
           if (over !== null) throw new OutsideError("outside", over);
           return undefined;
         }

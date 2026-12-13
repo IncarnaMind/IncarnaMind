@@ -32,7 +32,6 @@ import {
   importedSheetPages,
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
-  resolveBases,
   resolveBasesWithActiveSkips,
   resolveWorkbookSheets,
   rowTextAsGiven,
@@ -89,6 +88,12 @@ import {
   type SingleSentenceCheckScope,
   updateOutsideMindCheck,
 } from "./narrowCheck";
+import {
+  carriedMarkSignature,
+  createBasisCache,
+  createShareStandingCache,
+  type VerifiedStanding,
+} from "./outsideCache";
 import { outsidePendingMark } from "./outsideMark";
 import {
   confirmOutsideVerdict,
@@ -566,7 +571,9 @@ export function readsWithin(
 export type Searched = (documentIds: readonly string[] | null) => readonly string[];
 
 export interface JudgedOutsideOptions {
-  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> & {
+    batch?: <T>(targetId: string, run: () => T) => T;
+  };
   scopeOf(mindId: string, allDocuments: boolean): MindCheckScope;
   /** Each live Document's version now. */
   documentVersions(): ReadonlyMap<string, string>;
@@ -975,6 +982,11 @@ interface NoteRead extends ReturnType<typeof linesOf> {
   /** A per-cell workbook's tables (#3920); undefined for any other Note. */
   tables(): readonly WorkbookTableInput[] | undefined;
   bases(): WorkbookBases | undefined;
+  resolveBasis(skipped: ReadonlySet<string>): ResolvedWorkbookBasis | undefined;
+  resolveActiveBasis(activeSkippedItems: ReadonlySet<string>): ResolvedWorkbookBasis | undefined;
+  byId(): ReadonlyMap<string, Line>;
+  lineIds(): ReadonlySet<string>;
+  staticKeys(): ReadonlySet<string>;
   sheets(): ReturnType<typeof workbookSheetsOf>;
   /** A file's reference-list Blocks a check may ask its model about (#4244). */
   references(): ReferenceProposal | null;
@@ -990,19 +1002,49 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
   let bases: WorkbookBases | undefined;
   let sheets: ReturnType<typeof workbookSheetsOf> | undefined;
   let references: ReferenceProposal | null | undefined;
+  let byId: Map<string, Line> | undefined;
+  let lineIds: Set<string> | undefined;
+  let staticKeys: Set<string> | undefined;
   const tablesOf = () => {
     if (workbook) tables ??= workbookTablesFromBlocks(blocks, workbook);
     return tables;
   };
+  const basesOf = () => {
+    const found = tablesOf();
+    if (workbook && found) bases ??= workbookBases(found, workbook.sheets, importedPages);
+    return bases;
+  };
+  const basisCache = createBasisCache(basesOf);
   return {
     ...read,
     tableCache,
     importedPages,
     tables: tablesOf,
-    bases: () => {
-      const found = tablesOf();
-      if (workbook && found) bases ??= workbookBases(found, workbook.sheets, importedPages);
-      return bases;
+    bases: basesOf,
+    resolveBasis: basisCache.resolve,
+    resolveActiveBasis: basisCache.resolveActive,
+    byId: () => {
+      if (!byId) {
+        byId = new Map();
+        for (const candidate of read.lines) {
+          const id = lineId(candidate);
+          if (!byId.has(id)) byId.set(id, candidate);
+        }
+      }
+      return byId;
+    },
+    lineIds: () => {
+      lineIds ??= new Set(read.lines.map(lineId));
+      return lineIds;
+    },
+    staticKeys: () => {
+      staticKeys ??= new Set([
+        ...read.every.map((each) => sentenceKey(each.text)),
+        ...read.lines
+          .filter((each) => !each.inWorkbookCell)
+          .flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
+      ]);
+      return staticKeys;
     },
     sheets: () => {
       sheets ??= workbookSheetsOf(blocks, verification, tablesOf());
@@ -1027,10 +1069,7 @@ const noteReadOf = perNote(readNote);
 const resolvedIn = (
   note: NoteRead,
   skipped: ReadonlySet<string>,
-): ResolvedWorkbookBasis | undefined => {
-  const bases = note.bases();
-  return bases ? resolveBases(bases, skipped) : undefined;
-};
+): ResolvedWorkbookBasis | undefined => note.resolveBasis(skipped);
 
 /**
  * The sheet parts each workbook task's connection was given, which its report waits on (#3974):
@@ -1083,6 +1122,8 @@ export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): Sh
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
+  const EMPTY_MARKS: ReturnType<typeof markedSentences> = [];
+
   /** The marks each line carries on its words as they are now, the Note read once. */
   const marksCarried = (blocks: Y.XmlFragment) => {
     const byElement = new Map<Y.XmlElement, ReturnType<typeof markedSentences>>();
@@ -1091,30 +1132,55 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (list) list.push(mark);
       else byElement.set(mark.element, [mark]);
     }
-    return (line: Pick<Line, "element" | "from" | "to" | "text">) =>
-      (byElement.get(line.element) ?? []).filter(
+    return (line: Pick<Line, "element" | "from" | "to" | "text">) => {
+      const list = byElement.get(line.element);
+      if (!list) return EMPTY_MARKS;
+      if (list.length === 1) {
+        const only = list[0];
+        return only && only.from < line.to && only.to > line.from && only.check.text === line.text
+          ? list
+          : EMPTY_MARKS;
+      }
+      return list.filter(
         ({ from, to, check }) => from < line.to && to > line.from && check.text === line.text,
       );
+    };
   };
   /**
    * Whether a sentence holds no result that stands for the agent now: the Note counts it as not
    * checked yet, as the Note's own Check reads it, or its result no longer stands for `reader`
    * (`readingOf`); with no reader, every settled result stands.
    */
+  const shareStanding = createShareStandingCache();
+
   const isPending = (
     blocks: Y.XmlFragment,
     skipped: ReadonlySet<string>,
     reader: Reader | null,
     resolvedBasis?: ResolvedWorkbookBasis,
+    verified?: ReadonlyMap<string, VerifiedStanding> | null,
   ): ((sentence: Line) => boolean) => {
     const carried = marksCarried(blocks);
-    const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
-    return (sentence) =>
-      !isLineSkipped(sentence, skipped, resolvedBasis) &&
-      !carried(sentence).some(
+    let reading: ReturnType<typeof readingOf> | null | undefined;
+    const read = () => {
+      if (reading === undefined) {
+        reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
+      }
+      return reading;
+    };
+    return (sentence) => {
+      if (isLineSkipped(sentence, skipped, resolvedBasis)) return false;
+      const marks = carried(sentence);
+      if (marks.length === 0) return true;
+      if (verified) {
+        const hit = verified.get(lineId(sentence));
+        if (hit?.settled && hit.sig === carriedMarkSignature(marks)) return false;
+      }
+      return !marks.some(
         ({ check }) =>
-          isSettled(check) && reading?.ofSentence(sentence, check).state !== "needs-recheck",
+          isSettled(check) && read()?.ofSentence(sentence, check).state !== "needs-recheck",
       );
+    };
   };
 
   /** The sentences `isPending` holds, in the Note's order. */
@@ -1124,7 +1190,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     skipped: ReadonlySet<string>,
     reader: Reader | null,
     resolvedBasis?: ResolvedWorkbookBasis,
-  ): Line[] => lines.filter(isPending(blocks, skipped, reader, resolvedBasis));
+    verified?: ReadonlyMap<string, VerifiedStanding> | null,
+  ): Line[] => lines.filter(isPending(blocks, skipped, reader, resolvedBasis, verified));
 
   /**
    * Forgets each result a shared check landed whose sentence is no longer in the Note, and each
@@ -1136,36 +1203,56 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const unlandMoved = (
     share: CheckShare,
     blocks: Y.XmlFragment,
-    lines: readonly Line[],
+    note: NoteRead,
     skipped: ReadonlySet<string>,
     reader: Reader | null,
     resolvedBasis?: ResolvedWorkbookBasis,
-  ) => {
-    if (share.landed.size === 0) return;
-    const inNote = new Set(lines.map(lineId));
-    for (const id of share.landed) {
-      if (!inNote.has(id)) {
+  ): ReadonlyMap<string, VerifiedStanding> | null => {
+    const verified = shareStanding.verifiedFor(share, blocks, skipped, reader);
+    if (share.landed.size === 0) return verified;
+    const byId = note.byId();
+    const carriedBy = marksCarried(blocks);
+    let reading: ReturnType<typeof readingOf> | null | undefined;
+    const read = () => {
+      if (reading === undefined) {
+        reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
+      }
+      return reading;
+    };
+    for (const id of [...share.landed]) {
+      const line = byId.get(id);
+      if (!line) {
         share.landed.delete(id);
         share.landedResults.delete(id);
+        verified?.delete(id);
+        continue;
       }
-    }
-    const carriedBy = marksCarried(blocks);
-    const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
-    for (const line of lines) {
-      const id = lineId(line);
-      if (!share.landed.has(id) || isLineSkipped(line, skipped, resolvedBasis)) continue;
+      if (isLineSkipped(line, skipped, resolvedBasis)) continue;
       const carried = carriedBy(line);
-      const stands = carried.some(
-        ({ check }) => reading?.ofSentence(line, check).state !== "needs-recheck",
-      );
+      const sig = verified ? carriedMarkSignature(carried) : "";
+      if (verified && carried.length > 0 && verified.get(id)?.sig === sig) continue;
+      let stands = false;
+      let settled = false;
+      for (const { check } of carried) {
+        if (read()?.ofSentence(line, check).state !== "needs-recheck") {
+          stands = true;
+          if (isSettled(check)) settled = true;
+        }
+      }
+      if (stands) {
+        if (verified && carried.length > 0) verified.set(id, { sig, settled });
+        continue;
+      }
       // One more run is all a check spends on a result needing a re-check: a Document that changes
       // again leaves its mark reading so (#3946).
-      if (stands || (carried.length > 0 && share.rechecked.has(id))) continue;
+      if (carried.length > 0 && share.rechecked.has(id)) continue;
       if (carried.length > 0) share.rechecked.add(id);
       share.landed.delete(id);
       share.landedResults.delete(id);
+      verified?.delete(id);
       if (share.held.delete(id)) share.left += 1;
     }
+    return verified;
   };
 
   const nameOf = (
@@ -1305,7 +1392,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const sentencesOf = (
     task: string,
     mindId: string,
-    lines: readonly Line[],
+    byId: ReadonlyMap<string, Line>,
     openNow: () => readonly Line[],
     resolvedBasis?: ResolvedWorkbookBasis,
     contextKeyOfLine?: (sentence: Line) => string,
@@ -1331,11 +1418,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             missing: [],
           }
         : "unknown-task";
-    }
-    const byId = new Map<string, Line>();
-    for (const candidate of lines) {
-      const id = lineId(candidate);
-      if (!byId.has(id)) byId.set(id, candidate);
     }
     const matches = [];
     const missing = [];
@@ -1406,14 +1488,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const partyKey = draw?.party ?? "";
         if (draw && every && !peek) draw.share.everyParties.add(partyKey);
         const allAgain = every || (draw?.share.everyParties.has(partyKey) ?? false);
+        const verified = draw
+          ? unlandMoved(draw.share, blocks, note, skipped, scope.reader, resolvedBasis)
+          : null;
         const open = (
           narrow
             ? narrowLinesOf(lines, narrow)
             : allAgain
               ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
-              : pending(blocks, lines, skipped, scope.reader, resolvedBasis)
+              : pending(blocks, lines, skipped, scope.reader, resolvedBasis, verified)
         ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
-        if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
         const unheld = draw
           ? open.filter(
               (each) =>
@@ -1804,12 +1888,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const note = noteReadOf(blocks);
         const { verification, lines, tableCache } = note;
         const resolvedBasis = resolvedIn(note, skipped);
-        if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, resolvedBasis);
+        if (share) unlandMoved(share, blocks, note, skipped, scope.reader, resolvedBasis);
         const contextOf = contextReader(verification, tableCache, options.titleOf?.(mindId) ?? "");
         const taskLines = sentencesOf(
           task,
           mindId,
-          lines,
+          note.byId(),
           () => pending(blocks, lines, skipped, scope.reader, resolvedBasis),
           resolvedBasis,
           (sentence) => contextKeyOf(contextOf(sentence.element)),
@@ -1888,7 +1972,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const note = noteReadOf(blocks);
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
-        unlandMoved(share, blocks, lines, skipped, null, resolvedBasis);
+        unlandMoved(share, blocks, note, skipped, null, resolvedBasis);
         // A reference-list Block a page asked about counts once the model says what it is (#4244).
         const asking = new Map(
           [...(share.references?.byTask ?? [])].map(([task, ask]) => [
@@ -1951,858 +2035,902 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       // worked out from it, never from the whole Note read again (#3948).
       let read: NoteRead | undefined;
       let drawn: readonly Line[] = [];
-      const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
-        const note = noteReadOf(blocks);
-        read = note;
-        const { verification, lines, tableCache, importedPages } = note;
-        const perCellWorkbook = isPerCellWorkbook(verification);
-        const liveTables = note.tables();
-        const liveBases = note.bases();
-        const liveResolved = liveBases ? resolveBases(liveBases, skipped) : undefined;
-        if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, liveResolved);
-        const isOpen = isPending(blocks, skipped, scope.reader, liveResolved);
-        const title = options.titleOf?.(mindId) ?? "";
-        const contextOf = contextReader(verification, tableCache, title);
-        const framing = framingReader(title);
-        const kept = given.get(task);
-        const taskLines = sentencesOf(
-          task,
-          mindId,
-          lines,
-          () => (narrow ? narrowLinesOf(lines, narrow) : lines.filter(isOpen)),
-          liveResolved,
-          (sentence) => contextKeyOf(contextOf(sentence.element)),
-          share !== undefined && kept?.conversation === true && verification === null,
-        );
-        if (typeof taskLines === "string") return { ok: false, reason: taskLines };
-        const { matches, missing } = taskLines;
-        const sentences = matches.map(({ sentence }) => sentence);
-        const numbers = matches.map(({ n }) => n);
-        const numberOf = (index: number) => numbers[index] ?? index + 1;
-        const missingNumbers = new Set(missing.map(({ n }) => n));
-        if (share) {
-          for (const { id } of missing) {
-            if (share.held.get(id) === task) share.held.delete(id);
-          }
-        }
-        drawn = sentences;
-        // Before any mark is written: a sentence left out of the report is told back as unreported
-        // only when it was open before this report.
-        const taskIds = new Set(sentences.map(lineId));
-        const openIds = new Set(
-          lines.flatMap((each) => {
-            const id = lineId(each);
-            return taskIds.has(id) && isOpen(each) ? [id] : [];
-          }),
-        );
-        // Framing edits refuse only the sentences whose own framing changed, never the whole task (#3973).
-        const framingChanged = new Set<number>();
-        if (kept?.mindId === mindId) {
-          for (const { sentence, n, contextKey } of matches) {
-            if (contextKey !== contextKeyOf(contextOf(sentence.element))) {
-              framingChanged.add(n);
+      const inBatch = <T>(run: () => T): T => (content.batch ? content.batch(mindId, run) : run());
+      const result = inBatch((): Judged<LandedCheck> => {
+        const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
+          const note = noteReadOf(blocks);
+          read = note;
+          const { verification, lines, tableCache, importedPages } = note;
+          const perCellWorkbook = isPerCellWorkbook(verification);
+          const liveTables = note.tables();
+          const liveBases = note.bases();
+          const liveResolved = note.resolveBasis(skipped);
+          const verified = share
+            ? unlandMoved(share, blocks, note, skipped, scope.reader, liveResolved)
+            : null;
+          const isOpen = isPending(blocks, skipped, scope.reader, liveResolved, verified);
+          const title = options.titleOf?.(mindId) ?? "";
+          const contextOf = contextReader(verification, tableCache, title);
+          const framing = framingReader(title);
+          const kept = given.get(task);
+          const taskLines = sentencesOf(
+            task,
+            mindId,
+            note.byId(),
+            () => (narrow ? narrowLinesOf(lines, narrow) : lines.filter(isOpen)),
+            liveResolved,
+            (sentence) => contextKeyOf(contextOf(sentence.element)),
+            share !== undefined && kept?.conversation === true && verification === null,
+          );
+          if (typeof taskLines === "string") return { ok: false, reason: taskLines };
+          const { matches, missing } = taskLines;
+          const sentences = matches.map(({ sentence }) => sentence);
+          const numbers = matches.map(({ n }) => n);
+          const numberOf = (index: number) => numbers[index] ?? index + 1;
+          const missingNumbers = new Set(missing.map(({ n }) => n));
+          if (share) {
+            for (const { id } of missing) {
+              if (share.held.get(id) === task) share.held.delete(id);
             }
           }
-        }
-        let handoutEval: ResolvedWorkbookBasis | undefined;
-        if (perCellWorkbook && verification && liveTables && liveBases && liveResolved) {
-          const batchNewSkips = new Set<string>();
-          const batchVerdictItems = new Set<string>();
-          const seenCheck = new Set<number>();
-          const reportedCellItems: string[] = [];
+          drawn = sentences;
+          // Before any mark is written: a sentence left out of the report is told back as unreported
+          // only when it was open before this report.
+          const openIds = new Set(sentences.filter(isOpen).map(lineId));
+          // Framing edits refuse only the sentences whose own framing changed, never the whole task (#3973).
+          const framingChanged = new Set<number>();
+          if (kept?.mindId === mindId) {
+            for (const { sentence, n, contextKey } of matches) {
+              if (contextKey !== contextKeyOf(contextOf(sentence.element))) {
+                framingChanged.add(n);
+              }
+            }
+          }
+          let handoutEval: ResolvedWorkbookBasis | undefined;
+          if (perCellWorkbook && verification && liveTables && liveBases && liveResolved) {
+            const batchNewSkips = new Set<string>();
+            const batchVerdictItems = new Set<string>();
+            const seenCheck = new Set<number>();
+            const reportedCellItems: string[] = [];
+            for (const each of judged) {
+              const sentence = sentences[numbers.indexOf(each.n)];
+              if (!sentence || seenCheck.has(each.n)) continue;
+              // In a shared check a sentence lands from the one task that holds it (#3946).
+              if (share && share.held.get(lineId(sentence)) !== task) continue;
+              seenCheck.add(each.n);
+              const { worked } = each;
+              if (
+                worked === null ||
+                (worked?.ok && !worked.backing.documentIds.every((id) => scope.documentIds.has(id)))
+              ) {
+                continue;
+              }
+              if (!sentence.inWorkbookCell) continue;
+              const itemKey = workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text);
+              reportedCellItems.push(itemKey);
+              if (each.verdict === "nothing-to-check") {
+                if (!sentence.always) batchNewSkips.add(itemKey);
+              } else {
+                batchVerdictItems.add(itemKey);
+              }
+            }
+            const effectiveSkipped = new Set<string>(kept?.workbook?.activeSkippedItems ?? []);
+            for (const key of liveResolved.activeSkippedItems) effectiveSkipped.add(key);
+            for (const key of batchNewSkips) effectiveSkipped.add(key);
+            for (const key of batchVerdictItems) effectiveSkipped.delete(key);
+            const liveEval =
+              note.resolveActiveBasis(effectiveSkipped) ??
+              resolveBasesWithActiveSkips(liveBases, effectiveSkipped);
+            handoutEval =
+              kept?.workbook && kept.workbook.tables !== liveTables
+                ? resolveBasesWithActiveSkips(
+                    workbookBases(kept.workbook.tables, verification.sheets, importedPages),
+                    effectiveSkipped,
+                  )
+                : liveEval;
+            for (const itemKey of reportedCellItems) {
+              const hItem = handoutEval.items.get(itemKey);
+              const lItem = liveEval.items.get(itemKey);
+              if (!hItem || !lItem || hItem.basisHash !== lItem.basisHash) {
+                return { ok: false, reason: "changed" };
+              }
+            }
+            if (
+              kept?.workbook &&
+              kept.workbook.tables !== liveTables &&
+              reportedCellItems.length > 0
+            ) {
+              const markedBlockIds = new Set<string>();
+              for (const mark of markedSentences(blocks)) {
+                const id = mark.element.getAttribute(BLOCK_ID_ATTRIBUTE);
+                if (typeof id === "string") markedBlockIds.add(id);
+              }
+              if (
+                unmarkedRowAboveChanged(
+                  kept.workbook.tables,
+                  liveTables,
+                  reportedCellItems,
+                  markedBlockIds,
+                )
+              ) {
+                return { ok: false, reason: "changed" };
+              }
+            }
+          }
+          let skipsByCell: Map<string, Set<string>> | undefined;
+          const cellOf = (entry: string) => {
+            const parsed = parseWorkbookSkipKey(entry);
+            return parsed && `${parsed.blockId}\u0000${parsed.sentenceIndex}`;
+          };
+          const addSkip = (entry: string) => {
+            skipped.add(entry);
+            const cell = skipsByCell && cellOf(entry);
+            if (skipsByCell && cell)
+              skipsByCell.set(cell, (skipsByCell.get(cell) ?? new Set()).add(entry));
+          };
+          const deleteCellSkips = (blockId: string, sentenceIndex: number) => {
+            if (!skipsByCell) {
+              skipsByCell = new Map();
+              for (const entry of skipped) {
+                const cell = cellOf(entry);
+                if (cell) skipsByCell.set(cell, (skipsByCell.get(cell) ?? new Set()).add(entry));
+              }
+            }
+            const cell = `${blockId}\u0000${sentenceIndex}`;
+            for (const entry of skipsByCell.get(cell) ?? []) skipped.delete(entry);
+            skipsByCell.delete(cell);
+          };
+          const language = explainedLanguageOf(blocks);
+          // Each result lands as it is given, so a check that ends here leaves no sentence without
+          // its mark; an explanation in another language is asked for again once in a check (#3886).
+          const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
+          const unconfirmed: number[] = [];
+          const checkAnywayRefused: number[] = [];
+          const changed: number[] = [...missingNumbers];
+          const unknownCitesSet = new Set<number>();
+          const changedCitesSet = new Set<number>();
+          const unknownSet = new Set<number>();
+          const explainAgain: number[] = [];
+          const explainAgainTexts: { n: number; text: string }[] = [];
+          const changesNotKept: LandedCheck["changesNotKept"] = [];
+          const rowsNotGiven = new Set<string>();
+          const rowsNotListed = new Set<string>();
+          const rowsNotAnswered = new Set<string>();
+          let applying: ReturnType<typeof workbookRowsApplying> | undefined;
+          let rowExample: string | undefined;
+          const readByOf = (
+            said: Readonly<Record<string, unknown>>,
+            cellRef: string,
+            by: ResolvedWorkbookBasis,
+          ) => {
+            applying ??= workbookRowsApplying(by.rowKinds());
+            rowExample ??= by.rowKinds().withFigures[0];
+            return applying(said, cellRef);
+          };
+          const evidenceUnkept: EvidenceUnkeptResult[] = [];
+          const heldTextOf = (sentence: Line): string =>
+            sentence.inWorkbookCell ? sentence.text : sentence.said;
+          const reported = new Set<number>();
+          const landedResult = new Set<number>();
+          const results = new Map<string, string>();
+          let runPrevInvalid = prevInvalidByRun.get(effectiveRunKey);
+          let unrepaired = unrepairedByRun.get(effectiveRunKey);
+          let unkeptRun = unkeptByRun.get(effectiveRunKey);
+          let marksBefore: ReturnType<typeof markedSentences> | null = null;
+          const priorMarksOf = (sentence: Line): ReadonlyMap<string, string> => {
+            marksBefore ??= markedSentences(blocks);
+            return new Map(
+              marksBefore
+                .filter(
+                  ({ element, from, to }) =>
+                    element === sentence.element && from < sentence.to && to > sentence.from,
+                )
+                .map(({ check }) => [check.id, revisionOf(check)]),
+            );
+          };
+          // A sentence one run repaired is a first refusal again in every other run: its count
+          // goes with the marks it was counted against (#3961).
+          const clearUnrepaired = (sentenceId: string) => {
+            for (const [key, map] of unrepairedByRun) {
+              if (map.get(sentenceId)?.mindId === mindId) {
+                map.delete(sentenceId);
+                if (map.size === 0) unrepairedByRun.delete(key);
+                prevInvalidByRun.get(key)?.delete(sentenceId);
+              }
+            }
+            unrepaired = unrepairedByRun.get(effectiveRunKey);
+          };
+          let readingBefore: ReturnType<typeof readingOf> | null = null;
+          /**
+           * A verdict that landed on the sentence since this run's first refusal of its evidence ends
+           * the refusal: "stands" when it stands for the agent's reader, and lands; "stale" when it
+           * needs a re-check for that reader, and stays on the Note while the sentence is asked for
+           * again (#3961).
+           */
+          const newerVerdict = (
+            id: string,
+            sentence: Line,
+            n: number,
+          ): "stands" | "stale" | null => {
+            const prior = unrepaired?.get(id);
+            if (!prior) return null;
+            marksBefore ??= markedSentences(blocks);
+            if (!hasNewerSettledMark(marksBefore, sentence, prior.priorMarks)) return null;
+            clearUnrepaired(id);
+            runPrevInvalid?.delete(id);
+            readingBefore ??= readingOf(blocks, scope.reader, skipped);
+            const reading = readingBefore;
+            const stands = hasNewerSettledMark(
+              marksBefore,
+              sentence,
+              prior.priorMarks,
+              (check) => reading.ofSentence(sentence, check).state !== "needs-recheck",
+            );
+            if (!stands) return "stale";
+            landedResult.add(n);
+            return "stands";
+          };
+          let marked = 0;
+          const verdicts: CheckVerdictEntry[] = [];
+          const writeUnkeptMark = (
+            n: number,
+            sentence: Line,
+            id: string,
+            mark: ClaimCheckAttributes,
+            workbookItem: { sentenceIndex: number } | undefined,
+            cite: EvidenceUnkeptResult["cite"],
+            reason: string,
+          ) => {
+            const notCheckedMark = options.withResult(
+              mark,
+              {
+                verdict: "not-checked",
+                reason: "evidence-unkept",
+                detail: null,
+                versions: [],
+                excluded: [],
+              },
+              at,
+              blocks,
+              mindId,
+              sentence.said,
+            );
+            if (workbookItem) deleteCellSkips(sentence.blockId, workbookItem.sentenceIndex);
+            markSentence(sentence.element, sentence.from, sentence.to, notCheckedMark);
+            verdicts.push({ id, verdict: "not_checked" });
+            marked++;
+            landedResult.add(n);
+            results.set(id, notCheckedMark.id);
+            clearUnrepaired(id);
+            runPrevInvalid?.delete(id);
+            share?.unkept.add(id);
+            if (!unkeptRun) {
+              unkeptRun = { mindId, ids: new Set() };
+              unkeptByRun.set(effectiveRunKey, unkeptRun);
+              capMap(unkeptByRun);
+            }
+            unkeptRun.ids.add(id);
+            evidenceUnkept.push({ n, cite, reason, ended: true });
+          };
+
+          type PlannedAction =
+            | {
+                kind: "unmark";
+                each: JudgedSentence;
+                sentence: Line;
+                id: string;
+              }
+            | {
+                kind: "unkept";
+                each: JudgedSentence;
+                sentence: Line;
+                id: string;
+                mark: ClaimCheckAttributes;
+                workbookItem: { sentenceIndex: number } | undefined;
+                cite: EvidenceUnkeptResult["cite"];
+                reason: string;
+              }
+            | {
+                kind: "mark";
+                each: JudgedSentence;
+                sentence: Line;
+                id: string;
+                mark: ClaimCheckAttributes;
+                fullMark: ClaimCheckAttributes;
+                result: ClaimCheckResult;
+                workbookItem: { sentenceIndex: number } | undefined;
+                givenChangeVal: ReturnType<typeof changeOf>;
+                versions: RetainVersion[];
+              };
+          const planned: PlannedAction[] = [];
+
           for (const each of judged) {
-            const sentence = sentences[numbers.indexOf(each.n)];
-            if (!sentence || seenCheck.has(each.n)) continue;
+            const index = numbers.indexOf(each.n);
+            const sentence = index >= 0 ? sentences[index] : undefined;
+            if (!sentence) {
+              if (!missingNumbers.has(each.n)) unknownSet.add(each.n);
+              continue;
+            }
+            if (reported.has(each.n)) continue;
             // In a shared check a sentence lands from the one task that holds it (#3946).
             if (share && share.held.get(lineId(sentence)) !== task) continue;
-            seenCheck.add(each.n);
+            const id = lineId(sentence);
+            if (framingChanged.has(each.n)) {
+              reported.add(each.n);
+              changed.push(each.n);
+              if (share && share.held.get(id) === task && share.held.delete(id)) share.left += 1;
+              continue;
+            }
+            // A Supported or Contradicted result whose cites are unknown or point to a changed
+            // Passage is never marked: it stays open so the agent can fetch fresh handles (#4040).
+            if (
+              each.evidenceProblem === "unknown-cite" ||
+              each.evidenceProblem === "changed-cite"
+            ) {
+              if (each.evidenceProblem === "changed-cite") changedCitesSet.add(each.n);
+              else unknownCitesSet.add(each.n);
+              continue;
+            }
+            reported.add(each.n);
+            unknownCitesSet.delete(each.n);
+            changedCitesSet.delete(each.n);
             const { worked } = each;
             if (
               worked === null ||
-              (worked?.ok && !worked.backing.documentIds.every((id) => scope.documentIds.has(id)))
+              (worked?.ok &&
+                !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId)))
             ) {
+              unconfirmed.push(each.n);
+              runPrevInvalid?.delete(id);
               continue;
             }
-            if (!sentence.inWorkbookCell) continue;
-            const itemKey = workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text);
-            reportedCellItems.push(itemKey);
-            if (each.verdict === "nothing-to-check") {
-              if (!sentence.always) batchNewSkips.add(itemKey);
-            } else {
-              batchVerdictItems.add(itemKey);
+            const decision = checkAnywayTracker.classify(
+              effectiveRunKey,
+              id,
+              each,
+              sentence.always,
+              narrow,
+              language,
+            );
+            if (decision.kind !== "judge") {
+              if (decision.kind === "unmark") planned.push({ kind: "unmark", each, sentence, id });
+              else {
+                unconfirmed.push(each.n);
+                if (decision.checkAnyway) checkAnywayRefused.push(each.n);
+                runPrevInvalid?.delete(id);
+              }
+              continue;
             }
-          }
-          const effectiveSkipped = new Set<string>(kept?.workbook?.activeSkippedItems ?? []);
-          for (const key of liveResolved.activeSkippedItems) effectiveSkipped.add(key);
-          for (const key of batchNewSkips) effectiveSkipped.add(key);
-          for (const key of batchVerdictItems) effectiveSkipped.delete(key);
-          const liveEval = resolveBasesWithActiveSkips(liveBases, effectiveSkipped);
-          handoutEval =
-            kept?.workbook && kept.workbook.tables !== liveTables
-              ? resolveBasesWithActiveSkips(
-                  workbookBases(kept.workbook.tables, verification.sheets, importedPages),
-                  effectiveSkipped,
+            const item = decision.entry;
+            // A file cited by path is evidence for the sentence that cites it alone (#3509).
+            const citesItself = new Set(sentence.cited.map((quote) => quote.documentId));
+            const evidence = item.evidence.filter(
+              (citation) =>
+                scope.documentIds.has(citation.documentId) ||
+                (citesItself.has(citation.documentId) && options.citedOutside(citation.documentId)),
+            );
+            const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
+              item,
+              each.otherwise,
+              evidence,
+            );
+            const values =
+              sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
+            const result = worked
+              ? workedResult(
+                  confirmedItem,
+                  worked,
+                  evidence,
+                  sentence.said.length,
+                  values,
+                  libraryVersions,
                 )
-              : liveEval;
-          for (const itemKey of reportedCellItems) {
-            const hItem = handoutEval.items.get(itemKey);
-            const lItem = liveEval.items.get(itemKey);
-            if (!hItem || !lItem || hItem.basisHash !== lItem.basisHash) {
-              return { ok: false, reason: "changed" };
-            }
-          }
-          if (kept?.workbook && reportedCellItems.length > 0) {
-            const markedBlockIds = new Set<string>();
-            for (const mark of markedSentences(blocks)) {
-              const id = mark.element.getAttribute(BLOCK_ID_ATTRIBUTE);
-              if (typeof id === "string") markedBlockIds.add(id);
-            }
-            if (
-              unmarkedRowAboveChanged(
-                kept.workbook.tables,
-                liveTables,
-                reportedCellItems,
-                markedBlockIds,
-              )
-            ) {
-              return { ok: false, reason: "changed" };
-            }
-          }
-        }
-        let skipsByCell: Map<string, Set<string>> | undefined;
-        const cellOf = (entry: string) => {
-          const parsed = parseWorkbookSkipKey(entry);
-          return parsed && `${parsed.blockId}\u0000${parsed.sentenceIndex}`;
-        };
-        const addSkip = (entry: string) => {
-          skipped.add(entry);
-          const cell = skipsByCell && cellOf(entry);
-          if (skipsByCell && cell)
-            skipsByCell.set(cell, (skipsByCell.get(cell) ?? new Set()).add(entry));
-        };
-        const deleteCellSkips = (blockId: string, sentenceIndex: number) => {
-          if (!skipsByCell) {
-            skipsByCell = new Map();
-            for (const entry of skipped) {
-              const cell = cellOf(entry);
-              if (cell) skipsByCell.set(cell, (skipsByCell.get(cell) ?? new Set()).add(entry));
-            }
-          }
-          const cell = `${blockId}\u0000${sentenceIndex}`;
-          for (const entry of skipsByCell.get(cell) ?? []) skipped.delete(entry);
-          skipsByCell.delete(cell);
-        };
-        const language = explainedLanguageOf(blocks);
-        // Each result lands as it is given, so a check that ends here leaves no sentence without
-        // its mark; an explanation in another language is asked for again once in a check (#3886).
-        const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
-        const unconfirmed: number[] = [];
-        const checkAnywayRefused: number[] = [];
-        const changed: number[] = [...missingNumbers];
-        const unknownCitesSet = new Set<number>();
-        const changedCitesSet = new Set<number>();
-        const unknownSet = new Set<number>();
-        const explainAgain: number[] = [];
-        const explainAgainTexts: { n: number; text: string }[] = [];
-        const changesNotKept: LandedCheck["changesNotKept"] = [];
-        const rowsNotGiven = new Set<string>();
-        const rowsNotListed = new Set<string>();
-        const rowsNotAnswered = new Set<string>();
-        let applying: ReturnType<typeof workbookRowsApplying> | undefined;
-        let rowExample: string | undefined;
-        const readByOf = (
-          said: Readonly<Record<string, unknown>>,
-          cellRef: string,
-          by: ResolvedWorkbookBasis,
-        ) => {
-          applying ??= workbookRowsApplying(by.rowKinds());
-          rowExample ??= by.rowKinds().withFigures[0];
-          return applying(said, cellRef);
-        };
-        const evidenceUnkept: EvidenceUnkeptResult[] = [];
-        const heldTextOf = (sentence: Line): string =>
-          sentence.inWorkbookCell ? sentence.text : sentence.said;
-        const reported = new Set<number>();
-        const landedResult = new Set<number>();
-        const results = new Map<string, string>();
-        let runPrevInvalid = prevInvalidByRun.get(effectiveRunKey);
-        let unrepaired = unrepairedByRun.get(effectiveRunKey);
-        let unkeptRun = unkeptByRun.get(effectiveRunKey);
-        let marksBefore: ReturnType<typeof markedSentences> | null = null;
-        const priorMarksOf = (sentence: Line): ReadonlyMap<string, string> => {
-          marksBefore ??= markedSentences(blocks);
-          return new Map(
-            marksBefore
-              .filter(
-                ({ element, from, to }) =>
-                  element === sentence.element && from < sentence.to && to > sentence.from,
-              )
-              .map(({ check }) => [check.id, revisionOf(check)]),
-          );
-        };
-        // A sentence one run repaired is a first refusal again in every other run: its count
-        // goes with the marks it was counted against (#3961).
-        const clearUnrepaired = (sentenceId: string) => {
-          for (const [key, map] of unrepairedByRun) {
-            if (map.get(sentenceId)?.mindId === mindId) {
-              map.delete(sentenceId);
-              if (map.size === 0) unrepairedByRun.delete(key);
-              prevInvalidByRun.get(key)?.delete(sentenceId);
-            }
-          }
-          unrepaired = unrepairedByRun.get(effectiveRunKey);
-        };
-        let readingBefore: ReturnType<typeof readingOf> | null = null;
-        /**
-         * A verdict that landed on the sentence since this run's first refusal of its evidence ends
-         * the refusal: "stands" when it stands for the agent's reader, and lands; "stale" when it
-         * needs a re-check for that reader, and stays on the Note while the sentence is asked for
-         * again (#3961).
-         */
-        const newerVerdict = (id: string, sentence: Line, n: number): "stands" | "stale" | null => {
-          const prior = unrepaired?.get(id);
-          if (!prior) return null;
-          marksBefore ??= markedSentences(blocks);
-          if (!hasNewerSettledMark(marksBefore, sentence, prior.priorMarks)) return null;
-          clearUnrepaired(id);
-          runPrevInvalid?.delete(id);
-          readingBefore ??= readingOf(blocks, scope.reader, skipped);
-          const reading = readingBefore;
-          const stands = hasNewerSettledMark(
-            marksBefore,
-            sentence,
-            prior.priorMarks,
-            (check) => reading.ofSentence(sentence, check).state !== "needs-recheck",
-          );
-          if (!stands) return "stale";
-          landedResult.add(n);
-          return "stands";
-        };
-        let marked = 0;
-        const verdicts: CheckVerdictEntry[] = [];
-        const writeUnkeptMark = (
-          n: number,
-          sentence: Line,
-          id: string,
-          mark: ClaimCheckAttributes,
-          workbookItem: { sentenceIndex: number } | undefined,
-          cite: EvidenceUnkeptResult["cite"],
-          reason: string,
-        ) => {
-          const notCheckedMark = options.withResult(
-            mark,
-            {
-              verdict: "not-checked",
-              reason: "evidence-unkept",
-              detail: null,
-              versions: [],
-              excluded: [],
-            },
-            at,
-            blocks,
-            mindId,
-            sentence.said,
-          );
-          if (workbookItem) deleteCellSkips(sentence.blockId, workbookItem.sentenceIndex);
-          markSentence(sentence.element, sentence.from, sentence.to, notCheckedMark);
-          verdicts.push({ id, verdict: "not_checked" });
-          marked++;
-          landedResult.add(n);
-          results.set(id, notCheckedMark.id);
-          clearUnrepaired(id);
-          runPrevInvalid?.delete(id);
-          share?.unkept.add(id);
-          if (!unkeptRun) {
-            unkeptRun = { mindId, ids: new Set() };
-            unkeptByRun.set(effectiveRunKey, unkeptRun);
-            capMap(unkeptByRun);
-          }
-          unkeptRun.ids.add(id);
-          evidenceUnkept.push({ n, cite, reason, ended: true });
-        };
-
-        type PlannedAction =
-          | {
-              kind: "unmark";
-              each: JudgedSentence;
-              sentence: Line;
-              id: string;
-            }
-          | {
-              kind: "unkept";
-              each: JudgedSentence;
-              sentence: Line;
-              id: string;
-              mark: ClaimCheckAttributes;
-              workbookItem: { sentenceIndex: number } | undefined;
-              cite: EvidenceUnkeptResult["cite"];
-              reason: string;
-            }
-          | {
-              kind: "mark";
-              each: JudgedSentence;
-              sentence: Line;
-              id: string;
-              mark: ClaimCheckAttributes;
-              fullMark: ClaimCheckAttributes;
-              result: ClaimCheckResult;
-              workbookItem: { sentenceIndex: number } | undefined;
-              givenChangeVal: ReturnType<typeof changeOf>;
-              versions: RetainVersion[];
+              : reportedResult(
+                  confirmedItem,
+                  evidence,
+                  sentence.said.length,
+                  values,
+                  libraryVersions,
+                );
+            const workbookItem =
+              sentence.inWorkbookCell && handoutEval
+                ? handoutEval.items.get(
+                    workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
+                  )
+                : undefined;
+            const workbookBasisHash = workbookItem?.basisHash;
+            const readBy =
+              workbookItem?.cellRef !== undefined && handoutEval && each.rowsApply
+                ? readByOf(each.rowsApply, workbookItem.cellRef, handoutEval)
+                : undefined;
+            for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
+            for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
+            for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
+            const mark = outsidePendingMark({
+              id: narrowPendingId(sentence, narrow),
+              request,
+              agent,
+              modelId: reportedModel,
+              text: sentence.text,
+              scope: scope.check.marked,
+              checkedAt: at,
+              judgedWith: verification
+                ? {
+                    file:
+                      workbookBasisHash ??
+                      judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
+                    ...(workbookItem &&
+                      handoutEval &&
+                      readBy && {
+                        rows: workbookReadBy(
+                          workbookItem,
+                          readBy.rows,
+                          handoutEval.sheetRows(),
+                          handoutEval.rowKinds(),
+                        ),
+                      }),
+                  }
+                : { framing: framing(sentence.element) },
+            });
+            const givenChangeVal = changeOf(confirmedItem, result, sentence.text, values !== null);
+            const change =
+              givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
+            const otherwise = otherwiseQuotesOf(result, confirmedOtherwise);
+            const fullMark: ClaimCheckAttributes = {
+              ...options.withResult(mark, result, at, blocks, mindId, sentence.said),
+              ...(change && { change }),
+              ...(otherwise.length > 0 && { otherwise }),
             };
-        const planned: PlannedAction[] = [];
-
-        for (const each of judged) {
-          const index = numbers.indexOf(each.n);
-          const sentence = index >= 0 ? sentences[index] : undefined;
-          if (!sentence) {
-            if (!missingNumbers.has(each.n)) unknownSet.add(each.n);
-            continue;
-          }
-          if (reported.has(each.n)) continue;
-          // In a shared check a sentence lands from the one task that holds it (#3946).
-          if (share && share.held.get(lineId(sentence)) !== task) continue;
-          const id = lineId(sentence);
-          if (framingChanged.has(each.n)) {
-            reported.add(each.n);
-            changed.push(each.n);
-            if (share && share.held.get(id) === task && share.held.delete(id)) share.left += 1;
-            continue;
-          }
-          // A Supported or Contradicted result whose cites are unknown or point to a changed
-          // Passage is never marked: it stays open so the agent can fetch fresh handles (#4040).
-          if (each.evidenceProblem === "unknown-cite" || each.evidenceProblem === "changed-cite") {
-            if (each.evidenceProblem === "changed-cite") changedCitesSet.add(each.n);
-            else unknownCitesSet.add(each.n);
-            continue;
-          }
-          reported.add(each.n);
-          unknownCitesSet.delete(each.n);
-          changedCitesSet.delete(each.n);
-          const { worked } = each;
-          if (
-            worked === null ||
-            (worked?.ok &&
-              !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId)))
-          ) {
-            unconfirmed.push(each.n);
-            runPrevInvalid?.delete(id);
-            continue;
-          }
-          const decision = checkAnywayTracker.classify(
-            effectiveRunKey,
-            id,
-            each,
-            sentence.always,
-            narrow,
-            language,
-          );
-          if (decision.kind !== "judge") {
-            if (decision.kind === "unmark") planned.push({ kind: "unmark", each, sentence, id });
-            else {
-              unconfirmed.push(each.n);
-              if (decision.checkAnyway) checkAnywayRefused.push(each.n);
-              runPrevInvalid?.delete(id);
-            }
-            continue;
-          }
-          const item = decision.entry;
-          // A file cited by path is evidence for the sentence that cites it alone (#3509).
-          const citesItself = new Set(sentence.cited.map((quote) => quote.documentId));
-          const evidence = item.evidence.filter(
-            (citation) =>
-              scope.documentIds.has(citation.documentId) ||
-              (citesItself.has(citation.documentId) && options.citedOutside(citation.documentId)),
-          );
-          const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
-            item,
-            each.otherwise,
-            evidence,
-          );
-          const values = sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
-          const result = worked
-            ? workedResult(
-                confirmedItem,
-                worked,
-                evidence,
-                sentence.said.length,
-                values,
-                libraryVersions,
-              )
-            : reportedResult(
-                confirmedItem,
-                evidence,
-                sentence.said.length,
-                values,
-                libraryVersions,
-              );
-          const workbookItem =
-            sentence.inWorkbookCell && handoutEval
-              ? handoutEval.items.get(
-                  workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
-                )
-              : undefined;
-          const workbookBasisHash = workbookItem?.basisHash;
-          const readBy =
-            workbookItem?.cellRef !== undefined && handoutEval && each.rowsApply
-              ? readByOf(each.rowsApply, workbookItem.cellRef, handoutEval)
-              : undefined;
-          for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
-          for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
-          for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
-          const mark = outsidePendingMark({
-            id: narrowPendingId(sentence, narrow),
-            request,
-            agent,
-            modelId: reportedModel,
-            text: sentence.text,
-            scope: scope.check.marked,
-            checkedAt: at,
-            judgedWith: verification
-              ? {
-                  file:
-                    workbookBasisHash ??
-                    judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
-                  ...(workbookItem &&
-                    handoutEval &&
-                    readBy && {
-                      rows: workbookReadBy(
-                        workbookItem,
-                        readBy.rows,
-                        handoutEval.sheetRows(),
-                        handoutEval.rowKinds(),
-                      ),
-                    }),
-                }
-              : { framing: framing(sentence.element) },
-          });
-          const givenChangeVal = changeOf(confirmedItem, result, sentence.text, values !== null);
-          const change =
-            givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
-          const otherwise = otherwiseQuotesOf(result, confirmedOtherwise);
-          const fullMark: ClaimCheckAttributes = {
-            ...options.withResult(mark, result, at, blocks, mindId, sentence.said),
-            ...(change && { change }),
-            ...(otherwise.length > 0 && { otherwise }),
-          };
-          // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
-          const badEvidence = rawEvidenceProblem(fullMark);
-          if (badEvidence) {
-            const repeated = runPrevInvalid?.get(id) === badEvidence.reason;
-            const newer = repeated ? newerVerdict(id, sentence, each.n) : null;
-            if (newer === "stands") continue;
-            // After a verdict that needs a re-check for this reader, the refusal counts again
-            // from the marks as they are now.
-            if (repeated && newer === null) {
-              planned.push({
-                kind: "unkept",
-                each,
-                sentence,
-                id,
-                mark,
-                workbookItem,
-                cite: badEvidence.cite,
-                reason: badEvidence.reason,
-              });
-            } else {
-              if (!runPrevInvalid) {
-                runPrevInvalid = new Map();
-                prevInvalidByRun.set(effectiveRunKey, runPrevInvalid);
-                capMap(prevInvalidByRun);
-              }
-              runPrevInvalid.set(id, badEvidence.reason);
-              if (!unrepaired) {
-                unrepaired = new Map();
-                unrepairedByRun.set(effectiveRunKey, unrepaired);
-                capMap(unrepairedByRun);
-              }
-              // A new reason restarts the count, not the marks a newer verdict is measured
-              // against: those are the first unrepaired refusal's (#3961).
-              unrepaired.set(id, {
-                mindId,
-                sentence: {
-                  blockId: sentence.blockId,
-                  occurrence: sentence.occurrence,
-                  text: sentence.text,
-                  said: sentence.said,
-                },
-                agent,
-                ...(reportedModel ? { modelId: reportedModel } : {}),
-                scope: scope.check.marked,
-                priorMarks: unrepaired.get(id)?.priorMarks ?? priorMarksOf(sentence),
-              });
-              unconfirmed.push(each.n);
-              evidenceUnkept.push({
-                n: each.n,
-                cite: badEvidence.cite,
-                reason: badEvidence.reason,
-                ended: false,
-                text: heldTextOf(sentence),
-              });
-            }
-            continue;
-          }
-          planned.push({
-            kind: "mark",
-            each,
-            sentence,
-            id,
-            mark,
-            fullMark,
-            result,
-            workbookItem,
-            givenChangeVal,
-            versions: retainedEvidenceOf(fullMark),
-          });
-        }
-
-        // Keep evidence BEFORE writing any mark referencing it; if the combined retain fails,
-        // keep per result so one failure lands only that sentence not-checked (#3961).
-        const allVersions = planned.flatMap((item) => (item.kind === "mark" ? item.versions : []));
-        const batchKept =
-          !options.keepEvidence || allVersions.length === 0
-            ? true
-            : options.keepEvidence(mindId, allVersions).ok;
-
-        for (const item of planned) {
-          if (item.kind === "unmark") {
-            if (item.sentence.inWorkbookCell && handoutEval) {
-              const basis = handoutEval.items.get(
-                workbookItemKey(
-                  item.sentence.blockId,
-                  item.sentence.occurrence,
-                  item.sentence.text,
-                ),
-              );
-              if (basis) {
-                deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
-                addSkip(basis.skipKey);
-                const readBy =
-                  basis.cellRef !== undefined && item.each.rowsApply
-                    ? readByOf(item.each.rowsApply, basis.cellRef, handoutEval)
-                    : undefined;
-                for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
-                for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
-                for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
-                if (readBy)
-                  addSkip(
-                    workbookSkipKey(
-                      item.sentence.blockId,
-                      basis.sentenceIndex,
-                      workbookReadBy(
-                        basis,
-                        readBy.rows,
-                        handoutEval.sheetRows(),
-                        handoutEval.rowKinds(),
-                      ),
-                    ),
-                  );
-              }
-            } else {
-              addSkip(item.sentence.key);
-            }
-            unmarkSentence(
-              item.sentence.element,
-              item.sentence.from,
-              item.sentence.to,
-              "check-against-documents",
-            );
-            clearUnrepaired(item.id);
-            runPrevInvalid?.delete(item.id);
-            landedResult.add(item.each.n);
-            verdicts.push({ id: item.id, verdict: "nothing_to_check" });
-            continue;
-          }
-          if (item.kind === "unkept") {
-            writeUnkeptMark(
-              item.each.n,
-              item.sentence,
-              item.id,
-              item.mark,
-              item.workbookItem,
-              item.cite,
-              item.reason,
-            );
-            continue;
-          }
-          if (!batchKept && options.keepEvidence && item.versions.length > 0) {
-            const keptOne = options.keepEvidence(mindId, item.versions);
-            if (!keptOne.ok) {
-              const newer = newerVerdict(item.id, item.sentence, item.each.n);
+            // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
+            const badEvidence = rawEvidenceProblem(fullMark);
+            if (badEvidence) {
+              const repeated = runPrevInvalid?.get(id) === badEvidence.reason;
+              const newer = repeated ? newerVerdict(id, sentence, each.n) : null;
               if (newer === "stands") continue;
-              if (newer === "stale") {
-                unconfirmed.push(item.each.n);
-                evidenceUnkept.push({
-                  n: item.each.n,
-                  cite: firstCiteOf(item.fullMark),
-                  reason: keptOne.reason,
-                  ended: false,
-                  text: heldTextOf(item.sentence),
+              // After a verdict that needs a re-check for this reader, the refusal counts again
+              // from the marks as they are now.
+              if (repeated && newer === null) {
+                planned.push({
+                  kind: "unkept",
+                  each,
+                  sentence,
+                  id,
+                  mark,
+                  workbookItem,
+                  cite: badEvidence.cite,
+                  reason: badEvidence.reason,
                 });
-                continue;
+              } else {
+                if (!runPrevInvalid) {
+                  runPrevInvalid = new Map();
+                  prevInvalidByRun.set(effectiveRunKey, runPrevInvalid);
+                  capMap(prevInvalidByRun);
+                }
+                runPrevInvalid.set(id, badEvidence.reason);
+                if (!unrepaired) {
+                  unrepaired = new Map();
+                  unrepairedByRun.set(effectiveRunKey, unrepaired);
+                  capMap(unrepairedByRun);
+                }
+                // A new reason restarts the count, not the marks a newer verdict is measured
+                // against: those are the first unrepaired refusal's (#3961).
+                unrepaired.set(id, {
+                  mindId,
+                  sentence: {
+                    blockId: sentence.blockId,
+                    occurrence: sentence.occurrence,
+                    text: sentence.text,
+                    said: sentence.said,
+                  },
+                  agent,
+                  ...(reportedModel ? { modelId: reportedModel } : {}),
+                  scope: scope.check.marked,
+                  priorMarks: unrepaired.get(id)?.priorMarks ?? priorMarksOf(sentence),
+                });
+                unconfirmed.push(each.n);
+                evidenceUnkept.push({
+                  n: each.n,
+                  cite: badEvidence.cite,
+                  reason: badEvidence.reason,
+                  ended: false,
+                  text: heldTextOf(sentence),
+                });
               }
+              continue;
+            }
+            planned.push({
+              kind: "mark",
+              each,
+              sentence,
+              id,
+              mark,
+              fullMark,
+              result,
+              workbookItem,
+              givenChangeVal,
+              versions: retainedEvidenceOf(fullMark),
+            });
+          }
+
+          // Keep evidence BEFORE writing any mark referencing it; if the combined retain fails,
+          // keep per result so one failure lands only that sentence not-checked (#3961).
+          const allVersions = planned.flatMap((item) =>
+            item.kind === "mark" ? item.versions : [],
+          );
+          const batchKept =
+            !options.keepEvidence || allVersions.length === 0
+              ? true
+              : options.keepEvidence(mindId, allVersions).ok;
+
+          for (const item of planned) {
+            if (item.kind === "unmark") {
+              if (item.sentence.inWorkbookCell && handoutEval) {
+                const basis = handoutEval.items.get(
+                  workbookItemKey(
+                    item.sentence.blockId,
+                    item.sentence.occurrence,
+                    item.sentence.text,
+                  ),
+                );
+                if (basis) {
+                  deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
+                  addSkip(basis.skipKey);
+                  const readBy =
+                    basis.cellRef !== undefined && item.each.rowsApply
+                      ? readByOf(item.each.rowsApply, basis.cellRef, handoutEval)
+                      : undefined;
+                  for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
+                  for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
+                  for (const row of readBy?.notAnswered ?? []) rowsNotAnswered.add(row);
+                  if (readBy)
+                    addSkip(
+                      workbookSkipKey(
+                        item.sentence.blockId,
+                        basis.sentenceIndex,
+                        workbookReadBy(
+                          basis,
+                          readBy.rows,
+                          handoutEval.sheetRows(),
+                          handoutEval.rowKinds(),
+                        ),
+                      ),
+                    );
+                }
+              } else {
+                addSkip(item.sentence.key);
+              }
+              unmarkSentence(
+                item.sentence.element,
+                item.sentence.from,
+                item.sentence.to,
+                "check-against-documents",
+              );
+              clearUnrepaired(item.id);
+              runPrevInvalid?.delete(item.id);
+              landedResult.add(item.each.n);
+              verdicts.push({ id: item.id, verdict: "nothing_to_check" });
+              continue;
+            }
+            if (item.kind === "unkept") {
               writeUnkeptMark(
                 item.each.n,
                 item.sentence,
                 item.id,
                 item.mark,
                 item.workbookItem,
-                firstCiteOf(item.fullMark),
-                keptOne.reason,
+                item.cite,
+                item.reason,
               );
               continue;
             }
-          }
-          if (
-            item.result.verdict === "not-checked" &&
-            item.result.reason !== "library-unsettled" &&
-            item.result.reason !== "rows-cut"
-          ) {
-            unconfirmed.push(item.each.n);
-          }
-          if (
-            explainAsked &&
-            !explainAsked.has(item.id) &&
-            item.result.verdict !== "not-checked" &&
-            inOtherLanguage(item.each.explanation, language)
-          ) {
-            explainAsked.add(item.id);
-            explainAgain.push(item.each.n);
-            explainAgainTexts.push({ n: item.each.n, text: heldTextOf(item.sentence) });
-          }
-          if (item.givenChangeVal && "notKept" in item.givenChangeVal) {
-            changesNotKept.push({
-              n: item.each.n,
-              why: item.givenChangeVal.notKept,
-              text: heldTextOf(item.sentence),
-            });
-          }
-          if (item.workbookItem)
-            deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
-          markSentence(item.sentence.element, item.sentence.from, item.sentence.to, item.fullMark);
-          marked++;
-          verdicts.push({ id: item.id, verdict: verdictKindOf(item.result) });
-          landedResult.add(item.each.n);
-          results.set(item.id, item.fullMark.id);
-          clearUnrepaired(item.id);
-          runPrevInvalid?.delete(item.id);
-        }
-
-        if (marked > 0)
-          recordOutsideMeta(blocks, request, sessionReadIds, options.unread?.(scope.check.wanted));
-
-        if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);
-        if (unrepaired && unrepaired.size === 0) unrepairedByRun.delete(effectiveRunKey);
-        if (kept?.mindId === mindId) {
-          for (const n of landedResult) kept.landedNs.add(n);
-        }
-        const unreported = sentences.flatMap((sentence, index) => {
-          const n = numberOf(index);
-          if (reported.has(n) || (share && share.held.get(lineId(sentence)) !== task)) return [];
-          if (kept?.mindId === mindId && kept.every) return kept.landedNs.has(n) ? [] : [n];
-          return openIds.has(lineId(sentence)) ? [n] : [];
-        });
-        const unknown = [...unknownSet].sort((a, b) => a - b);
-        const unknownCites = [...unknownCitesSet].sort((a, b) => a - b);
-        const changedCites = [...changedCitesSet].sort((a, b) => a - b);
-        const notStanding = new Set<number>([
-          ...unconfirmed,
-          ...changed,
-          ...explainAgain,
-          ...evidenceUnkept.filter((each) => !each.ended).map((each) => each.n),
-        ]);
-        for (const [index, sentence] of sentences.entries()) {
-          if (!share) continue;
-          const n = numberOf(index);
-          const id = lineId(sentence);
-          if (landedResult.has(n)) {
-            share.landed.add(id);
-            if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
-          } else if (
-            framingChanged.has(n) &&
-            share.held.get(id) === task &&
-            share.held.delete(id)
-          ) {
-            share.left += 1;
-          }
-        }
-        fileCheck = verification !== null;
-        if (!fileCheck) {
-          // A shared check's record is the check's, not one report's: each of its sentences with no
-          // result yet is still to check, held by another run, given back or never drawn (#3946).
-          const ofCheck = share
-            ? lines.flatMap((sentence) =>
-                share.all.has(lineId(sentence))
-                  ? [{ sentence, done: share.landed.has(lineId(sentence)) }]
-                  : [],
-              )
-            : sentences.map((sentence, index) => ({
-                sentence,
-                done: landedResult.has(numberOf(index)),
-              }));
-          for (const { sentence, done } of ofCheck) {
-            const id = lineId(sentence);
-            taskSentenceIds.add(id);
-            if (done) landedSentenceIds.add(id);
-            for (const blockId of blockIdsOf(sentence.element)) taskBlockIds.add(blockId);
-          }
-        }
-        return {
-          ok: true,
-          value: {
-            marked,
-            request,
-            verdicts,
-            unconfirmed,
-            ...(checkAnywayRefused.length > 0 && { checkAnywayRefused }),
-            unreported,
-            changed,
-            ...(unknownCites.length > 0 && { unknownCites }),
-            ...(changedCites.length > 0 && { changedCites }),
-            unknown,
-            changesNotKept,
-            rowsNotGiven: [...rowsNotGiven],
-            rowsNotListed: [...rowsNotListed],
-            rowsNotAnswered: [...rowsNotAnswered],
-            ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
-            explainIn:
-              language !== null && explainAgain.length > 0
-                ? { language, sentences: explainAgain, texts: explainAgainTexts }
-                : null,
-            evidenceUnkept,
-            results,
-            ...(kept?.mindId === mindId && kept.every && { again: true }),
-          },
-        };
-      });
-      if (!landed.ok) return landed;
-      // Evidence for newly written marks was already kept above; pruning released rows must never throw.
-      try {
-        options.retainEvidence(mindId);
-      } catch (error) {
-        options.onRetainError?.(mindId, error);
-      }
-      if (!read) return landed;
-      const { verification, lines, every } = read;
-      const liveBases = read.bases();
-      const resolvedAfter = liveBases ? resolveBases(liveBases, skipped) : undefined;
-      const {
-        keys,
-        sentences,
-        pendingUnmarkedKeys,
-        unsettledTaskKeys,
-        unsettledTaskBlockIds,
-        uncoveredAiBlockIds,
-        uncoveredAiOwnBlockIds,
-        remainingUnmarkedBlockIds,
-      } = content.read(mindId, (blocks) => {
-        const marksAfter = markedSentences(blocks);
-        const pendingKeys = new Set<string>();
-        const unsettledKeys = new Set<string>();
-        const unsettledBlocks = new Set<string>();
-        const uncoveredAiBlocks = new Set<string>();
-        const uncoveredAiOwnBlocks = new Set<string>();
-        const remainingIds = new Set<string>();
-        if (verification === null) {
-          const readingAfter = readingOf(blocks, scope.reader);
-          const outsideNotChecked = (sentence: Line) =>
-            marksAfter.some(
-              ({ element, from, to, check }) =>
-                element === sentence.element &&
-                from < sentence.to &&
-                to > sentence.from &&
-                check.text === sentence.text &&
-                check.outside === true &&
-                check.state === "not-checked" &&
-                readingAfter.ofSentence(sentence, check).state !== "needs-recheck",
-            );
-          for (const sentence of pending(blocks, lines, skipped, scope.reader)) {
-            if (!needsCheck(sentence, sentence.always) || outsideNotChecked(sentence)) continue;
-            pendingKeys.add(sentence.key);
-            const blockIds = blockIdsOf(sentence.element);
-            for (const id of blockIds) remainingIds.add(id);
-            const id = lineId(sentence);
-            if (taskSentenceIds.has(id)) {
-              if (!landedSentenceIds.has(id)) {
-                unsettledKeys.add(sentence.key);
-                for (const blockId of blockIds) unsettledBlocks.add(blockId);
+            if (!batchKept && options.keepEvidence && item.versions.length > 0) {
+              const keptOne = options.keepEvidence(mindId, item.versions);
+              if (!keptOne.ok) {
+                const newer = newerVerdict(item.id, item.sentence, item.each.n);
+                if (newer === "stands") continue;
+                if (newer === "stale") {
+                  unconfirmed.push(item.each.n);
+                  evidenceUnkept.push({
+                    n: item.each.n,
+                    cite: firstCiteOf(item.fullMark),
+                    reason: keptOne.reason,
+                    ended: false,
+                    text: heldTextOf(item.sentence),
+                  });
+                  continue;
+                }
+                writeUnkeptMark(
+                  item.each.n,
+                  item.sentence,
+                  item.id,
+                  item.mark,
+                  item.workbookItem,
+                  firstCiteOf(item.fullMark),
+                  keptOne.reason,
+                );
+                continue;
               }
-            } else if (hasAiText(blocks, sentence)) {
-              for (const blockId of blockIds) uncoveredAiBlocks.add(blockId);
-              if (!inAnswerBlock(sentence.element) && sentence.blockId !== "") {
-                uncoveredAiOwnBlocks.add(sentence.blockId);
+            }
+            if (
+              item.result.verdict === "not-checked" &&
+              item.result.reason !== "library-unsettled" &&
+              item.result.reason !== "rows-cut"
+            ) {
+              unconfirmed.push(item.each.n);
+            }
+            if (
+              explainAsked &&
+              !explainAsked.has(item.id) &&
+              item.result.verdict !== "not-checked" &&
+              inOtherLanguage(item.each.explanation, language)
+            ) {
+              explainAsked.add(item.id);
+              explainAgain.push(item.each.n);
+              explainAgainTexts.push({ n: item.each.n, text: heldTextOf(item.sentence) });
+            }
+            if (item.givenChangeVal && "notKept" in item.givenChangeVal) {
+              changesNotKept.push({
+                n: item.each.n,
+                why: item.givenChangeVal.notKept,
+                text: heldTextOf(item.sentence),
+              });
+            }
+            if (item.workbookItem)
+              deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
+            markSentence(
+              item.sentence.element,
+              item.sentence.from,
+              item.sentence.to,
+              item.fullMark,
+            );
+            marked++;
+            verdicts.push({ id: item.id, verdict: verdictKindOf(item.result) });
+            landedResult.add(item.each.n);
+            results.set(item.id, item.fullMark.id);
+            clearUnrepaired(item.id);
+            runPrevInvalid?.delete(item.id);
+          }
+
+          if (marked > 0)
+            recordOutsideMeta(
+              blocks,
+              request,
+              sessionReadIds,
+              options.unread?.(scope.check.wanted),
+            );
+
+          if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);
+          if (unrepaired && unrepaired.size === 0) unrepairedByRun.delete(effectiveRunKey);
+          if (kept?.mindId === mindId) {
+            for (const n of landedResult) kept.landedNs.add(n);
+          }
+          const unreported = sentences.flatMap((sentence, index) => {
+            const n = numberOf(index);
+            if (reported.has(n) || (share && share.held.get(lineId(sentence)) !== task)) return [];
+            if (kept?.mindId === mindId && kept.every) return kept.landedNs.has(n) ? [] : [n];
+            return openIds.has(lineId(sentence)) ? [n] : [];
+          });
+          const unknown = [...unknownSet].sort((a, b) => a - b);
+          const unknownCites = [...unknownCitesSet].sort((a, b) => a - b);
+          const changedCites = [...changedCitesSet].sort((a, b) => a - b);
+          const notStanding = new Set<number>([
+            ...unconfirmed,
+            ...changed,
+            ...explainAgain,
+            ...evidenceUnkept.filter((each) => !each.ended).map((each) => each.n),
+          ]);
+          for (const [index, sentence] of sentences.entries()) {
+            if (!share) continue;
+            const n = numberOf(index);
+            const id = lineId(sentence);
+            if (landedResult.has(n)) {
+              share.landed.add(id);
+              if (!notStanding.has(n)) share.landedResults.set(id, results.get(id) ?? null);
+            } else if (
+              framingChanged.has(n) &&
+              share.held.get(id) === task &&
+              share.held.delete(id)
+            ) {
+              share.left += 1;
+            }
+          }
+          fileCheck = verification !== null;
+          if (!fileCheck) {
+            // A shared check's record is the check's, not one report's: each of its sentences with no
+            // result yet is still to check, held by another run, given back or never drawn (#3946).
+            const ofCheck = share
+              ? lines.flatMap((sentence) =>
+                  share.all.has(lineId(sentence))
+                    ? [{ sentence, done: share.landed.has(lineId(sentence)) }]
+                    : [],
+                )
+              : sentences.map((sentence, index) => ({
+                  sentence,
+                  done: landedResult.has(numberOf(index)),
+                }));
+            for (const { sentence, done } of ofCheck) {
+              const id = lineId(sentence);
+              taskSentenceIds.add(id);
+              if (done) landedSentenceIds.add(id);
+              for (const blockId of blockIdsOf(sentence.element)) taskBlockIds.add(blockId);
+            }
+          }
+          return {
+            ok: true,
+            value: {
+              marked,
+              request,
+              verdicts,
+              unconfirmed,
+              ...(checkAnywayRefused.length > 0 && { checkAnywayRefused }),
+              unreported,
+              changed,
+              ...(unknownCites.length > 0 && { unknownCites }),
+              ...(changedCites.length > 0 && { changedCites }),
+              unknown,
+              changesNotKept,
+              rowsNotGiven: [...rowsNotGiven],
+              rowsNotListed: [...rowsNotListed],
+              rowsNotAnswered: [...rowsNotAnswered],
+              ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
+              explainIn:
+                language !== null && explainAgain.length > 0
+                  ? { language, sentences: explainAgain, texts: explainAgainTexts }
+                  : null,
+              evidenceUnkept,
+              results,
+              ...(kept?.mindId === mindId && kept.every && { again: true }),
+            },
+          };
+        });
+        if (!landed.ok) return landed;
+        if (!read) return landed;
+        const { verification, lines } = read;
+        const resolvedAfter = read.resolveBasis(skipped);
+        const keys =
+          resolvedAfter && resolvedAfter.validSkipKeys.size > 0
+            ? new Set([...read.staticKeys(), ...resolvedAfter.validSkipKeys])
+            : read.staticKeys();
+        const {
+          sentences,
+          pendingUnmarkedKeys,
+          unsettledTaskKeys,
+          unsettledTaskBlockIds,
+          uncoveredAiBlockIds,
+          uncoveredAiOwnBlockIds,
+          remainingUnmarkedBlockIds,
+        } = content.read(mindId, (blocks) => {
+          const marksAfter = markedSentences(blocks);
+          const pendingKeys = new Set<string>();
+          const unsettledKeys = new Set<string>();
+          const unsettledBlocks = new Set<string>();
+          const uncoveredAiBlocks = new Set<string>();
+          const uncoveredAiOwnBlocks = new Set<string>();
+          const remainingIds = new Set<string>();
+          if (verification === null) {
+            const marksByEl = new Map<Y.XmlElement, typeof marksAfter>();
+            for (const mark of marksAfter) {
+              const list = marksByEl.get(mark.element);
+              if (list) list.push(mark);
+              else marksByEl.set(mark.element, [mark]);
+            }
+            const readingAfter = readingOf(blocks, scope.reader);
+            const outsideNotChecked = (sentence: Line) =>
+              (marksByEl.get(sentence.element) ?? []).some(
+                ({ from, to, check }) =>
+                  from < sentence.to &&
+                  to > sentence.from &&
+                  check.text === sentence.text &&
+                  check.outside === true &&
+                  check.state === "not-checked" &&
+                  readingAfter.ofSentence(sentence, check).state !== "needs-recheck",
+              );
+            const verifiedAfter = share
+              ? shareStanding.verifiedFor(share, blocks, skipped, scope.reader)
+              : null;
+            for (const sentence of pending(
+              blocks,
+              lines,
+              skipped,
+              scope.reader,
+              undefined,
+              verifiedAfter,
+            )) {
+              if (!needsCheck(sentence, sentence.always) || outsideNotChecked(sentence)) continue;
+              pendingKeys.add(sentence.key);
+              const blockIds = blockIdsOf(sentence.element);
+              for (const id of blockIds) remainingIds.add(id);
+              const id = lineId(sentence);
+              if (taskSentenceIds.has(id)) {
+                if (!landedSentenceIds.has(id)) {
+                  unsettledKeys.add(sentence.key);
+                  for (const blockId of blockIds) unsettledBlocks.add(blockId);
+                }
+              } else if (hasAiText(blocks, sentence)) {
+                for (const blockId of blockIds) uncoveredAiBlocks.add(blockId);
+                if (!inAnswerBlock(sentence.element) && sentence.blockId !== "") {
+                  uncoveredAiOwnBlocks.add(sentence.blockId);
+                }
               }
             }
           }
-        }
+          return {
+            sentences: marksAfter.length,
+            pendingUnmarkedKeys: pendingKeys,
+            unsettledTaskKeys: [...unsettledKeys],
+            unsettledTaskBlockIds: unsettledBlocks,
+            uncoveredAiBlockIds: uncoveredAiBlocks,
+            uncoveredAiOwnBlockIds: uncoveredAiOwnBlocks,
+            remainingUnmarkedBlockIds: remainingIds,
+          };
+        });
+        content.editSettings(mindId, (settings) =>
+          updateOutsideMindCheck(settings, {
+            narrow,
+            ...(narrow && { taskKeys: new Set(drawn.map((each) => each.key)) }),
+            fileCheck,
+            at,
+            sentences,
+            skipped,
+            keys,
+            pendingUnmarkedKeys,
+            unsettledTaskKeys,
+            taskBlockIds,
+            unsettledTaskBlockIds,
+            uncoveredAiBlockIds,
+            remainingUnmarkedBlockIds,
+            uncoveredAiOwnBlockIds,
+          }),
+        );
+        // As `task` would read the Note next: with the skips just written, and without what this
+        // run ended unkept.
+        const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));
+        const resolvedNow =
+          skippedNow.size !== skipped.size ? read.resolveBasis(skippedNow) : resolvedAfter;
+        const notEnded = (each: Line) => {
+          const ended = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
+          return !(ended?.mindId === mindId && ended.ids.has(lineId(each)));
+        };
         return {
-          keys: new Set([
-            ...every.map((each) => sentenceKey(each.text)),
-            ...lines
-              .filter((each) => !each.inWorkbookCell)
-              .flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
-            ...(resolvedAfter?.validSkipKeys ?? []),
-          ]),
-          sentences: marksAfter.length,
-          pendingUnmarkedKeys: pendingKeys,
-          unsettledTaskKeys: [...unsettledKeys],
-          unsettledTaskBlockIds: unsettledBlocks,
-          uncoveredAiBlockIds: uncoveredAiBlocks,
-          uncoveredAiOwnBlockIds: uncoveredAiOwnBlocks,
-          remainingUnmarkedBlockIds: remainingIds,
+          ok: true,
+          value: {
+            ...landed.value,
+            left: {
+              pending: () =>
+                content.read(mindId, (blocks) => {
+                  const verifiedNow = share
+                    ? shareStanding.verifiedFor(share, blocks, skippedNow, scope.reader)
+                    : null;
+                  const open = isPending(
+                    blocks,
+                    skippedNow,
+                    scope.reader,
+                    resolvedNow,
+                    verifiedNow,
+                  );
+                  const left = (each: Line) =>
+                    isNarrowLine(each, narrow) && open(each) && notEnded(each);
+                  // Sentences are drawn in the Note's order: what is left is most likely after these.
+                  const last = drawn.at(-1);
+                  const after = last ? lines.indexOf(last) + 1 : 0;
+                  return lines.slice(after).some(left) || lines.slice(0, after).some(left);
+                }),
+              unskipped: () =>
+                lines
+                  .filter((e) => !isLineSkipped(e, skippedNow, resolvedNow, narrow) && notEnded(e))
+                  .map(lineId),
+            },
+          },
         };
       });
-      content.editSettings(mindId, (settings) =>
-        updateOutsideMindCheck(settings, {
-          narrow,
-          ...(narrow && { taskKeys: new Set(drawn.map((each) => each.key)) }),
-          fileCheck,
-          at,
-          sentences,
-          skipped,
-          keys,
-          pendingUnmarkedKeys,
-          unsettledTaskKeys,
-          taskBlockIds,
-          unsettledTaskBlockIds,
-          uncoveredAiBlockIds,
-          remainingUnmarkedBlockIds,
-          uncoveredAiOwnBlockIds,
-        }),
-      );
-      // As `task` would read the Note next: with the skips just written, and without what this
-      // run ended unkept.
-      const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));
-      const resolvedNow =
-        liveBases && skippedNow.size !== skipped.size
-          ? resolveBases(liveBases, skippedNow)
-          : resolvedAfter;
-      const notEnded = (each: Line) => {
-        const ended = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
-        return !(ended?.mindId === mindId && ended.ids.has(lineId(each)));
-      };
-      return {
-        ok: true,
-        value: {
-          ...landed.value,
-          left: {
-            pending: () =>
-              content.read(mindId, (blocks) => {
-                const open = isPending(blocks, skippedNow, scope.reader, resolvedNow);
-                const left = (each: Line) =>
-                  isNarrowLine(each, narrow) && open(each) && notEnded(each);
-                // Sentences are drawn in the Note's order: what is left is most likely after these.
-                const last = drawn.at(-1);
-                const after = last ? lines.indexOf(last) + 1 : 0;
-                return lines.slice(after).some(left) || lines.slice(0, after).some(left);
-              }),
-            unskipped: () =>
-              lines
-                .filter((e) => !isLineSkipped(e, skippedNow, resolvedNow, narrow) && notEnded(e))
-                .map(lineId),
-          },
-        },
-      };
+      if (result.ok) {
+        try {
+          options.retainEvidence(mindId);
+        } catch (error) {
+          options.onRetainError?.(mindId, error);
+        }
+      }
+      return result;
     },
 
     /**
