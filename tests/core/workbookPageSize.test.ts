@@ -16,6 +16,7 @@ import {
 } from "../../src/core/agents/workbookPageSize";
 import {
   resolveWorkbookRowPassages,
+  stripCiteMarkers,
   workbookPassagesCoverCell,
 } from "../../src/core/agents/workbookRowPassages";
 import type { OwnAiCheckEnd } from "../../src/core/api";
@@ -205,12 +206,10 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(Math.max(...pages.map((p) => p.sentenceCount))).toBeLessThanOrEqual(10);
   }, 60_000);
 
-  it("caps direct/Antigravity workbook pages at 10,000 B without splitting rows even when cap is 100", async () => {
-    const { core } = await startAgentsCore(
-      checkingModel({}, []),
-      { workbookCellPageCap: 100 },
-      { modelSetUp: false },
-    );
+  it("leaves direct/Antigravity workbook pages uncapped by workbookCellPageCap under default adapters, bounded by 10,000 B without splitting rows", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []), undefined, {
+      modelSetUp: false,
+    });
     const sources = await createSourceFolder();
     const { xlsx, ledger } = buildFourColumnWorkbook(25);
     const [ledgerPath, wbPath] = await Promise.all([
@@ -292,15 +291,15 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       await agent.close();
     }
 
-    expect(pages.length).toBeGreaterThanOrEqual(2);
+    expect(pages.length).toBe(2);
     expect(Math.max(...pages.map((p) => p.bytes))).toBeLessThanOrEqual(ANTIGRAVITY_RESULT_BYTES);
-    expect(Math.max(...pages.map((p) => p.cells.length))).toBeGreaterThan(20);
+    expect(Math.max(...pages.map((p) => p.cells.length))).toBeGreaterThan(40);
     expect(Math.max(...pages.map((p) => p.cells.length))).toBeLessThan(100);
     assertNoSplitRows(pages);
   }, 60_000);
 
   it("runs one search per workbook row, falls back per cell only when uncovered, and deduplicates Passages once per page with window widening", async () => {
-    const longText = `${"Terminal T001 revenue was 14.4 million, cargo 197. ".padEnd(1300, "x")}Terminal T002 revenue was 18.2 million, cargo 240.`;
+    const longText = `${"Terminal T001 revenue was 14.4 million, cargo 197. ".padEnd(1300, "x")}\nTerminal T002 revenue was 18.2 million, cargo 240.`;
     const crewText = "Terminal T001 headcount report: assigned crew totaled 72.";
     const queries: string[] = [];
     const sentences = [
@@ -403,10 +402,199 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(packed.passages[0]?.text).toContain("Terminal T002");
     expect(packed.sentences[0]?.passages).toEqual(["P1"]);
     expect(packed.sentences[1]?.passages).toEqual(["P1"]);
-    expect(packed.sentences[2]?.passages).toEqual(["P1", "P2"]);
+    expect(packed.sentences[2]?.passages).toEqual(["P2", "P1"]);
     expect(packed.sentences[3]?.passages).toEqual(["P1"]);
     expect(packed.sentences[4]?.passages).toEqual(["P1"]);
   });
+
+  it("strips cite markers and requires row label and figure in the same Passage window before skipping per-cell fallback", () => {
+    const makePassage = (passageId: string, text: string) => ({
+      passageId,
+      documentId: "doc-ledger",
+      document: "Ledger.md",
+      location: null,
+      text,
+    });
+    const crewCell = {
+      n: 1,
+      text: "5",
+      cell: "Schedule!E2",
+      row: "Terminal T001",
+      column: "Crew",
+    };
+
+    // Figure "5" only appears inside a sentence cite marker [:1.5ab] or [cite:tok5].
+    expect(stripCiteMarkers("[:1.5ab] Terminal T001: revenue was 29 [cite:tok5].")).toBe(
+      " Terminal T001: revenue was 29 .",
+    );
+    expect(
+      workbookPassagesCoverCell(crewCell, [
+        makePassage("p1", "[:1.5ab] Terminal T001: berths in service numbered 4 at year end."),
+      ]),
+    ).toBe(false);
+    expect(
+      workbookPassagesCoverCell(crewCell, [
+        makePassage("p1", "[cite:ref5] Terminal T001: berths in service numbered 4 at year end."),
+      ]),
+    ).toBe(false);
+
+    // Row label and figure on different rows in the same Passage, or across different Passages, or column header alone.
+    expect(
+      workbookPassagesCoverCell(crewCell, [
+        makePassage(
+          "p1",
+          "## Crew\nTerminal T001: berths in service numbered 4.\nTerminal T002: crew on payroll numbered 5.",
+        ),
+      ]),
+    ).toBe(false);
+    expect(
+      workbookPassagesCoverCell(crewCell, [
+        makePassage("p1", "Terminal T001: berths in service numbered 4."),
+        makePassage("p2", "Terminal T009: crew on payroll numbered 5."),
+      ]),
+    ).toBe(false);
+
+    // Covered only when the same Passage line holds both the row label and the standalone figure.
+    expect(
+      workbookPassagesCoverCell(crewCell, [
+        makePassage("p1", "[:8.1lo] Terminal T001: crew on payroll numbered 5 people on average."),
+      ]),
+    ).toBe(true);
+  });
+
+  it("keeps every figure's truth Passage when metrics are split across four Ledger sections (40x4 colsections)", async () => {
+    const rows = 40;
+    const wb = new WorkbookBuilder();
+    wb.sheet("Cover_Units")
+      .text("A1", "Northwind Regional Terminal Schedule 2026")
+      .text("A2", "Units: Revenue in USD millions; Cargo in thousand metric tons; Berths; Crew.");
+    const sheet = wb
+      .sheet("Schedule")
+      .text("A1", "Terminal")
+      .text("B1", "Revenue")
+      .text("C1", "Cargo")
+      .text("D1", "Berths")
+      .text("E1", "Crew");
+    const sections: string[][] = [[], [], [], []];
+    for (let i = 1; i <= rows; i += 1) {
+      const code = `T${String(i).padStart(3, "0")}`;
+      const r = i + 1;
+      const rev = 10 + i;
+      const cargo = 200 + i * 5;
+      const berths = 3 + (i % 6);
+      const crew = 5 + ((i * 3) % 9);
+      sheet
+        .text(`A${r}`, `Terminal ${code}`)
+        .number(`B${r}`, rev)
+        .number(`C${r}`, cargo)
+        .number(`D${r}`, berths)
+        .number(`E${r}`, crew);
+      sections[0]?.push(
+        `Terminal ${code}: revenue was ${rev} USD million for the year under review.`,
+      );
+      sections[1]?.push(
+        `Terminal ${code}: cargo handled was ${cargo} thousand metric tons in total.`,
+      );
+      sections[2]?.push(`Terminal ${code}: berths in service numbered ${berths} at year end.`);
+      sections[3]?.push(`Terminal ${code}: crew on payroll numbered ${crew} people on average.`);
+    }
+    const ledgerLines = ["# Regional Terminal Ledger 2026", ""];
+    ["Revenue", "Cargo", "Berths", "Crew"].forEach((heading, idx) => {
+      ledgerLines.push(`## ${heading}`, "", ...(sections[idx] ?? []), "");
+    });
+
+    interface ColDraw {
+      task?: string;
+      sentences?: {
+        n: number;
+        text: string;
+        cell?: string;
+        row?: string;
+        column?: string;
+        passages?: string[];
+      }[];
+      passages?: { ref: string; passageId?: string; text: string }[];
+    }
+    const draws: ColDraw[] = [];
+    const { adapter: ownAi } = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let draw = (await called(agent, "check_mind_yourself", { mindId })).given as ColDraw;
+      let guard = 0;
+      while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 120) {
+        guard += 1;
+        draws.push(JSON.parse(JSON.stringify(draw)) as ColDraw);
+        const results = draw.sentences.map((s) =>
+          s.cell
+            ? { n: s.n, verdict: "not found", cites: [] }
+            : { n: s.n, verdict: "nothing to check" },
+        );
+        draw = (await called(agent, "report_check", { mindId, task: draw.task, results }))
+          .given as ColDraw;
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const [ledgerPath, wbPath] = await Promise.all([
+      writeSourceFile(sources, "Ledger.md", `${ledgerLines.join("\n")}\n`),
+      writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
+    ]);
+    const [ledgerDoc, wbDoc] = await addAndProcess(core, [ledgerPath, wbPath]);
+    if (!ledgerDoc || !wbDoc) throw new Error("Documents missing");
+    const folder = await core.createLibraryGroup({ name: "Terminals", description: "" });
+    await core.assignDocumentGroup(ledgerDoc.id, folder.id);
+    await core.assignDocumentGroup(wbDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (end) => ends.push(end));
+    const started = await core.checkItem({ item: { kind: "file", documentId: wbDoc.id } });
+    expect(started.kind).toBe("own-ai");
+    await expect.poll(() => ends.length, { timeout: 60_000 }).toBe(1);
+    expect(ends[0]?.outcome).toBe("landed");
+
+    const cellHeld = new Map<string, boolean>();
+    const pages: PageSnapshot[] = [];
+    for (const draw of draws) {
+      const bytes = Buffer.byteLength(JSON.stringify(draw), "utf8");
+      expect(bytes).toBeLessThanOrEqual(RESULT_BYTES);
+      const pids = (draw.passages ?? []).map((p) => p.passageId).filter(Boolean);
+      expect(new Set(pids).size).toBe(pids.length);
+      pages.push({
+        bytes,
+        cells: (draw.sentences ?? []).flatMap((s) => (s.cell ? [s.cell] : [])),
+        hasSheets: false,
+        sentenceCount: (draw.sentences ?? []).length,
+      });
+      const byRef = new Map((draw.passages ?? []).map((p) => [p.ref, p.text]));
+      for (const s of draw.sentences ?? []) {
+        if (!s.cell) continue;
+        const row = s.row ?? "";
+        const fig = s.text;
+        const escapedFig = fig.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const figRe = new RegExp(`(?<![\\d.,])${escapedFig}(?!\\d)`);
+        const held = (s.passages ?? []).some((ref) => {
+          const text = stripCiteMarkers(byRef.get(ref) ?? "");
+          if (!row) return false;
+          return text
+            .split(/\r?\n/)
+            .some((line) => line.includes(row) && figRe.test(line.slice(line.indexOf(row))));
+        });
+        cellHeld.set(s.cell, Boolean(cellHeld.get(s.cell)) || held);
+      }
+    }
+    assertNoSplitRows(pages);
+    const heldCount = [...cellHeld.values()].filter(Boolean).length;
+    expect(cellHeld.size).toBe(161);
+    expect(heldCount).toBeGreaterThanOrEqual(160);
+  }, 90_000);
 
   it("keeps FIRST_DRAW = 3 on worker 1 only while workers 2-4 draw at the cap once cap > 10, and keeps default cap 10 unchanged", async () => {
     const runFirstDraws = async (cap: number): Promise<number[]> => {
