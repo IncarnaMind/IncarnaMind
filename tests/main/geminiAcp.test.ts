@@ -33,6 +33,7 @@ import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { NOTE_SESSION_SERVER } from "../../src/shared/agentSocket";
 import { translate } from "../../src/shared/i18n";
+import { RECORDS_BEFORE_ENDING, recordedBy } from "../helpers/standInRecords";
 import geminiAcpWire from "./fixtures/geminiAcpWire.json";
 
 const tempDirs: string[] = [];
@@ -473,7 +474,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
       dir,
       "fake-gemini-slow.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
       let promptId = null;
@@ -486,7 +487,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
           promptId = msg.id;
           send({ method: "session/update", params: { sessionId: "g-stop", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working..." } } } });
         } else if (msg.method === "session/cancel") {
-          writeFileSync(${JSON.stringify(cancelledFlag)}, "cancelled");
+          record(${JSON.stringify(cancelledFlag)}, "cancelled");
           if (promptId !== null) send({ id: promptId, result: { stopReason: "cancelled" } });
         }
       });
@@ -512,7 +513,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
         stallMs: 10_000,
       }),
     ).rejects.toThrow();
-    expect(existsSync(cancelledFlag)).toBe(true);
+    expect(await recordedBy(cancelledFlag)).toBe("cancelled");
   });
 
   it("integrates with createOwnAi: no sealed Check, local-only purge, and EN/ZH consent strings", async () => {

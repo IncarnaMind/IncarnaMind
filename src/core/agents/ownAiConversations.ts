@@ -143,6 +143,11 @@ import type { OwnAiNoteCheck } from "./ownRun";
 import { parseTurnSteps } from "./persistedSteps";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
+  attachDeliveredMeetingTranscript,
+  type ConversationPreloadHooks,
+  prepareMeetingTranscriptForTurn,
+} from "./preloadMeetingTranscript";
+import {
   createRunReadTracker,
   type EarlierReadingState,
   earlierReadingFrom,
@@ -273,7 +278,7 @@ const isAllowedProgressStep = (step: OwnAiProgress): boolean => {
   return false;
 };
 
-interface ConversationTurnGrant {
+interface ConversationTurnGrant extends Partial<ConversationPreloadHooks> {
   waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
   onToolsUnavailable?(listener: () => void): () => void;
   discoverOnlyUnlisted?(): boolean;
@@ -282,8 +287,6 @@ interface ConversationTurnGrant {
   programVersion?(): string | null;
   setModel?(model: string | null): void;
   setPartDelivery?(verified: boolean): void;
-  prepareCheckTask?(): Promise<string | null>;
-  deliverPreloadedCheckTask?(record?: boolean): string | null;
   end(): Promise<void>;
 }
 
@@ -1649,7 +1652,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         turn.mindId,
         options.agentName(turn.pairingId),
         turnModel,
-        outcomeKind,
+        { outcome: outcomeKind, problem: outcome.problem },
         reply,
         rest,
         changedCount,
@@ -3466,7 +3469,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
           ? { state: "failed", problem: "read-only" }
-          : { state: "landed", problem: null };
+          : of.keptYours && !landedIn(of)
+            ? { state: "failed", problem: "kept-yours" }
+            : { state: "landed", problem: null };
     /**
      * How a request its AI answered itself ended: as `outcomeOf` has it, unless the AI wrote no
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
@@ -4307,6 +4312,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (call.outcome === "refused" && call.problem === "read-only") of.readOnly = true;
+      if (call.outcome === "refused" && call.writeProblem === "keep-yours") of.keptYours = true;
       if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
         of.wrote = true;
       if (call.outcome === "done" && call.tool === "create_mind") {
@@ -4689,7 +4695,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           clearDraft: (targetMindId, callId) => {
             drafts.clearForCall(conversation.id, targetMindId, callId);
           },
-          meetingWrite: (info) => noteAskPurpose.appendMeetingWrite(of.meetingWrite, info),
+          meetingWrite: (info) =>
+            noteAskPurpose.recordMeetingWrite(db, options.onMeetingNotesTurnEnd, turn, of, info),
           coverageStatus: () => coverageStatusOf(of),
           called: (call) => heardCall(of, call, started),
           ended: () => {
@@ -4790,15 +4797,25 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
+    const isMeetingNotes = noteAskPurpose.isMeetingNotesPurpose(turn.purpose);
     let preloadedCheckTask: string | undefined;
     let checkPreloadAttempted = false;
+    let preloadedMeetingTranscript: string | undefined;
+    let transcriptPreloadAttempted = false;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     const promptForTurn = (resume: boolean, recordDelivery = false) => {
       const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing.id, mindId);
       turn.request = wordsNow;
-      const meeting = withMeetingTemplate(
-        options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(turn.purpose)) ?? null,
+      const live = withMeetingTemplate(
+        options.liveMeeting?.(mindId, isMeetingNotes) ?? null,
         resolvedMeetingTemplate,
+      );
+      const meeting = attachDeliveredMeetingTranscript(
+        live,
+        preloadedMeetingTranscript,
+        grant.deliverPreloadedMeetingTranscript,
+        recordDelivery,
+        current ?? latest,
       );
       const ok = !resume && !fallbackPartBound.has(conversation.id);
       const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, true);
@@ -4827,12 +4844,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (signal.aborted) {
         return { kind: "failed" as const, reason: "other" as const };
       }
-      if (
-        resolvedMeetingTemplate === undefined &&
-        noteAskPurpose.isMeetingNotesPurpose(turn.purpose)
-      ) {
+      if (resolvedMeetingTemplate === undefined && isMeetingNotes) {
         resolvedMeetingTemplate =
           (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
+        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+      }
+      if (!transcriptPreloadAttempted) {
+        transcriptPreloadAttempted = true;
+        preloadedMeetingTranscript = await prepareMeetingTranscriptForTurn(
+          turn,
+          isMeetingNotes,
+          () => options.liveMeeting?.(mindId, true) ?? null,
+          grant.prepareMeetingTranscript,
+        );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
       }
       if (
@@ -4872,7 +4896,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               instructions: instructionsOf(options.language?.() ?? null),
               prompt: promptForTurn(resume, false),
               buildPrompt: () => promptForTurn(resume, false),
-              ...((turn.fix !== undefined || preloadedCheckTask !== undefined) && {
+              ...((turn.fix !== undefined ||
+                preloadedCheckTask !== undefined ||
+                preloadedMeetingTranscript !== undefined) && {
                 deliverPrompt: () => promptForTurn(resume, true),
               }),
               onProgramVersion: (reported) =>
@@ -5566,20 +5592,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * Removes a request of the conversation that was never sent, or a message held for it, which
      * then is never sent, as a deletion to sync (#3765).
      */
-    discard(conversationId: string, turnId: string): void {
+    discard(conversationId: string, turnId: string): boolean {
       const wasHeld = (held.get(conversationId) ?? []).some((each) => each.turnId === turnId);
       const at = options.now();
+      let discarded: { id: string } | undefined;
       try {
-        db.run(
-          `UPDATE own_ai_turns
-           SET request = '', selection = '', reply = '', reply_citations = '[]',
-               check_doc = NULL, problem_detail = NULL, result_meta = NULL,
-               mind_title = '', steps = '[]', worked_ms = NULL,
-               reading = NULL, read_versions = '[]', compacted = 0,
-               deleted_at = ?, updated_at = ?
-           WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL`,
+        discarded = db.all<{ id: string }>(
+          `UPDATE own_ai_turns SET request = '', selection = '', reply = '', reply_citations = '[]', check_doc = NULL, problem_detail = NULL, result_meta = NULL, mind_title = '', steps = '[]', worked_ms = NULL, reading = NULL, read_versions = '[]', compacted = 0, deleted_at = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND outcome IN ('unsent', ?) AND deleted_at IS NULL RETURNING id`,
           [at, at, turnId, conversationId, wasHeld ? "waiting" : "unsent"],
-        );
+        )[0];
       } catch (error) {
         options.log.warn("agents.ownAiConversation.notDiscarded", {
           turnId,
@@ -5587,8 +5608,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         });
         throw new TranslatableError({ key: "error.noteAsk.notDiscarded" });
       }
+      if (!discarded) return false;
       options.changed?.(conversationId);
-      if (!wasHeld) return;
+      if (!wasHeld) return true;
       if (unhold(conversationId, turnId)) {
         askers.delete(turnId);
         windowless.delete(turnId);
@@ -5596,6 +5618,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
+      return true;
     },
 
     /**
@@ -6481,6 +6504,7 @@ interface Taken extends NoteChangesState {
   waitingRequests: Set<string>;
   made: { mindId: string; title: string }[];
   readOnly: boolean;
+  keptYours: boolean;
   /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
   wrote: boolean;
   steps: NoteStep[];
@@ -6548,6 +6572,7 @@ const taking = (
   noteChanges: new Map(),
   made: [],
   readOnly: false,
+  keptYours: false,
   wrote: false,
   steps: [],
   found: new Set(),
@@ -6564,7 +6589,7 @@ const taking = (
   wroteCitations: false,
   landedOnNote: null,
   checks: new Map(),
-  meetingWrite: { addedIds: [], rewrittenBefore: {} },
+  meetingWrite: { addedIds: [], rewrittenBefore: {}, requests: [] },
 });
 
 /**

@@ -105,10 +105,11 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (url.endsWith("?nodeWorker")) {
-      const entry = fileURLToPath(url.slice(0, -"?nodeWorker".length));
+      const entryUrl = url.slice(0, -"?nodeWorker".length);
+      const entry = fileURLToPath(entryUrl);
       mkdirSync(WORKER_CACHE, { recursive: true });
       const hash = createHash("sha256").update(entry).digest("hex").slice(0, 10);
-      const outFile = join(WORKER_CACHE, `${basename(entry, extname(entry))}-${hash}.cjs`);
+      const outFile = join(WORKER_CACHE, `${basename(entry, extname(entry))}-${hash}-v2.cjs`);
       buildSync({
         entryPoints: [entry],
         outfile: outFile,
@@ -117,6 +118,7 @@ registerHooks({
         format: "cjs",
         target: "node22",
         packages: "external",
+        define: { "import.meta.url": JSON.stringify(entryUrl) },
         logLevel: "silent",
       });
       return {

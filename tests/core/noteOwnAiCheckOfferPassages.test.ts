@@ -61,7 +61,7 @@ beforeAll(async () => {
 async function setupHarness(
   files: { name: string; content: string }[],
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
-  client: "antigravity" | "claude-code" = "antigravity",
+  client: "antigravity" | "goose" | "claude-code" = "antigravity",
   { autoDeliver = true }: { autoDeliver?: boolean } = {},
 ) {
   const runs: RunRequest[] = [];
@@ -603,6 +603,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
         handedHow = reported.how;
         return { kind: "finished", reply: "Reported page 1." };
       },
+      "goose",
     );
 
     const docA = docs[0];

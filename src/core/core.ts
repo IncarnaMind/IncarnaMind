@@ -11257,7 +11257,7 @@ export function createCore(adapters: CoreAdapters): Core {
     discardInNote: async (conversationId, turnId) => {
       if (typeof conversationId !== "string" || typeof turnId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.discard(conversationId, turnId);
+      return ownAiConversations.discard(conversationId, turnId);
     },
     restoreDiscardedInNote: async (conversationId, turnId, request) => {
       if (

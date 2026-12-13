@@ -448,6 +448,9 @@ export async function runMeetingFill({
   callTool,
   streamAndPropose,
   finish,
+  key,
+  markStage,
+  waitGate,
 }) {
   let mindId = targetMindId || prompt.match(/mindId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
   let documentId = scenario.docId || prompt.match(/documentId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
@@ -587,10 +590,14 @@ export async function runMeetingFill({
     }
   }
 
+  if (scenario?.includeAiCodeBlock) {
+    lines.push("", "```ts", "const aiSnippet = 1;", "```");
+  }
+
   const read = await callTool("read_mind", { mindId, named: true });
   const markdown = String(read?.markdown ?? "");
   const hasExisting = /¶1\b/.test(markdown);
-  const fault = process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
+  const fault = scenario?.fault ?? process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
   const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
   const allParas = [];
   const userParas = [];
@@ -661,6 +668,11 @@ export async function runMeetingFill({
       chunkSize: 450,
       sleepMs: 2,
     });
+  }
+
+  if (scenario?.gateAfterPropose && markStage && waitGate && key) {
+    markStage(key, "after-propose");
+    await waitGate(key, 1);
   }
 
   finish(

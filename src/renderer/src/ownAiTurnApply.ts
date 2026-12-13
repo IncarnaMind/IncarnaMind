@@ -180,6 +180,7 @@ export async function applyDiscardedTurn<
       endedByTurn: Record<string, E>;
     },
   ) => void,
+  discarded = true,
 ): Promise<void> {
   const live =
     typeof reader.noteRunningTurns === "function"
@@ -189,6 +190,7 @@ export async function applyDiscardedTurn<
     onLive(live);
     return;
   }
+  if (!discarded) return;
   onDiscarded();
   setState((state) => patchDiscardedTurn(state, conversationId, turnId));
 }

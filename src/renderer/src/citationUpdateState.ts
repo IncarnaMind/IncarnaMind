@@ -1,8 +1,27 @@
 import type { Editor } from "@tiptap/core";
 import { useSyncExternalStore } from "react";
 import type { CitationAttributes, RecheckResult, UpdateCitationTarget } from "../../core/api";
-import { whereQuoteStands } from "../../shared/citations";
+import { quoteNotAtItsPlace, whereQuoteStands } from "../../shared/citations";
 import { citationSentenceSpan } from "./editor/citationSentence";
+
+const MAX_UNCLIPPED_CONTEXT = 20_000;
+const CLIPPED_CONTEXT = 2_000;
+
+const tailWholeChars = (text: string, maxUnits: number): string => {
+  if (text.length <= maxUnits) return text;
+  let start = text.length - maxUnits;
+  const first = text.charCodeAt(start);
+  if (first >= 0xdc00 && first <= 0xdfff) start += 1;
+  return text.slice(start);
+};
+
+const headWholeChars = (text: string, maxUnits: number): string => {
+  if (text.length <= maxUnits) return text;
+  let end = maxUnits;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+};
 
 export interface OwnAiCitationUpdate {
   documentId: string;
@@ -70,10 +89,17 @@ export function ownAiUpdateOf(input: {
 }): OwnAiCitationUpdate {
   const { editor, mindId, pos, attributes, documentId, documentName, newQuote, lookedAt } = input;
   const span = pos === undefined ? null : citationSentenceSpan(editor.state.doc, pos);
+  const clipBefore = span !== null && span.before.length > MAX_UNCLIPPED_CONTEXT;
+  const clipAfter = span !== null && span.after.length > MAX_UNCLIPPED_CONTEXT;
   const target: UpdateCitationTarget | undefined =
     span && lookedAt
       ? {
-          ...span,
+          blockId: span.blockId,
+          before: clipBefore ? tailWholeChars(span.before, CLIPPED_CONTEXT) : span.before,
+          sentence: span.sentence,
+          after: clipAfter ? headWholeChars(span.after, CLIPPED_CONTEXT) : span.after,
+          ...(clipBefore && { beforeClipped: true as const }),
+          ...(clipAfter && { afterClipped: true as const }),
           documentId,
           newContentHash: lookedAt,
           ...(attributes.id && { citationId: attributes.id }),
@@ -88,20 +114,21 @@ export function ownAiUpdateOf(input: {
   };
 }
 
-/** Whether a stale Citation's quote was removed in the Document's current version (#4285). */
+/**
+ * Whether a stale Citation's quote is gone (or not at its cited place with no changed-words match
+ * while a whole-version look hasn't shown it moved) and needs a look (#4285, #4292).
+ */
 export function citationQuoteGone(
   attributes: Partial<Pick<CitationAttributes, "pageFrom" | "pageTo" | "location">>,
   recheck: RecheckResult | "failed" | null,
+  said: RecheckResult | "failed" | null,
   lookedAt: string | null,
 ): boolean {
-  return (
-    lookedAt !== null &&
-    recheck !== null &&
-    recheck !== "failed" &&
-    !("keptInside" in recheck) &&
-    !recheck.changed &&
-    whereQuoteStands(attributes, recheck)?.standing === "gone"
-  );
+  if (lookedAt === null) return false;
+  if (said !== null && said !== "failed" && !("keptInside" in said)) {
+    return !said.changed && whereQuoteStands(attributes, said)?.standing === "gone";
+  }
+  return quoteNotAtItsPlace(recheck) && !recheck.changed;
 }
 
 export interface WaitableNoteAsks {

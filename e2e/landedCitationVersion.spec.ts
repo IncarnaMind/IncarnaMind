@@ -1105,7 +1105,9 @@ for (const language of ["en", "zh-CN"] as const) {
         if (!convId) return "";
         return (await bridge.noteConversation(convId)).at(-1)?.reply ?? "";
       });
-      expect(otherReply).toMatch(/can’t delete the sentence|不能删去原句/);
+      expect(otherReply).toMatch(
+        /This request can only update the note whose citation was pressed|这次更新只能修改点击了引用的那篇笔记/,
+      );
       const otherStateAfter = await window.evaluate(async (id) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         const [snap] = await bridge.readMindContents([id]);

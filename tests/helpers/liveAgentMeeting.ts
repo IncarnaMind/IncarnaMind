@@ -10,7 +10,7 @@ export async function startLiveAgentMeeting(
   run: NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>,
   grant: boolean,
   lines: string[],
-  client: "codex" | "claude-code" = "codex",
+  client: "codex" | "claude-code" | "antigravity" = "codex",
   more: TestAdapters = {},
 ) {
   const dir = await createTempDataFolder();

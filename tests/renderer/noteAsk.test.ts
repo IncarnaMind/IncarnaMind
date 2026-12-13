@@ -61,6 +61,7 @@ const bridge = {
   noteTurnNow: async () => bridge.now,
   runningTurns: [] as NoteTurnEvent[],
   noteRunningTurns: async () => bridge.runningTurns,
+  discardInNote: async () => true,
   conversations: [] as NoteConversationSummary[],
   noteConversations: async () => bridge.conversations,
   latestByMind: {} as Record<string, string | null>,

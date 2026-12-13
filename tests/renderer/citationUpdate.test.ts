@@ -1,5 +1,10 @@
+import { getSchema, type JSONContent } from "@tiptap/core";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { CITATION_NODE } from "../../src/core/api";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { EndedNoteTurn } from "../../src/renderer/src/ownAiInNote";
+
+const schema = getSchema(noteExtensions());
 
 const {
   requestEdit,
@@ -117,10 +122,9 @@ vi.mock("../../src/renderer/src/walls", () => ({
   rendererWallGate: () => ({ seesAllDocuments: true }),
 }));
 
-const { citationQuoteGone, citationUpdateKey, followNewVersion } = await import(
-  "../../src/renderer/src/citationUpdate"
-);
-const { finishCitationUpdate, startCitationUpdate } = await import(
+const { canUpdateCitedSentence, citationQuoteGone, citationUpdateKey, followNewVersion } =
+  await import("../../src/renderer/src/citationUpdate");
+const { finishCitationUpdate, ownAiUpdateOf, startCitationUpdate } = await import(
   "../../src/renderer/src/citationUpdateState"
 );
 const { goneCitationPositions, showLook } = await import(
@@ -235,8 +239,18 @@ describe("Update the sentence… follows the Citation's new version (model in th
     expect(noteBusy).not.toHaveBeenCalled();
   });
 
-  test("a Citation with no sentence around it switches and asks nothing", () => {
-    expect(update({ range: null, ownAi: OWN_AI })).toBe(true);
+  test("never bare-switches a changed-words Citation with no sentence around it, while moved-only quotes still switch (#4292 B2)", () => {
+    expect(update({ range: null, wordsChanged: true, ownAi: OWN_AI })).toBe(false);
+    expect(switchCitation).not.toHaveBeenCalled();
+    expect(requestEdit).not.toHaveBeenCalled();
+    expect(askInNote).not.toHaveBeenCalled();
+
+    noModelMock.mockReturnValue(true);
+    expect(update({ range: null, wordsChanged: true, ownAi: OWN_AI })).toBe(false);
+    expect(switchCitation).not.toHaveBeenCalled();
+    expect(askInNote).not.toHaveBeenCalled();
+
+    expect(update({ range: null, wordsChanged: false, ownAi: OWN_AI })).toBe(true);
     expect(switchCitation).toHaveBeenCalledOnce();
     expect(requestEdit).not.toHaveBeenCalled();
   });
@@ -428,17 +442,200 @@ describe("Update the sentence… on the User's own AI with no model in the app (
   });
 });
 
-describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
-  test("counts gone only when whereQuoteStands says gone — never when a PDF or Word quote only moved", () => {
+describe("ownAiUpdateOf context clipping and canUpdateCitedSentence (#4292)", () => {
+  const findCitePos = (pmDoc: ReturnType<typeof schema.nodeFromJSON>, citeId: string): number => {
+    let found: number | undefined;
+    pmDoc.descendants((node, pos) => {
+      if (node.type.name === CITATION_NODE && node.attrs.id === citeId) {
+        found = pos;
+        return false;
+      }
+      return true;
+    });
+    if (found === undefined) throw new Error(`Citation ${citeId} not found.`);
+    return found;
+  };
+
+  const makeCite = (id: string): JSONContent => ({
+    type: "citation",
+    attrs: {
+      id,
+      documentId: "doc-1",
+      documentName: "Terms.md",
+      contentHash: "v1",
+      quote: "The fee is 5 per cent.",
+      check: "found",
+    },
+  });
+
+  const hasLoneSurrogate = (text: string): boolean => {
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = text.charCodeAt(i + 1);
+        if (next < 0xdc00 || next > 0xdfff) return true;
+        i += 1;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  test("clips before and after independently past 20,000 chars to 2,000-unit whole-character anchors and leaves shorter Blocks unclipped", () => {
+    const longBefore = `${"Before clause stays. ".repeat(1_050)}Tail anchor. `;
+    const longAfter = ` Head anchor.${" After clause stays.".repeat(1_050)}`;
+    expect(longBefore.length).toBeGreaterThan(20_000);
+    expect(longAfter.length).toBeGreaterThan(20_000);
+
+    const runCase = (before: string, after: string) => {
+      const pmDoc = schema.nodeFromJSON({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            attrs: { id: "p-clip" },
+            content: [
+              ...(before ? [{ type: "text", text: before }] : []),
+              { type: "text", text: "The fee is 5 per cent" },
+              makeCite("c-clip"),
+              { type: "text", text: `.${after}` },
+            ],
+          },
+        ],
+      });
+      return ownAiUpdateOf({
+        editor: { state: { doc: pmDoc } } as never,
+        mindId: "mind-1",
+        pos: findCitePos(pmDoc, "c-clip"),
+        attributes: { id: "c-clip", documentId: "doc-1", contentHash: "v1" } as never,
+        documentId: "doc-1",
+        documentName: "Terms.md",
+        newQuote: "The fee is 7 per cent.",
+        lookedAt: "v2",
+      }).target;
+    };
+
+    // Unclipped short Block
+    const shortTarget = runCase("Intro. ", " Outro.");
+    expect(shortTarget).toMatchObject({
+      before: "Intro. ",
+      sentence: "The fee is 5 per cent.",
+      after: " Outro.",
+    });
+    expect(shortTarget?.beforeClipped).toBeUndefined();
+    expect(shortTarget?.afterClipped).toBeUndefined();
+
+    // Only before > 20,000 -> clips before to 2,000 tail and sets beforeClipped only
+    const beforeTarget = runCase(longBefore, " Short after.");
+    expect(beforeTarget?.beforeClipped).toBe(true);
+    expect(beforeTarget?.afterClipped).toBeUndefined();
+    expect(beforeTarget?.before).toBe(longBefore.slice(-2_000));
+    expect(beforeTarget?.after).toBe(" Short after.");
+
+    // Only after > 20,000 -> clips after to 2,000 head and sets afterClipped only
+    const afterTarget = runCase("Short before. ", longAfter);
+    expect(afterTarget?.beforeClipped).toBeUndefined();
+    expect(afterTarget?.afterClipped).toBe(true);
+    expect(afterTarget?.before).toBe("Short before. ");
+    expect(afterTarget?.after).toBe(longAfter.slice(0, 2_000));
+
+    // Surrogate pairs right at the 2,000-unit cut never leave unpaired UTF-16 surrogates
+    const emojiBefore = `${"🚀".repeat(10_500)}x. `;
+    const emojiAfter = ` X${"📄".repeat(10_500)}`;
+    const emojiTarget = runCase(emojiBefore, emojiAfter);
+    expect(emojiTarget?.beforeClipped).toBe(true);
+    expect(emojiTarget?.afterClipped).toBe(true);
+    expect(hasLoneSurrogate(emojiTarget?.before ?? "")).toBe(false);
+    expect(hasLoneSurrogate(emojiTarget?.after ?? "")).toBe(false);
+    expect(emojiBefore.endsWith(emojiTarget?.before ?? "")).toBe(true);
+    expect(emojiAfter.startsWith(emojiTarget?.after ?? "")).toBe(true);
+  });
+
+  test("canUpdateCitedSentence refuses changed-words Update on a textless Block and allows hard-break line Citations (#4292 B2)", () => {
+    const textlessDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [{ type: "paragraph", attrs: { id: "p-only" }, content: [makeCite("c-only")] }],
+    });
+    const onlyPos = findCitePos(textlessDoc, "c-only");
+    const textlessEditor = { state: { doc: textlessDoc } } as never;
+    expect(canUpdateCitedSentence(textlessEditor, "mind-1", onlyPos, true)).toBe(false);
+    expect(canUpdateCitedSentence(textlessEditor, "mind-1", onlyPos, false)).toBe(true);
+
+    const hbDoc = schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          attrs: { id: "p-hb" },
+          content: [
+            { type: "text", text: "The fee is 5 per cent." },
+            { type: "hardBreak" },
+            makeCite("c-hb"),
+          ],
+        },
+      ],
+    });
+    const hbPos = findCitePos(hbDoc, "c-hb");
+    const hbEditor = { state: { doc: hbDoc } } as never;
+    expect(canUpdateCitedSentence(hbEditor, "mind-1", hbPos, true)).toBe(true);
+    expect(canUpdateCitedSentence(hbEditor, null, hbPos, true)).toBe(false);
+  });
+});
+
+describe("citationQuoteGone & live goneCitationPositions (#4285 B2, #4292)", () => {
+  test("stays needs-a-look while a whole-version look is pending or fails, and clears once moved", () => {
     const pdfCited = {
       pageFrom: 2,
       pageTo: 2,
       location: { kind: "page" as const, from: 2, to: 2 },
     };
+    const notAtPlace = {
+      check: "not-found" as const,
+      checkReason: "quote-not-on-pages" as const,
+      contentHash: "v2",
+      pageFrom: 2,
+      pageTo: 2,
+      location: null,
+      passageId: null,
+      changed: null,
+    };
+
+    // Pending look (said === null) or failed look (said === "failed") on a quote not at its place
+    // with no changed-words match: stays gone / needs-a-look (never drops to not-checked).
+    expect(citationQuoteGone(pdfCited, notAtPlace, null, "v2")).toBe(true);
+    expect(citationQuoteGone(pdfCited, notAtPlace, "failed", "v2")).toBe(true);
+
+    // Changed-words recheck (changed !== null) is NOT gone while look is pending or closed.
+    expect(
+      citationQuoteGone(
+        pdfCited,
+        {
+          ...notAtPlace,
+          changed: {
+            parts: [{ kind: "same", text: "days" }],
+            now: {
+              check: "found",
+              checkReason: null,
+              passageId: "p2",
+              contentHash: "v2",
+              pageFrom: 2,
+              pageTo: 2,
+              location: null,
+              quote: "forty-five days",
+            },
+          },
+        },
+        null,
+        "v2",
+      ),
+    ).toBe(false);
+
     // PDF: page added before it (moved to p. 3, checkReason: quoted-words-not-on-pages)
     expect(
       citationQuoteGone(
         pdfCited,
+        notAtPlace,
         {
           check: "not-found",
           checkReason: "quoted-words-not-on-pages",
@@ -456,6 +653,7 @@ describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
     expect(
       citationQuoteGone(
         pdfCited,
+        notAtPlace,
         {
           check: "not-found",
           checkReason: null,
@@ -480,6 +678,7 @@ describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
           pageTo: 1,
           location: { kind: "section", heading: "Section 2", paragraphs: { from: 4, to: 4 } },
         },
+        notAtPlace,
         {
           check: "not-found",
           checkReason: null,
@@ -496,27 +695,11 @@ describe("citationQuoteGone & live goneCitationPositions (#4285 B2)", () => {
       ),
     ).toBe(false);
 
-    // Still looking (elsewhere undefined) -> NOT gone
-    expect(
-      citationQuoteGone(
-        pdfCited,
-        {
-          check: "not-found",
-          checkReason: null,
-          contentHash: "v2",
-          pageFrom: 2,
-          pageTo: 2,
-          location: null,
-          passageId: null,
-        },
-        "v2",
-      ),
-    ).toBe(false);
-
     // Truly gone (elsewhere === null, no changed wording) -> gone!
     expect(
       citationQuoteGone(
         pdfCited,
+        notAtPlace,
         {
           check: "not-found",
           checkReason: null,

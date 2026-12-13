@@ -70,6 +70,7 @@ import { ASKS_NOTHING } from "../../src/renderer/src/components/noteAsk/ownAskWo
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { type MessageKey, translate } from "../../src/shared/i18n";
+import { RECORDS_BEFORE_ENDING, recordedBy } from "../helpers/standInRecords";
 
 const qwenPkg = process.env.INCARNAMIND_QWEN_PACKAGE;
 const hasQwenPkg = Boolean(qwenPkg && existsSync(join(qwenPkg, "cli-entry.js")));
@@ -1103,7 +1104,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       dir,
       "fake-qwen-foreign-perm.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -1130,7 +1131,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 77) {
-          writeFileSync(${JSON.stringify(permReplyFile)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(permReplyFile)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1149,7 +1150,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       stallMs: 10_000,
     });
     expect(permEnd).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(permReplyFile, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(permReplyFile))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 
@@ -1162,6 +1163,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       "fake-qwen-own-perm.mjs",
       `
       import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       writeFileSync(${JSON.stringify(ownArgvFile)}, JSON.stringify(process.argv.slice(2)));
@@ -1189,7 +1191,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 78) {
-          writeFileSync(${JSON.stringify(ownReplyFile)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(ownReplyFile)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1208,7 +1210,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       stallMs: 10_000,
     });
     expect(ownPermEnd).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(ownReplyFile, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(ownReplyFile))).toEqual({
       outcome: { outcome: "cancelled" },
     });
     const sealedArgv = JSON.parse(await readFile(ownArgvFile, "utf8")) as string[];
@@ -1297,7 +1299,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       dir,
       "fake-qwen-foreign-sess-perm.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -1322,7 +1324,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 79) {
-          writeFileSync(${JSON.stringify(foreignSessPermReply)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(foreignSessPermReply)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1342,7 +1344,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(foreignSessPermReply, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(foreignSessPermReply))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 
@@ -1390,7 +1392,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       dir,
       "fake-qwen-missing-sess-perm.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -1414,7 +1416,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 80) {
-          writeFileSync(${JSON.stringify(missingSessPermReply)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(missingSessPermReply)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1434,7 +1436,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(missingSessPermReply, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(missingSessPermReply))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 
@@ -5273,7 +5275,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       dir,
       "sealed-perm-spoof.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -5300,7 +5302,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
             },
           });
         } else if (msg.id === 88) {
-          writeFileSync(${JSON.stringify(sealedPermOutcomeFile)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(sealedPermOutcomeFile)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -5319,7 +5321,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       stallMs: 10_000,
     });
     expect(sealedPermEnd).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(sealedPermOutcomeFile, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(sealedPermOutcomeFile))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 

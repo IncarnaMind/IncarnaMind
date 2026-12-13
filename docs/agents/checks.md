@@ -87,6 +87,17 @@ node scripts/run-specs.mjs --os macos --repeat 3 e2e/undoPill.spec.ts e2e/scans.
 
 A spec, here or on your computer, runs only on a test build made in your own worktree right before the run (`npx electron-vite build --mode test`), never on an `out/` you didn't just build. Any other build ignores the fakes, so a Meeting would record with the real microphone and download the real speech model; the launchers refuse to start one (#2941).
 
+## System packages on a Linux runner
+
+`.github/actions/apt-install` installs the apt packages a job needs: bubblewrap, socat and ripgrep for the unit tests (the OS sandbox), the Noto CJK fonts for the smoke specs and Run named specs, and ffmpeg for the feel check's videos. No workflow runs `apt-get` itself.
+
+- **From a cache.** The `.deb` files are restored from a cache, so a slow package mirror (50 kB/s on some runners, #1731) holds a job up only for what the cache lacks. Only a run on `main` saves the cache, under a key that holds the runner image's version, and the nightly keeps it current.
+- **The lists can lack a package.** `apt-get update` has ended with exit 0 and lists that held none of the packages (socat, ripgrep, the CJK fonts), so every try after it was "Unable to locate package": 13 jobs failed so on 9 and 10 December, each with a cache of its runner image (#1741). Each try therefore checks that apt lists a version of every package, whatever update said, and shows what update printed when it does not.
+- **Five tries.** Each one after the first waits 15, 30, 45 and 60 seconds, deletes the lists so that update fetches them whole, and uses the other mirror of the Ubuntu archive. A download is dropped after 5 minutes, which also stops a slow mirror from holding the runner; the last try has no limit. A package is downloaded before it is installed, so the limit never stops dpkg half way.
+- **Then the cache.** When all five fail and the cache is the one of this runner image, dpkg installs the files in it, which needs neither lists nor a mirror. A cache of another image is not used that way: dpkg could replace a library with an older one.
+- **When nothing works,** the step prints an error that names the packages and fails, so the job stops before its tests and never runs without a tool they need. Only the ffmpeg step in Run named specs may fail (`continue-on-error`): its videos are optional.
+- **To change the step,** prove it with the fault made on purpose, on a branch: a push-triggered workflow puts a script named `apt-get` in `/usr/local/bin` that runs the real one and then deletes the package lists in `/var/lib/apt/lists`, for the first update or for every update, and calls the action with and without a cache of this image.
+
 ## What a launched app's environment holds
 
 A trace keeps the environment the app was launched with and the arguments of every call, so no key may reach a launch.

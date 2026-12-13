@@ -13921,7 +13921,9 @@ export type NoteTurnProblem =
   /** The program is no longer installed on this computer. */
   | "missing"
   /** IncarnaMind closed while this request was still running (#4270). */
-  | "app-closed";
+  | "app-closed"
+  /** A meeting rewrite tried to remove something the User added and never corrected itself (#4319). */
+  | "kept-yours";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14404,6 +14406,7 @@ export const NOTE_WRITE_PROBLEMS = [
   "formula",
   "citation",
   "preserve-text",
+  "keep-yours",
   "table",
   "visual",
   "figure",
@@ -17344,7 +17347,7 @@ export interface CoreApi extends VersionsApi {
    * Removes a request of the conversation that was never sent, or a message held for it, which
    * then is never sent (#3765); any other stays.
    */
-  discardInNote(conversationId: string, turnId: string): Promise<void>;
+  discardInNote(conversationId: string, turnId: string): Promise<boolean>;
   /**
    * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
    * Says whether it was restored, was already back, or can't be brought back because the

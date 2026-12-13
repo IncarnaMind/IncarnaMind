@@ -287,10 +287,56 @@ function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText
       explanation,
     };
   }
+  const extraCites = [];
+  if (detectConflicts()) {
+    const entryNumbers = new Set(entries.flatMap((e) => numbersOf(e.line).map(normNum)));
+    const rawMissingNumber = numbersOf(text).find((raw) => !entryNumbers.has(normNum(raw)));
+    if (rawMissingNumber) {
+      return {
+        n: sentence.n,
+        verdict: "not found",
+        explanation: zh ? "给定段落未包含全部数值。" : "Given Passages omit a stated figure.",
+        missingQuery: rawMissingNumber,
+      };
+    }
+    const clauses = text
+      .split(/\s+and\s+|，并/i)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (clauses.length >= 2) {
+      for (const clause of clauses) {
+        const clauseMatch = bestMatchFor(clause, entries);
+        const clauseWords = checkWords(clause);
+        const clauseHan = hanBigrams(clause);
+        const supportedClause =
+          clauseMatch !== null &&
+          (zh
+            ? clauseHan.size < 2 || clauseMatch.sharedHan >= 2
+            : clauseWords.length < 2 || clauseMatch.sharedWords >= 2);
+        if (!supportedClause) {
+          return {
+            n: sentence.n,
+            verdict: "not found",
+            explanation: zh
+              ? "给定段落未覆盖句子全部内容。"
+              : "Given Passages omit part of the claim.",
+            missingQuery: clause,
+          };
+        }
+        if (
+          clauseMatch.handle &&
+          clauseMatch.handle !== cite &&
+          !extraCites.includes(clauseMatch.handle)
+        ) {
+          extraCites.push(clauseMatch.handle);
+        }
+      }
+    }
+  }
   return {
     n: sentence.n,
     verdict: "supported",
-    cites: [cite],
+    cites: [cite, ...extraCites],
     explanation: zh ? "文档是这样写的。" : "The Document says so.",
   };
 }
@@ -423,7 +469,11 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         !/\bno reason\b/i.test(text) &&
         !SAYS_MORE_THAN_ITS_LINE.test(text)
       ) {
-        const query = frameText ? `${frameText} ${text}`.slice(0, 120) : text.slice(0, 120);
+        const query = result.missingQuery
+          ? String(result.missingQuery).slice(0, 120)
+          : frameText
+            ? `${frameText} ${text}`.slice(0, 120)
+            : text.slice(0, 120);
         const searched = await callTool("search", { query, cited: true });
         const foundEntries = linesWithHandles(searched?.passages ?? [], []);
         if (foundEntries.length > 0) {
@@ -431,7 +481,8 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
           result = judgeWithEntries(sentence, entries, rule, forceJudge, frameText);
         }
       }
-      results.push(result);
+      const { missingQuery: _missingQuery, ...reportResult } = result;
+      results.push(reportResult);
     }
 
     let reported;

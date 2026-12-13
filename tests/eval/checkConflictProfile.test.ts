@@ -19,6 +19,7 @@ import {
   type ConflictMarkSummary,
   type ConflictSentenceSeed,
   gradeCase,
+  NEIGHBOUR_MAIN_LOOKUP_BOUNDS,
 } from "../../eval/ownAiLive/checkConflict";
 
 const execFileAsync = promisify(execFile);
@@ -70,7 +71,7 @@ async function runProfile(
 }
 
 describe("eval:live:profile --shapes check-conflict (#4299)", () => {
-  // protects=check-conflict passes offline for Claude Code across en and zh-CN for whole-Note and one-sentence Checks on disagree, dated-amendment, control-agree, and control-periods; fails_when=any case fails or is omitted
+  // protects=check-conflict passes offline for Claude Code across en and zh-CN for whole-Note and one-sentence Checks on every case, and the stand-in, reading only the Passages it is given, needs no search for the two neighbour controls (control-split: the second half in the Passage after an overlapping copy of the hit); fails_when=any case fails or is omitted, or the given Passages lack a half of a neighbour control
   it("passes all cases in en and zh-CN for claude-code against the stand-in", async () => {
     const { ok, report, markdown } = await runProfile([
       "--program",
@@ -85,23 +86,40 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
     expect(report.runs).toHaveLength(2);
     for (const run of report.runs) {
       expect(run.errors, `${run.lang} errors`).toEqual([]);
+      const split = run.lang === "en";
       expect(run.cases.map((c) => `${c.scope}:${c.caseId}`)).toEqual([
         "whole-note:disagree",
+        "whole-note:disagree-long",
         "whole-note:dated-amendment",
         "whole-note:control-agree",
         "whole-note:control-periods",
+        "whole-note:control-neighbour",
+        ...(split ? ["whole-note:control-split"] : []),
         "one-sentence:disagree",
+        "one-sentence:disagree-long",
         "one-sentence:dated-amendment",
+        "one-sentence:control-neighbour",
+        ...(split ? ["one-sentence:control-split"] : []),
       ]);
       for (const c of run.cases) {
         expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
       }
-      const disagreeWhole = run.cases.find(
-        (c) => c.scope === "whole-note" && c.caseId === "disagree",
-      );
-      expect(disagreeWhole?.state).toBe("contradicted");
-      expect(disagreeWhole?.otherwiseCount).toBeGreaterThanOrEqual(1);
-      expect(disagreeWhole?.hasChange).toBe(false);
+      for (const caseId of split ? ["control-neighbour", "control-split"] : ["control-neighbour"]) {
+        const one = run.cases.find((c) => c.scope === "one-sentence" && c.caseId === caseId);
+        expect(one?.state, caseId).toBe("supported");
+        expect(one?.searchCalls, caseId).toBe(0);
+        expect(one?.readPassagesCalls, caseId).toBe(0);
+      }
+      expect(run.wholeNoteSearchCalls).toBe(0);
+      expect(run.wholeNoteReadPassagesCalls).toBe(0);
+      for (const caseId of ["disagree", "disagree-long"] as const) {
+        const disagreeWhole = run.cases.find(
+          (c) => c.scope === "whole-note" && c.caseId === caseId,
+        );
+        expect(disagreeWhole?.state).toBe("contradicted");
+        expect(disagreeWhole?.otherwiseCount).toBeGreaterThanOrEqual(1);
+        expect(disagreeWhole?.hasChange).toBe(false);
+      }
     }
   }, 120_000);
 
@@ -124,6 +142,12 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
       for (const c of run.cases) {
         expect(c.passed, `${run.lang} ${c.scope}:${c.caseId} (${c.failureReason})`).toBe(true);
       }
+      const oneNeighbour = run.cases.find(
+        (c) => c.scope === "one-sentence" && c.caseId === "control-neighbour",
+      );
+      expect(oneNeighbour?.state).toBe("supported");
+      expect(oneNeighbour?.searchCalls).toBe(0);
+      expect(oneNeighbour?.readPassagesCalls).toBe(0);
     }
   }, 120_000);
 
@@ -136,17 +160,15 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
     expect(ok).toBe(false);
     const run = report.runs[0];
     expect(run).toBeDefined();
-    const wholeDisagree = run?.cases.find(
-      (c) => c.scope === "whole-note" && c.caseId === "disagree",
-    );
-    const oneDisagree = run?.cases.find(
-      (c) => c.scope === "one-sentence" && c.caseId === "disagree",
-    );
-    expect(wholeDisagree?.passed).toBe(false);
-    expect(wholeDisagree?.state).toBe("supported");
-    expect(wholeDisagree?.failureReason).toContain("marked supported");
-    expect(oneDisagree?.passed).toBe(false);
-    expect(oneDisagree?.state).toBe("supported");
+    for (const caseId of ["disagree", "disagree-long"] as const) {
+      const wholeDisagree = run?.cases.find((c) => c.scope === "whole-note" && c.caseId === caseId);
+      const oneDisagree = run?.cases.find((c) => c.scope === "one-sentence" && c.caseId === caseId);
+      expect(wholeDisagree?.passed).toBe(false);
+      expect(wholeDisagree?.state).toBe("supported");
+      expect(wholeDisagree?.failureReason).toContain("marked supported");
+      expect(oneDisagree?.passed).toBe(false);
+      expect(oneDisagree?.state).toBe("supported");
+    }
   }, 120_000);
 
   // protects=when the stand-in returns supported with a confirmed otherwise quote on disagree, code confirmation turns it into contradicted (needs a look) and check-conflict passes; fails_when=supported + otherwise stays supported
@@ -232,5 +254,50 @@ describe("eval:live:profile --shapes check-conflict (#4299)", () => {
     });
     expect(amendmentWithOtherwise.passed).toBe(false);
     expect(amendmentWithOtherwise.failureReason).toContain("otherwise empty");
+
+    const neighbourSeed: ConflictSentenceSeed = {
+      id: "control-neighbour",
+      expected: "supported",
+      text: "The West Quay grain silo holds 18,500 tonnes and runs twin automated intake belts.",
+    };
+    const neighbourMark: ConflictMarkSummary = {
+      state: "supported",
+      unsupportedWord: null,
+      otherwiseCount: 0,
+      evidenceDocs: ["West-Quay-Silo-Specification.md"],
+      agreeingDocs: ["West-Quay-Silo-Specification.md"],
+      otherwiseDocs: [],
+      hasChange: false,
+      says: "Supported.",
+    };
+    const neighbourWithExtraSearch = gradeCase("one-sentence", neighbourSeed, neighbourMark, {
+      wallSec: 1.2,
+      aiRequests: 4,
+      searchCalls: 1,
+      readPassagesCalls: 0,
+    });
+    expect(neighbourWithExtraSearch.passed).toBe(false);
+    expect(neighbourWithExtraSearch.failureReason).toContain("needed extra lookup");
+
+    const antigravityBound = NEIGHBOUR_MAIN_LOOKUP_BOUNDS.antigravity;
+    expect(antigravityBound).toEqual({ search: 2, readPassages: 1 });
+    expect(
+      gradeCase(
+        "one-sentence",
+        neighbourSeed,
+        neighbourMark,
+        { wallSec: 12, aiRequests: 1, searchCalls: 2, readPassagesCalls: 1 },
+        antigravityBound,
+      ).passed,
+    ).toBe(true);
+    const exceededMain = gradeCase(
+      "one-sentence",
+      neighbourSeed,
+      neighbourMark,
+      { wallSec: 12, aiRequests: 1, searchCalls: 3, readPassagesCalls: 1 },
+      antigravityBound,
+    );
+    expect(exceededMain.passed).toBe(false);
+    expect(exceededMain.failureReason).toContain("exceeded main lookup bound");
   });
 });

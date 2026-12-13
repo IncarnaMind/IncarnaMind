@@ -8318,10 +8318,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const convId = convOf(firstStart);
     await expect.poll(() => run.runs.length).toBe(1);
     const later = idOf(await core.askInNote({ mindId, words: "and add a title" }));
-    await core.discardInNote(convId, first);
-    await core.discardInNote("another-conversation", later);
+    expect(await core.discardInNote(convId, first)).toBe(false);
+    expect(await core.discardInNote("another-conversation", later)).toBe(false);
     expect((await core.noteConversation(convId)).map(recordOf)).toHaveLength(2);
-    await core.discardInNote(convId, later);
+    expect(await core.discardInNote(convId, later)).toBe(true);
+    expect(await core.discardInNote(convId, later)).toBe(false);
     expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
       ["rewrite everything", "", "working", ""],
     ]);

@@ -173,6 +173,8 @@ export const messages = {
   "noteAsk.problem.failed": "{agent} 未完成就停止了。",
   "noteAsk.problem.folder": "IncarnaMind 无法为这个对话创建文件夹，没有发送任何内容。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",
+  "noteAsk.problem.kept-yours":
+    "{agent} 试图删掉你在笔记中添加的内容，你的内容已保留，笔记未重写。",
   "noteAsk.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "noteAsk.problem.missing": "{agent} 尚未安装在这台电脑上。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",

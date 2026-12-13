@@ -138,7 +138,11 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
-import { checkedUpdateCitation, type UpdateCitationGuard } from "./updateCitationGuard";
+import {
+  checkedUpdateCitation,
+  type UpdateCitationGuard,
+  type UpdateCitationRefusal,
+} from "./updateCitationGuard";
 import { type NoteVisuals, placeVisuals, type VisualRefused } from "./visuals";
 
 type Attributes = Record<string, unknown>;
@@ -1556,7 +1560,7 @@ export class ChangeRefused extends Error {
     readonly key:
       | "agents.propose.formula"
       | "agents.propose.lost"
-      | "agents.propose.updateCitationNoDelete"
+      | UpdateCitationRefusal
       | "agents.propose.visualAdded"
       | "agents.propose.emptyTab"
       | "agents.propose.visualKept"
@@ -2075,8 +2079,8 @@ export function proposeNamed(
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
   const outcome = change.write((copy) =>
-    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, () => {
-      throw new ChangeRefused("agents.propose.updateCitationNoDelete", "");
+    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, (reason) => {
+      throw new ChangeRefused(reason, "");
     }),
   );
   switch (outcome.kind) {
@@ -2999,7 +3003,7 @@ function namedElements(blocks: Y.XmlFragment): Map<string, Y.XmlElement> {
 }
 
 /** A table's rows and columns as a call's changes leave it (#3958), for `writeTableRows`. */
-interface TableRows {
+export interface TableRows {
   /** The table's own name's place in the reading's paragraphs. */
   at: number;
   read: ReadTable;
@@ -3130,7 +3134,7 @@ function tableRefusal(error: unknown, name: string): unknown {
  * replaced whole. A handle carried in a table names what the table holds wherever it is sent,
  * once (`tableHeldIds`); `used` are those that stay where they were, for no other to keep again.
  */
-function tableChangesIn(
+export function tableChangesIn(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],

@@ -51,7 +51,11 @@ export type UpdateCitationKind =
   | "changed-date"
   | "removed-clause"
   | "recite-only"
-  | "neighbor-rewrite";
+  | "neighbor-rewrite"
+  | "delete-sentence"
+  | "drop-new-cite"
+  | "other-note"
+  | "target-gone";
 export type CitationStateLabel =
   | "needs-recheck"
   | "settled-new-version"
@@ -111,6 +115,33 @@ const DOC_V2 = [
   "",
 ].join("\n");
 
+type DryGuardMode =
+  | "recite-only"
+  | "neighbor-rewrite"
+  | "delete-sentence"
+  | "drop-new-cite"
+  | "other-note"
+  | "target-gone";
+
+const GUARD_REFUSAL_KEYS: Record<
+  DryGuardMode,
+  | "agents.propose.updateCitationUnchanged"
+  | "agents.propose.updateCitationOutside"
+  | "agents.propose.updateCitationEmpty"
+  | "agents.propose.updateCitationNeedNewCite"
+  | "agents.propose.updateCitationOtherNote"
+  | "agents.propose.updateCitationTargetGone"
+> = {
+  "recite-only": "agents.propose.updateCitationUnchanged",
+  "neighbor-rewrite": "agents.propose.updateCitationOutside",
+  "delete-sentence": "agents.propose.updateCitationEmpty",
+  "drop-new-cite": "agents.propose.updateCitationNeedNewCite",
+  "other-note": "agents.propose.updateCitationOtherNote",
+  "target-gone": "agents.propose.updateCitationTargetGone",
+};
+
+const isDryGuardKind = (id: UpdateCitationKind): id is DryGuardMode => id in GUARD_REFUSAL_KEYS;
+
 interface CaseSpec {
   id: UpdateCitationKind;
   label: string;
@@ -118,7 +149,8 @@ interface CaseSpec {
   before?: string;
   v1Sentence: string;
   expectedSentence: string;
-  dryMode?: "recite-only" | "neighbor-rewrite";
+  dryMode?: DryGuardMode;
+  targetBlockIdOverride?: string;
 }
 
 const LIVE_CASES: readonly CaseSpec[] = [
@@ -163,6 +195,39 @@ const DRY_RUN_GUARD_CASES: readonly CaseSpec[] = [
     expectedSentence: `${CONTROL_CLAUSE} ${CLAUSE_DATE_V1}`,
     dryMode: "neighbor-rewrite",
   },
+  {
+    id: "delete-sentence",
+    label: "Delete cited sentence (stand-in guard)",
+    paragraphIndex: 4,
+    v1Sentence: CLAUSE_NUMBER_V1,
+    expectedSentence: CLAUSE_NUMBER_V1,
+    dryMode: "delete-sentence",
+  },
+  {
+    id: "drop-new-cite",
+    label: "Rewrite without new-version Citation (stand-in guard)",
+    paragraphIndex: 4,
+    v1Sentence: CLAUSE_NUMBER_V1,
+    expectedSentence: CLAUSE_NUMBER_V1,
+    dryMode: "drop-new-cite",
+  },
+  {
+    id: "other-note",
+    label: "Write to another Note (stand-in guard)",
+    paragraphIndex: 4,
+    v1Sentence: CLAUSE_NUMBER_V1,
+    expectedSentence: CLAUSE_NUMBER_V1,
+    dryMode: "other-note",
+  },
+  {
+    id: "target-gone",
+    label: "Target Block gone (stand-in guard)",
+    paragraphIndex: 4,
+    v1Sentence: CLAUSE_NUMBER_V1,
+    expectedSentence: CLAUSE_NUMBER_V1,
+    dryMode: "target-gone",
+    targetBlockIdOverride: "missing-target-block",
+  },
 ];
 
 export interface UpdateCitationCaseResult {
@@ -178,6 +243,7 @@ export interface UpdateCitationCaseResult {
   citationBeforeStopAfter: boolean;
   spaceBeforeCitationAfter: boolean;
   shownLine: string | null;
+  refusalLine?: string | null;
   needsLook: boolean;
   turnState: string;
   seconds: number;
@@ -233,6 +299,7 @@ export function evaluateUpdateCitationOutcome(input: {
   citationBeforeStopAfter?: boolean;
   spaceBeforeCitationAfter?: boolean;
   shownLine?: string | null;
+  refusalLine?: string | null;
   needsLook?: boolean;
   requests?: number;
   changed?: number;
@@ -244,7 +311,7 @@ export function evaluateUpdateCitationOutcome(input: {
   const sentenceChanged = after !== before;
   const citationSettled =
     input.citationStateAfter === "settled-new-version" || input.citationStateAfter === "removed";
-  if (input.id === "recite-only" || input.id === "neighbor-rewrite") {
+  if (isDryGuardKind(input.id)) {
     if (sentenceChanged) {
       errors.push(`${input.id} changed Note text from "${before}" to "${after}".`);
     }
@@ -255,6 +322,14 @@ export function evaluateUpdateCitationOutcome(input: {
       errors.push(
         `${input.id} should leave Citation unsettled ("stale-old-version"), got "${input.citationStateAfter}".`,
       );
+    }
+    if (input.refusalLine !== undefined) {
+      const expectedRefusal = translate("en", GUARD_REFUSAL_KEYS[input.id]);
+      if (!input.refusalLine?.includes(expectedRefusal)) {
+        errors.push(
+          `${input.id} refusal line mismatch: expected "${expectedRefusal}", got "${input.refusalLine ?? "(none)"}".`,
+        );
+      }
     }
     return errors;
   }
@@ -628,7 +703,12 @@ export async function runUpdateCitation(
   for (const spec of LIVE_CASES) await seedCase(spec);
   seedParagraphs.push({ id: paraIds[3] ?? randomUUID(), text: CONTROL_CLAUSE });
   if (dryRun) {
-    for (const spec of DRY_RUN_GUARD_CASES) await seedCase(spec);
+    const seededIndexes = new Set<number>();
+    for (const spec of DRY_RUN_GUARD_CASES) {
+      if (seededIndexes.has(spec.paragraphIndex)) continue;
+      seededIndexes.add(spec.paragraphIndex);
+      await seedCase(spec);
+    }
   }
 
   const initialSnap = await host.readMindSnapshot(mindId);
@@ -767,11 +847,13 @@ export async function runUpdateCitation(
       let toolCalls = 0;
       let requests = 0;
       let changedCount = 0;
+      let replyText: string | null = null;
       let runError: string | null = null;
       let unsettled = false;
       let timerId: ReturnType<typeof setTimeout> | undefined;
       try {
-        const targetBlockId = paraBefore.id ?? paraIds[spec.paragraphIndex] ?? "";
+        const targetBlockId =
+          spec.targetBlockIdOverride ?? paraBefore.id ?? paraIds[spec.paragraphIndex] ?? "";
         const start = await host.askInNote({
           mindId,
           words,
@@ -817,6 +899,7 @@ export async function runUpdateCitation(
             if (!settledAfterStop) unsettled = true;
           } else {
             turnState = raced.state;
+            replyText = raced.reply ?? null;
             changedCount =
               raced.applied.reduce((sum, item) => sum + item.changed + item.added, 0) +
               raced.waiting.reduce((sum, item) => sum + item.count, 0);
@@ -866,6 +949,7 @@ export async function runUpdateCitation(
             citationStateAfter: stateAfter,
             citationBeforeStopAfter,
             spaceBeforeCitationAfter,
+            ...(spec.dryMode ? { refusalLine: replyText } : {}),
             requests,
             changed: changedCount,
             turnState,
@@ -884,6 +968,7 @@ export async function runUpdateCitation(
         citationBeforeStopAfter,
         spaceBeforeCitationAfter,
         shownLine: null,
+        ...(spec.dryMode ? { refusalLine: replyText } : {}),
         needsLook: stateAfter !== "settled-new-version",
         turnState,
         seconds: Number(((performance.now() - caseStart) / 1000).toFixed(2)),
