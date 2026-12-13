@@ -572,6 +572,27 @@ describe("a check run on the User's own Claude Code", () => {
     });
   });
 
+  // protects=a bare call with no id can't be matched to its answer, so the run stops at it rather than miss that a tool of that name ran (#4348); fails_when=a bare call with an empty id, answered without an error, lets the Check go on with what it gave back
+  it("stops a run at a bare call with no id", async () => {
+    const warn = quietWarnings();
+    const [start, whole] = bare("report_check", "");
+    const answered = { type: "tool_result", tool_use_id: "", content: "Reported." };
+    useClaude({
+      run: session([
+        init(),
+        start,
+        whole,
+        { type: "user", message: { content: [answered] } },
+        call("mcp__incarnamind__report_check"),
+        done,
+      ]),
+    });
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "other" });
+    expect(warn.mock.calls.map((each) => each.join(" ")).at(-1)).toBe(
+      "A run of the User's own AI failed: StrayRunError (a call to report_check without its prefix or an id)",
+    );
+  });
+
   // protects=a bare call Claude Code hasn't answered holds nothing off: silence after it counts towards the stall limit, so a run stuck there ends in minutes, not at the run's own limit (#4348); fails_when=a bare call with no answer keeps a stuck run going for the run's fifteen minutes
   it("counts silence after a bare call with no answer towards the stall limit", async () => {
     quietWarnings();
