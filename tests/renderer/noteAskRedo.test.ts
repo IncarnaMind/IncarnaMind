@@ -135,6 +135,9 @@ for (const [key, value] of Object.entries({
 
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNoteAsks, useNoteColumns } = await import("../../src/renderer/src/ownAiInNote");
+const { deleteNoteConversation, selectConversation, setNoteDraft } = await import(
+  "../../src/renderer/src/noteConversations"
+);
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
 const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk.tsx";
 const { NoteAsk } = (await import(/* @vite-ignore */ noteAskPath)) as {
@@ -245,6 +248,25 @@ describe("Redo after Write notes brings back the line at the Note's foot (#4341)
     await act(async () => undefined);
   };
 
+  const undoNotes = async (mount: HTMLElement) => {
+    await act(async () => pressUndo(mount));
+    await act(async () => undefined);
+    expect(lineOf(mount).pill).toBeNull();
+  };
+
+  const run = async (change: () => unknown) => {
+    await act(async () => {
+      await change();
+    });
+    await act(async () => undefined);
+  };
+
+  /** After Redo of the notes, the foot shows no line of them and the conversation holds none. */
+  const leftGone = (mount: HTMLElement) => {
+    expect(lineOf(mount).pill).toBeNull();
+    expect(useNoteAsks.getState().byConversation["conv-meeting"]).toBeUndefined();
+  };
+
   for (const language of ["en", "zh-CN"] as const) {
     const words = WORDS[language];
 
@@ -292,6 +314,50 @@ describe("Redo after Write notes brings back the line at the Note's foot (#4341)
       await step("turn-notes", "can-undo");
       expect(useNoteAsks.getState().byConversation["conv-meeting"]).toEqual(newer);
       expect(lineOf(mount).pill).toContain("The decision on the haulier agreements.");
+    });
+
+    // protects=a request sent after Undo supersedes the earlier line for good: once the newer request's line has gone too, Redo of the earlier notes brings nothing back (#4341); fails_when=the superseded line and its Undo come back over an empty foot
+    it(`lets the line go once a newer request starts, even after that request's line goes (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      const newer = { ...wrote("turn-newer"), reply: "The decision on the haulier agreements." };
+      await run(() =>
+        useNoteAsks.setState(({ byConversation }) => ({
+          byConversation: { ...byConversation, "conv-meeting": newer },
+        })),
+      );
+      await run(() => useNoteAsks.setState({ byConversation: {} }));
+      await step("turn-notes", "can-undo");
+      leftGone(mount);
+    });
+
+    // protects=words typed into the box after Undo let the earlier line go, so Redo brings back the notes alone (#4341); fails_when=the earlier line comes back over what the User is writing
+    it(`lets the line go once the User types in the box (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await run(() => setNoteDraft(MEETING.id, "and the dates"));
+      await step("turn-notes", "can-undo");
+      leftGone(mount);
+    });
+
+    // protects=the line comes back only to the conversation it was taken from: another conversation shown after Undo lets it go, and going back doesn't bring it (#4341); fails_when=Redo puts the line into a conversation the foot no longer shows, or into the earlier one on return
+    it(`lets the line go when another conversation is shown (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await run(() => selectConversation(CLAUDE.id, "conv-other"));
+      await step("turn-notes", "can-undo");
+      await run(() => selectConversation(CLAUDE.id, "conv-meeting"));
+      leftGone(mount);
+    });
+
+    // protects=deleting the conversation after Undo lets its line go, so Redo brings back no line of a conversation that is gone (#4341); fails_when=the deleted conversation's line comes back
+    it(`lets the line go when its conversation is deleted (${language})`, async () => {
+      const mount = await showMeeting(language);
+      await undoNotes(mount);
+      await run(() => deleteNoteConversation("conv-meeting"));
+      expect(useNoteColumns.getState().activeByPairing[CLAUDE.id]).toBeNull();
+      await step("turn-notes", "can-undo");
+      leftGone(mount);
     });
   }
 });

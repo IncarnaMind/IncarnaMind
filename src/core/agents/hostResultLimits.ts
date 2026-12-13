@@ -173,17 +173,17 @@ export function resultBoundFor(client: string | null | undefined): ResultBound {
 }
 
 /**
- * The most UTF-8 bytes a stopped meeting's Transcript may take in a Write notes request to the
- * connected AI program (#4341); undefined: it goes when `resultBoundFor` holds it whole. A larger
- * one is read with `read_passages` instead.
+ * The UTF-8 bytes a stopped meeting's Transcript, between its tags as the Write notes request
+ * carries it, stays under for the connected AI program (#4341); undefined: it goes when
+ * `resultBoundFor` holds it whole. A larger one is read with `read_passages` instead.
  */
 export function transcriptPreloadBytesFor(client: string | null | undefined): number | undefined {
   return client ? HOST_LIMITS[client]?.transcriptPreload : undefined;
 }
 
 /**
- * The most UTF-8 bytes of a whole request to the connected AI program, its instructions with it
- * (#4341); undefined: the program takes any request IncarnaMind makes whole.
+ * The UTF-8 bytes a whole request to the connected AI program stays under, as it is first sent
+ * with its instructions (#4341); undefined: the program takes any request IncarnaMind makes whole.
  */
 export function requestBytesFor(client: string | null | undefined): number | undefined {
   return client ? HOST_LIMITS[client]?.request : undefined;

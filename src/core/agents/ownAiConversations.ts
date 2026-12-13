@@ -157,7 +157,7 @@ import {
   type ReadVersion,
   type RunReadTracker,
 } from "./readCoverage";
-import { deliveryOf, preloadsThatFit, type RequestPreloads } from "./requestPreloads";
+import { deliveryOf, fittingRequest, type RequestPreloads } from "./requestPreloads";
 import {
   createRequestTraceChannel,
   type RequestTraceStore,
@@ -4823,8 +4823,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           record,
           current ?? latest,
         );
-        notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
-        return promptOf(
+        const prompt = promptOf(
           options.titleOf(mindId),
           mindId,
           wordsNow,
@@ -4843,10 +4842,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             : undefined,
           s.searchScope,
         );
+        return { meeting, prompt };
       };
-      const prepared = { transcript: !!preloadedMeetingTranscript, offer: !!preloadedCheckTask };
-      const sent = only ?? preloadsThatFit(client, instructions, prepared, requestWith);
-      return requestWith(sent, recordDelivery);
+      const ready = { transcript: !!preloadedMeetingTranscript, offer: !!preloadedCheckTask };
+      const sent = fittingRequest(client, instructions, ready, requestWith, recordDelivery, only);
+      notePromptDisclosures(conversation.id, sent.meeting, s.disclosureParts);
+      return sent.prompt;
     };
     const runOnce = async (resume: boolean, sid: string) => {
       if (signal.aborted) {
