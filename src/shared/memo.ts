@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { MIND_SETTINGS_FIELD } from "../core/api";
+import { MIND_CHECK_READ_FIELD, MIND_CHECK_UNREAD_FIELD, MIND_SETTINGS_FIELD } from "../core/api";
 import { isCheckKey } from "./markKeys";
 import { MIND_CHECK_KEY } from "./mindCheck";
 
@@ -98,6 +98,8 @@ function markedOnly(transaction: Y.Transaction): { marked: Set<Placed>; checkOnl
   const marked = new Set<Placed>();
   const other = new Set<Placed>();
   const settings = transaction.doc.share.get(MIND_SETTINGS_FIELD);
+  const checkRead = transaction.doc.share.get(MIND_CHECK_READ_FIELD);
+  const checkUnread = transaction.doc.share.get(MIND_CHECK_UNREAD_FIELD);
   let checkOnly = true;
   const visit = (struct: Y.Item | Y.GC | Y.Skip) => {
     if (!(struct instanceof Y.Item) || !(struct.parent instanceof Y.AbstractType)) {
@@ -109,7 +111,13 @@ function markedOnly(transaction: Y.Transaction): { marked: Set<Placed>; checkOnl
       return;
     }
     other.add(struct.parent);
-    if (struct.parent !== settings || struct.parentSub !== MIND_CHECK_KEY) checkOnly = false;
+    if (
+      struct.parent !== checkRead &&
+      struct.parent !== checkUnread &&
+      (struct.parent !== settings || struct.parentSub !== MIND_CHECK_KEY)
+    ) {
+      checkOnly = false;
+    }
   };
   const within = (structs: (Y.Item | Y.GC | Y.Skip)[], from: number, to: number) => {
     const last = structs.at(-1);
@@ -238,6 +246,19 @@ export function perElement<T>(read: (element: Y.XmlElement) => T): (element: Y.X
     else state.elementReads.set(element, new Map([[read, value]]));
     return value;
   };
+}
+
+/**
+ * Count of non-check changes on `blocks`'s document (`-1` when detached or inside an uncommitted
+ * non-check transaction): callers can key derived check state on it and drop it on any real edit (#4232).
+ */
+export function noteChangeCount(blocks: Y.XmlFragment): number {
+  const doc = blocks.doc;
+  if (doc === null) return -1;
+  const state = readsOf(doc);
+  for (const transaction of doc._transactionCleanups)
+    if (!state.told.has(transaction) && !markedOnly(transaction).checkOnly) return -1;
+  return state.noteChanges;
 }
 
 /**

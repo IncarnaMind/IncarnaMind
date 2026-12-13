@@ -17,6 +17,7 @@ import {
   type OwnAiPrompt,
   resolveOwnAiPrompt,
 } from "../core/adapters";
+import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
@@ -64,6 +65,7 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
+import { acpStrayCall, bareNames, StrayRunError, shown } from "./sealedRunCalls";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
@@ -1970,7 +1972,8 @@ async function forgetUnkeptSession<TRun extends AcpConversationRun>(
 /**
  * Runs a sealed background Check over ACP v1: only IncarnaMind's per-run grant server is attached
  * and allowed. Any permission ask or tool call outside our server fails closed immediately as
- * `"isolation"` (second net behind the program's own allowlist/policy seal).
+ * `"isolation"` (second net behind the program's own allowlist/policy seal), but for a call by the
+ * bare name of one of the run's Tools that the program shows only pending and refused (#4348).
  */
 export async function runAcpSealedCheck(
   program: AcpSealedCheckProgram,
@@ -2049,7 +2052,9 @@ export async function runAcpSealedCheck(
       failedAsync = end;
       cancelAndEnd();
     };
+    const bare = bareNames(agent, run.tools, run.trace);
     const stray = (what: string): OwnAiEnd => {
+      run.trace?.current()?.record("error", traceError(new StrayRunError(what, agent)));
       console.warn(`A sealed check run on ${agent} showed ${what}, so it was stopped.`);
       cancelAndEnd();
       return { kind: "failed", reason: "isolation" };
@@ -2119,12 +2124,12 @@ export async function runAcpSealedCheck(
       ) {
         const nextMode = explicitModeOf(update);
         if (nextMode !== "" && nextMode !== prepared.expectedMode) {
-          return stray(`a mode change to ${nextMode}`);
+          return stray(`a mode change to ${shown(nextMode)}`);
         }
         return undefined;
       }
       if (kind !== "tool_call" && kind !== "tool_call_update") {
-        return stray(`an unexpected session update (${kind || "unknown"})`);
+        return stray(`an unexpected session update (${shown(kind, "unknown")})`);
       }
       if (partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
@@ -2133,10 +2138,10 @@ export async function runAcpSealedCheck(
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
       if (directTool === null || !run.tools.includes(directTool)) {
-        return stray(
-          `a tool call outside IncarnaMind's server (${text(merged.name) || text(merged.title) || callId})`,
-        );
+        const over = acpStrayCall(bare, merged, callId);
+        return over === null ? undefined : stray(over);
       }
+      bare.ours(directTool, callId);
       const status = text(merged.status);
       if (status === "completed" || status === "failed") {
         toolCalls.delete(callId);
@@ -2265,7 +2270,7 @@ export async function runAcpSealedCheck(
                 if (prepared.expectedMode !== undefined) {
                   const activeMode = acpConfigOf(openedResult, "").activeMode;
                   if (activeMode !== prepared.expectedMode) {
-                    return stray(`an unexpected check mode (${activeMode || "unknown"})`);
+                    return stray(`an unexpected check mode (${shown(activeMode, "unknown")})`);
                   }
                 }
                 startPrompt(id);
