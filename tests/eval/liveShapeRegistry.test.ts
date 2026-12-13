@@ -38,6 +38,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
       "scoped",
       "check-one",
       "check-conflict",
+      "workbook-check",
       "meeting-templates",
       "long-meeting-notes",
       "update-citation",
@@ -53,7 +54,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
 
   it("keeps profile.ts, fixtures.ts and the dry-run fake free of per-shape branches and lists", () => {
     const perShapeNames =
-      /"(?:question|summary|check|scoped|check-one|check-conflict|meeting-templates|long-meeting-notes|update-citation)"/;
+      /"(?:question|summary|check|scoped|check-one|check-conflict|workbook-check|meeting-templates|long-meeting-notes|update-citation)"/;
     for (const rel of [
       "eval/ownAiLive/profile.ts",
       "eval/ownAiLive/fixtures.ts",
@@ -69,7 +70,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
     const help = runProfile(["--help"]);
     expect(help.status).toBe(0);
     expect(help.stdout).toContain(
-      "question,summary,check,scoped,check-one,check-conflict,meeting-templates,long-meeting-notes,update-citation",
+      "question,summary,check,scoped,check-one,check-conflict,workbook-check,meeting-templates,long-meeting-notes,update-citation",
     );
     expect(help.stdout).toContain("(default: question,summary,check)");
 
