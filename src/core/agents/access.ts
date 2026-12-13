@@ -1956,6 +1956,8 @@ export interface AgentAccessDeps {
   citations: AgentCitations;
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
+  /** The bound a Transcript put into a Write notes request fits whole (#4341), else `resultBound`'s. */
+  transcriptPreloadBound?(pairingId: string): ResultBound;
   /**
    * The connected AI program's bound of a part of Documents (#3970), else `resultBound`'s;
    * `started`: IncarnaMind started the program for a Note's conversation.
@@ -3591,12 +3593,20 @@ export function createAgentAccess(
     canReadPassages: () => !grant || grant.tools.includes("read_passages"),
     readWhole: (documentId) => {
       const pairing = deps.admit(pairingId);
-      return readStart(pairing, new Set(scopeOf(pairing, undefined)), documentId, true, bound);
+      return readStart(
+        pairing,
+        new Set(scopeOf(pairing, undefined)),
+        documentId,
+        true,
+        deps.transcriptPreloadBound?.(pairingId) ?? bound,
+      );
     },
     passagesBetween: deps.passagesBetween,
     passageReading: (each) => passageReading(each),
     documentsNamed: deps.documentsNamed,
     passage: deps.passage,
+    speakersOf: (documentId) =>
+      JSON.stringify(liveDocumentOf({ documentId }, deps.liveDocuments())?.speakers ?? null),
     recordDisclosure: (tool, documentIds) =>
       recordToolDisclosure(
         tool,

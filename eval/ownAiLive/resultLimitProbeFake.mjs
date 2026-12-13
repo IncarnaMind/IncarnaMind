@@ -6,6 +6,10 @@
  * requested probe tool over stdio MCP, simulates a host truncation rule configured via env vars,
  * emits ACP `session/update` (`tool_call`, `tool_call_update`, `agent_message_chunk`), and replies
  * using only what survived the simulated cut.
+ *
+ * A request carrying its payload as a preloaded Transcript (#4341) is held to a simulated request
+ * limit instead: over it, the stand-in refuses the request or keeps only its head. With
+ * `--claude-cli` it speaks Claude Code's stream-json on stdin and stdout rather than ACP.
  */
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -15,6 +19,8 @@ const cutLimit = Number(process.env.PROBE_FAKE_CUT_LIMIT ?? "10000");
 const cutUnit = process.env.PROBE_FAKE_CUT_UNIT === "chars" ? "chars" : "bytes";
 const countStructured = process.env.PROBE_FAKE_COUNT_STRUCTURED === "1";
 const keepAmount = Number(process.env.PROBE_FAKE_KEEP ?? String(Math.max(1024, cutLimit - 240)));
+const requestLimit = Number(process.env.PROBE_FAKE_REQUEST_LIMIT ?? "Infinity");
+const requestOver = process.env.PROBE_FAKE_REQUEST_OVER === "cut" ? "cut" : "refuse";
 
 const sessions = new Map();
 let sessionSeq = 0;
@@ -61,6 +67,27 @@ async function openMcpClient(serverSpec) {
   return client;
 }
 
+/** The reply to a request carrying its payload, or the refusal a program gives one over its limit. */
+function answerRequest(promptText) {
+  const bytes = Buffer.byteLength(promptText, "utf8");
+  if (bytes > requestLimit && requestOver === "refuse") {
+    return { error: `Prompt is too long: ${bytes} bytes > ${requestLimit} maximum` };
+  }
+  const seen = bytes > requestLimit ? sliceToUnit(promptText, requestLimit) : promptText;
+  const caseId = promptText.match(/"caseId"\s*:\s*"([^"]+)"/)?.[1] ?? "";
+  const marker = (name) => seen.match(new RegExp(`${name}_[A-Z0-9_]+`))?.[0] ?? null;
+  return {
+    reply: JSON.stringify({
+      caseId,
+      start: marker("START"),
+      middle: marker("MIDDLE"),
+      end: marker("END"),
+    }),
+  };
+}
+
+const isRequest = (promptText) => promptText.includes("<preloaded-transcript-data>");
+
 async function handlePrompt(requestId, params) {
   const sessionId = params?.sessionId;
   const session = sessions.get(sessionId);
@@ -74,6 +101,23 @@ async function handlePrompt(requestId, params) {
   }
   const blocks = Array.isArray(params?.prompt) ? params.prompt : [];
   const promptText = blocks.map((each) => (typeof each?.text === "string" ? each.text : "")).join("\n");
+  if (isRequest(promptText)) {
+    const answer = answerRequest(promptText);
+    if (answer.error) {
+      send({ jsonrpc: "2.0", id: requestId, error: { code: -32000, message: answer.error } });
+      return;
+    }
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer.reply } },
+      },
+    });
+    send({ jsonrpc: "2.0", id: requestId, result: { stopReason: "end_turn" } });
+    return;
+  }
   const toolMatch = promptText.match(/`(probe_result_(?:text|structured))`/);
   const caseMatch = promptText.match(/"caseId"\s*:\s*"([^"]+)"/);
   const toolName = toolMatch?.[1] ?? "probe_result_text";
@@ -160,76 +204,112 @@ async function handlePrompt(requestId, params) {
   });
 }
 
-const rl = createInterface({ input: process.stdin });
-rl.on("line", (line) => {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith("{")) return;
-  let message;
-  try {
-    message = JSON.parse(trimmed);
-  } catch {
-    return;
-  }
-  const method = message.method;
-  const id = message.id;
-
-  if (method === "initialize") {
+function serveClaudeCli() {
+  send({ type: "system", subtype: "init", model: "fake-model", claude_code_version: "0.0.0-dry-run" });
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (message?.type !== "user") return;
+    const content = message.message?.content;
+    const promptText =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n")
+          : "";
+    const answer = answerRequest(promptText);
+    if (answer.error) {
+      send({ type: "result", subtype: "success", is_error: true, result: answer.error, num_turns: 1 });
+      return;
+    }
     send({
-      jsonrpc: "2.0",
-      id,
-      result: {
-        protocolVersion: 1,
-        agentInfo: { name: "fake-antigravity", version: "0.0.0-dry-run" },
-        agentCapabilities: {},
-      },
+      type: "assistant",
+      message: { id: "msg-fake-1", content: [{ type: "text", text: answer.reply }] },
     });
-    return;
-  }
+    send({ type: "result", subtype: "success", is_error: false, result: answer.reply, num_turns: 1 });
+  });
+  lines.on("close", () => process.exit(0));
+}
 
-  if (method === "session/new") {
-    void (async () => {
-      try {
-        const mcpServers = Array.isArray(message.params?.mcpServers) ? message.params.mcpServers : [];
-        const serverSpec = mcpServers[0];
-        if (!serverSpec) throw new Error("Missing mcpServers[0] in session/new");
-        const client = await openMcpClient(serverSpec);
-        const sessionId = `fake-sess-${++sessionSeq}`;
-        sessions.set(sessionId, { client });
-        send({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            sessionId,
-            models: {
-              currentModelId: "fake-model",
-              availableModels: [{ modelId: "fake-model", name: "Dry-run Fake Model" }],
+if (process.argv.includes("--claude-cli")) serveClaudeCli();
+else serveAcp();
+
+function serveAcp() {
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) return;
+    let message;
+    try {
+      message = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    const method = message.method;
+    const id = message.id;
+
+    if (method === "initialize") {
+      send({
+        jsonrpc: "2.0",
+        id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: "fake-antigravity", version: "0.0.0-dry-run" },
+          agentCapabilities: {},
+        },
+      });
+      return;
+    }
+
+    if (method === "session/new") {
+      void (async () => {
+        try {
+          const mcpServers = Array.isArray(message.params?.mcpServers) ? message.params.mcpServers : [];
+          const serverSpec = mcpServers[0];
+          const client = serverSpec ? await openMcpClient(serverSpec) : null;
+          const sessionId = `fake-sess-${++sessionSeq}`;
+          sessions.set(sessionId, { client });
+          send({
+            jsonrpc: "2.0",
+            id,
+            result: {
+              sessionId,
+              models: {
+                currentModelId: "fake-model",
+                availableModels: [{ modelId: "fake-model", name: "Dry-run Fake Model" }],
+              },
             },
-          },
-        });
-      } catch (error) {
+          });
+        } catch (error) {
+          send({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message: error instanceof Error ? error.message : String(error) },
+          });
+        }
+      })();
+      return;
+    }
+
+    if (method === "session/prompt") {
+      void handlePrompt(id, message.params).catch((error) => {
         send({
           jsonrpc: "2.0",
           id,
           error: { code: -32000, message: error instanceof Error ? error.message : String(error) },
         });
-      }
-    })();
-    return;
-  }
-
-  if (method === "session/prompt") {
-    void handlePrompt(id, message.params).catch((error) => {
-      send({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32000, message: error instanceof Error ? error.message : String(error) },
       });
-    });
-  }
-});
+    }
+  });
 
-rl.on("close", () => {
-  void Promise.all([...sessions.values()].map((s) => s.client.close().catch(() => undefined))).then(
-    () => process.exit(0),
-  );
-});
+  rl.on("close", () => {
+    void Promise.all(
+      [...sessions.values()].map((s) => s.client?.close().catch(() => undefined)),
+    ).then(() => process.exit(0));
+  });
+}
