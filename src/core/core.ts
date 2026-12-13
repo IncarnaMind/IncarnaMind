@@ -119,6 +119,7 @@ import {
 } from "./agents/ownAiConversations";
 import { probeOwnAiRunsHere } from "./agents/ownAiPreflight";
 import { createOwnChanges } from "./agents/ownChanges";
+import { ownCheckCoreFeedback } from "./agents/ownCheckFeedback";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { isEmptyNoteForFirstWrite } from "./agents/proposals";
 import { createAgentScopeCache } from "./agents/scopeCache";
@@ -7724,6 +7725,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       workbookCellPageCap: adapters.workbookCellPageCap,
+      checkFirstDraw: adapters.checkFirstDraw,
       allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
       show: (place) => events.emit("agents.citationShown", place),
       opened: (opened) => events.emit("agents.opened", opened),
@@ -8215,11 +8217,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    stillReading: (mindId) => checks.stillReading(mindId),
-    toJudge: (mindId) => checks.toJudgeOutside(mindId),
-    progress: (mindId, share) => checks.progressOutside(mindId, share),
-    finalizeUnkept: (mindId, share, runPrefix) =>
-      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
+    ...ownCheckCoreFeedback(events, checks),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     started: (event) => {
@@ -8231,7 +8229,6 @@ export function createCore(adapters: CoreAdapters): Core {
       releaseWholeTablesIfIdle();
       events.emit("agents.ownCheck", end);
     },
-    progressed: (progress) => events.emit("agents.ownCheckProgress", progress),
     replyEnded: (end) => {
       releaseWholeTablesIfIdle();
       events.emit("agents.replyCheck", end);

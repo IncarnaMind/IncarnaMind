@@ -86,6 +86,7 @@ interface ProfileArgs {
   shapes: PromptShape[];
   workbookCaps?: number[];
   workbookCells?: (100 | 500)[];
+  firstDraws?: number[];
   timeoutSec: number;
   dryRun: boolean;
   keepData: boolean;
@@ -257,6 +258,14 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
         throw new Error("--cells must be 100, 500, or 100,500");
       }
       out.workbookCells = parsed as (100 | 500)[];
+    } else if (arg === "--first-draw") {
+      const parsed = next()
+        .split(",")
+        .map((v) => Number(v.trim()));
+      if (parsed.length === 0 || parsed.some((n) => !Number.isInteger(n) || n < 1)) {
+        throw new Error("--first-draw must be a positive integer (or comma-separated list)");
+      }
+      out.firstDraws = parsed;
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -1409,6 +1418,7 @@ async function main() {
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
         `  --shapes <list>     Comma-separated shapes: ${allShapeNames} (default: ${defaultShapeNames})`,
+        "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
         "  --data-dir <dir>    Base folder for per-run temporary workspace (default: os.tmpdir())",
         "  --app <path>        Built Electron app (.app, binary, or out/); omit to run from source",
@@ -1606,6 +1616,9 @@ async function main() {
         ...(hostOpts.workbookCellPageCap !== undefined
           ? { workbookCellPageCap: hostOpts.workbookCellPageCap }
           : {}),
+        ...(hostOpts.checkFirstDraw !== undefined
+          ? { checkFirstDraw: hostOpts.checkFirstDraw }
+          : {}),
       });
     };
 
@@ -1624,6 +1637,7 @@ async function main() {
         ...(args.model ? { model: args.model } : {}),
         ...(args.workbookCaps ? { workbookCaps: args.workbookCaps } : {}),
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
+        ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
         timeoutMs,
         startedAt,
         workspaceDir,

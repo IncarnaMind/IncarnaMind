@@ -57,6 +57,7 @@ import {
   setClaimRooms,
   shownClaims,
 } from "./claimChecks";
+import { resolveEarlySentence } from "./earlySentencePlace";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
 import {
@@ -76,7 +77,6 @@ import {
   onKeyboardTakesOver,
   pointerMayAsk,
 } from "./pointerRest";
-import { positionOf } from "./proposalReview";
 import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
 import { useEveryCheckResult } from "./useEveryCheckResult";
@@ -159,11 +159,10 @@ function earlySentences(
 ): { key: string; from: number; to: number }[] {
   const { doc } = editor.state;
   return (useEarlyChecks.getState().byMind[mindId]?.sentences ?? []).flatMap((sentence) => {
-    const from = positionOf(doc, sentence.from);
-    const to = positionOf(doc, sentence.to);
-    if (from === null || to === null || to <= from) return [];
-    if (marked.some((mark) => mark.from < to && mark.to > from)) return [];
-    return [{ key: `${sentence.from.blockId}:${sentence.from.offset}`, from, to }];
+    const resolved = resolveEarlySentence(doc, sentence);
+    if (!resolved) return [];
+    if (marked.some((mark) => mark.from < resolved.to && mark.to > resolved.from)) return [];
+    return [resolved];
   });
 }
 
@@ -792,9 +791,11 @@ export function MarginChecks({
       // A change inside blocks that each keep their size moves only the marks in them, if any:
       // none when they hold no check, and held none before, which the change may have taken.
       // Every other mark stays where it was measured (#3943).
+      const hasEarly = (useEarlyChecks.getState().byMind[mind.id]?.sentences.length ?? 0) > 0;
       const inPlace =
         !all && folded === measuredFolded && changed.every((entry) => entry.keptHeight);
       if (
+        !hasEarly &&
         inPlace &&
         !reread &&
         changed.every(({ dom, checked }) => !checked && !boxes.get(dom)?.checked)

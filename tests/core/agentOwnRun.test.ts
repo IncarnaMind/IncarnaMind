@@ -246,6 +246,7 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     expect(started).toEqual({
       kind: "started",
       pairing: expect.objectContaining({ id: claude.pairing.id }),
+      progress: { done: 0, total: 2 },
     });
     expect(await ended()).toEqual({
       mindId,
@@ -849,6 +850,7 @@ describe("a Check run on the User's own Codex in the background (#3639)", () => 
     expect(await core.checkWithOwnAi(mindId)).toEqual({
       kind: "started",
       pairing: expect.objectContaining({ id: chatgpt?.pairing.id }),
+      progress: { done: 0, total: 2 },
     });
     expect(await ended()).toMatchObject({ pairingId: chatgpt?.pairing.id, outcome: "landed" });
     expect(await marks()).toEqual([
@@ -1364,6 +1366,7 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
       kind: "started",
       pairing: oc.pairing,
+      progress: { done: 0, total: 2 },
     });
     expect((await started.ended())?.outcome).toBe("landed");
     expect(receivedWait).toEqual([true]);

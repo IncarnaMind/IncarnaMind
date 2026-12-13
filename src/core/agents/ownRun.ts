@@ -12,6 +12,7 @@ import { type CheckShare, markRefused } from "../answers/checks/judgedOutside";
 import type {
   AgentLaunch,
   AgentPairing,
+  MindCheckEarly,
   OwnAiCheckEnd,
   OwnAiCheckProblem,
   OwnAiCheckProgress,
@@ -31,13 +32,13 @@ import {
   type SingleSentenceCheckScope,
 } from "./askedChecks";
 import { clientWaitsForToolsListed } from "./clients";
-import {
-  monotonicProgress,
-  type NoteCheckShareLease,
-  type ProgressFloor,
-  standaloneNoteCheckShare,
-} from "./noteCheckShares";
+import { type NoteCheckShareLease, standaloneNoteCheckShare } from "./noteCheckShares";
 import { shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import {
+  collectRunningOwnChecks,
+  createSharedCheckFeedback,
+  startOwnCheckFeedback,
+} from "./ownCheckFeedback";
 import { PROBLEM_OF } from "./ownCheckProblems";
 import {
   type CheckTarget,
@@ -94,6 +95,7 @@ export interface OwnAiChecksOptions {
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
     firstWorker?: boolean,
+    onShareChanged?: CheckRun["onShareChanged"],
   ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
@@ -123,6 +125,12 @@ export interface OwnAiChecksOptions {
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
   progress(mindId: string, share: CheckShare): { done: number; total: number; pending?: number };
+  /** Unlanded sentences currently held by any live draw of `share`, on the Note as it stands now. */
+  heldEarly?(mindId: string, share: CheckShare): MindCheckEarly["sentences"];
+  /** Emits the sentences currently being checked so windows draw `EarlyMark` spinners (#4036). */
+  checkingEarly?(event: MindCheckEarly): void;
+  /** Calls `listener` whenever `mindId`'s Note content updates; returns its unsubscribe. */
+  onMindUpdate?(mindId: string, listener: () => void): () => void;
   /**
    * Marks the sentences its runs, by `runPrefix`, left unrepaired from unretainable evidence as not
    * checked, and returns the count (#3961).
@@ -172,6 +180,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       mindId: string;
       at: string;
       begun: boolean;
+      progress(): { done: number; total: number } | undefined;
       stopping(): boolean;
       ended: Promise<void>;
     }
@@ -396,6 +405,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       mindId: target.scopeMindId,
       at,
       begun: false,
+      progress: () => feedback?.currentProgress(),
       stopping: stopped,
       ended,
     };
@@ -423,22 +433,17 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     });
     let runs = 0;
     let live = 0;
-    let progressFloor: ProgressFloor | undefined;
     let firstEnd: OwnAiEnd | null = null;
     let failed: OwnAiFailure | null = null;
     const halted = () => failed !== null && HALTING_FAILURES.includes(failed);
-    /** How far a Note's check has come on the Note as it is now; null once it can't be read. */
-    const progressOf = () => {
-      if (!share) return null;
-      try {
-        return options.progress(target.scopeMindId, share);
-      } catch (error) {
-        options.log.warn("agents.ownCheckProgress", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-        return null;
-      }
-    };
+    const { progressOf, feedback } = createSharedCheckFeedback(options, {
+      mindId: target.scopeMindId,
+      pairingId: pairing.id,
+      requestId: runPrefix,
+      share,
+      wholeNote,
+      publishObservation: (next) => observation.publish(next),
+    });
     // Only the check's own calls count for it: the agent's other connections, the User's own
     // session among them, may check the same Note meanwhile (#3955).
     const called = (call: RunCall) => {
@@ -465,24 +470,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         stop.abort();
       }
       if (
-        share &&
+        feedback &&
         call.outcome === "done" &&
         (call.tool === "check_mind_yourself" || call.tool === "report_check")
       ) {
-        const now = progressOf();
-        if (now) {
-          progressFloor = monotonicProgress(progressFloor, now);
-          if (wholeNote) {
-            options.progressed?.({
-              mindId: target.scopeMindId,
-              pairingId: pairing.id,
-              done: progressFloor.done,
-              total: progressFloor.total,
-            });
-          }
-          observation.publish(progressFloor);
-          if (wholeNote && share.left > 0) runsFor(now.total);
-        }
+        const now = feedback.syncProgress();
+        if (now && wholeNote && share && share.left > 0) runsFor(now.total);
       }
     };
     const offReach = options.onReachChange(() => {
@@ -500,6 +493,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (!wholeNote || !shareLease || stopped() || lost || halted() || runs >= MOST_RUNS * 2)
         return false;
       const released = shareLease.releaseOwn();
+      if (released) feedback?.syncEarly();
       const now = progressOf();
       return now?.pending !== undefined ? now.pending > 0 : released;
     };
@@ -639,6 +633,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           if (wholeNote) options.ended(result);
         }
       } finally {
+        feedback?.clear();
         if (running.get(target.targetId) === active) running.delete(target.targetId);
         shareLease?.end();
         markEnded();
@@ -658,10 +653,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       recorded?.record("run.start");
       const runStopped = () => stopped() || runStop.signal.aborted;
       // Each run gets its own grant so a late repeated refusal aborts ONLY that run (#3961).
+      const runTasks = new Set<string>();
       const onRunRepeated: NonNullable<CheckRun["onRepeated"]> = (detail) => {
         anyRefused = true;
         refusedProblem ??= detail?.cause ?? "failed";
-        if (share && detail) markRefused(share, detail.tasks, detail.numbers);
+        if (share && detail) {
+          markRefused(share, detail.tasks, detail.numbers);
+          feedback?.syncEarly();
+        }
         runStop.abort();
       };
       const runGrant =
@@ -686,10 +685,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               onRunRepeated,
               runPrefix,
               stoppedFor,
-              shareLease?.claim,
+              (task) => {
+                runTasks.add(task);
+                shareLease?.claim(task);
+              },
               runTrace?.current,
               narrow,
               first,
+              (kind) => feedback?.onShareChanged(kind),
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
@@ -716,13 +719,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             if (!first) return;
             begun = true;
             active.begun = true;
-            told({ kind: "started", pairing });
-            if (wholeNote) {
-              options.started?.({ mindId: target.scopeMindId, pairing, at });
-            }
-            // A run takes seconds to start: started once the first draw counted the sentences, the
-            // runs beside it kept a long Note's first marks waiting (#3946).
-            if (wholeNote && share && options.toJudge) runsFor(options.toJudge(target.scopeMindId));
+            startOwnCheckFeedback(options, {
+              mindId: target.scopeMindId,
+              wholeNote,
+              hasShare: share !== undefined,
+              pairing,
+              at,
+              feedback,
+              told,
+              runsFor,
+            });
           },
         })
         .catch((error: unknown): OwnAiEnd => {
@@ -737,6 +743,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         .then(async (end) => {
           // End this run's grant as soon as it settles so its token never outlives its run (#3961).
           await endRunGrant();
+          feedback?.releaseWorkerTasks(runTasks);
           recorded?.record("run.end", { stopped: runSignal.aborted, result: end });
           if (!runSignal.aborted && shouldRecheckOwnAiPreflight(end)) {
             runner.invalidatePreflight?.(client);
@@ -813,13 +820,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       stopTarget(mindId);
     },
     runningChecks(): OwnAiCheckStarted[] {
-      const list: OwnAiCheckStarted[] = [];
-      for (const entry of running.values()) {
-        if (entry.kind === "note" && !entry.narrow && entry.begun) {
-          list.push({ mindId: entry.mindId, pairing: entry.pairing, at: entry.at });
-        }
-      }
-      return list;
+      return collectRunningOwnChecks(running.values());
     },
     isRunning(mindId: string): boolean {
       const attempt = pressing.get(mindId);

@@ -28,6 +28,7 @@ import {
   type OwnAiCheckStart,
   type OwnAiCheckStarted,
 } from "../../core/api";
+import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
 import { useT } from "./i18n";
@@ -323,15 +324,8 @@ function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): voi
 /** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
 export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   listen();
-  put(keyOf({ kind: "check", mindId: started.mindId }), {
-    agent: started.pairing,
-    for: { kind: "check", mindId: started.mindId },
-    copied: false,
-    state: "working",
-    at: started.at,
-    seen: true,
-    background: true,
-  });
+  const key = keyOf({ kind: "check", mindId: started.mindId });
+  put(key, backgroundStartedEntry(started, useAgentAsked.getState().byKey[key]));
 }
 
 /** Seeds background own-AI checks already running when a window opens (#3937). */
@@ -365,22 +359,8 @@ export function heardOwnAiStart(targetId: string, started: OwnAiCheckStart): boo
   if (started.kind === "link") return false;
   if (started.kind === "stopped") return true;
   listen();
-  const asked: AgentAsked = {
-    agent: started.pairing,
-    for: { kind: "check", mindId: targetId },
-    copied: false,
-    state: started.kind === "started" ? "working" : "failed",
-    at: new Date().toISOString(),
-    seen: true,
-    background: true,
-    ...(started.kind === "problem" && {
-      problem: {
-        problem: started.problem,
-        ...(started.versions && { versions: started.versions }),
-      },
-    }),
-  };
-  put(keyOf(asked.for), asked);
+  const key = keyOf({ kind: "check", mindId: targetId });
+  put(key, backgroundStartResultEntry(targetId, started, useAgentAsked.getState().byKey[key]));
   return true;
 }
 

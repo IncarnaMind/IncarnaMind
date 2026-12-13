@@ -1,5 +1,28 @@
 import { join } from "node:path";
+import { DEFAULT_CHECK_FIRST_DRAW } from "../../../src/core/agents/checkFirstDraw";
+import { formatToolCounts } from "../checkMarkMetrics";
+import type { CheckOneReport } from "../checkOne";
 import type { LiveShape } from "../shapeRegistry";
+
+function renderCheckOneSweepMarkdown(reports: readonly CheckOneReport[]): string {
+  const first = reports[0];
+  if (!first) return "# One-sentence Check Profile\n";
+  const fmtMs = (ms: number | null | undefined) =>
+    ms === null || ms === undefined ? "—" : `${(ms / 1000).toFixed(2)}s (${ms}ms)`;
+  const lines: string[] = [
+    `# One-sentence Check First-Draw Sweep — ${first.title} (\`${first.program}\`)`,
+    "",
+    "| Repeat | First draw | firstMarkMs | longestGapMs | totalMs | Draw-0 sents | Draw-0 bytes | Right | Wrong | Never reported | Requests by Tool |",
+    "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+  ];
+  for (const report of reports) {
+    const m = report.steps.find((step) => step.id === "whole-note")?.wholeMetrics;
+    lines.push(
+      `| ${report.repeat ?? 1} | ${report.firstDraw ?? DEFAULT_CHECK_FIRST_DRAW} | ${fmtMs(m?.firstMarkMs)} | ${fmtMs(m?.longestGapMs)} | ${fmtMs(m?.totalMs)} | ${m?.firstDrawSentences ?? "—"} | ${m?.firstDrawBytes ?? "—"} | ${m?.right ?? "—"} | ${m?.wrong ?? "—"} | ${m?.neverReported ?? "—"} | ${m ? formatToolCounts(m.requestsByTool).replaceAll("|", "\\|") : "—"} |`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
 
 export const shape: LiveShape = {
   name: "check-one",
@@ -13,32 +36,80 @@ export const shape: LiveShape = {
   },
   async runDedicated(ctx) {
     const { renderCheckOneMarkdown, runCheckOne } = await import("../checkOne");
-    const runDataDir = join(ctx.workspaceDir, "data-check-one");
-    const runAppHome = join(ctx.workspaceDir, "app-home-check-one");
-    const host = await ctx.openHost({ dataDir: runDataDir, appHome: runAppHome });
-    try {
-      const report = await runCheckOne({
-        host,
-        programId: ctx.programId,
-        programTitle: ctx.programTitle,
-        sealedCheck: Boolean(ctx.spec.sealedCheck),
-        hostKind: ctx.hostKind,
-        dryRun: ctx.dryRun,
-        docsDir: ctx.docsDir,
-        docPaths: ctx.docPaths,
-        runDataDir,
-        wireOut: ctx.wireOut,
-        ...(ctx.mode && { mode: ctx.mode }),
-        ...(ctx.model && { model: ctx.model }),
-        timeoutMs: ctx.timeoutMs,
-      });
-      return {
-        markdown: renderCheckOneMarkdown(report),
-        json: report,
-        failed: report.steps.some((step) => step.errors.length > 0),
-      };
-    } finally {
-      await host.close().catch(() => {});
+    const hasSweep = (ctx.firstDraws !== undefined && ctx.firstDraws.length > 0) || ctx.repeats > 1;
+    const firstDraws =
+      ctx.firstDraws && ctx.firstDraws.length > 0 ? [...ctx.firstDraws] : [undefined];
+    const reports: CheckOneReport[] = [];
+
+    for (let repeat = 1; repeat <= ctx.repeats; repeat += 1) {
+      for (const firstDraw of firstDraws) {
+        const suffix =
+          firstDraw !== undefined || ctx.repeats > 1
+            ? `-fd${firstDraw ?? DEFAULT_CHECK_FIRST_DRAW}-r${repeat}`
+            : "";
+        const runDataDir = join(ctx.workspaceDir, `data-check-one${suffix}`);
+        const runAppHome = join(ctx.workspaceDir, `app-home-check-one${suffix}`);
+        const host = await ctx.openHost({
+          dataDir: runDataDir,
+          appHome: runAppHome,
+          ...(firstDraw !== undefined && {
+            sourceOnly: true,
+            sourceOnlyReason:
+              "--first-draw sets checkFirstDraw through CoreAdapters and requires source mode (omit --app).",
+            checkFirstDraw: firstDraw,
+          }),
+        });
+        try {
+          const report = await runCheckOne({
+            host,
+            programId: ctx.programId,
+            programTitle: ctx.programTitle,
+            sealedCheck: Boolean(ctx.spec.sealedCheck),
+            hostKind: ctx.hostKind,
+            dryRun: ctx.dryRun,
+            docsDir: ctx.docsDir,
+            docPaths: ctx.docPaths,
+            runDataDir,
+            wireOut: ctx.wireOut,
+            ...(ctx.mode && { mode: ctx.mode }),
+            ...(ctx.model && { model: ctx.model }),
+            ...(firstDraw !== undefined && { firstDraw }),
+            repeat,
+            timeoutMs: ctx.timeoutMs,
+          });
+          reports.push(report);
+        } finally {
+          await host.close().catch(() => {});
+        }
+      }
     }
+
+    if (!hasSweep && reports.length === 1 && reports[0]) {
+      return {
+        markdown: renderCheckOneMarkdown(reports[0]),
+        json: reports[0],
+        failed: reports[0].steps.some((step) => step.errors.length > 0),
+      };
+    }
+
+    const combinedMarkdown = [
+      renderCheckOneSweepMarkdown(reports),
+      ...reports.map((each) => renderCheckOneMarkdown(each)),
+    ].join("\n---\n\n");
+    return {
+      markdown: combinedMarkdown,
+      json: {
+        program: ctx.programId,
+        title: ctx.programTitle,
+        host: ctx.hostKind,
+        dryRun: ctx.dryRun,
+        repeats: ctx.repeats,
+        firstDraws: firstDraws.map((each) => each ?? DEFAULT_CHECK_FIRST_DRAW),
+        startedAt: ctx.startedAt,
+        finishedAt: new Date().toISOString(),
+        runs: reports,
+      },
+      failed: reports.some((report) => report.steps.some((step) => step.errors.length > 0)),
+    };
   },
 };

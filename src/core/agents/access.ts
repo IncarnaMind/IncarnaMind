@@ -182,6 +182,7 @@ import {
   canvasReached,
   createCanvasTools,
 } from "./canvases";
+import { sharedDrawLimits } from "./checkFirstDraw";
 import {
   createCheckRulesTracker,
   type RulesDeliveryOutcome,
@@ -1498,12 +1499,6 @@ const firstWords = (text: string): string => {
 
 const callFor = (again: boolean) =>
   again ? "check_mind_yourself (again: true)" : "check_mind_yourself";
-/**
- * A check IncarnaMind starts hands out a Note's sentences a few at a time, each with its Passages
- * found first, so its marks land as it goes (#3946): the first few soon, then more at a time.
- */
-const FIRST_DRAW = 3;
-const NEXT_DRAW = 10;
 /** Most sentences handed on one conversation check page, beside the 32,000-byte result bound (#4057). */
 export const CONVERSATION_CHECK_PAGE_SENTENCES = 90;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
@@ -1958,6 +1953,8 @@ export interface AgentAccessDeps {
   checkWaitMs?: number;
   /** Eval-only: override `WORKBOOK_CELL_PAGE_CAP` (#4232). */
   workbookCellPageCap?: number;
+  /** Eval-only: override the first-draw sentence cap on shared Checks (#4036). */
+  checkFirstDraw?: number;
   /** Whether what is written is checked as it lands (Settings › AI), else it waits for the User's Check. */
   checksWritten(): boolean;
   citations: AgentCitations;
@@ -6549,8 +6546,14 @@ export function createAgentAccess(
   };
   /** Every task this connection was given in a check IncarnaMind started, in the order given. */
   const tasksGiven: string[] = [];
-  /** How many draws this connection made: each run's first is small, so its first marks come soon. */
-  let draws = 0;
+  const shareChanged = (kind: "drawn" | "landed" | "given-back") => {
+    if (grant?.kind === "check") grant.onShareChanged?.(kind);
+  };
+  const releaseTask = (mindId: string, task: string, share: CheckShare) => {
+    deps.giveBack(task, share);
+    if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
+    shareChanged("given-back");
+  };
   /**
    * This AI's check of a Note asked for in chat, on whichever of its connections it began; with
    * `start`, a new one. Sentences judged in an `again: true` pass are tracked by `lineId` (blockId
@@ -7371,24 +7374,26 @@ export function createAgentAccess(
       }
     }
 
-    const workbookCap = Math.max(1, Math.floor(deps.workbookCellPageCap ?? WORKBOOK_CELL_PAGE_CAP));
-    const workbookFirstDraw =
-      workbookCap > NEXT_DRAW && grant?.kind === "check" && grant.firstWorker === false
-        ? workbookCap
-        : Math.min(FIRST_DRAW, workbookCap);
-    const take = (count: number, workbookCount: number) =>
-      deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
-        ...sharedTask,
-        most: count,
-        workbookMost: workbookCount,
+    const take = (isFirstArrival: boolean) => {
+      const limits = sharedDrawLimits({
+        isFirstArrival,
+        checkFirstDraw: deps.checkFirstDraw,
+        workbookCellPageCap: deps.workbookCellPageCap,
       });
+      return deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
+        ...sharedTask,
+        most: limits.proseMost,
+        workbookMost: limits.workbookMost,
+        ...(limits.oneTurnUpTo !== undefined && { oneTurnUpTo: limits.oneTurnUpTo }),
+      });
+    };
     const buttonTooLongVerdicts: CheckVerdictEntry[] = [];
     for (;;) {
-      const drawn = take(
-        draws === 0 ? FIRST_DRAW : NEXT_DRAW,
-        draws === 0 ? workbookFirstDraw : workbookCap,
-      );
+      const claimedFirst = !share.firstDrawClaimed;
+      if (claimedFirst) share.firstDrawClaimed = true;
+      const drawn = take(claimedFirst);
       if (!drawn.ok || drawn.value.sentences.length === 0) {
+        if (claimedFirst) share.firstDrawClaimed = false;
         return drawn.ok
           ? {
               ok: true,
@@ -7406,7 +7411,6 @@ export function createAgentAccess(
             }
           : drawn;
       }
-      draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
       if (!sheets || sheets.length === 0) {
@@ -7438,8 +7442,7 @@ export function createAgentAccess(
         read = await withPassages(mindId, drawn.value);
       } catch (error) {
         // A draw that can't be sent leaves its sentences to another run (#3946).
-        deps.giveBack(task, share);
-        if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
+        releaseTask(mindId, task, share);
         throw error;
       }
       const fitWith = (
@@ -7517,8 +7520,7 @@ export function createAgentAccess(
           share,
         );
         if (!markedLong.ok) {
-          deps.giveBack(task, share);
-          if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
+          releaseTask(mindId, task, share);
           return markedLong;
         }
         if (markedLong.value > 0) {
@@ -7532,6 +7534,7 @@ export function createAgentAccess(
         }
       }
       if (fit.sentences.length > 0) {
+        shareChanged("drawn");
         const inherited =
           !sentSheets && sheetsKey !== null
             ? (() => {
@@ -7566,10 +7569,9 @@ export function createAgentAccess(
         };
       }
       if (fit.tooLong.length === 0) {
-        deps.giveBack(task, share);
-        if (heldTasks.get(mindId) === task) heldTasks.delete(mindId);
-        // A draw that gave none isn't counted, so a run's first draw stays small.
-        draws -= 1;
+        releaseTask(mindId, task, share);
+        // A draw that gave none isn't counted, so the first delivered draw stays small.
+        if (claimedFirst) share.firstDrawClaimed = false;
         return {
           ok: true,
           value: {
@@ -14569,6 +14571,7 @@ export function createAgentAccess(
             if (!silentPreload) {
               giveBackHeldTasks(tasksGiven, share, deps.giveBack);
               heldTasks.delete(mind.id);
+              shareChanged("given-back");
             }
             const title = clipLabel(mindName(mind));
             const isConversation = grant?.kind === "conversation";
@@ -15082,10 +15085,7 @@ export function createAgentAccess(
             ? undefined
             : sheetDelivery.forTask(connection, task, pairing.id);
           if (pendingSheets?.stale) {
-            if (share) {
-              deps.giveBack(task, share);
-              if (heldTasks.get(mind.id) === task) heldTasks.delete(mind.id);
-            }
+            if (share) releaseTask(mind.id, task, share);
             throw notJudged("changed", mind);
           }
           if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
@@ -15231,11 +15231,11 @@ export function createAgentAccess(
           // tells the agent to take them again: the User may go on writing while their AI checks.
           if (!landed.ok) {
             if (share && (landed.reason === "changed" || landed.reason === "unknown-task")) {
-              deps.giveBack(task, share);
-              if (heldTasks.get(mind.id) === task) heldTasks.delete(mind.id);
+              releaseTask(mind.id, task, share);
             }
             throw notJudged(landed.reason, mind);
           }
+          if (share) shareChanged("landed");
           deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
           const {
             marked,

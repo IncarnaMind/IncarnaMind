@@ -9221,7 +9221,7 @@ export interface TextStretch {
 export interface MindCheckEarly {
   mindId: string;
   requestId: string;
-  sentences: TextStretch[];
+  sentences: (TextStretch & { text?: string; occurrence?: number })[];
 }
 
 /** Why finding or checking a document's claims sent nothing. */
@@ -13724,7 +13724,7 @@ export type OwnAiCheckProblem =
  * "problem", the agent that would run it can't now.
  */
 export type OwnAiCheckStart =
-  | { kind: "started"; pairing: AgentPairing }
+  | { kind: "started"; pairing: AgentPairing; progress?: { done: number; total: number } }
   | { kind: "link" }
   | { kind: "stopped" }
   | {
@@ -13740,6 +13740,7 @@ export interface OwnAiCheckStarted {
   mindId: string;
   pairing: AgentPairing;
   at: string;
+  progress?: { done: number; total: number };
 }
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */

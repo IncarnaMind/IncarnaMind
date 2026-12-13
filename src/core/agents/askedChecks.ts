@@ -108,6 +108,8 @@ export interface CheckRun {
   share?: CheckShare;
   /** Records each task this run draws on `share` so releasing unlanded work touches only its own (#4057). */
   onShareTask?: (task: string) => void;
+  /** Fires immediately when a shared Check draws, lands, or gives back tasks (#4036). */
+  onShareChanged?: (kind: "drawn" | "landed" | "given-back") => void;
   /**
    * Each call of the run, as its activity row records it: the check hears its own calls and none of
    * the agent's other connections, which may check the same Note meanwhile (#3955).

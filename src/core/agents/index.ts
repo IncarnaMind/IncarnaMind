@@ -1762,6 +1762,7 @@ export function createAgents(options: AgentsOptions) {
       requestTrace?: CheckRun["requestTrace"],
       narrow?: CheckRun["narrow"],
       firstWorker?: boolean,
+      onShareChanged?: CheckRun["onShareChanged"],
     ) {
       askedChecks.withdraw(mindId);
       return checkGrantFor(pairingId, {
@@ -1772,6 +1773,7 @@ export function createAgents(options: AgentsOptions) {
         ...(stoppedFor && { stoppedFor }),
         ...(share && { share }),
         ...(onShareTask && { onShareTask }),
+        ...(onShareChanged && { onShareChanged }),
         ...(requestTrace && { requestTrace }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),

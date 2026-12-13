@@ -408,7 +408,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     expect(packed.sentences[4]?.passages).toEqual(["P1"]);
   });
 
-  it("keeps FIRST_DRAW = 3 on worker 1 only while workers 2-4 draw at the cap once cap > 10, and keeps default cap 10 unchanged", async () => {
+  it("keeps the small first draw on the first arriving draw only while parallel workers draw at the cap", async () => {
     const runFirstDraws = async (cap: number): Promise<number[]> => {
       const firstDrawCellCounts: number[] = [];
       let releaseWorkers: (() => void) | null = null;
@@ -500,12 +500,14 @@ describe("workbook typed-cell page sizing (#4232)", () => {
 
     const atDefault = await runFirstDraws(WORKBOOK_CELL_PAGE_CAP);
     expect(atDefault.length).toBeGreaterThanOrEqual(2);
-    // At default cap 10, every worker keeps FIRST_DRAW = 3 (row-aligned to 3 cells = 1 row).
-    expect(Math.max(...atDefault)).toBeLessThanOrEqual(3);
+    // At default cap 10, the first arriving worker keeps FIRST_DRAW = 3 (1 row = 3 cells) while parallel workers take full pages up to 10 (#4036).
+    expect(Math.min(...atDefault)).toBeLessThanOrEqual(3);
+    expect(Math.max(...atDefault)).toBeGreaterThan(3);
+    expect(Math.max(...atDefault)).toBeLessThanOrEqual(WORKBOOK_CELL_PAGE_CAP);
 
     const atRaised = await runFirstDraws(25);
     expect(atRaised.length).toBeGreaterThanOrEqual(2);
-    // At cap 25 (> 10), worker 1 keeps FIRST_DRAW = 3 (1 row = 3 cells) while a parallel worker draws > 1 row.
+    // At cap 25, the first arriving worker keeps FIRST_DRAW = 3 (1 row = 3 cells) while parallel workers draw > 10 cells.
     expect(Math.min(...atRaised)).toBeLessThanOrEqual(3);
     expect(Math.max(...atRaised)).toBeGreaterThan(10);
   }, 90_000);

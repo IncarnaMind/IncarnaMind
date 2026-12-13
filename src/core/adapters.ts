@@ -1726,6 +1726,8 @@ export interface CoreAdapters {
   traceAllOwnAiPrograms?: boolean;
   /** Eval-only: override the workbook typed-cell page cap (`eval/ownAiLive`, #4232). */
   workbookCellPageCap?: number;
+  /** Eval-only: override the first-draw sentence cap on shared Checks (`eval/ownAiLive`, #4036). */
+  checkFirstDraw?: number;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.

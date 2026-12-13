@@ -55,6 +55,7 @@ import {
   type ClaimCheckFailure,
   type ClaimCheckResult,
   type ClaimCheckScope,
+  type MindCheckEarly,
   type UnsupportedReason,
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
@@ -237,6 +238,8 @@ export interface CheckDraw {
   most: number;
   /** Per-cell workbook page cap, used instead of `most` on per-cell workbooks (#4232). */
   workbookMost?: number;
+  /** When pending non-workbook sentences are at most this count, take them all in one turn (#4036). */
+  oneTurnUpTo?: number;
   /** Sentence line ids placed first in the draw, such as sentences to report again (#4057). */
   prioritize?: ReadonlySet<string>;
   /** Draw only these sentence line ids after sizing a page from a peek (#4057). */
@@ -274,6 +277,8 @@ export interface CheckShare {
   next: number;
   /** Parties in this check that asked for `again: true`, so follow-up draws reach past batch 1 without affecting another party (#3961, #4057). */
   readonly everyParties: Set<string>;
+  /** True once a draw in this share has claimed the single small first draw (#4036). */
+  firstDrawClaimed: boolean;
 }
 
 export const newCheckShare = (): CheckShare => ({
@@ -288,6 +293,7 @@ export const newCheckShare = (): CheckShare => ({
   left: 0,
   next: 1,
   everyParties: new Set(),
+  firstDrawClaimed: false,
 });
 
 /**
@@ -1501,7 +1507,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 },
                 true,
               )
-            : draw.most
+            : draw.oneTurnUpTo !== undefined && notHeld.length <= draw.oneTurnUpTo
+              ? notHeld.length
+              : draw.most
           : notHeld.length;
         const sentences = draw ? notHeld.slice(0, takeCount) : open;
         const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
@@ -1881,6 +1889,33 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
         }
         return { done, total, pending };
+      });
+    },
+
+    /**
+     * Unlanded sentences currently held by any live draw of `share`, located on the Note as it
+     * stands now (#4036). Edited or deleted sentences drop out automatically because their `lineId`
+     * no longer matches the Note.
+     */
+    heldEarly(mindId: string, share: CheckShare): MindCheckEarly["sentences"] {
+      options.requireMind(mindId);
+      return content.read(mindId, (blocks) => {
+        const note = noteReadOf(blocks);
+        if (note.verification !== null) return [];
+        const byId = note.byId();
+        const out: MindCheckEarly["sentences"] = [];
+        for (const line of share.held.keys()) {
+          if (share.landed.has(line) || share.refused.has(line)) continue;
+          const current = byId.get(line);
+          if (!current) continue;
+          out.push({
+            from: { blockId: current.blockId, offset: current.from },
+            to: { blockId: current.blockId, offset: current.to },
+            text: current.text,
+            occurrence: current.occurrence,
+          });
+        }
+        return out;
       });
     },
 

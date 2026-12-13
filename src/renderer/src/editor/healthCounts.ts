@@ -384,7 +384,7 @@ function readParagraphSentences(
   });
 }
 
-function sentencesOf(
+export function sentencesOf(
   paragraph: ProseMirrorNode,
   fallbackToWorkbookCells = false,
 ): readonly ParagraphSentence[] {
