@@ -24,10 +24,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Duplex, PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { serveConnection } from "../../src/core/agents/mcp";
+import type { RequestTraceChannel } from "../../src/core/agents/requestTrace";
 import { OPENCODE_TOOL_OUTPUT, partBoundFor } from "../../src/core/agents/resultBound";
 import { AGENT_TOOLS, type NoteAnswer } from "../../src/core/api";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
@@ -39,6 +40,7 @@ import {
 } from "../../src/main/opencodeAcp";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
+import { runRecord } from "../helpers/runRecord";
 
 const launch = vi.hoisted(() => vi.fn());
 const shell = vi.hoisted(() => ({
@@ -994,6 +996,91 @@ rl.on("line", (line) => {
 
     await mode("no-models");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "signed-out" });
+  });
+
+  const sealedCheck = (trace?: RequestTraceChannel) =>
+    createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    }).run({
+      client: "opencode",
+      server: SERVER,
+      tools: ["check_mind_yourself", "report_check"],
+      instructions: INSTRUCTIONS,
+      prompt: "Check it.",
+      signal: new AbortController().signal,
+      ...(trace && { trace }),
+    });
+
+  // protects=a call OpenCode refused by the bare name of one of the run's Tools ran nothing, so the check goes on and writes the slip down by name; any other name, or a third bare name in a row, still stops it, naming what it stopped for; fails_when=a model's slip it corrects ends the check, a stray call goes on, or a loop of slips runs to the run's limit (#4348)
+  it("goes on past a call OpenCode refused by the bare name of one of the run's Tools, and stops at any other", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const lastWarning = () => warn.mock.calls.at(-1)?.join(" ");
+
+    const slipped = runRecord("opencode");
+    await mode("check-call:report_check");
+    expect(await sealedCheck(slipped.trace)).toEqual({ kind: "finished", reply: "" });
+    expect(lastWarning()).toBe(
+      "A check run on OpenCode called report_check without its prefix, which OpenCode refuses; the run goes on (1 in a row, 1 in all).",
+    );
+    expect(slipped.events.filter((each) => each.event === "tool.bareName")).toEqual([
+      expect.objectContaining({ data: { name: "report_check", inARow: 1, total: 1 } }),
+    ]);
+
+    for (const name of [
+      "Read",
+      "Report_check",
+      "create_mind",
+      "incarnamind_note_create_mind",
+      "mcp__github__report_check",
+    ]) {
+      await mode(`check-call:${name}`);
+      expect(await sealedCheck()).toEqual({ kind: "failed", reason: "isolation" });
+      expect(lastWarning()).toBe(
+        `A sealed check run on OpenCode showed a tool call outside IncarnaMind's server (${name}), so it was stopped.`,
+      );
+    }
+
+    const looped = runRecord("opencode");
+    await mode("check-bare-loop");
+    expect(await sealedCheck(looped.trace)).toEqual({ kind: "failed", reason: "isolation" });
+    expect(lastWarning()).toBe(
+      "A sealed check run on OpenCode showed report_check without its prefix 3 times in a row, so it was stopped.",
+    );
+    expect(looped.events.filter((each) => each.event === "tool.bareName")).toHaveLength(2);
+    expect(looped.events.find((each) => each.event === "error")?.data).toEqual({
+      name: "StrayRunError (report_check without its prefix 3 times in a row)",
+      message:
+        "A check run on OpenCode showed report_check without its prefix 3 times in a row, so it was stopped.",
+    });
+  });
+
+  // protects=OpenCode has no newest version a check is held to, so a tool of its own by the bare name of one of the run's Tools could come with an update: a bare call it shows going ahead or done ran, and stops the check as one that left IncarnaMind's Tools before its result is used; so does a call named by its title alone (#4348); fails_when=a bare call that ran lets the check finish on what it gave back
+  it.each([
+    ["check-bare-ran", "a call to report_check without its prefix that OpenCode ran", 1],
+    ["check-bare-done", "a call to report_check without its prefix that OpenCode ran", 1],
+    [
+      "check-titled:report_check",
+      "a tool call outside IncarnaMind's server (a tool with no name)",
+      0,
+    ],
+  ])("stops a check at %s", async (shown, what, slips) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const { trace, events } = runRecord("opencode");
+    await mode(shown);
+    expect(await sealedCheck(trace)).toEqual({ kind: "failed", reason: "isolation" });
+    expect(warn.mock.calls.at(-1)?.join(" ")).toBe(
+      `A sealed check run on OpenCode showed ${what}, so it was stopped.`,
+    );
+    expect(events.filter((each) => each.event === "tool.bareName")).toHaveLength(slips);
+    expect(events.find((each) => each.event === "error")?.data).toEqual({
+      name: `StrayRunError (${what})`,
+      message: `A check run on OpenCode showed ${what}, so it was stopped.`,
+    });
   });
 
   // protects=grouped ACP configOptions[].options flatten cleanly, corrupt .opencode-sessions files are never overwritten, waiting on a User card pauses workingTime past runMs, and mid-turn EOF or invalid JSON fail cleanly without hanging; fails_when=grouped models are dropped, corrupt session ids are clobbered, card wait times out, or EOF/invalid JSON hangs

@@ -20,7 +20,11 @@
 // every server's and finds another server's, and "resource-list-unreadable" ends such a list with a
 // result that can't be read; "resource-read-codex" and "resource-list-other" show a read under
 // Codex's own name and a list naming another server; "stall" goes silent after its turn starts; "slow" thinks for
-// ever.
+// ever. As Codex 0.178 shows a call it refused, having no tool by its name (#4348): "check-bare"
+// calls report_check once by its bare name before calling it right, "check-bare-loop" calls it so
+// for ever, "check-bare-no-id" too in items with no id, "check-bare-between" calls it so and then
+// check_mind_yourself right, for ever, and "check-call:<name>" calls <name> and waits;
+// "check-bare-ran" shows a call by the bare name that ran, as no Codex of today does, and waits.
 //
 // Like Codex 0.170.0, it refuses a feature it doesn't know.
 import { spawn } from "node:child_process";
@@ -312,7 +316,12 @@ if (mode === "unknown-event") {
 let item = 0;
 const message = (text) =>
   say({ type: "item.completed", item: { id: `item_${item++}`, type: "agent_message", text } });
-if (mode === "unknown-item-event") {
+const refused = (tool, shown = { id: `item_${item++}` }) =>
+  say({ type: "item.completed", item: { ...shown, type: "tool_call", tool } });
+if (mode.startsWith("check-call:")) {
+  refused(mode.slice("check-call:".length));
+  setInterval(() => undefined, 1000);
+} else if (mode === "unknown-item-event") {
   say({
     type: "item.unknown",
     item: { id: `item_${item++}`, type: "command_execution", command: "ls" },
@@ -480,6 +489,23 @@ if (mode === "unknown-item-event") {
   const given = await use("check_mind_yourself", { mindId });
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
+  if (mode === "check-bare") refused("report_check");
+  if (mode === "check-bare-loop") {
+    await new Promise(() => setInterval(() => refused("report_check"), 20));
+  }
+  if (mode === "check-bare-no-id") {
+    await new Promise(() => setInterval(() => refused("report_check", {}), 20));
+  }
+  if (mode === "check-bare-ran") {
+    refused("report_check", { id: `item_${item++}`, status: "completed" });
+    await new Promise(() => setInterval(() => undefined, 1000));
+  }
+  if (mode === "check-bare-between") {
+    for (;;) {
+      refused("report_check");
+      await use("check_mind_yourself", { mindId });
+    }
+  }
   await use("report_check", {
     mindId,
     task: given.task,
