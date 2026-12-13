@@ -203,20 +203,28 @@ export function evaluateReplyCheck({
   return evaluateCheck(parseReplyContent(reply, citations, checkDoc), context);
 }
 
-/** A file's check document as the Note's schema reads it (#4170). */
-export function parseCheckDoc(state: Uint8Array): ParsedReply & { doc: Y.Doc } {
+/** A file's check document decoded to its ProseMirror root without serialising `blocks` JSON (#4232). */
+export function parseCheckRoot(state: Uint8Array): Omit<ParsedReply, "blocks"> & { doc: Y.Doc } {
   const doc = new Y.Doc();
   Y.applyUpdate(doc, state);
   const root = yXmlFragmentToProseMirrorRootNode(
     doc.getXmlFragment(MIND_CONTENT_FIELD),
     replySchema(),
   );
-  const json = root.toJSON() as { content?: NodeJSON[] };
   return {
     doc,
     root,
-    blocks: json.content ?? [],
     checkRun: readMindCheck(doc.getMap(MIND_SETTINGS_FIELD)),
+  };
+}
+
+/** A file's check document as the Note's schema reads it (#4170). */
+export function parseCheckDoc(state: Uint8Array): ParsedReply & { doc: Y.Doc } {
+  const parsed = parseCheckRoot(state);
+  const json = parsed.root.toJSON() as { content?: NodeJSON[] };
+  return {
+    ...parsed,
+    blocks: json.content ?? [],
   };
 }
 

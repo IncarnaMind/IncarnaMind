@@ -37,7 +37,7 @@ import {
   keyedFormats,
   markValueOf,
 } from "../../../shared/markKeys";
-import { perBlock, perBlockText, perElement } from "../../../shared/memo";
+import { perBlockText, perElement } from "../../../shared/memo";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
@@ -80,6 +80,7 @@ import {
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";
+import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import type { WorkbookCells } from "./verifyTables";
 
 const BREAK = "hardBreak";
@@ -897,26 +898,6 @@ function rowLabelReader(
     onlyLabelsItsRow(cells, column, sentenceOfMark(frame, from, to).sentence.trim());
 }
 
-/**
- * `read` of a top-level Block as the Note's workbook record has it (`perCellWorkbookCells`), kept
- * while the Block stays the same, for each record: a record is written without touching any Block,
- * and `perBlock` alone would keep what the one before it said.
- */
-function perBlockAndRecord<T>(
-  read: (block: Y.XmlElement, workbook: WorkbookCells | null) => T,
-): (block: Y.XmlElement) => T {
-  const kept = perBlock((_block: Y.XmlElement) => new WeakMap<object, { value: T }>());
-  return (block) => {
-    const workbook = perCellWorkbookCells(block.doc);
-    const reads = kept(block);
-    const known = reads.get(workbook ?? NO_WORKBOOK);
-    if (known) return known.value;
-    const value = read(block, workbook);
-    reads.set(workbook ?? NO_WORKBOOK, { value });
-    return value;
-  };
-}
-
 let blockMarkReads = 0;
 
 /**
@@ -925,24 +906,25 @@ let blockMarkReads = 0;
  */
 export const blockMarksRead = (): number => blockMarkReads;
 
-/**
- * Every check's mark in one of the Mind's top-level Blocks, in order. A mark an earlier check left
- * on a workbook row's label isn't one: the label is no item of a check (#3506), so nothing that
- * reads the Note's checks reads it, though it stays in the Note.
- */
-const marksOfBlock = perBlockAndRecord((block, workbook): readonly MarkedSentence[] => {
-  blockMarkReads += 1;
-  const found = new Map<string, MarkedSentence>();
-  for (const { element } of textBlocksOf(block, { charts: true })) {
-    const marks = marksOfElement(element);
-    if (marks.length === 0) continue;
-    const labels = rowLabelReader(element, workbook);
-    for (const mark of marks)
-      if (!found.has(mark.check.id) && !labels?.(mark.from, mark.to))
-        found.set(mark.check.id, mark);
-  }
-  return [...found.values()];
-});
+const marksOfBlock = cachedPerBlockByRow(
+  perCellWorkbookCells,
+  (root, workbook): readonly MarkedSentence[] => {
+    const found = new Map<string, MarkedSentence>();
+    for (const { element } of textBlocksOf(root, { charts: true })) {
+      const marks = marksOfElement(element);
+      if (marks.length === 0) continue;
+      const labels = rowLabelReader(element, workbook);
+      for (const mark of marks)
+        if (!found.has(mark.check.id) && !labels?.(mark.from, mark.to))
+          found.set(mark.check.id, mark);
+    }
+    return [...found.values()];
+  },
+  (mark) => mark.check.id,
+  () => {
+    blockMarkReads += 1;
+  },
+);
 
 /** Every check's mark in one of a Block's paragraphs or charts, in order. */
 const marksOfElement = perElement((element): readonly MarkedSentence[] => {
@@ -1207,35 +1189,42 @@ type CheckedSentence = MarkedSentence & {
   sentences: { from: number; to: number };
 };
 
-const checkedOfBlock = perBlockAndRecord((block, workbook): readonly CheckedSentence[] => {
-  const isPerCellWorkbook = () => workbook !== null;
-  return marksOfBlock(block).map((marked) => {
-    const { element, from, to } = marked;
-    if (element.nodeName === CHART_NODE)
+const checkedOfBlock = cachedPerBlockAndRecord(
+  perCellWorkbookCells,
+  (block, workbook): readonly CheckedSentence[] => {
+    const isPerCellWorkbook = () => workbook !== null;
+    return marksOfBlock(block).map((marked) => {
+      const { element, from, to } = marked;
+      if (element.nodeName === CHART_NODE)
+        return {
+          ...marked,
+          sentence: textOf(element),
+          cited: [],
+          citations: [],
+          sentences: { from: 0, to: 1 },
+        };
+      const { touched, sentence } = sentenceOfMark(
+        claimFrame(element, isPerCellWorkbook),
+        from,
+        to,
+      );
+      const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+      const start = touched[0]?.from ?? 0;
       return {
         ...marked,
-        sentence: textOf(element),
-        cited: [],
-        citations: [],
-        sentences: { from: 0, to: 1 },
+        sentence,
+        cited: touched.flatMap((span) => span.cited),
+        citations: touched.flatMap((span) => span.citations),
+        noteText: textOf(element).slice(start, touched.at(-1)?.to ?? 0),
+        ...(typeof blockId === "string" && { place: { blockId, from: start } }),
+        sentences: {
+          from: Math.min(touched[0]?.from ?? from, from),
+          to: Math.max(touched.at(-1)?.to ?? to, to),
+        },
       };
-    const { touched, sentence } = sentenceOfMark(claimFrame(element, isPerCellWorkbook), from, to);
-    const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-    const start = touched[0]?.from ?? 0;
-    return {
-      ...marked,
-      sentence,
-      cited: touched.flatMap((span) => span.cited),
-      citations: touched.flatMap((span) => span.citations),
-      noteText: textOf(element).slice(start, touched.at(-1)?.to ?? 0),
-      ...(typeof blockId === "string" && { place: { blockId, from: start } }),
-      sentences: {
-        from: Math.min(touched[0]?.from ?? from, from),
-        to: Math.max(touched.at(-1)?.to ?? to, to),
-      },
-    };
-  });
-});
+    });
+  },
+);
 
 /**
  * Each Citation's sentence as checks read it, by the Citation's id: what a person's own check of
