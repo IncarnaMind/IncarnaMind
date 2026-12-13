@@ -1,12 +1,12 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
-import * as Y from "yjs";
-import { longMeetingTranscript } from "../eval/ownAiLive/longMeetingTranscript";
-import { eachCitation } from "../src/core/answers/citedVersions";
-import { MIND_CONTENT_FIELD } from "../src/core/api";
+import {
+  type LongMeetingTranscript,
+  longMeetingTranscript,
+} from "../eval/ownAiLive/longMeetingTranscript";
 import { type MessageKey, type MessageParams, translate } from "../src/shared/i18n";
 import { docxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -95,10 +95,29 @@ const RESULT_KEYS: Readonly<Record<string, MessageKey>> = {
 const t = (key: MessageKey, params?: MessageParams) => translate(LANG, key, params);
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+interface PartSummary {
+  part: string;
+  language: Language;
+  firstAt: number | null;
+  total: number;
+  maxQuiet: number;
+  endScreen: string;
+  stills: string[];
+}
+
 const begun = Date.now();
 const failures: string[] = [];
 let shownWindow: Page | null = null;
 const findings: string[] = [];
+const summaries: PartSummary[] = [];
+
+function recordSummary(entry: Omit<PartSummary, "language">): void {
+  const full: PartSummary = { language: LANG, ...entry };
+  summaries.push(full);
+  note(
+    `SUMMARY ${full.part}: first=${full.firstAt === null ? "-" : `${full.firstAt.toFixed(1)}s`} total=${full.total.toFixed(1)}s maxQuiet=${full.maxQuiet.toFixed(1)}s end="${full.endScreen}" stills=${JSON.stringify(full.stills)}`,
+  );
+}
 
 function note(line: string): void {
   const text = `${((Date.now() - begun) / 1000).toFixed(1).padStart(7)}s ${line}`;
@@ -168,7 +187,10 @@ async function seen(window: Page): Promise<string> {
         .filter((each) => (each as HTMLElement).offsetParent !== null)
         .map((each) => (each.textContent ?? "").trim().replace(/\s+/g, " "))
         .filter(Boolean);
-    const button = shown('[data-testid="note-check-place"] [data-testid="note-check"]')[0] ?? "-";
+    const button =
+      shown('[data-testid="note-check-place"] [data-testid="note-check"] .note-check-words')[0] ??
+      shown('[data-testid="note-check-place"] [data-testid="note-check"]')[0] ??
+      "-";
     const notices = shown('[data-testid="error-notice"]');
     const problems = shown('[data-testid$="-problem"], [role="alert"]').slice(0, 3);
     return `button="${button}" notices=${JSON.stringify(notices)} problems=${JSON.stringify(problems)}`;
@@ -197,6 +219,125 @@ async function tally(scope: Locator): Promise<Record<string, number>> {
 
 const sum = (counts: Record<string, number>) =>
   Object.values(counts).reduce((total, each) => total + each, 0);
+
+/** Reads a check card's row count (`data-count`) by row test id, or 0 when absent. */
+async function cardRowCount(card: Locator, testId: string): Promise<number> {
+  const row = card.getByTestId(testId);
+  if ((await row.count()) === 0) return 0;
+  return Number((await row.first().getAttribute("data-count")) ?? "0");
+}
+
+/** Asserts the Note's Check card rows match the marks visible on screen. */
+async function assertNoteCardMatchesMarks(
+  window: Page,
+  part: string,
+  marks: Record<string, number>,
+): Promise<void> {
+  await closeOverlays(window);
+  await pointAndClick(window, noteCheck(window));
+  const card = window.getByTestId("check-card");
+  await expect(card, `${part}: Check card opens`).toBeVisible({ timeout: 10_000 });
+  const stage = (await card.getByTestId("check-card-head").getAttribute("data-stage")) ?? "";
+  const look = await cardRowCount(card, "health-look");
+  const supportedHead = await cardRowCount(card, "health-supported");
+  const notYetCited = await cardRowCount(card, "health-notYetCited");
+  // Under "clean" (All supported), CheckCardHead's health-supported line already includes citable sentences.
+  const supported = stage === "clean" ? supportedHead : supportedHead + notYetCited;
+  const ownViews = await cardRowCount(card, "health-ownViews");
+  const checking = await cardRowCount(card, "health-checking");
+  const toCheck = await cardRowCount(card, "health-toCheck");
+  const cantCheck = await cardRowCount(card, "health-cantCheck");
+  note(
+    `${part} check-card (${stage}): look=${look}, supported=${supported} (head/row=${supportedHead}, canBeCited=${notYetCited}), ownViews=${ownViews}, checking=${checking}, toCheck=${toCheck}, cantCheck=${cantCheck}`,
+  );
+  const expectedLook = (marks.contradicted ?? 0) + (marks.unsupported ?? 0);
+  expect(checking, `${part}: card shows 0 checking`).toBe(0);
+  expect(look, `${part}: card look count matches contradicted+unsupported marks`).toBe(
+    expectedLook,
+  );
+  expect(supported, `${part}: card supported/can-be-cited matches supported marks`).toBe(
+    marks.supported ?? 0,
+  );
+  expect(ownViews, `${part}: card own-view count matches own-view marks`).toBe(
+    marks["own-view"] ?? 0,
+  );
+  if (stage !== "done" || (marks["not-checked"] ?? 0) === 0) {
+    expect(toCheck + cantCheck, `${part}: card unchecked count matches not-checked marks`).toBe(
+      marks["not-checked"] ?? 0,
+    );
+  }
+  await closeOverlays(window);
+}
+
+/** Exports the Note's AI use statement and asserts its sentence counts equal the Note's marks. */
+async function assertAiUseMatchesMarks(
+  window: Page,
+  part: string,
+  marks: Record<string, number>,
+  options: { stillName?: string; closeAfter?: boolean } = {},
+): Promise<string | null> {
+  await closeOverlays(window);
+  const more = await openExportMore(window);
+  const item = more.getByTestId("export-ai-use-statement");
+  await expect(item, `${part}: AI use statement export menu item`).toBeVisible();
+  await pointAndClick(window, item);
+  const statement = frontMind(window).getByTestId("mind-editor");
+  await expect(statement.locator("table").first(), `${part}: AI use statement opens`).toBeVisible({
+    timeout: 60_000,
+  });
+  let shot: string | null = null;
+  if (options.stillName) {
+    await still(window, options.stillName);
+    shot = `${LANG}-${options.stillName}.png`;
+  }
+  const tables = await statement
+    .locator("table")
+    .evaluateAll((all) =>
+      all.map((table) =>
+        Array.from(table.querySelectorAll("tr")).map((row) =>
+          Array.from(row.querySelectorAll("th, td")).map((cell) => cell.textContent?.trim() ?? ""),
+        ),
+      ),
+    );
+  const countWord = t("aiStatement.sentences.column.count");
+  const counts = tables.find((rows) => rows[0]?.at(-1) === countWord) ?? [];
+  const byLabel: Record<string, number> = {};
+  for (const row of counts.slice(1))
+    byLabel[row[0] ?? ""] = Number((row.at(-1) ?? "0").replace(/[^\d]/g, ""));
+  const label = (key: string) => t(RESULT_KEYS[key] ?? "aiStatement.sentences.supported");
+  const listed = tables.find((rows) => rows[0]?.[0] === t("aiStatement.sentences.column.sentence"));
+  const stated = {
+    supported: byLabel[label("supported")] ?? 0,
+    contradicted: byLabel[label("contradicted")] ?? 0,
+    unsupported: (byLabel[label("notFound")] ?? 0) + (byLabel[label("unsupported")] ?? 0),
+    "own-view": byLabel[label("ownView")] ?? 0,
+    "not-checked": byLabel[label("notChecked")] ?? 0,
+    "needs-recheck": byLabel[label("needsRecheck")] ?? 0,
+  };
+  const onScreen = {
+    supported: marks.supported ?? 0,
+    contradicted: marks.contradicted ?? 0,
+    unsupported: marks.unsupported ?? 0,
+    "own-view": marks["own-view"] ?? 0,
+    "not-checked": marks["not-checked"] ?? 0,
+    "needs-recheck": marks["needs-recheck"] ?? 0,
+  };
+  note(
+    `${part} ai-use: statement ${JSON.stringify(stated)} vs marks ${JSON.stringify(onScreen)}; listed=${listed ? listed.length - 1 : "none"}`,
+  );
+  expect(stated, `${part}: AI use statement counts match the Note's marks`).toEqual(onScreen);
+  if (listed) {
+    expect(listed.length - 1, `${part}: AI use statement lists every marked sentence`).toBe(
+      sum(onScreen),
+    );
+  }
+  await noErrorNotice(window, `${part} ai-use`);
+  if (options.closeAfter !== false) {
+    await window.keyboard.press("ControlOrMeta+w");
+    await sleep(300);
+  }
+  return shot;
+}
 
 /** Undo, then Redo, once, in the editor: logs what each press did and that Redo brings it all back. */
 async function undoRedo(window: Page, part: string, editor: Locator): Promise<void> {
@@ -285,8 +426,8 @@ interface SeenEntry {
   stop: boolean;
 }
 
-async function installRecorder(window: Page): Promise<void> {
-  await window.evaluate(() => {
+async function installRecorder(window: Page, target: "note" | "file" = "note"): Promise<void> {
+  await window.evaluate((mode) => {
     const scope = globalThis as unknown as {
       stressSeen?: SeenEntry[];
       stressTimer?: ReturnType<typeof setInterval>;
@@ -294,22 +435,39 @@ async function installRecorder(window: Page): Promise<void> {
     if (scope.stressTimer) clearInterval(scope.stressTimer);
     const entries: SeenEntry[] = [];
     scope.stressSeen = entries;
+    const visibleFirst = (selector: string): Element | null =>
+      Array.from(document.querySelectorAll(selector)).find(
+        (each) => (each as HTMLElement).offsetParent !== null,
+      ) ?? null;
     const read = () => {
-      const button = document.querySelector(
-        '[data-testid="note-check-place"] [data-testid="note-check"]',
-      );
-      const pane = document.querySelector(
-        '[data-testid="tab-group"][data-focused] [data-testid="mind-pane"]',
-      );
+      const button =
+        mode === "file"
+          ? visibleFirst('[data-testid="file-check"] [data-testid="note-check"]')
+          : visibleFirst('[data-testid="note-check-place"] [data-testid="note-check"]');
+      const wordsEl = button?.querySelector(".note-check-words") ?? button;
+      const pane =
+        mode === "file"
+          ? document.querySelector(
+              '[data-testid="tab-group"][data-focused] [data-testid="file-check-marks"]',
+            )
+          : document.querySelector(
+              '[data-testid="tab-group"][data-focused] [data-testid="mind-pane"]',
+            );
       const marks = pane ? Array.from(pane.querySelectorAll('[data-testid="claim-mark"]')) : [];
+      const stop =
+        mode === "file"
+          ? visibleFirst('[data-testid="file-check"] [data-testid="note-check-stop"]') !== null
+          : visibleFirst('[data-testid="note-check-place"] [data-testid="note-check-stop"]') !==
+            null;
       return {
         state: button?.getAttribute("data-state") ?? "none",
-        words: (button?.textContent ?? "").trim(),
+        words: (wordsEl?.textContent ?? "").trim().replace(/\s+/g, " "),
         marks: marks.length,
         done: marks.filter((mark) => mark.getAttribute("data-check") !== "checking").length,
-        stop: document.querySelector('[data-testid="note-check-stop"]') !== null,
+        stop,
       };
     };
+    entries.push({ at: Date.now(), ...read() });
     scope.stressTimer = setInterval(() => {
       const now = read();
       const last = entries.at(-1);
@@ -322,8 +480,8 @@ async function installRecorder(window: Page): Promise<void> {
         last.stop !== now.stop
       )
         entries.push({ at: Date.now(), ...now });
-    }, 200);
-  });
+    }, 100);
+  }, target);
 }
 
 const recorded = (window: Page) =>
@@ -345,36 +503,63 @@ interface CheckRun {
   stopped: { done: number; total: number; state: string; words: string } | null;
 }
 
-async function noteState(window: Page, mindId: string) {
-  const bridge = await coreOf(window);
-  const [state] = await bridge.evaluate(
-    (core, id) => core.checkStates([{ kind: "note", mindId: id }]),
-    mindId,
-  );
-  return state ?? null;
+function summarizeRecorded(
+  entries: readonly SeenEntry[],
+  started: number,
+  ended: number,
+  baseline: number,
+): Pick<CheckRun, "firstMark" | "progress" | "totals" | "maxQuiet"> {
+  const prior = entries.filter((each) => each.at < started - 50).at(-1);
+  const tail = entries.filter((each) => each.at >= started - 50);
+  const after = prior ? [{ ...prior, at: started }, ...tail] : tail;
+  const first = after.find((each) => each.done > baseline);
+  const pattern = progressPattern();
+  const progress: string[] = [];
+  const totals = new Set<number>();
+  let maxQuiet = 0;
+  for (const [index, entry] of after.entries()) {
+    if (entry.state !== "checking") continue;
+    if (!progress.includes(entry.words)) progress.push(entry.words);
+    const total = pattern.exec(entry.words)?.[2];
+    if (total) totals.add(Number(total));
+    const next = after[index + 1]?.at ?? ended;
+    maxQuiet = Math.max(maxQuiet, next - entry.at);
+  }
+  return {
+    firstMark: first ? Math.max(0, (first.at - started) / 1000) : null,
+    progress,
+    totals: [...totals],
+    maxQuiet: maxQuiet / 1000,
+  };
+}
+
+async function buttonWords(button: Locator): Promise<string> {
+  const inner = button.locator(".note-check-words");
+  const text = (await inner.count()) > 0 ? await inner.innerText() : await button.innerText();
+  return text.replace(/\s+/g, " ").trim();
 }
 
 async function watchCheck(
   window: Page,
-  mindId: string,
   press: () => Promise<void>,
   { stopAt, timeout = CHECK_WAIT }: { stopAt?: number; timeout?: number } = {},
 ): Promise<CheckRun> {
-  await installRecorder(window);
-  await sleep(300);
-  const baseline = (await recorded(window)).at(-1)?.done ?? 0;
+  await installRecorder(window, "note");
+  await sleep(150);
+  const beforeEntry = (await recorded(window)).at(-1);
+  const baseline = beforeEntry?.done ?? 0;
+  const beforeState = beforeEntry?.state ?? "none";
   const started = Date.now();
   await press();
   let stopped: CheckRun["stopped"] = null;
+  let ended = 0;
   for (;;) {
     if (Date.now() - started > timeout)
       throw new Error(`the Check still ran after ${Math.round(timeout / 1000)}s`);
-    const state = await noteState(window, mindId);
     const entries = await recorded(window);
-    const last = entries.at(-1);
-    const sawChecking = entries.some((each) => each.state === "checking");
-    // The button's "N of M" counts the Note's sentences; the core's count grows as sentences are
-    // handed out, so a third is judged on the button.
+    const after = entries.filter((each) => each.at >= started - 50);
+    const last = after.at(-1) ?? entries.at(-1);
+    const sawChecking = after.some((each) => each.state === "checking");
     const shown = last?.state === "checking" ? progressPattern().exec(last.words) : null;
     const shownDone = Number(shown?.[1] ?? 0);
     const shownTotal = Number(shown?.[2] ?? 0);
@@ -383,56 +568,82 @@ async function watchCheck(
       await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking", {
         timeout: 60_000,
       });
-      await sleep(1000);
-      note(
-        `core count when Stop was pressed: ${JSON.stringify(state && { kind: state.kind, done: state.done, total: state.total })}`,
-      );
+      await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
+      ended = Date.now();
+      await sleep(600);
       stopped = {
         done: shownDone,
         total: shownTotal,
         state: (await noteCheck(window).getAttribute("data-state")) ?? "none",
-        words: (await noteCheck(window).innerText()).replace(/\s+/g, " "),
+        words: await buttonWords(noteCheck(window)),
       };
       break;
     }
-    const endedFresh =
-      state?.kind === "checked" &&
-      state.checkedAt !== null &&
-      Date.parse(state.checkedAt) >= started - 1000;
+    const progressed =
+      sawChecking ||
+      (last !== undefined &&
+        (last.done > baseline || (last.state !== beforeState && last.state !== "check")));
     if (
-      (sawChecking || endedFresh) &&
+      progressed &&
       last &&
       last.state !== "checking" &&
-      state?.kind !== "checking"
-    )
+      !last.stop &&
+      Date.now() - last.at >= 400
+    ) {
+      ended = last.at;
       break;
-    await sleep(500);
+    }
+    await sleep(200);
   }
-  const ended = Date.now();
-  await sleep(600);
-  const entries = (await recorded(window)).filter((each) => each.at >= started - 50);
-  const first = entries.find((each) => each.done > baseline);
-  const pattern = progressPattern();
-  const progress: string[] = [];
-  const totals = new Set<number>();
-  let maxQuiet = 0;
-  for (const [index, entry] of entries.entries()) {
-    if (entry.state !== "checking") continue;
-    if (!progress.includes(entry.words)) progress.push(entry.words);
-    const total = pattern.exec(entry.words)?.[2];
-    if (total) totals.add(Number(total));
-    const next = entries[index + 1]?.at ?? ended;
-    maxQuiet = Math.max(maxQuiet, next - entry.at);
-  }
+  await sleep(300);
+  const entries = await recorded(window);
+  const summary = summarizeRecorded(entries, started, ended, baseline);
   return {
-    seconds: (ended - started) / 1000,
-    firstMark: first ? (first.at - started) / 1000 : null,
+    seconds: Math.max(0, (ended - started) / 1000),
+    ...summary,
     endState: (await noteCheck(window).getAttribute("data-state")) ?? "none",
-    endWords: (await noteCheck(window).innerText()).replace(/\s+/g, " "),
-    progress,
-    totals: [...totals],
-    maxQuiet: maxQuiet / 1000,
+    endWords: await buttonWords(noteCheck(window)),
     stopped,
+  };
+}
+
+async function watchFileCheck(
+  window: Page,
+  check: Locator,
+  { timeout = CHECK_WAIT }: { timeout?: number } = {},
+): Promise<CheckRun> {
+  await installRecorder(window, "file");
+  await sleep(150);
+  const baseline = (await recorded(window)).at(-1)?.done ?? 0;
+  const started = Date.now();
+  await pointAndClick(window, check);
+  let ended = 0;
+  for (;;) {
+    if (Date.now() - started > timeout)
+      throw new Error(`the file Check still ran after ${Math.round(timeout / 1000)}s`);
+    const entries = await recorded(window);
+    const after = entries.filter((each) => each.at >= started - 50);
+    const last = after.at(-1) ?? entries.at(-1);
+    const settledState =
+      last !== undefined &&
+      last.state !== "check" &&
+      last.state !== "checking" &&
+      last.state !== "none" &&
+      !last.stop;
+    if (settledState && Date.now() - last.at >= 200) {
+      ended = last.at;
+      break;
+    }
+    await sleep(150);
+  }
+  const entries = await recorded(window);
+  const summary = summarizeRecorded(entries, started, ended, baseline);
+  return {
+    seconds: Math.max(0, (ended - started) / 1000),
+    ...summary,
+    endState: (await check.getAttribute("data-state")) ?? "none",
+    endWords: await buttonWords(check),
+    stopped: null,
   };
 }
 
@@ -529,7 +740,8 @@ function bigNoteClaims(corpus: JourneyCorpus): { text: string; kind: Kind }[] {
         "The 09:15 Kestrel Bay crossing carried 295 passengers on average in Q3.",
         "The 09:15 Kestrel Bay crossing departed late on 14% of weekdays.",
       ];
-  for (const fact of facts) add("supported", fact);
+  for (const fact of facts)
+    add(fact === corpus.pdfCapitalQuote ? "contradicted" : "supported", fact);
   for (let i = 0; i < 55; i += 1) {
     const p = pageAt(i, 37, 0);
     add(
@@ -899,8 +1111,93 @@ function splitFillers(from: number, n: number, salt: number): string[] {
   });
 }
 
-/** The scanned Final Account of the #4357 case: before-phase 2, the figure read with "£2.4" unsure. */
-function finalAccountLines(): string[] {
+const SPLIT_VOCAB_ZH = [
+  "港口",
+  "潮位",
+  "引航",
+  "加注",
+  "冷箱",
+  "堆场",
+  "岸桥",
+  "轨道",
+  "护舷",
+  "疏浚",
+  "系泊",
+  "系船柱",
+  "码头",
+  "前沿",
+  "门机",
+  "绑扎",
+  "理货",
+  "舱单",
+  "海关",
+  "保税",
+  "托盘",
+  "叉车",
+  "拖车",
+  "闸口",
+  "集卡",
+  "排队",
+  "气象",
+  "涌浪",
+  "浓雾",
+  "能见度",
+  "测深",
+  "航道",
+  "浮标",
+  "航标灯",
+  "拖轮",
+  "缆绳",
+  "班次",
+  "排班",
+  "安全",
+  "演练",
+  "巡检",
+  "压载",
+  "舱口",
+  "货载",
+  "船舶",
+  "吃水",
+  "锚地",
+  "浮桥",
+  "滑道",
+  "绞车",
+  "电缆",
+  "信号",
+  "雷达",
+];
+
+function splitFillersZh(from: number, n: number, salt: number): string[] {
+  let state = 12345;
+  const rnd = () => {
+    state = (state * 1103515245 + 12345) & 0x7fffffff;
+    return state;
+  };
+  return Array.from({ length: n }, (_, i) => {
+    state = (salt * 1000 + from + i) * 7919 + 17;
+    const sentences: string[] = [];
+    for (let s = 0; s < 8; s += 1) {
+      const words: string[] = [];
+      for (let w = 0; w < 8; w += 1)
+        words.push(SPLIT_VOCAB_ZH[rnd() % SPLIT_VOCAB_ZH.length] ?? "潮位");
+      sentences.push(`${words.join("")}正常。`);
+    }
+    return sentences.join("");
+  });
+}
+
+/** The scanned Final Account of the #4357 case: before-phase 2, the figure read with "£2.4" / "240万" unsure. */
+function finalAccountLines(zh: boolean): string[] {
+  if (zh) {
+    return [
+      "# 港口工程评审——决算报告",
+      ...splitFillersZh(100, 2, 2),
+      "工程已于2026年10月18日按期移交港务长。",
+      ...splitFillersZh(0, 4, 1),
+      "4号泊位岸电改造工程决算造价为240万英镑。",
+      ...splitFillersZh(200, 6, 3),
+    ];
+  }
   return [
     "# Harbour Programme Review — Final Account",
     ...splitFillers(100, 2, 2),
@@ -909,6 +1206,142 @@ function finalAccountLines(): string[] {
     "The Berth 4 shore-power upgrade cost £2.4 million.",
     ...splitFillers(200, 6, 3),
   ];
+}
+
+/** A 60-minute Simplified Chinese Transcript matching longMeetingTranscript(60)'s shape (386 lines, 3 planted facts). */
+function longMeetingTranscriptFor(zh: boolean): LongMeetingTranscript {
+  if (!zh) return longMeetingTranscript(60);
+  const enRef = longMeetingTranscript(60);
+  const totalLines = enRef.lines.length;
+  const topics = [
+    "承运商接入",
+    "退货门户系统",
+    "司机端新版本",
+    "供应商评分卡",
+    "托盘追踪试点",
+    "周末轮班表",
+    "发票积压清理",
+    "安全审计整改",
+    "客户满意度调研",
+    "季度需求预测",
+    "新员工培训计划",
+    "装卸泊位排程",
+  ];
+  const items = [
+    "标签打印机",
+    "手持扫描枪",
+    "加班预算",
+    "承运协议",
+    "交接班记录",
+    "货损报告",
+    "新拣货路线",
+    "装卸门维修",
+    "温控日志",
+    "入职核对单",
+    "备件采购单",
+    "看板权限",
+  ];
+  const teams = [
+    "财务部",
+    "采购部",
+    "夜班组",
+    "客服部",
+    "信息部",
+    "现场运营",
+    "人力部",
+    "运输规划",
+  ];
+  const days = ["周一", "周二", "周三", "周四", "周五"];
+  const people = ["林静", "陈涛", "周敏"];
+  const rnd = seeded(4341 + 60);
+  const pick = <T>(list: readonly T[]): T => list[rnd() % list.length] as T;
+  const mine = [
+    (s: Record<string, string | number>) =>
+      `好的，接下来看${s.topic}：${s.other}，本周${s.item}推进到哪一步了？`,
+    (s: Record<string, string | number>) =>
+      `按你的意思，${s.topic}进度正常，但${s.item}还需要${s.team}拍板。`,
+    (s: Record<string, string | number>) =>
+      `关于${s.item}能给个更准确的数字吗，上次报的是${s.num}，想确认有没有变化。`,
+    (s: Record<string, string | number>) =>
+      `有道理，那我们把${s.topic}留在${s.day}的清单里，听听${s.team}对${s.item}的意见。`,
+    (s: Record<string, string | number>) =>
+      `我昨天和${s.team}沟通过，如果不调整，${s.item}可能会延期${s.num}天。`,
+    (s: Record<string, string | number>) =>
+      `好，我记下来：${s.other}负责${s.item}，我们${s.day}再复盘${s.topic}。`,
+  ];
+  const theirs = [
+    (s: Record<string, string | number>) =>
+      `我是${s.self}，${s.topic}这周关闭了${s.num}张工单，其余还在等${s.team}反馈。`,
+    (s: Record<string, string | number>) =>
+      `我觉得真正的风险在${s.item}，要是${s.team}排不出人手，${s.topic}会耽误${s.num}天。`,
+    (s: Record<string, string | number>) =>
+      `从现有数据看，${s.topic}比计划超出约${s.pct}%，主要是${s.item}造成的。`,
+    (s: Record<string, string | number>) =>
+      `我可以接手${s.item}，${s.day}前给${s.team}发一份简报，统一大家的口径。`,
+    (s: Record<string, string | number>) =>
+      `我和${s.other}${s.day}检查过${s.item}，实际情况比报告里写的稳妥得多。`,
+    (s: Record<string, string | number>) =>
+      `我们在两个站点试用了${s.item}的新流程，差错率降到了${s.pct}%左右。`,
+  ];
+  const lines: string[] = [];
+  let topic = pick(topics);
+  for (let index = 0; index < totalLines; index += 1) {
+    if (index % 12 === 0) topic = pick(topics);
+    const self = people[Math.floor(index / 2) % people.length] ?? "林静";
+    const other = pick(people.filter((p) => p !== self));
+    const slots = {
+      topic,
+      item: pick(items),
+      team: pick(teams),
+      day: pick(days),
+      num: 3 + (rnd() % 38),
+      pct: 2 + (rnd() % 17),
+      self,
+      other,
+    };
+    const templates = index % 2 === 0 ? mine : theirs;
+    lines.push(templates[(index + (rnd() % templates.length)) % templates.length]?.(slots) ?? "");
+  }
+  const planted = [
+    {
+      id: "first-third" as const,
+      third: 0,
+      side: "me" as const,
+      text: "趁还没忘先定下来：波尔图仓库启用日期推迟到3月9日，因为消防验收改期了。",
+      keyPhrases: ["波尔图", "3月9日"],
+    },
+    {
+      id: "middle-third" as const,
+      third: 1,
+      side: "them" as const,
+      text: "林静补充一下，艾莎会在4月22日前把修订后的供应商合同发给全部三家承运商。",
+      keyPhrases: ["艾莎", "供应商合同", "4月22日"],
+    },
+    {
+      id: "last-third" as const,
+      third: 2,
+      side: "them" as const,
+      text: "陈涛确认，我们一致同意取消格但斯克试点，把14万欧元预算转投利兹扩建项目。",
+      keyPhrases: ["格但斯克", "14万欧元"],
+    },
+  ];
+  const facts = planted.map((fact) => {
+    const parity = fact.side === "me" ? 0 : 1;
+    const last = lines.length - 1;
+    let at = Math.round((lines.length * (2 * fact.third + 1)) / 6);
+    if (at % 2 !== parity) at += 1;
+    at = Math.min(at, last % 2 === parity ? last : last - 1);
+    lines[at] = fact.text;
+    return { ...fact, lineIndex: at };
+  });
+  return {
+    minutes: 60,
+    lines,
+    me: lines.filter((_, index) => index % 2 === 0),
+    them: lines.filter((_, index) => index % 2 === 1),
+    words: lines.reduce((total, line) => total + line.length, 0),
+    facts,
+  };
 }
 
 async function programShim(bin: string): Promise<string> {
@@ -995,12 +1428,6 @@ async function installSpeech(app: ElectronApplication): Promise<void> {
   }, 16_000);
 }
 
-const normalized = (text: string) =>
-  text
-    .replace(/\s+/g, " ")
-    .replace(/^["“”'‘’\s]+|["“”'‘’.!?。！？\s]+$/gu, "")
-    .toLowerCase();
-
 // ---------------------------------------------------------------------------------------------
 
 test.use({ trace: "off" });
@@ -1020,7 +1447,7 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
   const zh = LANG === "zh-CN";
 
   // -------------------------------------------------------------------------------------------
-  // The User's own Claude Code: parts 1 to 5 and the export.
+  // The User's own Claude Code: parts 1 to 5.
   const mainParts: Part[] = ["big-note", "one-sentence", "file-refs", "scanned", "long-meeting"];
   if (mainParts.some(wants)) {
     const dataDir = await temp();
@@ -1028,15 +1455,16 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
     const bin = await temp();
     const scenarioDir = await temp();
     const claude = await programShim(bin);
-    const transcript = longMeetingTranscript(60);
+    const transcript = longMeetingTranscriptFor(zh);
+    const scanFigure = zh ? "240万" : "£2.4";
     const scanScript = join(sources, "scans.json");
     await writeFile(
       scanScript,
       JSON.stringify({
         pages: {
           "1": {
-            lines: finalAccountLines().map((line) =>
-              line.includes("£2.4") ? { text: line, unsure: ["£2.4"] } : line,
+            lines: finalAccountLines(zh).map((line) =>
+              line.includes(scanFigure) ? { text: line, unsure: [scanFigure] } : line,
             ),
           },
         },
@@ -1107,25 +1535,53 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           const editor = frontMind(window).getByTestId("mind-editor");
           await expect(editor).toBeVisible();
           note(`before: ${await seen(window)}`);
-          const run = await watchCheck(window, bigNoteId, () => checkNote(window));
+          const run = await watchCheck(window, () => checkNote(window));
           logRun("big-note run A", run);
           const marks = await tally(frontMind(window));
+          const endScreen = await seen(window);
           note(
             `big-note run A marks (${sum(marks)} of ${claims.length}): ${JSON.stringify(marks)}`,
           );
-          note(`big-note run A end: ${await seen(window)}`);
+          note(`big-note run A end: ${endScreen}`);
+          {
+            const want: Record<Kind, string> = {
+              supported: "supported",
+              contradicted: "contradicted",
+              notFound: "unsupported",
+              ownView: "own-view",
+            };
+            const got = await frontMind(window)
+              .getByTestId("claim-mark")
+              .evaluateAll((list) => list.map((mark) => mark.getAttribute("data-check") ?? "none"));
+            if (got.length === claims.length)
+              claims.forEach((claim, i) => {
+                if (want[claim.kind] !== got[i])
+                  note(
+                    `big-note MISMATCH ${i}: planted ${claim.kind}, marked ${got[i]}: ${claim.text}`,
+                  );
+              });
+            else note(`big-note: ${got.length} marks for ${claims.length} claims, no order match`);
+          }
           await still(window, "01-big-note-checked");
           expect(run.endState, "the Check ends without failing").not.toBe("failed");
           expect(run.maxQuiet, "never Checking with nothing moving for 30 s").toBeLessThan(30);
-          expect(sum(marks), "the checked sentences carry marks").toBeGreaterThan(0);
-          if ((marks.checking ?? 0) > 0)
-            throw new Error(`${marks.checking} marks still say checking after the run ended`);
-          if (sum(marks) < claims.length)
-            finding(
-              `big-note: ${claims.length - sum(marks)} of ${claims.length} sentences have no mark after one Check`,
-            );
-          await undoRedo(window, "big-note", editor);
-          await noErrorNotice(window, "big-note");
+          expect(sum(marks), "every sentence carries a mark").toBe(claims.length);
+          expect(marks.checking ?? 0, "no mark stays checking").toBe(0);
+          await assertNoteCardMatchesMarks(window, "big-note run A", marks);
+          const aiShot = await assertAiUseMatchesMarks(window, "big-note run A", marks, {
+            stillName: "12-ai-use-statement",
+          });
+          await openNoteIn(window, bigFolder, bigNoteId);
+          await undoRedo(window, "big-note run A", frontMind(window).getByTestId("mind-editor"));
+          await noErrorNotice(window, "big-note run A");
+          recordSummary({
+            part: "big-note",
+            firstAt: run.firstMark,
+            total: run.seconds,
+            maxQuiet: run.maxQuiet,
+            endScreen,
+            stills: [`${LANG}-01-big-note-checked.png`, ...(aiShot ? [aiShot] : [])],
+          });
         });
       }
 
@@ -1144,28 +1600,40 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           await closeOverlays(window);
           await openNoteIn(window, bigFolder, copyId);
           await checkConfig(scenarioDir, { batchDelayMs: 1500 });
-          const first = await watchCheck(window, copyId, () => checkNote(window), {
+          const first = await watchCheck(window, () => checkNote(window), {
             stopAt: 1 / 3,
-          });
-          await checkConfig(scenarioDir, null);
+          }).finally(() => checkConfig(scenarioDir, null));
           logRun("big-note run B before Stop", first);
           if (!first.stopped) throw new Error("the run ended before a third was done");
           note(
             `big-note run B: Stop pressed at ${first.stopped.done}/${first.stopped.total}; button then ${first.stopped.state} "${first.stopped.words}"`,
           );
           const afterStop = await tally(frontMind(window));
-          const stateAfterStop = await noteState(window, copyId);
+          const stopScreen = await seen(window);
           note(
-            `big-note run B after Stop: marks ${JSON.stringify(afterStop)}; core ${JSON.stringify(stateAfterStop)}`,
+            `big-note run B after Stop: marks (${sum(afterStop)}) ${JSON.stringify(afterStop)}; ${stopScreen}`,
           );
           await still(window, "02-big-note-stopped");
           expect(first.stopped.state, "Stop ends the run").not.toBe("checking");
+          expect(sum(afterStop), "Stop leaves marks already checked").toBeGreaterThan(0);
+          expect(sum(afterStop), "Stop halts before checking every sentence").toBeLessThan(
+            claims.length,
+          );
+          recordSummary({
+            part: "big-note-stop",
+            firstAt: first.firstMark,
+            total: first.seconds,
+            maxQuiet: first.maxQuiet,
+            endScreen: stopScreen,
+            stills: [`${LANG}-02-big-note-stopped.png`],
+          });
           let via = "";
-          const second = await watchCheck(window, copyId, async () => {
+          const second = await watchCheck(window, async () => {
             via = await pressCheckOrNew(window);
           });
           logRun(`big-note run B after Stop, checked again from ${via}`, second);
           const marks = await tally(frontMind(window));
+          const endScreen = await seen(window);
           note(`big-note run B marks at the end (${sum(marks)}): ${JSON.stringify(marks)}`);
           await still(window, "03-big-note-rest-checked");
           const firstTotal = first.stopped.total;
@@ -1175,10 +1643,24 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           );
           expect(second.endState).not.toBe("failed");
           expect(second.maxQuiet, "never Checking with nothing moving for 30 s").toBeLessThan(30);
+          expect(sum(marks), "checking the rest marks every sentence").toBe(claims.length);
+          expect(marks.checking ?? 0, "no mark stays checking").toBe(0);
           if (secondTotal > 0)
             expect(secondTotal, "only the sentences left are checked").toBeLessThan(firstTotal);
           else finding("big-note run B: the second run never showed a count of what it checks");
+          await assertNoteCardMatchesMarks(window, "big-note run B", marks);
+          await assertAiUseMatchesMarks(window, "big-note run B", marks);
+          await openNoteIn(window, bigFolder, copyId);
+          await undoRedo(window, "big-note run B", frontMind(window).getByTestId("mind-editor"));
           await noErrorNotice(window, "big-note run B");
+          recordSummary({
+            part: "big-note-rest",
+            firstAt: second.firstMark,
+            total: second.seconds,
+            maxQuiet: second.maxQuiet,
+            endScreen,
+            stills: [`${LANG}-03-big-note-rest-checked.png`],
+          });
         });
       }
 
@@ -1188,8 +1670,6 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           if (!bigNoteId) throw new Error("the big Note wasn't made");
           await closeOverlays(window);
           await openNoteIn(window, bigFolder, bigNoteId);
-          const editor = frontMind(window).getByTestId("mind-editor");
-          // The marks a person sees: those needing a look; a Supported one stays quiet (#3358).
           const marks = frontMind(window).locator('[data-testid="claim-mark"]:not([data-quiet])');
           const count = await marks.count();
           note(`one-sentence: ${count} marks show on the page`);
@@ -1197,6 +1677,9 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           const actions = card.locator(
             '[data-testid="claim-check-now"], [data-testid="claim-check-again"], [data-testid="claim-search-all"]',
           );
+          const partStarted = Date.now();
+          let firstMark: number | null = null;
+          let maxQuiet = 0;
           let checked = 0;
           let without = 0;
           const stuck: string[] = [];
@@ -1238,6 +1721,8 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
               await sleep(150);
             }
             const seconds = (Date.now() - started) / 1000;
+            if (firstMark === null) firstMark = (Date.now() - partStarted) / 1000;
+            maxQuiet = Math.max(maxQuiet, seconds);
             const reason = (
               await card
                 .getByTestId("claim-reason")
@@ -1256,12 +1741,29 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             if (checked === 1) await still(window, "04-one-sentence-first");
             await closeOverlays(window);
           }
+          const total = (Date.now() - partStarted) / 1000;
+          const endMarks = await tally(frontMind(window));
+          const endScreen = await seen(window);
           note(`one-sentence: ${checked} checked, ${without} marks offered no check of their own`);
           await still(window, "05-one-sentence-done");
           expect(stuck, "no one-sentence check stays checking").toEqual([]);
           expect(checked, "20 sentences were checked one by one").toBe(20);
-          await undoRedo(window, "one-sentence", editor);
+          expect(sum(endMarks), "all 200 sentences stay marked").toBe(claims.length);
+          expect(endMarks.checking ?? 0, "no mark stays checking").toBe(0);
+          expect(maxQuiet, "no single check stays quiet for 30 s").toBeLessThan(30);
+          await assertNoteCardMatchesMarks(window, "one-sentence", endMarks);
+          await assertAiUseMatchesMarks(window, "one-sentence", endMarks);
+          await openNoteIn(window, bigFolder, bigNoteId);
+          await undoRedo(window, "one-sentence", frontMind(window).getByTestId("mind-editor"));
           await noErrorNotice(window, "one-sentence");
+          recordSummary({
+            part: "one-sentence",
+            firstAt: firstMark,
+            total,
+            maxQuiet,
+            endScreen,
+            stills: [`${LANG}-04-one-sentence-first.png`, `${LANG}-05-one-sentence-done.png`],
+          });
         });
       }
 
@@ -1307,69 +1809,112 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
                   .first()
                   .getByTestId("note-check");
                 await expect(check).toBeVisible({ timeout: 30_000 });
-                const started = Date.now();
-                await pointAndClick(window, check);
-                await expect(check).not.toHaveAttribute("data-state", /^(check|checking)$/, {
-                  timeout: CHECK_WAIT,
-                });
-                const seconds = (Date.now() - started) / 1000;
+                const run = await watchFileCheck(window, check);
+                logRun(`file-refs ${file.name}`, run);
                 const card = window.getByTestId("file-check-card");
                 if (!(await card.isVisible())) await pointAndClick(window, check);
                 await expect(card).toBeVisible({ timeout: 10_000 });
-                const state = await check.getAttribute("data-state");
+                const initialToCheck = await cardRowCount(card, "file-health-toCheck");
+                if (initialToCheck > 0) {
+                  finding(
+                    `file-refs ${file.name}: card showed ${initialToCheck} not checked yet immediately after Check finished (button="${await buttonWords(check)}")`,
+                  );
+                  await expect
+                    .poll(() => cardRowCount(card, "file-health-toCheck"), { timeout: 5000 })
+                    .toBe(0);
+                }
+                const state = (await check.getAttribute("data-state")) ?? "none";
+                const endWords = await buttonWords(check);
                 const leftOut = window.getByTestId("file-check-references-left-out");
                 const leftOutWords = (await leftOut.isVisible())
                   ? (await leftOut.innerText()).trim()
                   : "(none)";
                 const items = REAL ? "-" : String(await rounds());
-                const marks = await tally(
-                  window.locator('[data-testid="tab-group"][data-focused]'),
+                const fileMarksScope = window.locator(
+                  '[data-testid="tab-group"][data-focused] [data-testid="file-check-marks"]',
                 );
+                const marks = await tally(fileMarksScope);
+                const cardLook = await cardRowCount(card, "file-health-look");
+                const cardSupported =
+                  (await cardRowCount(card, "file-health-supported")) +
+                  (await cardRowCount(card, "file-health-notYetCited"));
+                const cardChecking = await cardRowCount(card, "file-health-checking");
+                const cardToCheck = await cardRowCount(card, "file-health-toCheck");
+                const cardText = (await card.innerText()).replace(/\s+/g, " ").slice(0, 300);
                 note(
-                  `file-refs ${file.name}: ${seconds.toFixed(1)}s to ${state} "${(await check.innerText()).replace(/\s+/g, " ")}"; ${REAL ? "" : `stand-in rounds with sentences so far ${items}; `}count line: ${leftOutWords}; marks ${JSON.stringify(marks)}`,
+                  `file-refs ${file.name}: ${run.seconds.toFixed(1)}s to ${state} "${endWords}"; ${REAL ? "" : `stand-in rounds with sentences so far ${items}; `}count line: ${leftOutWords}; card look=${cardLook} supported=${cardSupported} checking=${cardChecking} toCheck=${cardToCheck}; marks ${JSON.stringify(marks)}`,
                 );
-                note(
-                  `file-refs ${file.name} card: ${(await card.innerText()).replace(/\s+/g, " ").slice(0, 300)}`,
-                );
+                note(`file-refs ${file.name} card: ${cardText}`);
                 await still(window, `06-file-refs-${file.entries}`);
                 expect(state, `${file.name}: its Check finished`).not.toBe("failed");
+                expect(run.maxQuiet, `${file.name}: never quiet for 30 s`).toBeLessThan(30);
+                expect(marks.checking ?? 0, `${file.name}: no mark stays checking`).toBe(0);
+                expect(cardChecking, `${file.name}: card shows 0 checking`).toBe(0);
+                expect(cardToCheck, `${file.name}: card shows 0 not checked yet`).toBe(0);
+                expect(
+                  cardLook,
+                  `${file.name}: card look count matches contradicted+unsupported marks`,
+                ).toBe((marks.contradicted ?? 0) + (marks.unsupported ?? 0));
+                expect(
+                  cardLook + cardSupported,
+                  `${file.name}: card counts all 60 prose sentences`,
+                ).toBe(60);
+                expect(
+                  sum(marks),
+                  `${file.name}: every prose sentence carries a mark`,
+                ).toBeGreaterThanOrEqual(60);
+                if ((marks.supported ?? 0) !== cardSupported) {
+                  finding(
+                    `file-refs ${file.name}: ${marks.supported ?? 0} supported marks beside text vs ${cardSupported} in Check card`,
+                  );
+                }
+                const stills = [`${LANG}-06-file-refs-${file.entries}.png`];
+                let endScreen = `button="${endWords}" leftOut="${leftOutWords}"`;
                 const line = window.getByTestId("references-line");
                 if (file.entries === 0) {
                   expect(leftOutWords, "a file with no reference list has no count line").toBe(
                     "(none)",
                   );
                   expect(await line.isVisible(), "no references row without a list").toBe(false);
-                  continue;
-                }
-                const wanted = t("references.leftOut", { count: file.entries });
-                if (leftOutWords !== wanted)
-                  finding(
-                    `file-refs ${file.name}: count line reads "${leftOutWords}", the list has ${file.entries} entries ("${wanted}")`,
+                } else {
+                  const wanted = t("references.leftOut", { count: file.entries });
+                  expect(leftOutWords, `${file.name}: exact left-out reference count`).toBe(wanted);
+                  await expect(line).toBeVisible();
+                  const press = line.getByTestId("references-check");
+                  await expect(press).toBeVisible();
+                  await expect(press).toBeEnabled();
+                  const sends = (
+                    await line
+                      .getByTestId("references-sends")
+                      .innerText({ timeout: 2000 })
+                      .catch(() => "")
+                  )
+                    .replace(/\s+/g, " ")
+                    .trim();
+                  const lookStarted = Date.now();
+                  await pointAndClick(window, press);
+                  const done = line.getByTestId("references-done");
+                  await expect(done).toBeVisible({ timeout: 5 * MINUTE });
+                  const doneText = (await done.innerText()).replace(/\s+/g, " ").trim();
+                  const lookSeconds = (Date.now() - lookStarted) / 1000;
+                  note(
+                    `file-refs ${file.name}: the references row's own press ("${sends}") → "${doneText}" in ${lookSeconds.toFixed(1)}s`,
                   );
-                expect(
-                  leftOutWords,
-                  "the card says how many reference entries are left out",
-                ).toMatch(/\d/);
-                await expect(line).toBeVisible();
-                const press = line.getByTestId("references-check");
-                await expect(press).toBeVisible();
-                await expect(press).toBeEnabled();
-                const sends = (
-                  await line
-                    .getByTestId("references-sends")
-                    .innerText({ timeout: 2000 })
-                    .catch(() => "")
-                )
-                  .replace(/\s+/g, " ")
-                  .trim();
-                const lookStarted = Date.now();
-                await pointAndClick(window, press);
-                const done = line.getByTestId("references-done");
-                await expect(done).toBeVisible({ timeout: 5 * MINUTE });
-                note(
-                  `file-refs ${file.name}: the references row's own press ("${sends}") → "${(await done.innerText()).replace(/\s+/g, " ")}" in ${((Date.now() - lookStarted) / 1000).toFixed(1)}s`,
-                );
-                await still(window, `07-file-refs-${file.entries}-looked-up`);
+                  expect(doneText, `${file.name}: reference lookup counts all entries`).toContain(
+                    String(file.entries),
+                  );
+                  await still(window, `07-file-refs-${file.entries}-looked-up`);
+                  stills.push(`${LANG}-07-file-refs-${file.entries}-looked-up.png`);
+                  endScreen = `${endScreen} lookup="${doneText}" (${lookSeconds.toFixed(1)}s)`;
+                }
+                recordSummary({
+                  part: `file-refs-${file.entries}`,
+                  firstAt: run.firstMark,
+                  total: run.seconds,
+                  maxQuiet: run.maxQuiet,
+                  endScreen,
+                  stills,
+                });
               }
             } finally {
               await checkConfig(scenarioDir, null);
@@ -1385,53 +1930,80 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
         await step("part 4 scanned: the Final Account's unsure figure", async () => {
           const dir = join(sources, "berth4");
           await mkdir(dir, { recursive: true });
-          const scan = join(dir, "Final-Account.pdf");
+          const scan = join(dir, zh ? "决算报告.pdf" : "Final-Account.pdf");
           await writeFile(
             scan,
             buildPdf([
-              { scan: readFileSync(resolve(__dirname, "../tests/fixtures/scans/en-clean.jpg")) },
+              {
+                scan: readFileSync(
+                  resolve(
+                    __dirname,
+                    `../tests/fixtures/scans/${zh ? "zh-clean.jpg" : "en-clean.jpg"}`,
+                  ),
+                ),
+              },
             ]),
           );
           const paths = [scan];
           for (let i = 1; i <= 3; i += 1) {
-            const path = join(dir, `Estimate-${i}.md`);
+            const path = join(dir, zh ? `成本估算-${i}.md` : `Estimate-${i}.md`);
             await writeFile(
               path,
-              `# Cost Estimate ${i}\n\nThe Berth 4 shore-power upgrade cost £3.${i} million according to the 2025 estimate, and the estimate was approved.\n`,
+              zh
+                ? `# 成本估算 ${i}\n\n根据2025年估算，4号泊位岸电改造工程造价为3${i}0万英镑，该估算已获批准。\n`
+                : `# Cost Estimate ${i}\n\nThe Berth 4 shore-power upgrade cost £3.${i} million according to the 2025 estimate, and the estimate was approved.\n`,
             );
             paths.push(path);
           }
           const folder = zh ? "4号泊位工程" : "Berth 4 programme";
           const folderId = await folderWith(window, folder, paths);
           await documentsRead(window, 4, "the scanned Final Account and three Estimates");
-          const target = "The Berth 4 shore-power upgrade cost £2.4 million.";
-          const sentences = [
-            "Handover to the harbour master took place on schedule on 18 October 2026.",
-            target,
-            "The 2025 estimate put the Berth 4 shore-power upgrade at £3.1 million.",
-            "The Final Account was signed by the harbour programme board.",
-            "We think the shore-power cabinets should be inspected again next spring.",
-          ];
+          const target = zh
+            ? "4号泊位岸电改造工程决算造价为240万英镑。"
+            : "The Berth 4 shore-power upgrade cost £2.4 million.";
+          const sentences = zh
+            ? [
+                "工程已于2026年10月18日按期移交港务长。",
+                target,
+                "2025年估算将4号泊位岸电改造工程造价定为310万英镑。",
+                "港口工程委员会已签署决算报告。",
+                "我们认为明年春天应当再次检查岸电配电柜。",
+              ]
+            : [
+                "Handover to the harbour master took place on schedule on 18 October 2026.",
+                target,
+                "The 2025 estimate put the Berth 4 shore-power upgrade at £3.1 million.",
+                "The Final Account was signed by the harbour programme board.",
+                "We think the shore-power cabinets should be inspected again next spring.",
+              ];
           const id = await writeNote(
             window,
             zh ? "4号泊位决算" : "Berth 4 final account",
-            [{ text: sentences.join(" ") }],
+            [{ text: sentences.join(zh ? "" : " ") }],
             { folderId },
           );
           await closeOverlays(window);
           await openNoteIn(window, folder, id);
           // The stand-in cites the Final Account's own line for the figure, as a careful reader would.
           await checkConfig(scenarioDir, {
-            truth: [{ match: "cost £2.4 million", verdict: "supported", sourceQuote: target }],
+            truth: [
+              {
+                match: zh ? "240万英镑" : "cost £2.4 million",
+                verdict: "supported",
+                sourceQuote: target,
+              },
+            ],
           });
-          const run = await watchCheck(window, id, () => checkNote(window)).finally(() =>
+          const run = await watchCheck(window, () => checkNote(window)).finally(() =>
             checkConfig(scenarioDir, null),
           );
           logRun("scanned", run);
-          note(`scanned marks: ${JSON.stringify(await tally(frontMind(window)))}`);
+          const marks = await tally(frontMind(window));
+          const endScreen = await seen(window);
+          note(`scanned marks: ${JSON.stringify(marks)}; ${endScreen}`);
           const line = frontMind(window)
             .locator("[data-claim-check]")
-            .filter({ hasText: "£2.4" })
+            .filter({ hasText: scanFigure })
             .first();
           await expect(line).toBeVisible({ timeout: READ_WAIT });
           const claim = (await line.getAttribute("data-claim-check")) ?? "";
@@ -1448,8 +2020,9 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           await still(window, "08-scanned-card");
           note(`scanned: "${target}" → ${result}; card: ${words.slice(0, 600)}`);
           const passages = await card.getByTestId("claim-quote").count();
+          const figureHits = words.split(scanFigure).length - 1;
           note(
-            `scanned: the card shows ${passages} Passage(s); "£2.4" appears ${words.split("£2.4").length - 1} time(s) on it`,
+            `scanned: the card shows ${passages} Passage(s); "${scanFigure}" appears ${figureHits} time(s) on it`,
           );
           if (result !== "supported" && REAL)
             finding(`scanned: "${target}" is ${result}, the scanned Final Account states it`);
@@ -1457,13 +2030,31 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           // one the scan's reader was unsure of (#535).
           if (words.includes(t("claim.reason.no-evidence")))
             finding(
-              `scanned: "${target}" reads "${t("claim.reason.no-evidence")}" (${zh ? "zh-CN" : "en"} still 08-scanned-card)`,
+              `scanned: "${target}" reads "${t("claim.reason.no-evidence")}" (${LANG} still 08-scanned-card)`,
             );
-          const target4 = { result };
-          expect(target4.result, "the sentence's check finished").not.toBe("checking");
+          if (figureHits === 0)
+            finding(
+              `scanned: "${scanFigure}" from the scanned Final Account does not appear on the card (${LANG} still 08-scanned-card)`,
+            );
+          expect(run.endState, "scanned Check ends without failing").not.toBe("failed");
+          expect(run.maxQuiet, "never quiet for 30 s").toBeLessThan(30);
+          expect(sum(marks), "all 5 sentences carry marks").toBe(sentences.length);
+          expect(marks.checking ?? 0, "no mark stays checking").toBe(0);
+          expect(result, "the sentence's check finished").not.toBe("checking");
           await closeOverlays(window);
+          await assertNoteCardMatchesMarks(window, "scanned", marks);
+          await assertAiUseMatchesMarks(window, "scanned", marks);
+          await openNoteIn(window, folder, id);
           await undoRedo(window, "scanned", frontMind(window).getByTestId("mind-editor"));
           await noErrorNotice(window, "scanned");
+          recordSummary({
+            part: "scanned",
+            firstAt: run.firstMark,
+            total: run.seconds,
+            maxQuiet: run.maxQuiet,
+            endScreen,
+            stills: [`${LANG}-08-scanned-card.png`],
+          });
         });
       }
 
@@ -1523,7 +2114,6 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             finding(
               `long-meeting: the Transcript has ${lines} lines, ${transcript.lines.length} were said`,
             );
-          const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
           const editor = frontMind(window).getByTestId("mind-editor");
           const write = window.getByTestId("meeting-write-notes");
           await expect(write).toBeVisible({ timeout: 60_000 });
@@ -1532,26 +2122,40 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           const started = Date.now();
           await pointAndClick(window, write);
           let firstWords: number | null = null;
-          let lastChange = Date.now();
+          let lastChange = started;
+          let lastActivity = started;
+          let maxQuietMs = 0;
           let lastText = before;
+          let lastLiveKey = "";
           const steps: string[] = [];
           const stopButton = noteAskBox(window).getByTestId("note-ask-stop");
           for (;;) {
-            if (Date.now() - started > WRITE_WAIT)
-              throw new Error("Write notes still ran after its wait");
+            const now = Date.now();
+            if (now - started > WRITE_WAIT) throw new Error("Write notes still ran after its wait");
             const text = await editor.innerText();
-            if (text !== lastText) {
-              lastText = text;
-              lastChange = Date.now();
-              if (firstWords === null && text.trim().length > before.trim().length)
-                firstWords = (Date.now() - started) / 1000;
-            }
             const live = await window
               .locator(
                 '[data-testid="note-column-live"]:visible, [data-testid="note-ask-pill-text"]:visible, [data-testid="note-column-working"]:visible',
               )
               .allInnerTexts()
               .catch(() => [] as string[]);
+            const liveKey = live.map((each) => each.replace(/\s+/g, " ").trim()).join(" | ");
+            let moved = false;
+            if (text !== lastText) {
+              lastText = text;
+              lastChange = now;
+              moved = true;
+              if (firstWords === null && text.trim().length > before.trim().length)
+                firstWords = (now - started) / 1000;
+            }
+            if (liveKey && liveKey !== lastLiveKey) {
+              lastLiveKey = liveKey;
+              moved = true;
+            }
+            if (moved) {
+              maxQuietMs = Math.max(maxQuietMs, now - lastActivity);
+              lastActivity = now;
+            }
             for (const each of live) {
               const words = each.replace(/\s+/g, " ").trim().slice(0, 120);
               if (words && !steps.includes(words)) steps.push(words);
@@ -1560,54 +2164,33 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             if (await problem.isVisible())
               throw new Error(`Write notes failed: ${await problem.innerText()}`);
             const running = await stopButton.isVisible().catch(() => false);
-            if (firstWords !== null && !running && Date.now() - lastChange > 4000) break;
+            if (running) maxQuietMs = Math.max(maxQuietMs, now - lastActivity);
+            if (firstWords !== null && !running && now - lastChange > 4000) break;
             await sleep(500);
           }
+          await expect
+            .poll(() => noteCheck(window).getAttribute("data-state"), { timeout: 60_000 })
+            .not.toBe("checking");
           const doneSeconds = (lastChange - started) / 1000;
           const written = await editor.innerText();
-          note(
-            `long-meeting: first words at ${firstWords?.toFixed(1)}s, done at ${doneSeconds.toFixed(1)}s, ${written.length - before.length} characters written`,
-          );
-          note(
-            `long-meeting: steps shown while working (${steps.length}): ${JSON.stringify(steps.slice(0, 20))}`,
-          );
-          const stored = async (): Promise<Y.Doc> => {
-            const state = await bridge.evaluate(
-              async (core, id) => Array.from((await core.openMind(id)).state),
-              mindId,
-            );
-            const each = new Y.Doc();
-            Y.applyUpdate(each, Uint8Array.from(state));
-            return each;
-          };
-          const doc = await stored();
-          const writtenStored = doc.getXmlFragment(MIND_CONTENT_FIELD).toString();
-          const said = transcript.lines.map(normalized);
-          const thirds = [0, 0, 0];
-          let citations = 0;
-          let unplaced = 0;
-          eachCitation(doc.getXmlFragment(MIND_CONTENT_FIELD), (citation) => {
-            citations += 1;
-            const quote = typeof citation.quote === "string" ? normalized(citation.quote) : "";
-            const at = quote
-              ? said.findIndex((line) => line.includes(quote) || quote.includes(line))
-              : -1;
-            if (at < 0) unplaced += 1;
-            else {
-              const third = Math.min(2, Math.floor((at * 3) / said.length));
-              thirds[third] = (thirds[third] ?? 0) + 1;
-            }
-          });
-          doc.destroy();
+          const citationChips = frontMind(window).getByTestId("citation-chip");
+          const citationCount = await citationChips.count();
           const facts = transcript.facts.map(
             (fact) =>
               `${fact.id}:${fact.keyPhrases.some((phrase) => written.toLowerCase().includes(phrase.toLowerCase())) ? "in the notes" : "missing"}`,
           );
+          const endScreen = await seen(window);
           note(
-            `long-meeting: ${citations} Citations; by third of the Transcript ${JSON.stringify(thirds)}, ${unplaced} not placed; last third cited: ${(thirds[2] ?? 0) > 0 ? "yes" : "no"}; planted facts ${facts.join(", ")}`,
+            `long-meeting: first words at ${firstWords?.toFixed(1)}s, done at ${doneSeconds.toFixed(1)}s, maxQuiet ${(maxQuietMs / 1000).toFixed(1)}s, ${written.length - before.length} characters written, ${citationCount} Citation chips on screen; planted facts ${facts.join(", ")}; ${endScreen}`,
+          );
+          note(
+            `long-meeting: steps shown while working (${steps.length}): ${JSON.stringify(steps.slice(0, 20))}`,
           );
           await still(window, "10-long-meeting-notes");
           expect(firstWords, "Write notes wrote something").not.toBeNull();
+          expect(written.length, "Write notes added text").toBeGreaterThan(before.length);
+          expect(maxQuietMs / 1000, "Write notes never quiet for 30 s").toBeLessThan(30);
+          expect(citationCount, "Write notes placed Citations on screen").toBeGreaterThan(0);
           await editor.focus();
           await window.keyboard.press("ControlOrMeta+z");
           await sleep(2000);
@@ -1619,9 +2202,6 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           await window.keyboard.press("ControlOrMeta+Shift+z");
           await sleep(2000);
           const redone = await editor.innerText();
-          const redoneDoc = await stored();
-          const redoneStored = redoneDoc.getXmlFragment(MIND_CONTENT_FIELD).toString();
-          redoneDoc.destroy();
           for (const [name, text] of [
             ["written", written],
             ["undone", undone],
@@ -1633,81 +2213,42 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           const extra = redoneLines.filter((line) => !writtenLines.includes(line));
           const gone = writtenLines.filter((line) => !redoneLines.includes(line));
           note(
-            `long-meeting redo: stored Note ${redoneStored === writtenStored ? "the same as written" : "differs from written"}; on screen ${redone === written ? "the same" : `${redone.length} characters (${written.length} written), lines only after Redo ${JSON.stringify(extra)}, lines gone ${JSON.stringify(gone)}`}`,
+            `long-meeting redo: on screen ${redone === written ? "the same as written" : `${redone.length} characters (${written.length} written), lines only after Redo ${JSON.stringify(extra)}, lines gone ${JSON.stringify(gone)}`}`,
           );
           await editor.evaluate((element) => element.scrollIntoView({ block: "start" }));
           await still(window, "12-long-meeting-redone");
-          if (redone !== written && redoneStored === writtenStored)
+          if (redone !== written)
             finding(
-              `long-meeting: after Undo then Redo of Write notes the editor shows lines the first write did not: ${JSON.stringify(extra)}`,
+              `long-meeting: after Undo then Redo of Write notes the editor differs from the first write: extra=${JSON.stringify(extra)}, gone=${JSON.stringify(gone)}`,
             );
           expect(undone, "one Undo takes the whole write back").toBe(before);
-          expect(redoneStored, "Redo puts the notes back").toBe(writtenStored);
+          expect(redone, "Redo puts the written notes back on screen").toBe(written);
+          const meetingMarks = await tally(frontMind(window));
+          note(`long-meeting marks after redo: ${JSON.stringify(meetingMarks)}`);
+          expect(meetingMarks.checking ?? 0, "long-meeting: no mark stays checking").toBe(0);
+          if (sum(meetingMarks) > 0) {
+            await assertNoteCardMatchesMarks(window, "long-meeting", meetingMarks);
+            await assertAiUseMatchesMarks(window, "long-meeting", meetingMarks);
+          } else {
+            // Citations cover the written bullets without claim marks: check the Check card and AI use statement still agree.
+            await assertAiUseMatchesMarks(window, "long-meeting", meetingMarks);
+          }
           await noErrorNotice(window, "long-meeting");
+          recordSummary({
+            part: "long-meeting",
+            firstAt: firstWords,
+            total: doneSeconds,
+            maxQuiet: maxQuietMs / 1000,
+            endScreen,
+            stills: [
+              `${LANG}-09-long-meeting-recording.png`,
+              `${LANG}-10-long-meeting-notes.png`,
+              `${LANG}-11-long-meeting-undone.png`,
+              `${LANG}-12-long-meeting-redone.png`,
+            ],
+          });
         });
       }
-
-      // -----------------------------------------------------------------------------------------
-      if (wants("big-note") || wants("one-sentence"))
-        await step("export: the big Note's AI use statement counts match its marks", async () => {
-          if (!bigNoteId) throw new Error("the big Note was not written");
-          await closeOverlays(window);
-          await openNoteIn(window, bigFolder, bigNoteId);
-          const marks = await tally(frontMind(window));
-          const more = await openExportMore(window);
-          const item = more.getByTestId("export-ai-use-statement");
-          await expect(item).toBeVisible();
-          note(`export: Export › More formats › "${(await item.innerText()).trim()}"`);
-          await pointAndClick(window, item);
-          const statement = window.getByTestId("mind-editor").filter({ visible: true });
-          await expect(statement.locator("table").first()).toBeVisible({ timeout: 60_000 });
-          await still(window, "12-ai-use-statement");
-          const tables = await statement
-            .locator("table")
-            .evaluateAll((all) =>
-              all.map((table) =>
-                Array.from(table.querySelectorAll("tr")).map((row) =>
-                  Array.from(row.querySelectorAll("th, td")).map(
-                    (cell) => cell.textContent?.trim() ?? "",
-                  ),
-                ),
-              ),
-            );
-          const countWord = t("aiStatement.sentences.column.count");
-          const counts = tables.find((rows) => rows[0]?.at(-1) === countWord) ?? [];
-          const byLabel: Record<string, number> = {};
-          for (const row of counts.slice(1))
-            byLabel[row[0] ?? ""] = Number((row.at(-1) ?? "0").replace(/[^\d]/g, ""));
-          const label = (key: string) => t(RESULT_KEYS[key] ?? "aiStatement.sentences.supported");
-          const listed = tables.find(
-            (rows) => rows[0]?.[0] === t("aiStatement.sentences.column.sentence"),
-          );
-          note(
-            `export: statement counts ${JSON.stringify(byLabel)}; sentences listed ${listed ? listed.length - 1 : "none"}`,
-          );
-          note(`export: marks in the Note ${JSON.stringify(marks)}`);
-          const stated = {
-            supported: byLabel[label("supported")] ?? 0,
-            contradicted: byLabel[label("contradicted")] ?? 0,
-            unsupported: (byLabel[label("notFound")] ?? 0) + (byLabel[label("unsupported")] ?? 0),
-            "own-view": byLabel[label("ownView")] ?? 0,
-            "not-checked": byLabel[label("notChecked")] ?? 0,
-            "needs-recheck": byLabel[label("needsRecheck")] ?? 0,
-          };
-          const onScreen = {
-            supported: marks.supported ?? 0,
-            contradicted: marks.contradicted ?? 0,
-            unsupported: marks.unsupported ?? 0,
-            "own-view": marks["own-view"] ?? 0,
-            "not-checked": marks["not-checked"] ?? 0,
-            "needs-recheck": marks["needs-recheck"] ?? 0,
-          };
-          note(`export: statement ${JSON.stringify(stated)} vs marks ${JSON.stringify(onScreen)}`);
-          expect(stated, "the AI use statement counts what the Note's marks show").toEqual(
-            onScreen,
-          );
-          await noErrorNotice(window, "export");
-        });
     } finally {
       note(`main launch ends: ${await seen(window).catch(() => "(window gone)")}`);
       const closing = Date.now();
@@ -1773,7 +2314,7 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             { folderId },
           );
           await openNoteIn(window, folder, mindId);
-          await installRecorder(window);
+          await installRecorder(window, "note");
 
           await writeFile(hold, "");
           const started = Date.now();
@@ -1791,26 +2332,50 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           const stop = window.getByTestId("note-check-stop");
           await expect(stop).toBeVisible();
           note(
-            `conversation-check: while it runs the button reads "${(await noteCheck(window).innerText()).replace(/\s+/g, " ")}" with Stop "${await stop.getAttribute("aria-label")}"`,
+            `conversation-check: while it runs the button reads "${await buttonWords(noteCheck(window))}" with Stop "${await stop.getAttribute("aria-label")}"`,
           );
-          expect((await noteCheck(window).innerText()).trim()).toMatch(
+          expect(await buttonWords(noteCheck(window))).toMatch(
             new RegExp(`^${escapeRegExp(t("checkButton.checking.uncounted"))}`),
           );
           await still(window, "13-conversation-check-running");
+          const released = Date.now();
           await rm(hold, { force: true });
-          await expect
-            .poll(
-              async () => {
-                const state = await noteState(window, mindId);
-                return state ? `${state.kind} ${state.done}/${state.total}` : "none";
-              },
-              { timeout: 2 * MINUTE },
-            )
-            .toBe("checked 2/2");
+          const deadline = released + 2 * MINUTE;
+          let ended = released;
+          for (;;) {
+            if (Date.now() > deadline)
+              throw new Error("conversation-check still ran after 2 minutes");
+            const state = (await noteCheck(window).getAttribute("data-state")) ?? "none";
+            const currentMarks = await tally(frontMind(window));
+            if (state !== "checking" && state !== "check" && sum(currentMarks) >= 2) {
+              ended = Date.now();
+              break;
+            }
+            await sleep(200);
+          }
+          await sleep(300);
+          const convEntries = await recorded(window);
+          const convSummary = summarizeRecorded(convEntries, released, ended, 0);
+          const convSeconds = Math.max(0, (ended - released) / 1000);
+          const marks = await tally(frontMind(window));
+          const convEndState = (await noteCheck(window).getAttribute("data-state")) ?? "none";
+          const convEndScreen = await seen(window);
           note(
-            `conversation-check: checked 2/2 after ${((Date.now() - started) / 1000).toFixed(1)}s; ${await seen(window)}`,
+            `conversation-check: done in ${convSeconds.toFixed(1)}s after release (${((ended - started) / 1000).toFixed(1)}s total), first mark at ${convSummary.firstMark === null ? "never" : `${convSummary.firstMark.toFixed(1)}s`}, maxQuiet ${convSummary.maxQuiet.toFixed(1)}s; marks ${JSON.stringify(marks)}; ${convEndScreen}`,
           );
           await still(window, "14-conversation-check-done");
+          expect(convEndState, "conversation-check finishes checked").toBe("checked");
+          expect(convSummary.maxQuiet, "never quiet for 30 s").toBeLessThan(30);
+          expect(sum(marks), "both sentences carry marks").toBe(2);
+          expect(marks.checking ?? 0, "no mark stays checking").toBe(0);
+          await assertNoteCardMatchesMarks(window, "conversation-check", marks);
+          await assertAiUseMatchesMarks(window, "conversation-check", marks);
+          await openNoteIn(window, folder, mindId);
+          await undoRedo(
+            window,
+            "conversation-check",
+            frontMind(window).getByTestId("mind-editor"),
+          );
 
           await closeOverlays(window);
           await openNoteIn(window, folder, queuedId);
@@ -1832,14 +2397,15 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
           await pointAndClick(window, window.getByTestId("note-check-stop"));
           await expect(noteCheck(window)).toHaveAttribute("data-state", "check");
           note(
-            `conversation-check: Stop takes it out of the queue: "${(await noteCheck(window).innerText()).replace(/\s+/g, " ")}"`,
+            `conversation-check: Stop takes it out of the queue: "${await buttonWords(noteCheck(window))}"`,
           );
           await rm(hold, { force: true });
           // The program may ask to run a command on the way: a person lets it, once.
           const allow = window.getByTestId("own-ask-option-allow-once");
-          const ended = Date.now() + 2 * MINUTE;
+          const waitUntil = Date.now() + 2 * MINUTE;
           while ((await box.getByTestId("note-ask-stop").count()) > 0) {
-            if (Date.now() > ended) throw new Error("the typed request still ran after 2 minutes");
+            if (Date.now() > waitUntil)
+              throw new Error("the typed request still ran after 2 minutes");
             if (await allow.isVisible()) {
               note(
                 `conversation-check: the program asked: "${(
@@ -1857,12 +2423,12 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             await sleep(500);
           }
           await sleep(4000);
-          const after = await noteState(window, queuedId);
+          const queuedMarks = await tally(frontMind(window));
           note(
-            `conversation-check: once the typed request ends, the dropped Check stays dropped: ${JSON.stringify(after)}; button "${(await noteCheck(window).innerText()).replace(/\s+/g, " ")}"`,
+            `conversation-check: once the typed request ends, the dropped Check stays dropped: marks ${JSON.stringify(queuedMarks)}; button "${await buttonWords(noteCheck(window))}"`,
           );
-          expect(after?.kind).not.toBe("checking");
           expect(await noteCheck(window).getAttribute("data-state")).toBe("check");
+          expect(sum(queuedMarks), "dropped queued Check leaves 0 marks").toBe(0);
           await noErrorNotice(window, "conversation-check");
 
           await openDocumentIn(window, folder, "Harbour");
@@ -1872,7 +2438,7 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             .getByTestId("note-check");
           await expect(fileCheck).toBeVisible({ timeout: 30_000 });
           note(
-            `conversation-check: the file's Check reads "${(await fileCheck.innerText()).replace(/\s+/g, " ")}" (${await fileCheck.getAttribute("data-state")})`,
+            `conversation-check: the file's Check reads "${await buttonWords(fileCheck)}" (${await fileCheck.getAttribute("data-state")})`,
           );
           if (await fileCheck.isEnabled()) await pointAndClick(window, fileCheck);
           const between = (key: MessageKey) => {
@@ -1884,14 +2450,23 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             .or(window.getByText(between("checks.file.conversationOnly")))
             .first();
           await expect(line).toBeVisible({ timeout: 30_000 });
-          note(
-            `conversation-check: the file's Check says "${(await line.innerText()).replace(/\s+/g, " ")}"`,
-          );
+          const fileMsg = (await line.innerText()).replace(/\s+/g, " ");
+          note(`conversation-check: the file's Check says "${fileMsg}"`);
           await still(window, "16-conversation-check-file");
-          note(
-            "conversation-check: Undo and Redo: the check wrote marks only; tried on the Note above via the big-note part",
-          );
           await noErrorNotice(window, "conversation-check file");
+          recordSummary({
+            part: "conversation-check",
+            firstAt: convSummary.firstMark,
+            total: convSeconds,
+            maxQuiet: convSummary.maxQuiet,
+            endScreen: `${convEndScreen}; file="${fileMsg}"`,
+            stills: [
+              `${LANG}-13-conversation-check-running.png`,
+              `${LANG}-14-conversation-check-done.png`,
+              `${LANG}-15-conversation-check-queued.png`,
+              `${LANG}-16-conversation-check-file.png`,
+            ],
+          });
         },
       );
     } finally {
@@ -1961,21 +2536,39 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
             );
             await closeOverlays(window);
             await openNoteIn(window, folder, id);
-            const run = await watchCheck(window, id, () => checkNote(window), {
+            const run = await watchCheck(window, () => checkNote(window), {
               timeout: 3 * MINUTE,
             });
             logRun(`bare-name ${mode}`, run);
             const marks = await tally(frontMind(window));
+            const endScreen = await seen(window);
             results.push(marks);
-            note(`bare-name ${mode}: marks ${JSON.stringify(marks)}; ${await seen(window)}`);
+            note(`bare-name ${mode}: marks ${JSON.stringify(marks)}; ${endScreen}`);
             await still(window, `17-bare-name-${mode}`);
             expect(run.endState, `${mode}: the Check doesn't fail`).not.toBe("failed");
+            expect(run.maxQuiet, `${mode}: never quiet for 30 s`).toBeLessThan(30);
+            expect(sum(marks), `${mode}: all 3 sentences carry marks`).toBe(lines.length);
+            expect(marks.checking ?? 0, `${mode}: no mark stays checking`).toBe(0);
             await expect(window.getByText(t("checkButton.failed"))).toHaveCount(0);
+            await assertNoteCardMatchesMarks(window, `bare-name ${mode}`, marks);
+            await assertAiUseMatchesMarks(window, `bare-name ${mode}`, marks);
+            await openNoteIn(window, folder, id);
+            await undoRedo(
+              window,
+              `bare-name ${mode}`,
+              frontMind(window).getByTestId("mind-editor"),
+            );
             await noErrorNotice(window, `bare-name ${mode}`);
+            recordSummary({
+              part: `bare-name-${mode}`,
+              firstAt: run.firstMark,
+              total: run.seconds,
+              maxQuiet: run.maxQuiet,
+              endScreen,
+              stills: [`${LANG}-17-bare-name-${mode}.png`],
+            });
           }
-          expect(sum(results[0] ?? {}), "the plain run marks its sentences").toBeGreaterThan(0);
           expect(results[1], "a bare name first ends with the same marks").toEqual(results[0]);
-          await undoRedo(window, "bare-name", frontMind(window).getByTestId("mind-editor"));
         });
       } finally {
         await app.close().catch(() => undefined);
@@ -1983,6 +2576,23 @@ test("stress pass 2026-12-13 on the integration branch", async () => {
     }
   }
 
+  await writeFile(
+    join(OUT, "summary.json"),
+    JSON.stringify(
+      { language: LANG, program: REAL || "scripted", summaries, findings, failures },
+      null,
+      2,
+    ),
+  );
+  for (const folder of folders) {
+    try {
+      cpSync(join(folder, "logs"), join(OUT, `logs-${folders.indexOf(folder)}`), {
+        recursive: true,
+      });
+    } catch {
+      /* no log */
+    }
+  }
   for (const folder of folders) await removeDataFolder(folder).catch(() => undefined);
   note(`end: ${failures.length} failed, ${findings.length} findings`);
   for (const each of findings) note(`  finding: ${each}`);
