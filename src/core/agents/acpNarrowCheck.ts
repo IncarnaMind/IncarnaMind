@@ -16,6 +16,7 @@ import {
   type AgentPairing,
   NOTE_MODES,
   type NoteMode,
+  type NoteRequestInput,
   type NoteTurnEvent,
   type OwnAiCheckStart,
 } from "../api";
@@ -25,7 +26,7 @@ import type { Language } from "../language";
 import type { Database } from "../storage";
 import { AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
-import { createConversationNoteChecks } from "./conversationNoteCheck";
+import { createConversationNoteChecks, isCheckRequest } from "./conversationNoteCheck";
 import { serviceOf } from "./index";
 import type { OwnAiConversations } from "./ownAiConversations";
 import { toCheckProblem } from "./ownCheckProblems";
@@ -102,30 +103,52 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
   };
 
   return {
-    isRunning: (mindId: string): boolean => running.has(mindId),
+    isRunning: (mindId: string): boolean =>
+      running.has(mindId) || whole.running().some((each) => each.mindId === mindId),
 
     /**
-     * The Note's Check asked in its conversation, where no program of the User's runs a background
-     * Check (#4343); null when none takes it there either.
+     * The Note's Check asked in its conversation, after `before`, the background Check's answer
+     * (#4343): where no program of the User's runs one, or the one that does is missing, as a
+     * single sentence's Check goes. Null when the answer before stands: no conversation program
+     * takes it either, the missing background one still saying so.
      */
-    async checkWhole(mindId: string, pairingId?: string): Promise<OwnAiCheckStart | null> {
-      const started = await whole.check(mindId, pairingId);
-      if (started !== null) return started;
+    async checkWhole(
+      mindId: string,
+      pairingId: string | undefined,
+      again: boolean,
+      before: OwnAiCheckStart,
+    ): Promise<OwnAiCheckStart | null> {
+      const missingBefore = before.kind === "problem" && before.problem === "missing";
+      if (before.kind !== "link" && !missingBefore) return null;
+      const started = await whole.check(mindId, pairingId, again);
+      if (started !== null || missingBefore) return started;
       const missing = conversationCandidates(mindId).find(
         (each) => pairingId === undefined || each.pairing.id === pairingId,
       );
       return missing ? { kind: "problem", pairing: missing.pairing, problem: "missing" } : null;
     },
+    /** A request asked in a Note's conversation: one marked as a Check is the Note's Check. */
+    ask: (input: NoteRequestInput) =>
+      isCheckRequest(input) ? whole.ask(input) : conversations.ask(input),
     stopWhole: (mindId: string): void => whole.stop(mindId),
     runningWhole: () => whole.running(),
 
     /**
      * For a file, which no conversation checks: the User's program that checks only in a Note's
-     * conversation, and the programs whose definitions run a background Check, those installed or
-     * seen before, else all of them (#4343).
+     * conversation, the asked one or the first installed, and the programs whose definitions run a
+     * background Check, those installed or seen before, else all of them (#4343).
      */
-    async conversationOnly(targetId: string): Promise<ConversationOnly | null> {
-      const [first] = conversationCandidates(targetId);
+    async conversationOnly(targetId: string, pairingId?: string): Promise<ConversationOnly | null> {
+      const candidates = conversationCandidates(targetId).filter(
+        (each) => pairingId === undefined || each.pairing.id === pairingId,
+      );
+      let first = candidates[0];
+      for (const each of candidates) {
+        if (await options.runner?.installed(each.client)) {
+          first = each;
+          break;
+        }
+      }
       if (!first) return null;
       const programs = AGENT_CLIENT_DEFINITIONS.filter((each) => isSealedCheckClient(each.id));
       const known: string[] = [];

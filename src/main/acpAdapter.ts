@@ -157,7 +157,10 @@ export interface AcpConversationRun {
   kept(sessionId: string): Promise<void>;
   own: {
     ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
-    meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
+    meanwhile?(
+      send: (id: string, prompt: OwnAiPrompt) => void,
+      takeBack?: (id: string) => boolean,
+    ): void;
   };
   model?: string;
   modes?: { start?: string; hear(listener: (mode: string, restore?: boolean) => void): () => void };
@@ -1768,7 +1771,10 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             },
           );
         }
-        own.meanwhile?.(send);
+        own.meanwhile?.(send, (id) => {
+          const at = queued.findIndex((each) => each.id === id);
+          return at !== -1 && queued.splice(at, 1).length === 1;
+        });
       },
       onMessage(message: Record<string, unknown>): OwnAiEnd | undefined {
         recording?.receive(message);

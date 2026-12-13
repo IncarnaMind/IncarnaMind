@@ -206,6 +206,7 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
     },
     chooseNoteModel: (mindId, conversationId, model) =>
       callBridge<void>("chooseNoteModel", [mindId, conversationId, model]),
+    setLanguage: (language) => callBridge<void>("updateSettings", [{ user: { language } }]),
     chooseNoteMode: (mindId, conversationId, mode) =>
       callBridge<void>("chooseNoteMode", [mindId, conversationId, mode]),
     askInNote: (input: NoteRequestInput) => callBridge<NoteRequestStart>("askInNote", [input]),

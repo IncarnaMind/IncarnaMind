@@ -11248,7 +11248,7 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       ownAiChecks.stopReply(turnId);
     },
-    askInNote: (input) => ownAiConversations.ask(input),
+    askInNote: (input) => acpNarrowChecks?.ask(input) ?? ownAiConversations.ask(input),
     stopInNote: async (conversationId) => {
       if (typeof conversationId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });

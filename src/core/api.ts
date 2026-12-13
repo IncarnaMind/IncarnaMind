@@ -9,8 +9,8 @@ import type {
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
+import type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
-import type { OwnCheckInConversation } from "./agents/ownCheckInConversation";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -54,6 +54,7 @@ import type { VersionsApi, VersionTarget } from "./versions/types";
 
 export type { AgentSettings } from "./agents/agentSettingsTypes";
 export type * from "./agents/noteAskOptions";
+export type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
@@ -13739,13 +13740,6 @@ export type OwnAiCheckStart =
       /** For "too-old": the version found and the lowest IncarnaMind needs. */
       versions?: { found: string; lowest: string };
     };
-
-/** A check on the User's own AI started in the background (#3937). */
-export interface OwnAiCheckStarted extends OwnCheckInConversation {
-  mindId: string;
-  pairing: AgentPairing;
-  at: string;
-}
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
 export interface OwnAiCheckEnd {

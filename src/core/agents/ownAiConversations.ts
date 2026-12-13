@@ -65,7 +65,7 @@ import {
   type NoteDraftEvent,
   type NoteDraftSnapshot,
   type NoteFixRequest,
-  type NoteHeldEdit,
+  type NoteHeldEditInput,
   type NoteMode,
   type NoteQuestion,
   type NoteReadBatch,
@@ -114,6 +114,7 @@ import {
   warmLeaseKey,
 } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
+import { editHeldMessage } from "./heldEdit";
 import {
   extractCitationTokens,
   rewriteInlineQuoteTags,
@@ -165,6 +166,7 @@ import {
   traceQuestion,
 } from "./requestTrace";
 import { parseReviseProposal } from "./reviseProposal";
+import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sentMeanwhile";
 import { createConversationSessions } from "./sessionState";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
 
@@ -2773,6 +2775,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       answer: () => undefined,
       now: () => null,
       send: () => undefined,
+      takeBack: () => false,
       told: () => undefined,
       unsent: () => false,
       checkDocSaved: () => undefined,
@@ -2981,8 +2984,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
-    const sent: ({ turnId: string; words: string } & SentMeta)[] = [];
-    let send: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
+    const sent: (SentRequest & { words: string } & SentMeta)[] = [];
     const formatSentAtDelivery = (entry: (typeof sent)[number]): string => {
       const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing.id, mindId);
       entry.words = wordsNow;
@@ -3005,12 +3007,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         null,
         options.noteEmpty?.(mindId) ?? false,
         isSealedCheckClient(client),
-        undefined,
+        checkTaskAtDelivery(entry.checkTask, grant.deliverPreloadedCheckTask),
         s.searchScope,
       );
     };
     const promptForSent = (entry: (typeof sent)[number]): OwnAiPrompt =>
-      entry.fix ? () => formatSentAtDelivery(entry) : formatSentAtDelivery(entry);
+      entry.fix || entry.checkTask
+        ? () => formatSentAtDelivery(entry)
+        : formatSentAtDelivery(entry);
+    const handing = createSentHanding({
+      sent,
+      promptFor: promptForSent,
+      drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
+      drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
+      log: options.log,
+    });
     // What a change in the Note is held to and named by, as the grant reads it at each call: the
     // request its AI works on, which `take` moves on to one sent meanwhile, about the whole Note.
     const front: ConversationRun["front"] = {
@@ -4200,9 +4211,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(checkAtSend && { checkAtSend }),
       };
       sent.push(entry);
-      if (send) send(id, promptForSent(entry));
+      handing.flush();
       turn.live.told();
     };
+    turn.live.takeBack = (id) => !over && handing.takeBack(id, turn.live.told);
     // Every window hears at once of a message sent or held, while the request before still runs
     // or after it ended.
     turn.live.told = () => {
@@ -4764,10 +4776,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (current && current.written.trim() !== "") tellWorking(0);
     });
     // Each run is given what waits to be taken: a run begun anew after a lost conversation too.
-    const meanwhile = (write: (id: string, prompt: OwnAiPrompt) => void) => {
-      send = write;
-      for (const each of sent) write(each.turnId, promptForSent(each));
-    };
+    const meanwhile = handing.begin;
     // The mode a run starts in, the one the input shows, and how it hears one chosen as it runs.
     const modesFor = (start: string | undefined) => {
       startedIn = start;
@@ -4870,7 +4879,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           looksLikeWholeNoteCheck(turn.request))
       ) {
         checkPreloadAttempted = true;
-        const prepared = await grant.prepareCheckTask?.();
+        const prepared = await grant.prepareCheckTask?.(
+          turn.purpose?.kind === "check" && turn.purpose.again === true,
+        );
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
         if (prepared) preloadedCheckTask = prepared;
       }
@@ -5002,7 +5013,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             })
             .finally(() => {
               stopToolsWatch?.();
-              send = null;
+              handing.end();
             })
         : Promise.resolve({ kind: "failed" as const, reason: "other" as const });
     };
@@ -5591,11 +5602,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     },
 
     /**
-     * Removes a request of the conversation that was never sent, or a message held for it, which
-     * then is never sent, as a deletion to sync (#3765).
+     * Removes a request of the conversation that was never sent, or a message held for it or sent
+     * into its run that its AI hasn't taken, which then is never sent, as a deletion to sync (#3765).
      */
     discard(conversationId: string, turnId: string): boolean {
-      const wasHeld = (held.get(conversationId) ?? []).some((each) => each.turnId === turnId);
+      const wasHeld =
+        (held.get(conversationId) ?? []).some((each) => each.turnId === turnId) ||
+        (running.get(conversationId)?.live.takeBack(turnId) ?? false);
       const at = options.now();
       let discarded: { id: string } | undefined;
       try {
@@ -5690,48 +5703,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
     },
 
-    /**
-     * Opens or closes a held message's editor in the window `clientId` (#3765). Closed with new
-     * words, the message is kept with them; once its editor is closed in every window, and none of
-     * the conversation's requests runs, the oldest held goes at once. Whether the message was
-     * still held: if not, it has gone, the editor doesn't open and its words aren't kept.
-     */
-    editHeld(input: {
-      conversationId: string;
-      turnId: string;
-      clientId: string;
-      edit: NoteHeldEdit;
-    }) {
-      const { conversationId, turnId, clientId, edit } = input;
-      const message = (held.get(conversationId) ?? []).find((each) => each.turnId === turnId);
-      if (!message) return false;
-      if (edit.kind === "open") {
-        message.editors.add(clientId);
-        return true;
-      }
-      if (edit.kind === "save") {
-        const changed = words(edit.words, MAX_WORDS);
-        if (changed === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
-        try {
-          db.run(
-            "UPDATE own_ai_turns SET request = ?, updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-            [changed, options.now(), turnId],
-          );
-        } catch (error) {
-          options.log.warn("agents.ownAiConversation.heldNotSaved", {
-            turnId,
-            error: error instanceof Error ? error.name : "unknown",
-          });
-          throw new TranslatableError({ key: "error.noteAsk.heldNotSaved" });
-        }
-        message.words = changed;
-        delete message.fix;
-      }
-      message.editors.delete(clientId);
-      toldHeld(conversationId);
-      nextHeld(conversationId);
-      return true;
-    },
+    editHeld: (input: NoteHeldEditInput) =>
+      editHeldMessage(
+        {
+          db,
+          now: options.now,
+          log: options.log,
+          clean: (value) => {
+            const kept = words(value, MAX_WORDS);
+            if (kept === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
+            return kept;
+          },
+          held: (conversationId) => held.get(conversationId) ?? [],
+          ...(options.changed && { changed: options.changed }),
+          told: toldHeld,
+          next: nextHeld,
+        },
+        input,
+      ),
 
     /**
      * A window closed, crashed or began again: each editor it had open is closed, as by Cancel, and
@@ -6296,6 +6285,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           windowless.delete(id);
         }
         toldHeld(conversationId);
+        options.changed?.(conversationId);
       }
       const active = [...running.values()].filter((each) => each.pairing.id === pairingId);
       const pending = [...preflighting.values()].filter((each) => each.pairing.id === pairingId);
@@ -6430,6 +6420,7 @@ interface Live {
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
   send(turnId: string, words: string, meta?: SentMeta): void;
+  takeBack(turnId: string): boolean;
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */

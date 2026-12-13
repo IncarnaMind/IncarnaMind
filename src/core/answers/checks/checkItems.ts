@@ -191,7 +191,7 @@ export function createCheckItems(options: CheckItemsOptions) {
     if (stop.aborted) return { kind: "own-ai", targetId, start: { kind: "stopped" } };
     const start = withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
     const only = start.kind === "ask" ? options.inConversation() : undefined;
-    const conversationOnly = await only?.conversationOnly(targetId);
+    const conversationOnly = await only?.conversationOnly(targetId, pairingId);
     return start.kind === "ask" && conversationOnly ? { ...start, conversationOnly } : start;
   }
 
@@ -280,10 +280,9 @@ export function createCheckItems(options: CheckItemsOptions) {
         if (stop.aborted)
           return { kind: "own-ai", targetId: item.mindId, start: { kind: "stopped" } };
         const start = await options.ownAi.check(item.mindId, pairingId, again);
-        const asked =
-          start.kind === "link" && !stop.aborted
-            ? await options.inConversation()?.checkWhole(item.mindId, pairingId)
-            : null;
+        const asked = stop.aborted
+          ? null
+          : await options.inConversation()?.checkWhole(item.mindId, pairingId, again, start);
         return withOwnAi(item.mindId, asked ?? start);
       });
     },

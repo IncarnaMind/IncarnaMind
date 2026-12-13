@@ -79,11 +79,16 @@ export interface ConversationOnly {
 
 /** The Check in a Note's conversation, where no program of the User's runs a background Check. */
 export interface ConversationChecks {
-  /** Null when no program takes the Check there either. */
-  checkWhole(mindId: string, pairingId?: string): Promise<OwnAiCheckStart | null>;
+  /** After the background Check's answer `before`; null when that answer stands. */
+  checkWhole(
+    mindId: string,
+    pairingId: string | undefined,
+    again: boolean,
+    before: OwnAiCheckStart,
+  ): Promise<OwnAiCheckStart | null>;
   stopWhole(mindId: string): void;
   runningWhole(): readonly { mindId: string }[];
-  conversationOnly(targetId: string): Promise<ConversationOnly | null>;
+  conversationOnly(targetId: string, pairingId?: string): Promise<ConversationOnly | null>;
 }
 
 /**
