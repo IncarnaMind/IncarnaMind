@@ -1025,24 +1025,42 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
     }
   });
 
-  // protects=when a scanned quote covering an unsure word sits deep in a long Passage (e.g. Final-Account.pdf with "£2.4" unsure), search centers the excerpt window around that quote instead of falling back to the start of the Passage, and report_check with its handle lands not-checked ("unsure-word") with unconfirmed: [] (#4346); fails_when=asResult/withPassages falls back to byte 0 and drops the unsure-word line from the window, or report_check returns unconfirmed / no-evidence
-  it("centers search excerpts around a deep unsure-word quote and lands unsure-word on its handle", async () => {
+  // protects=when a scanned quote covering an unsure word sits deep inside a single Passage longer than PASSAGE_CHARS (e.g. Final-Account.pdf with "£2.4" unsure past byte 1200), both search and check_mind_yourself shift their excerpt window onto that quote instead of truncating at byte 0..1200, and report_check with its handle lands not-checked ("unsure-word") with unconfirmed: [] (#4346); fails_when=asResult/withPassages falls back to byte 0 and drops the unsure-word line from the excerpt, or report_check returns unconfirmed / no-evidence
+  it("centers search and check_mind_yourself excerpts around a deep unsure-word quote past PASSAGE_CHARS and lands unsure-word on its handle", async () => {
     const targetLine = "The Berth 4 shore-power upgrade cost £2.4 million.";
+    const secondUnsureLine = "Harbour dredging added 55 thousand tonnes of silt.";
+    // Keep filler + target inside ONE Passage (> 1200 chars, < 1800 chars) with target past offset 1200.
     const filler = Array.from(
-      { length: 24 },
+      { length: 12 },
       (_, i) =>
-        `Section ${i + 1} general contract administration boilerplate covering standard scheduling clauses and routine site inspection milestones.`,
+        `Clause ${i + 1}: routine contract administration schedule covering standard site inspection milestones and filing windows.`,
     );
+    const bgPassages: string[] = [];
+    const { adapter } = scriptedRunner(async (bgAgent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)\s,]+)/)?.[1] ?? "";
+      const given = structured<DrawnTask & { passages?: { text: string }[] }>(
+        await bgAgent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      for (const p of given.passages ?? []) bgPassages.push(p.text);
+      return { kind: "finished", reply: "" };
+    });
     const { core } = await startAgentsCore(
       checkingModel({}, []),
       {
+        ownAi: adapter,
         textRecognizer: recognizerFor({
-          pages: { 1: { lines: [...filler, targetLine], unsure: ["£2.4"] } },
+          pages: {
+            1: {
+              lines: [...filler, targetLine, secondUnsureLine],
+              unsure: ["£2.4", "55"],
+            },
+          },
         }),
         textRecognitionModelSource: NO_MODEL_FILES,
       },
       { modelSetUp: false },
     );
+    acceptConsents(core);
 
     const folder = await core.createLibraryGroup({ name: "Accounts", description: "" });
     const sources = await createSourceFolder();
@@ -1065,6 +1083,23 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
     });
     const agent = await connectLegacyAgent(launch);
     try {
+      // Confirm the scanned page stayed a single Passage > 1200 chars with targetLine past byte 1200,
+      // so a main-style start=0..1200 fallback would drop targetLine from the excerpt.
+      const rawPassages = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: account.id, cited: true },
+        }),
+      ).passages;
+      expect(rawPassages).toHaveLength(1);
+      const fullText = rawPassages[0]?.text ?? "";
+      expect(fullText.length).toBeGreaterThan(1200);
+      expect(fullText.indexOf(targetLine)).toBeGreaterThan(1200);
+      const secondUnsureHandle = fullText.match(
+        /(\[:\d+\.\d+[a-z]{2}\])\s*Harbour dredging added 55 thousand tonnes of silt\./,
+      )?.[1];
+      expect(secondUnsureHandle).toBeTruthy();
+
       const found = structured<{ passages: { text: string; location: string | null }[] }>(
         await agent.callTool({
           name: "search",
@@ -1072,11 +1107,31 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
         }),
       );
       const excerptText = found.passages[0]?.text ?? "";
-      expect(excerptText).toContain("Berth 4 shore-power upgrade cost £2.4 million.");
+      expect(excerptText.startsWith("…")).toBe(true);
+      expect(excerptText).toContain(targetLine);
       const targetHandle = excerptText.match(
         /(\[:\d+\.\d+[a-z]{2}\])\s*The Berth 4 shore-power upgrade cost £2\.4 million\./,
       )?.[1];
       expect(targetHandle).toBeTruthy();
+
+      // Pin the background Check (`withPassages`) window shift on its own as well.
+      const bgMind = await core.createMind({ title: "Bg deep window", folderId: folder.id });
+      const bgClient = await connectToMind(core, bgMind.id);
+      writeMind(bgClient, [note(targetLine)]);
+      await bgClient.settled();
+      const bgEnded = new Promise<OwnAiCheckEnd>((resolve) => {
+        const stop = core.on("agents.ownCheck", (ev) => {
+          if (ev.mindId === bgMind.id) {
+            stop();
+            resolve(ev);
+          }
+        });
+      });
+      await core.checkWithOwnAi(bgMind.id);
+      await bgEnded;
+      expect(bgPassages.length).toBeGreaterThan(0);
+      expect(bgPassages[0]?.startsWith("…")).toBe(true);
+      expect(bgPassages[0]).toContain(targetLine);
 
       const noteMade = structured<{ mindId: string }>(
         await agent.callTool({
@@ -1084,7 +1139,134 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
           arguments: {
             title: "Berth 4 account",
             folderId: folder.id,
-            markdown: targetLine,
+            markdown: `${targetLine}\n\n${secondUnsureLine}`,
+          },
+        }),
+      );
+      const task = structured<DrawnTask>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: noteMade.mindId },
+        }),
+      );
+
+      const reported = structured<ReportOut>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: noteMade.mindId,
+            task: task.task,
+            results: [
+              {
+                n: task.sentences[0]?.n ?? 1,
+                verdict: "supported",
+                cites: [targetHandle],
+                explanation: "Final-Account.pdf states the shore-power upgrade cost.",
+              },
+              // Two quotes each covering a different unsure word ("£2.4" and "55"): detail names
+              // only the kept evidence quote's unsure word so card detail and scan count agree (#4346).
+              {
+                n: task.sentences[1]?.n ?? 2,
+                verdict: "supported",
+                cites: [targetHandle, secondUnsureHandle],
+                explanation: "Both lines come from Final-Account.pdf.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(reported.unconfirmed).toEqual([]);
+      expect(reported.unreported).toEqual([]);
+
+      const client = await connectToMind(core, noteMade.mindId);
+      await client.settled();
+      const marks = claimSpans(readMind(client), null);
+      const firstMark = marks.find((m) => m.check.text === targetLine)?.check;
+      expect(firstMark).toMatchObject({
+        state: "not-checked",
+        reason: "unsure-word",
+        detail: "£2.4",
+        evidence: {
+          documentId: account.id,
+          pageFrom: 1,
+          pageTo: 1,
+          check: "cant-check",
+          checkReason: "unsure-word",
+          unsure: ["£2.4"],
+        },
+      });
+      const twoQuoteMark = marks.find((m) => m.check.text === secondUnsureLine)?.check;
+      expect(twoQuoteMark).toMatchObject({
+        state: "not-checked",
+        reason: "unsure-word",
+        detail: "£2.4",
+        evidence: {
+          documentId: account.id,
+          pageFrom: 1,
+          pageTo: 1,
+          check: "cant-check",
+          checkReason: "unsure-word",
+          unsure: ["£2.4"],
+        },
+      });
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=reporting a [cite:...] token after its Document changed leaves the sentence unmarked/unreported with a how message naming the changed Document and telling the model to read it again (row 5b, #4346); fails_when=a changed-Document token falls back to no-evidence/unconfirmed or omits the changed Document name in how
+  it("returns changed-cite how text naming the changed Document for a stale [cite:...] token", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+    const folder = await core.createLibraryGroup({ name: "RatesFolder", description: "" });
+    const sources = await createSourceFolder();
+    const ratesPath = await writeSourceFile(
+      sources,
+      "Rates.md",
+      "# Rates\n\nBerth rates were 25 pounds per night.\n",
+    );
+    const [ratesDoc] = await addAndProcess(core, [ratesPath]);
+    if (!ratesDoc) throw new Error("Rates.md wasn't added.");
+    await core.assignDocumentGroup(ratesDoc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const passages = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: ratesDoc.id, cited: true },
+        }),
+      ).passages;
+      const passageId = passages[0]?.passageId ?? "";
+      const minted = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: { citations: [{ passageId, quote: "Berth rates were 25 pounds per night." }] },
+        }),
+      );
+      const token = minted.citations[0]?.cite ?? "";
+      expect(token).toMatch(/^\[cite:/);
+
+      await writeFile(ratesPath, "# Rates\n\nBerth rates rose to 31 pounds per night.\n", "utf8");
+      await core.reconcileDocuments();
+      await waitForDocuments(core, (live) => {
+        const now = live.find((each) => each.id === ratesDoc.id);
+        expect(now?.status).toBe("ready");
+        expect(now?.contentHash).not.toBe(ratesDoc.contentHash);
+      });
+
+      const noteMade = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Stale token check",
+            folderId: folder.id,
+            markdown: "Berth rates were 25 pounds per night.",
           },
         }),
       );
@@ -1100,36 +1282,20 @@ describe("own-AI Check preserves lookup reasons on scanned and edge-case quotes 
           arguments: {
             mindId: noteMade.mindId,
             task: task.task,
-            results: [
-              {
-                n: task.sentences[0]?.n ?? 1,
-                verdict: "supported",
-                cites: [targetHandle],
-                explanation: "Final-Account.pdf states the shore-power upgrade cost.",
-              },
-            ],
+            results: [{ n: task.sentences[0]?.n ?? 1, verdict: "supported", cites: [token] }],
           },
         }),
       );
+      expect(reported.marked).toBe(0);
       expect(reported.unconfirmed).toEqual([]);
-      expect(reported.unreported).toEqual([]);
+      expect(reported.unreported).toEqual([1]);
+      expect(reported.how).toContain(
+        "Sentence 1 wasn’t marked because that passage in “Rates” changed since it was read. Read “Rates” again with cited: true, then report again.",
+      );
 
       const client = await connectToMind(core, noteMade.mindId);
       await client.settled();
-      const [mark] = claimSpans(readMind(client), null);
-      expect(mark?.check).toMatchObject({
-        state: "not-checked",
-        reason: "unsure-word",
-        detail: "£2.4",
-        evidence: {
-          documentId: account.id,
-          pageFrom: 1,
-          pageTo: 1,
-          check: "cant-check",
-          checkReason: "unsure-word",
-          unsure: ["£2.4"],
-        },
-      });
+      expect(claimSpans(readMind(client), null)).toEqual([]);
     } finally {
       await agent.close();
     }

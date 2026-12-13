@@ -80,7 +80,7 @@ export function evidenceFallbackFor(
   ) {
     const firstUnsure = inScopeUnsure[0];
     if (firstUnsure) {
-      const words = [...new Set(inScopeUnsure.flatMap((citation) => citation.unsure ?? []))];
+      const words = [...new Set(firstUnsure.unsure ?? [])];
       return {
         reason: "unsure-word",
         detail: words.length > 0 ? words.join(", ") : null,

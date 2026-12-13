@@ -242,7 +242,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
 
   // protects=Search all Documents widens a single-sentence own-AI check beyond the Note's Folder and records scope.widened; fails_when=the narrowed check stays restricted to the Note's Folder or loses the widened flag
   it("widens scope to every Document when allDocuments is true", async () => {
-    let outOfFolderRefused = false;
+    const unconfirmedByCall: number[][] = [];
     const run = makeRunner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
@@ -259,25 +259,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
           },
         }),
       );
-      if (first.unconfirmed.includes(given.sentences[0]?.n ?? -1)) {
-        outOfFolderRefused = true;
-        structured(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId,
-              task: first.task ?? given.task,
-              results: [
-                {
-                  n: given.sentences[0]?.n,
-                  verdict: "not found",
-                  explanation: "No Glacier document in this Folder.",
-                },
-              ],
-            },
-          }),
-        );
-      }
+      unconfirmedByCall.push(first.unconfirmed);
       return { kind: "finished", reply: "" };
     });
 
@@ -293,13 +275,14 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
       action: "check-against-documents",
       allDocuments: false,
     });
-    expect(outOfFolderRefused).toBe(true);
-    expect(inFolder).toMatchObject({ kind: "checked", checked: 1 });
+    expect(unconfirmedByCall).toEqual([[]]);
+    expect(inFolder).toMatchObject({ kind: "checked", checked: 0 });
     expect(await spans()).toEqual([
       expect.objectContaining({
         text: ALPINE,
-        state: "unsupported",
-        unsupportedWord: "not-found",
+        state: "not-checked",
+        reason: "outside-scope",
+        detail: "Glaciers",
         widened: false,
       }),
     ]);
@@ -312,6 +295,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
       action: "check-against-documents",
       allDocuments: true,
     });
+    expect(unconfirmedByCall).toEqual([[], []]);
     expect(widened).toMatchObject({ kind: "checked", checked: 1 });
     expect(await spans()).toEqual([
       expect.objectContaining({ text: ALPINE, state: "supported", widened: true }),

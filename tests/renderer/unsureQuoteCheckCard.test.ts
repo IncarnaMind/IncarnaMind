@@ -318,7 +318,9 @@ describe("Check card scan and lookup reasons (#4346)", () => {
         expectedReason,
       );
       expect(container.textContent).not.toContain(translate(language, "claim.reason.no-evidence"));
-      expect(container.querySelector('[data-testid="citation-scan"]')?.textContent).toBeTruthy();
+      expect(container.querySelector('[data-testid="citation-scan"]')?.textContent).toBe(
+        translate(language, "citation.scan.unsure.one"),
+      );
       expect(container.querySelector('[data-testid="claim-quote"]')?.textContent).toBe(quote);
       expect(container.querySelector('[data-testid="citation-unsure-word"]')?.textContent).toBe(
         word,
