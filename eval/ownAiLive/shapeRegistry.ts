@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { CheckRulesCadence } from "../../src/core/agents/checkRulesPaging";
 import type {
   FixtureDocument,
   LiveProgramId,
@@ -71,6 +72,7 @@ export interface OpenHostOptions {
   sourceOnlyReason?: string;
   enableSeededMeetings?: boolean;
   workbookCellPageCap?: number;
+  checkRulesCadence?: CheckRulesCadence;
 }
 
 export interface DedicatedShapeContext {
@@ -86,6 +88,7 @@ export interface DedicatedShapeContext {
   model?: string;
   workbookCaps?: readonly number[];
   workbookCells?: readonly (100 | 500)[];
+  checkRulesCadences?: readonly CheckRulesCadence[];
   timeoutMs: number;
   startedAt: string;
   workspaceDir: string;

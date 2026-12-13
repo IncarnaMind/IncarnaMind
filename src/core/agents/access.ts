@@ -183,9 +183,11 @@ import {
   createCanvasTools,
 } from "./canvases";
 import {
+  type CheckRulesCadence,
   createCheckRulesTracker,
   type RulesDeliveryOutcome,
   type RulesWay,
+  reportRulesOutcome,
 } from "./checkRulesPaging";
 import {
   extractNearMalformedInner,
@@ -1958,6 +1960,8 @@ export interface AgentAccessDeps {
   checkWaitMs?: number;
   /** Eval-only: override `WORKBOOK_CELL_PAGE_CAP` (#4232). */
   workbookCellPageCap?: number;
+  /** Eval-only: override how often Check repeats full judging rules on handed-on pages (#4232). */
+  checkRulesCadence?: CheckRulesCadence;
   /** Whether what is written is checked as it lands (Settings › AI), else it waits for the User's Check. */
   checksWritten(): boolean;
   citations: AgentCitations;
@@ -3589,6 +3593,7 @@ export function createAgentAccess(
     joinLeft,
     t,
     newTask: () => deps.newId(),
+    cadence: deps.checkRulesCadence,
   });
   const howFor = rulesTracker.howFor;
   const preloads = createAccessPreloadStates<JudgingRules, WindowedPassage>({
@@ -7725,7 +7730,7 @@ export function createAgentAccess(
     let tooLongNotice: string | undefined;
     if (pendingSentences.length > 0) {
       const pointer = rulesGivenLine(every);
-      const howTo = howFor(
+      const rules = howFor(
         mind.id,
         {
           given: false,
@@ -7736,8 +7741,8 @@ export function createAgentAccess(
           rows: rowsAsked(sheets, sheetFraming),
         },
         way,
+        every,
       );
-      const rules: { how: string; sent?: JudgingRules } = howTo.sent ? howTo : { how: pointer };
       // Named by their numbers on this page, so a model that left them out sees them (#3948).
       const redoLead = (list: typeof pendingSentences): string | undefined =>
         redoLeadOf(
@@ -15857,9 +15862,10 @@ export function createAgentAccess(
                       ? reportOf(after)
                       : baseReport;
           const reportDisclosed = [...changedDocIds, ...(next || shown ? checkNotReadIds : [])];
+          const handed = !end && Boolean((next && share) || shown);
           return {
             result,
-            rules: { mindId: mind.id, sent: given, ...(checkEnds && { ended: true }) },
+            rules: reportRulesOutcome(mind.id, given, handed, checkEnds),
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([

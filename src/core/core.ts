@@ -7719,11 +7719,11 @@ export function createCore(adapters: CoreAdapters): Core {
       giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
-      markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
-        checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
+      markTooLong: (...args) => checks.markTooLongOutside(...args),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       workbookCellPageCap: adapters.workbookCellPageCap,
+      checkRulesCadence: adapters.checkRulesCadence,
       allowFixQuote: (pairingId, mindId, sentence) => allowFixQuote(pairingId, mindId, sentence),
       show: (place) => events.emit("agents.citationShown", place),
       opened: (opened) => events.emit("agents.opened", opened),

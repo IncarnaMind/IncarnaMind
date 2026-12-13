@@ -12,6 +12,10 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
+import {
+  type CheckRulesCadence,
+  parseCheckRulesCadence,
+} from "../../src/core/agents/checkRulesPaging";
 import type { AgentClientId, NoteAnswer, NoteQuestion, NoteTurnEvent } from "../../src/core/api";
 import { openAppHost } from "./appHost";
 import {
@@ -86,6 +90,7 @@ interface ProfileArgs {
   shapes: PromptShape[];
   workbookCaps?: number[];
   workbookCells?: (100 | 500)[];
+  checkRulesCadences?: CheckRulesCadence[];
   timeoutSec: number;
   dryRun: boolean;
   keepData: boolean;
@@ -257,6 +262,16 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
         throw new Error("--cells must be 100, 500, or 100,500");
       }
       out.workbookCells = parsed as (100 | 500)[];
+    } else if (arg === "--check-rules") {
+      const parsed = next()
+        .split(",")
+        .map((v) => parseCheckRulesCadence(v));
+      if (parsed.length === 0) {
+        throw new Error(
+          "--check-rules must be every, first, or every-<N> (or comma-separated list)",
+        );
+      }
+      out.checkRulesCadences = parsed;
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
@@ -1606,6 +1621,9 @@ async function main() {
         ...(hostOpts.workbookCellPageCap !== undefined
           ? { workbookCellPageCap: hostOpts.workbookCellPageCap }
           : {}),
+        ...(hostOpts.checkRulesCadence !== undefined
+          ? { checkRulesCadence: hostOpts.checkRulesCadence }
+          : {}),
       });
     };
 
@@ -1624,6 +1642,7 @@ async function main() {
         ...(args.model ? { model: args.model } : {}),
         ...(args.workbookCaps ? { workbookCaps: args.workbookCaps } : {}),
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
+        ...(args.checkRulesCadences ? { checkRulesCadences: args.checkRulesCadences } : {}),
         timeoutMs,
         startedAt,
         workspaceDir,

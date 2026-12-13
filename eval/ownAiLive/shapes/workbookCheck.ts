@@ -1,4 +1,8 @@
 import { join } from "node:path";
+import {
+  type CheckRulesCadence,
+  formatCheckRulesCadence,
+} from "../../../src/core/agents/checkRulesPaging";
 import { WORKBOOK_CELL_PAGE_CAP } from "../../../src/core/agents/workbookPageSize";
 import type { LiveShape } from "../shapeRegistry";
 import {
@@ -31,46 +35,55 @@ export const shape: LiveShape = {
         : [WORKBOOK_CELL_PAGE_CAP];
     const cellCounts: WorkbookCellCount[] =
       ctx.workbookCells && ctx.workbookCells.length > 0 ? [...ctx.workbookCells] : [100, 500];
+    const cadences: CheckRulesCadence[] =
+      ctx.checkRulesCadences && ctx.checkRulesCadences.length > 0
+        ? [...ctx.checkRulesCadences]
+        : ["every"];
     const runs: WorkbookCheckRunResult[] = [];
 
     for (let repeat = 1; repeat <= ctx.repeats; repeat += 1) {
-      for (const cap of caps) {
-        for (const cellCount of cellCounts) {
-          for (const lang of ctx.langs) {
-            const runDataDir = join(
-              ctx.workspaceDir,
-              `data-wb-cap${cap}-${cellCount}-${lang}-r${repeat}`,
-            );
-            const runAppHome = join(
-              ctx.workspaceDir,
-              `app-home-wb-cap${cap}-${cellCount}-${lang}-r${repeat}`,
-            );
-            const host = await ctx.openHost({
-              dataDir: runDataDir,
-              appHome: runAppHome,
-              sourceOnly: true,
-              sourceOnlyReason:
-                "workbook-check sets workbookCellPageCap through CoreAdapters and requires source mode (omit --app).",
-              workbookCellPageCap: cap,
-            });
-            try {
-              const result = await runWorkbookCheckCase({
-                repeat,
-                cap,
-                cellCount,
-                lang,
-                host,
-                programId: ctx.programId,
-                sealedCheck: Boolean(ctx.spec.sealedCheck),
-                docsDir: ctx.docsDir,
-                runDataDir,
-                ...(ctx.mode && { mode: ctx.mode }),
-                ...(ctx.model && { model: ctx.model }),
-                timeoutMs: ctx.timeoutMs,
+      for (const rulesCadence of cadences) {
+        const rulesTag = formatCheckRulesCadence(rulesCadence);
+        for (const cap of caps) {
+          for (const cellCount of cellCounts) {
+            for (const lang of ctx.langs) {
+              const runDataDir = join(
+                ctx.workspaceDir,
+                `data-wb-${rulesTag}-cap${cap}-${cellCount}-${lang}-r${repeat}`,
+              );
+              const runAppHome = join(
+                ctx.workspaceDir,
+                `app-home-wb-${rulesTag}-cap${cap}-${cellCount}-${lang}-r${repeat}`,
+              );
+              const host = await ctx.openHost({
+                dataDir: runDataDir,
+                appHome: runAppHome,
+                sourceOnly: true,
+                sourceOnlyReason:
+                  "workbook-check sets workbookCellPageCap/checkRulesCadence through CoreAdapters and requires source mode (omit --app).",
+                workbookCellPageCap: cap,
+                ...(rulesCadence !== "every" && { checkRulesCadence: rulesCadence }),
               });
-              runs.push(result);
-            } finally {
-              await host.close().catch(() => {});
+              try {
+                const result = await runWorkbookCheckCase({
+                  repeat,
+                  cap,
+                  rulesCadence: rulesTag,
+                  cellCount,
+                  lang,
+                  host,
+                  programId: ctx.programId,
+                  sealedCheck: Boolean(ctx.spec.sealedCheck),
+                  docsDir: ctx.docsDir,
+                  runDataDir,
+                  ...(ctx.mode && { mode: ctx.mode }),
+                  ...(ctx.model && { model: ctx.model }),
+                  timeoutMs: ctx.timeoutMs,
+                });
+                runs.push(result);
+              } finally {
+                await host.close().catch(() => {});
+              }
             }
           }
         }
@@ -85,6 +98,7 @@ export const shape: LiveShape = {
       ...(ctx.mode && { mode: ctx.mode }),
       repeats: ctx.repeats,
       caps,
+      rulesCadences: cadences.map(formatCheckRulesCadence),
       cellCounts,
       langs: [...ctx.langs],
       startedAt: ctx.startedAt,

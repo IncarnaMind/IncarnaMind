@@ -64,8 +64,11 @@ export interface WorkbookTraceStats {
   pageCount: number;
   largestPageBytes: number;
   smallestPageBytes: number;
+  avgPageBytes: number;
   maxCellsOnPage: number;
   pagesWithSheets: number;
+  fullRulesPages: number;
+  reminderPages: number;
   splitRows: string[];
   pageSizes: number[];
   cellsPerPage: number[];
@@ -79,6 +82,7 @@ export type WorkbookCheckEndStatus = "ended" | "time-limit" | "stopped" | "faile
 export interface WorkbookCheckRunResult {
   repeat: number;
   cap: number;
+  rulesCadence: string;
   cellCount: WorkbookCellCount;
   lang: PromptLang;
   boundBytes: number;
@@ -103,6 +107,7 @@ export interface WorkbookCheckReport {
   mode?: LiveConversationMode;
   repeats: number;
   caps: number[];
+  rulesCadences: string[];
   cellCounts: WorkbookCellCount[];
   langs: PromptLang[];
   startedAt: string;
@@ -149,6 +154,8 @@ export async function readWorkbookTraceStats(
   const cellsPerPage: number[] = [];
   let maxCellsOnPage = 0;
   let pagesWithSheets = 0;
+  let fullRulesPages = 0;
+  let reminderPages = 0;
   let duplicatePassageIdsOnPage = 0;
   const seenRows = new Set<string>();
   const splitRows = new Set<string>();
@@ -191,6 +198,7 @@ export async function readWorkbookTraceStats(
         parsed.data?.ok === true
       ) {
         type PagePayload = {
+          how?: string;
           sentences?: { cell?: string; passages?: string[] }[];
           passages?: { ref?: string; passageId?: string; text?: string }[];
           sheets?: string[];
@@ -222,6 +230,10 @@ export async function readWorkbookTraceStats(
           if (cells.length > maxCellsOnPage) maxCellsOnPage = cells.length;
           if (Array.isArray(payload?.sheets) && payload.sheets.length > 0) {
             pagesWithSheets += 1;
+          }
+          if (typeof payload?.how === "string") {
+            if (Buffer.byteLength(payload.how, "utf8") >= 4000) fullRulesPages += 1;
+            else reminderPages += 1;
           }
           const pageRows = new Set<string>();
           for (const cell of cells) {
@@ -266,13 +278,20 @@ export async function readWorkbookTraceStats(
     }
   }
 
+  const avgPageBytes =
+    pageSizes.length > 0
+      ? Math.round(pageSizes.reduce((acc, n) => acc + n, 0) / pageSizes.length)
+      : 0;
   return {
     requestsByTool,
     pageCount: pageSizes.length,
     largestPageBytes: pageSizes.length > 0 ? Math.max(...pageSizes) : 0,
     smallestPageBytes: pageSizes.length > 0 ? Math.min(...pageSizes) : 0,
+    avgPageBytes,
     maxCellsOnPage,
     pagesWithSheets,
+    fullRulesPages,
+    reminderPages,
     splitRows: [...splitRows],
     pageSizes,
     cellsPerPage,
@@ -365,6 +384,7 @@ function acpWorkbookCheckPrompt(targetId: string, workbookName: string, lang: Pr
 export async function runWorkbookCheckCase(options: {
   repeat: number;
   cap: number;
+  rulesCadence?: string;
   cellCount: WorkbookCellCount;
   lang: PromptLang;
   host: LiveCoreHost;
@@ -378,9 +398,10 @@ export async function runWorkbookCheckCase(options: {
 }): Promise<WorkbookCheckRunResult> {
   const { repeat, cap, cellCount, lang, host, programId, sealedCheck, docsDir, runDataDir } =
     options;
+  const rulesCadence = options.rulesCadence ?? "every";
   const boundBytes = resultBoundFor(programId).bytes;
   const fixture = buildWorkbookCheckFixture(cellCount, lang);
-  const caseDocsDir = join(docsDir, `wb-${cellCount}-${lang}-cap${cap}-r${repeat}`);
+  const caseDocsDir = join(docsDir, `wb-${rulesCadence}-${cellCount}-${lang}-cap${cap}-r${repeat}`);
   await mkdir(caseDocsDir, { recursive: true });
 
   const filePaths: string[] = [];
@@ -616,6 +637,7 @@ export async function runWorkbookCheckCase(options: {
   return {
     repeat,
     cap,
+    rulesCadence,
     cellCount,
     lang,
     boundBytes,
@@ -643,14 +665,14 @@ export function renderWorkbookCheckMarkdown(report: WorkbookCheckReport): string
     `# Workbook Check Page-Size Report — ${report.title} (\`${report.program}\`)`,
     "",
     `- **Host**: \`${report.host}\`${report.dryRun ? " (dry-run)" : ""}${report.mode ? ` · mode \`${report.mode}\`` : ""}`,
-    `- **Caps**: ${report.caps.join(", ")} (product default \`WORKBOOK_CELL_PAGE_CAP\` = ${WORKBOOK_CELL_PAGE_CAP})`,
+    `- **Caps**: ${report.caps.join(", ")} (product default \`WORKBOOK_CELL_PAGE_CAP\` = ${WORKBOOK_CELL_PAGE_CAP}) · **Rules cadence**: ${report.rulesCadences.join(", ")}`,
     `- **Sizes**: ${report.cellCounts.join(", ")} typed cells · **Languages**: ${report.langs.join(", ")} · **Repeats**: ${report.repeats}`,
     `- **Started**: ${report.startedAt} · **Finished**: ${report.finishedAt}`,
     "",
     "## Summary per run",
     "",
-    "| Cap | Cells | Lang | End | Wall (s) | Right | Wrong | Never reported | Largest page / Bound | Pages (cells/page) | Truth Passages | Split rows | Requests by Tool |",
-    "|---:|---:|---|---|---:|---:|---:|---:|---|---|---|---|---|",
+    "| Rules | Cap | Cells | Lang | End | Wall (s) | Right | Wrong | Never reported | Avg / Max page (% bound) | Pages (cells/page, full/rem) | Truth Passages | Split rows | Requests by Tool |",
+    "|---|---:|---:|---|---|---:|---:|---:|---:|---|---|---|---|---|",
   ];
 
   for (const run of report.runs) {
@@ -658,16 +680,16 @@ export function renderWorkbookCheckMarkdown(report: WorkbookCheckReport): string
       run.boundBytes > 0
         ? `${((run.trace.largestPageBytes / run.boundBytes) * 100).toFixed(1)}%`
         : "—";
-    const pageCol = `${run.trace.largestPageBytes.toLocaleString()} / ${run.boundBytes.toLocaleString()} B (${pct})`;
+    const pageCol = `${run.trace.avgPageBytes.toLocaleString()} / ${run.trace.largestPageBytes.toLocaleString()} B (${pct})`;
     const endCol = run.endDetail ? `${run.endStatus} (${run.endDetail})` : run.endStatus;
     const minCells = run.trace.cellsPerPage.length > 0 ? Math.min(...run.trace.cellsPerPage) : 0;
-    const cellsSummary = `${run.trace.pageCount} (${minCells}-${run.trace.maxCellsOnPage})`;
+    const cellsSummary = `${run.trace.pageCount} (${minCells}-${run.trace.maxCellsOnPage}, ${run.trace.fullRulesPages}f/${run.trace.reminderPages}r)`;
     const truthCol =
       run.trace.truthPassagesHeld >= 0
         ? `${run.trace.truthPassagesHeld}/${run.trace.truthPassagesTotal}`
         : "n/a";
     lines.push(
-      `| ${run.cap} | ${run.cellCount} | ${run.lang} | ${endCol} | ${run.wallSec.toFixed(2)} | ${run.rightTotal}/${run.totalCells} | ${run.wrongTotal} | ${run.neverReported} | ${pageCol} | ${cellsSummary} | ${truthCol} | ${run.trace.splitRows.length} | ${formatTools(run.trace.requestsByTool)} |`,
+      `| ${run.rulesCadence} | ${run.cap} | ${run.cellCount} | ${run.lang} | ${endCol} | ${run.wallSec.toFixed(2)} | ${run.rightTotal}/${run.totalCells} | ${run.wrongTotal} | ${run.neverReported} | ${pageCol} | ${cellsSummary} | ${truthCol} | ${run.trace.splitRows.length} | ${formatTools(run.trace.requestsByTool)} |`,
     );
   }
 
@@ -675,12 +697,12 @@ export function renderWorkbookCheckMarkdown(report: WorkbookCheckReport): string
     "",
     "## Accuracy by kind of fault",
     "",
-    "| Cap | Cells | Lang | Supported | Wrong figure | Neighbour row | Wrong unit | Not in Documents |",
-    "|---:|---:|---|---|---|---|---|---|",
+    "| Rules | Cap | Cells | Lang | Supported | Wrong figure | Neighbour row | Wrong unit | Not in Documents |",
+    "|---|---:|---:|---|---|---|---|---|---|",
   );
   for (const run of report.runs) {
     lines.push(
-      `| ${run.cap} | ${run.cellCount} | ${run.lang} | ${formatFaultCell(run.byFault.supported)} | ${formatFaultCell(run.byFault["wrong-figure"])} | ${formatFaultCell(run.byFault["neighbour-row"])} | ${formatFaultCell(run.byFault["wrong-unit"])} | ${formatFaultCell(run.byFault["not-in-docs"])} |`,
+      `| ${run.rulesCadence} | ${run.cap} | ${run.cellCount} | ${run.lang} | ${formatFaultCell(run.byFault.supported)} | ${formatFaultCell(run.byFault["wrong-figure"])} | ${formatFaultCell(run.byFault["neighbour-row"])} | ${formatFaultCell(run.byFault["wrong-unit"])} | ${formatFaultCell(run.byFault["not-in-docs"])} |`,
     );
   }
 
@@ -689,7 +711,7 @@ export function renderWorkbookCheckMarkdown(report: WorkbookCheckReport): string
     lines.push("", "## Errors", "");
     for (const run of errored) {
       lines.push(
-        `- cap=${run.cap} cells=${run.cellCount} lang=${run.lang}: ${run.errors.join("; ")}`,
+        `- rules=${run.rulesCadence} cap=${run.cap} cells=${run.cellCount} lang=${run.lang}: ${run.errors.join("; ")}`,
       );
     }
   }

@@ -1,8 +1,45 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
-import { type JudgingRules, RULES_GIVEN, rulesText } from "./ownCheck";
+import { type JudgingRules, rulesGivenLine, rulesReminderLine, rulesText } from "./ownCheck";
 import { type ResultBound, resultFits } from "./resultBound";
 
 export type RulesWay = "call" | "afterAlone" | "handed";
+
+/**
+ * How often a Check session repeats the full judging rules on handed-on (`report_check`) pages
+ * (#4232):
+ * - `"every"` (default): full rules on every handed-on page whenever they fit (today's behaviour).
+ * - `"first"`: full rules on the first page of each session, short heading reminder after.
+ * - `{ every: number }` (integer >= 2): full rules on page 1 and again every Nth page after,
+ *   short heading reminder in between.
+ */
+export type CheckRulesCadence = "every" | "first" | { readonly every: number };
+
+export function parseCheckRulesCadence(raw: string): CheckRulesCadence {
+  const value = raw.trim().toLowerCase();
+  if (value === "every" || value === "every-1" || value === "every:1" || value === "1") {
+    return "every";
+  }
+  if (value === "first") return "first";
+  const match = /^(?:every[-:])?(\d+)$/.exec(value);
+  if (match?.[1]) {
+    const n = Number(match[1]);
+    if (Number.isInteger(n) && n >= 2) return { every: n };
+  }
+  throw new Error(`Invalid check-rules cadence "${raw}": use every, first, or every-<N> (N >= 2)`);
+}
+
+export function formatCheckRulesCadence(cadence: CheckRulesCadence): string {
+  return typeof cadence === "string" ? cadence : `every-${cadence.every}`;
+}
+
+export function reportRulesOutcome<R>(
+  mindId: string,
+  sent: R | undefined,
+  handed: boolean,
+  ended: boolean,
+): RulesDeliveryOutcome<R> {
+  return { mindId, sent, ...(handed && { handed }), ...(ended && { ended }) };
+}
 
 /**
  * Parts of a check's rules still to hand out on a connection whose tool-result bound is below
@@ -23,6 +60,8 @@ export interface RulesDeliveryOutcome<R> {
   readonly sent?: R;
   /** The rules came alone, whole: the next call gets the page they had no room for. */
   readonly alone?: boolean;
+  /** `report_check` handed out a next page (advances cadence when full rules were not repeated). */
+  readonly handed?: boolean;
   /** A part of the rules, handed under `task`; `from` is the task of the part it follows. */
   readonly part?: {
     readonly task: string;
@@ -122,7 +161,12 @@ export function deliverRulesAlone<T extends { task: string }, R>(params: {
 }
 
 export interface CheckRulesTracker {
-  howFor(mindId: string, need: JudgingRules, way: RulesWay): { how: string; sent?: JudgingRules };
+  howFor(
+    mindId: string,
+    need: JudgingRules,
+    way: RulesWay,
+    again?: boolean,
+  ): { how: string; sent?: JudgingRules };
   /** Whether this call gets the page the rules came alone before, `task` the one it carries. */
   takeAfterAlone(mindId: string, task: string | undefined): boolean;
   commit(rules: RulesDeliveryOutcome<JudgingRules> | undefined): void;
@@ -150,19 +194,29 @@ export function createCheckRulesTracker(deps: {
   t: (key: MessageKey, params?: MessageParams) => string;
   /** A task of its own for each part: a check's task can stay the same over its calls. */
   newTask: () => string;
+  /** Eval-only cadence override for handed-on pages; defaults to `"every"` (today's behaviour). */
+  cadence?: CheckRulesCadence;
 }): CheckRulesTracker {
+  const cadence: CheckRulesCadence = deps.cadence ?? "every";
   const rulesGiven = new Map<string, JudgingRules>();
   const rulesAlone = new Set<string>();
   const pending = new Map<string, PendingRulesDelivery<JudgingRules>>();
   const lastParts = new Map<string, string>();
   const parted = new Set<string>();
+  const pagesSinceFull = new Map<string, number>();
   const forget = (mindId: string) => {
     for (const [task, each] of pending) if (each.mindId === mindId) pending.delete(task);
     for (const [task, each] of lastParts) if (each === mindId) lastParts.delete(task);
     if (parted.delete(mindId)) rulesGiven.delete(mindId);
+    pagesSinceFull.delete(mindId);
+  };
+  const repeatsFullOnHanded = (mindId: string): boolean => {
+    if (cadence === "every") return true;
+    if (cadence === "first") return false;
+    return (pagesSinceFull.get(mindId) ?? 0) + 1 >= cadence.every;
   };
   return {
-    howFor(mindId, need, way) {
+    howFor(mindId, need, way, again = false) {
       const last = rulesGiven.get(mindId);
       const same =
         last !== undefined &&
@@ -191,7 +245,10 @@ export function createCheckRulesTracker(deps: {
         covers &&
         (way === "afterAlone" || (way === "handed" && !rulesFitInBound(how, deps.bound)))
       ) {
-        return { how: RULES_GIVEN };
+        return { how: rulesGivenLine(again) };
+      }
+      if (covers && way === "handed" && !repeatsFullOnHanded(mindId)) {
+        return { how: rulesReminderLine(sent, again) };
       }
       return {
         how: covers && way === "handed" ? `${deps.t("agents.check.rulesRepeated")}\n${how}` : how,
@@ -220,7 +277,12 @@ export function createCheckRulesTracker(deps: {
       } else if (rules.alone) {
         rulesAlone.add(mindId);
       }
-      if (rules.sent) rulesGiven.set(mindId, rules.sent);
+      if (rules.sent) {
+        rulesGiven.set(mindId, rules.sent);
+        pagesSinceFull.set(mindId, 0);
+      } else if (rules.handed && !rules.ended) {
+        pagesSinceFull.set(mindId, (pagesSinceFull.get(mindId) ?? 0) + 1);
+      }
     },
     deliverAlone: ({ mindId, rules, sent, singleResult, from, call, prefixes }) => {
       const task = deps.newTask();

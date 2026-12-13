@@ -112,6 +112,33 @@ export const rulesGivenLine = (again = false): string =>
 
 export const RULES_GIVEN = rulesGivenLine();
 
+/**
+ * Short reminder for handed-on pages when the session already received the full judging rules
+ * (#4232): names each rule section by its heading so the model recalls what still applies, and
+ * tells it how to reload the full rules if compaction dropped them.
+ */
+export function rulesReminderLine(rules: JudgingRules, again = false): string {
+  const headings = [
+    ...(rules.sheets
+      ? ["Workbook `sheets` context (unit lines, cover/notes units, row labels, `grouped`)"]
+      : []),
+    ...(rules.framed ? ["Note `frames` context"] : []),
+    "Claim scope (`nothing to check`, `own view`, factual assertions)",
+    "Reading sentences & figures (units/currency/scale, figure-by-figure precision, percentage points vs %, direction, bracketed sign, limits/conditions, table headings)",
+    "Verdicts (`supported`, `contradicted` with conflicts/updates, `overstated`, `partly supported`, `not found`, `own view`, `library unsettled`, whole-claim/`run_analysis`)",
+    `${
+      rules.given
+        ? "Evidence & `report_check` (preloaded `passages` `ref`/`[:…]`/`[cite:…]`, fallback `search`/`read_passages`/`cite`"
+        : "Evidence & `report_check` (`search`/`read_passages`/`cite`"
+    }, \`working\`/\`run\`, \`explanation\`, \`otherwise\`, \`change\`${rules.rows ? ", `rows`" : ""})`,
+  ];
+  return [
+    "All judging rules from earlier in this check still apply —",
+    `${headings.join("; ")}.`,
+    `If the full rules are no longer in front of you, call \`check_mind_yourself\` with this \`task\`${again ? " and `again: true`" : ""} to get them again.`,
+  ].join(" ");
+}
+
 /** What a check's rules are written for, so a page can tell whether the rules given cover it. */
 export interface JudgingRules {
   /** A check whose sentences come with their Passages. */

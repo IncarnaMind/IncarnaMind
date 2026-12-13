@@ -10,6 +10,7 @@ import {
   type NoteTurnEvent,
 } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
+import type { CheckRulesCadence } from "../../src/core/agents/checkRulesPaging";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { scriptedLocalServers } from "../../src/core/providers/localServers";
@@ -78,6 +79,7 @@ export interface SourceHostOptions {
   timeoutMs: number;
   enableSeededMeetings?: boolean;
   workbookCellPageCap?: number;
+  checkRulesCadence?: CheckRulesCadence;
 }
 
 export async function openSourceHost(options: SourceHostOptions): Promise<LiveCoreHost> {
@@ -164,6 +166,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     traceAllOwnAiPrograms: true,
     ...(options.workbookCellPageCap !== undefined && {
       workbookCellPageCap: options.workbookCellPageCap,
+    }),
+    ...(options.checkRulesCadence !== undefined && {
+      checkRulesCadence: options.checkRulesCadence,
     }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Live Eval",
