@@ -28,6 +28,7 @@ import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
 import type { FileChecks } from "./fileChecks";
+import type { ConversationChecks } from "./itemTypes";
 import type { FileCheckRequest } from "./verify";
 
 /** What the marks of a check's document count. */
@@ -58,6 +59,8 @@ export interface CheckItemsOptions {
     stopReply(turnId: string): void;
     running(): readonly { mindId: string }[];
   };
+  /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
+  inConversation(): ConversationChecks | undefined;
   /** The marks of a check's document, a Note's or a file's; null when there is none. */
   marksOf(targetId: string): CheckMarks | null;
   /** The Note a version an agent handed over was checked in, before checks were kept with files. */
@@ -186,7 +189,10 @@ export function createCheckItems(options: CheckItemsOptions) {
       }
     }
     if (stop.aborted) return { kind: "own-ai", targetId, start: { kind: "stopped" } };
-    return withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
+    const start = withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
+    const only = start.kind === "ask" ? options.inConversation() : undefined;
+    const conversationOnly = await only?.conversationOnly(targetId);
+    return start.kind === "ask" && conversationOnly ? { ...start, conversationOnly } : start;
   }
 
   const keyOf = (item: CheckItem): string => {
@@ -273,7 +279,12 @@ export function createCheckItems(options: CheckItemsOptions) {
         }
         if (stop.aborted)
           return { kind: "own-ai", targetId: item.mindId, start: { kind: "stopped" } };
-        return withOwnAi(item.mindId, await options.ownAi.check(item.mindId, pairingId, again));
+        const start = await options.ownAi.check(item.mindId, pairingId, again);
+        const asked =
+          start.kind === "link" && !stop.aborted
+            ? await options.inConversation()?.checkWhole(item.mindId, pairingId)
+            : null;
+        return withOwnAi(item.mindId, asked ?? start);
       });
     },
 
@@ -294,6 +305,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         if (run.mindId === targetId) options.cancel(run.requestId);
       }
       options.ownAi.stop(targetId);
+      options.inConversation()?.stopWhole(targetId);
     },
 
     /** Stops the app's run a press started, by its request. */
@@ -313,6 +325,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         ...appRuns.keys(),
         ...options.runningBuiltIn().map((run) => run.mindId),
         ...options.ownAi.running().map((run) => run.mindId),
+        ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
       ]);
       return given.map((each) => stateOf(parseItem(each), running));
     },

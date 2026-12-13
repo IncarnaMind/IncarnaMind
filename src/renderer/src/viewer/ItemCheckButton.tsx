@@ -93,7 +93,7 @@ export function ItemCheckButton({
     : backgroundRun && asked
       ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
       : null;
-  const problem = outcome && !appRunning ? fileCheckProblem(outcome, t) : null;
+  const problem = outcome && !appRunning ? fileCheckProblem(outcome, t, language) : null;
   const shownAsked = asked !== null && !backgroundRun;
   const view = itemCheckButtonView(
     {

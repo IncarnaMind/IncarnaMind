@@ -16,6 +16,7 @@ import { shouldShowReadingLine } from "../../../../shared/readingCoverage";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
 import { useAgentsToAsk } from "../../askYourAi";
 import { writeClipboardText } from "../../clipboard";
+import { useConversationOnScreen } from "../../conversationsOnScreen";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import {
@@ -229,6 +230,7 @@ export function NoteConversationBody({
 }) {
   const t = useT();
   useAiOutputsSubscription();
+  useConversationOnScreen(conversationId);
   const frontProposalKey = useEditorState({
     editor,
     selector: ({ editor: current }) => {

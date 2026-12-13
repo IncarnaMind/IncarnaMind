@@ -274,6 +274,8 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       });
       return mind.id;
     },
+    chooseNoteModel: (mindId, conversationId, model) =>
+      core.chooseNoteModel(mindId, conversationId, model),
     chooseNoteMode: (mindId, conversationId, mode) =>
       core.chooseNoteMode(mindId, conversationId, mode),
     askInNote: (input) => core.askInNote(input),

@@ -1,0 +1,284 @@
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
+import {
+  acceptPlainTextKeys,
+  askInNote,
+  checkNote,
+  createDataFolder,
+  dismissChatSetup,
+  expectReadyDocuments,
+  fromConversationMenu,
+  launchApp,
+  motionSettled,
+  noteAskBox,
+  noteCheck,
+  openKestrelNote,
+  pointAndClick,
+  removeDataFolder,
+  setLanguage,
+  setWindowSize,
+  writeNote,
+} from "./app";
+import { assertNoBuiltInChatModel, installAcpDryRunShim } from "./ownAiStandIn";
+
+/*
+ * The Note's Check on a program that runs no background Check (#4343): with only Antigravity ticked
+ * as the User's own AI (the scripted ACP stand-in, no model, no keys), one press asks in the Note's
+ * conversation, as a typed whole-Note Check does. The request shows there, the button reads as
+ * checking while the turn runs, and the Note ends checked. When that request fails, the
+ * conversation already says why, so the Check's card opens by itself only when it is not on screen.
+ */
+
+const FERRY = "The 07:40 crossing leaves from Pier 2.";
+const OFFICE = "The harbour office opens at 08:00 on weekdays.";
+
+let dataDir: string;
+let sources: string;
+let ownBin: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await createDataFolder();
+  ownBin = await createDataFolder();
+});
+test.afterEach(async () => {
+  for (const folder of [dataDir, sources, ownBin]) await removeDataFolder(folder);
+});
+
+const core = (window: Page) =>
+  window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
+
+test("with only Antigravity ticked, the Note's Check asks in the Note's conversation and the Note ends checked (#4343)", async () => {
+  test.setTimeout(180_000);
+  const doc = join(sources, "Harbour.md");
+  await writeFile(doc, `# Harbour\n\n${FERRY}\n\n${OFFICE}\n`);
+  const agy = await installAcpDryRunShim(ownBin);
+  const { app, window } = await launchApp(dataDir, {
+    extraEnv: { INCARNAMIND_TEST_OWN_ANTIGRAVITY: agy },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
+    const bridge = await core(window);
+    const folderId = await bridge.evaluate(async (incarnamind, file) => {
+      const folder = await incarnamind.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await incarnamind.addDocuments([file], { groupId: folder.id });
+      await incarnamind.setOwnAiProgram("antigravity", true);
+      return folder.id;
+    }, doc);
+    await expectReadyDocuments(window, 1);
+    const mindId = await writeNote(window, "Harbour notes", [{ text: FERRY }, { text: OFFICE }], {
+      folderId,
+    });
+    await openKestrelNote(window, mindId);
+
+    await window.evaluate(() => {
+      const seen: string[] = [];
+      (globalThis as unknown as { checkStatesSeen: string[] }).checkStatesSeen = seen;
+      const note = () =>
+        document.querySelector('[data-testid="note-check-place"] [data-testid="note-check"]');
+      new MutationObserver(() => {
+        const state = note()?.getAttribute("data-state") ?? "none";
+        if (seen.at(-1) !== state) seen.push(state);
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    await checkNote(window);
+
+    const shown = async (name: string) => {
+      await motionSettled(window);
+      await test.info().attach(name, { body: await window.screenshot(), contentType: "image/png" });
+      const card = window.getByTestId("check-card");
+      const words = (await card.isVisible()) ? await card.innerText() : "(no check card)";
+      await test.info().attach(`${name} card`, { body: words, contentType: "text/plain" });
+    };
+    await expect
+      .poll(
+        async () =>
+          (await window.getByTestId("check-card").isVisible()) ||
+          (await noteCheck(window).getAttribute("data-state")) !== "check",
+      )
+      .toBe(true);
+    await shown("after the press");
+
+    await expect(window.getByTestId("checks-asked")).toHaveCount(0);
+    await expect(
+      window.getByText("Check this note against my Documents.", { exact: true }).first(),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect
+      .poll(async () => (await bridge.evaluate((c, id) => c.noteTurnsForMind(id), mindId)).length, {
+        timeout: 15_000,
+      })
+      .toBe(1);
+    await expect
+      .poll(
+        async () => {
+          const [state] = await bridge.evaluate(
+            (c, id) => c.checkStates([{ kind: "note", mindId: id }]),
+            mindId,
+          );
+          return state ? `${state.kind} ${state.done}/${state.total}` : "none";
+        },
+        { timeout: 60_000 },
+      )
+      .toBe("checked 2/2");
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "checked");
+    const seen = await window.evaluate(
+      () => (globalThis as unknown as { checkStatesSeen: string[] }).checkStatesSeen,
+    );
+    expect(seen).toContain("checking");
+    await shown("at the end");
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=#4343: a Check asked in the Note's conversation that fails leaves its card shut while that conversation, which says why on the request, is on screen; pressing Check failed opens the card with the problem and Check again; with the conversation folded while it runs, the card opens by itself as for a background Check; fails_when=the problem shows twice on one screen, or a folded conversation's failure is never shown
+test("a failed Check opens its card by itself only when the conversation is not on screen (#4343)", async () => {
+  test.setTimeout(240_000);
+  const doc = join(sources, "Harbour.md");
+  await writeFile(doc, `# Harbour\n\n${FERRY}\n\n${OFFICE}\n`);
+  const fault = join(ownBin, "fault");
+  const hold = join(ownBin, "hold");
+  const agy = await installAcpDryRunShim(ownBin, {
+    INCARNAMIND_DRY_PROMPT_FAULT_FILE: fault,
+    INCARNAMIND_DRY_PROMPT_HOLD_FILE: hold,
+  });
+  const { app, window } = await launchApp(dataDir, {
+    extraEnv: { INCARNAMIND_TEST_OWN_ANTIGRAVITY: agy },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
+    const bridge = await core(window);
+    const folderId = await bridge.evaluate(async (incarnamind, file) => {
+      const folder = await incarnamind.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await incarnamind.addDocuments([file], { groupId: folder.id });
+      await incarnamind.setOwnAiProgram("antigravity", true);
+      return folder.id;
+    }, doc);
+    await expectReadyDocuments(window, 1);
+    const card = window.getByTestId("check-card");
+    const limit = "your Antigravity plan or API key has reached its limit";
+
+    const shown = await writeNote(window, "Harbour notes", [{ text: FERRY }, { text: OFFICE }], {
+      folderId,
+    });
+    await openKestrelNote(window, shown);
+    await writeFile(fault, "");
+    await checkNote(window);
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "failed", { timeout: 60_000 });
+    const panel = noteAskBox(window).getByTestId("note-ask-panel");
+    await expect(panel.getByText("Check this note against my Documents.").first()).toBeVisible();
+    await expect(panel.getByText(limit).first()).toBeVisible();
+    await motionSettled(window);
+    await expect(card).toBeHidden();
+    await pointAndClick(window, noteCheck(window));
+    await expect(card).toContainText(limit);
+    await expect(card.getByRole("button", { name: "Check again" })).toBeVisible();
+
+    const folded = await writeNote(window, "Tide notes", [{ text: FERRY }, { text: OFFICE }], {
+      folderId,
+    });
+    await openKestrelNote(window, folded);
+    await writeFile(hold, "");
+    await checkNote(window);
+    await expect(panel.getByText("Check this note against my Documents.").first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await fromConversationMenu(window, panel, "note-ask-fold");
+    await expect(panel).toBeHidden();
+    await rm(hold, { force: true });
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "failed", { timeout: 60_000 });
+    await expect(card).toContainText(limit);
+    await expect(panel).toBeHidden();
+  } finally {
+    await rm(hold, { force: true });
+    await app.close();
+  }
+});
+
+// protects=#4343: a Check pressed while a typed request runs in the Note's conversation says Queued… with Stop until that request ends; Stop takes it out of the queue and the button says Check again; pressed again, it says Checking… once the typed request ends and the Note ends checked; fails_when=the button says Checking… while nothing checks yet, Stop leaves it waiting, or the waiting Check never runs
+test("a Check waiting behind a typed request says Queued… until it starts (#4343)", async () => {
+  test.setTimeout(240_000);
+  const doc = join(sources, "Harbour.md");
+  await writeFile(doc, `# Harbour\n\n${FERRY}\n\n${OFFICE}\n`);
+  const hold = join(ownBin, "hold");
+  const agy = await installAcpDryRunShim(ownBin, { INCARNAMIND_DRY_PROMPT_HOLD_FILE: hold });
+  const { app, window } = await launchApp(dataDir, {
+    extraEnv: { INCARNAMIND_TEST_OWN_ANTIGRAVITY: agy },
+  });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
+    const bridge = await core(window);
+    const folderId = await bridge.evaluate(async (incarnamind, file) => {
+      const folder = await incarnamind.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await incarnamind.addDocuments([file], { groupId: folder.id });
+      await incarnamind.setOwnAiProgram("antigravity", true);
+      return folder.id;
+    }, doc);
+    await expectReadyDocuments(window, 1);
+    const mindId = await writeNote(window, "Harbour notes", [{ text: FERRY }, { text: OFFICE }], {
+      folderId,
+    });
+    await openKestrelNote(window, mindId);
+    await window.evaluate(() => {
+      const seen: string[] = [];
+      (globalThis as unknown as { checkWordsSeen: string[] }).checkWordsSeen = seen;
+      new MutationObserver(() => {
+        const button = document.querySelector(
+          '[data-testid="note-check-place"] [data-testid="note-check"]',
+        );
+        const words = button?.textContent?.trim() ?? "";
+        if (words && seen.at(-1) !== words) seen.push(words);
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+    });
+
+    await writeFile(hold, "");
+    const { box } = await askInNote(window, "Is there a hydrogen fuel berth at the north quay?");
+    await expect(box.getByTestId("note-ask-stop")).toBeVisible({ timeout: 15_000 });
+    await checkNote(window);
+    await expect(noteCheck(window)).toHaveText("Queued…");
+    await pointAndClick(window, window.getByTestId("note-check-stop"));
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "check");
+
+    await checkNote(window);
+    await expect(noteCheck(window)).toHaveText("Queued…");
+    await rm(hold, { force: true });
+    await expect
+      .poll(
+        async () => {
+          const [state] = await bridge.evaluate(
+            (c, id) => c.checkStates([{ kind: "note", mindId: id }]),
+            mindId,
+          );
+          return state ? `${state.kind} ${state.done}/${state.total}` : "none";
+        },
+        { timeout: 60_000 },
+      )
+      .toBe("checked 2/2");
+    const seen = await window.evaluate(
+      () => (globalThis as unknown as { checkWordsSeen: string[] }).checkWordsSeen,
+    );
+    const lastQueued = seen.lastIndexOf("Queued…");
+    expect(seen.slice(lastQueued).some((words) => words.startsWith("Checking"))).toBe(true);
+  } finally {
+    await rm(hold, { force: true });
+    await app.close();
+  }
+});

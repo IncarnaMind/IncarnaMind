@@ -4865,7 +4865,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         turn.quote === "" &&
         !turn.reviseProposal &&
         !(options.noteEmpty?.(mindId) ?? false) &&
-        (Boolean(turn.narrow) || looksLikeWholeNoteCheck(turn.request))
+        (Boolean(turn.narrow) ||
+          turn.purpose?.kind === "check" ||
+          looksLikeWholeNoteCheck(turn.request))
       ) {
         checkPreloadAttempted = true;
         const prepared = await grant.prepareCheckTask?.();
