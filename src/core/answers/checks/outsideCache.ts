@@ -87,25 +87,54 @@ export interface VerifiedStanding {
 
 type CarriedCheck = Pick<
   ClaimCheckAttributes,
-  "id" | "state" | "checkedAt" | "kept" | "figures" | "remainder" | "parts"
+  | "id"
+  | "state"
+  | "checkedAt"
+  | "kept"
+  | "reason"
+  | "scope"
+  | "versions"
+  | "excluded"
+  | "evidence"
+  | "judgedWith"
+  | "citedCaseFound"
+  | "citedCaseUnchecked"
+  | "figures"
+  | "remainder"
+  | "parts"
 >;
 
+const entrySignatures = new WeakMap<object, string>();
+
 function checkEntrySignature(c: CarriedCheck): string {
-  const base = `${c.id}\u0000${c.state}\u0000${c.checkedAt}\u0000${c.kept ? "1" : "0"}`;
-  if (!c.figures && !c.remainder && !c.parts) return base;
-  const figs = c.figures?.map((f) => (f.kept ? "1" : "0")).join("") ?? "";
-  const rem = c.remainder?.kept ? "1" : "0";
-  const parts =
-    c.parts
-      ?.map(
-        (p) =>
-          `${p.kept ? "1" : "0"}:${p.figures?.map((f) => (f.result.kept ? "1" : "0")).join("") ?? ""}:${p.remainder?.kept ? "1" : "0"}`,
-      )
-      .join(",") ?? "";
-  return `${base}\u0000${figs}\u0000${rem}\u0000${parts}`;
+  const cached = entrySignatures.get(c);
+  if (cached !== undefined) return cached;
+  const sig = JSON.stringify([
+    c.id,
+    c.state,
+    c.checkedAt,
+    c.kept ?? false,
+    c.reason,
+    c.scope,
+    c.versions,
+    c.excluded,
+    c.evidence,
+    c.judgedWith ?? null,
+    c.citedCaseFound,
+    c.citedCaseUnchecked,
+    c.figures ?? null,
+    c.remainder ?? null,
+    c.parts ?? null,
+  ]);
+  entrySignatures.set(c, sig);
+  return sig;
 }
 
-/** Signature of a line's carried marks: detects any mark deletion, overwrite, state, or kept change. */
+/**
+ * Signature of a line's carried marks covering every field `claimCheckShown` reads (id, state,
+ * checkedAt, kept, reason, scope, versions, excluded, evidence, judgedWith, cited-case flags,
+ * figures, remainder, and parts).
+ */
 export function carriedMarkSignature(carried: readonly { check: CarriedCheck }[]): string {
   if (carried.length === 0) return "";
   if (carried.length === 1) {

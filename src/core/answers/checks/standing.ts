@@ -86,7 +86,7 @@ function rootFragment(element: Y.XmlElement): Y.XmlFragment | null {
  * renderer compute bit-identical per-cell bases and skip keys (#3920).
  */
 export const workbookTablesFromBlocks = cachedPerVerification(
-  (blocks: Y.XmlFragment, verification: Verification): WorkbookTableInput[] => {
+  (blocks: Y.XmlFragment, verification: Verification): readonly WorkbookTableInput[] => {
     const workbook = workbookCellsOf(verification);
     const cellsMap = verification.workbook?.cells;
     const tables: WorkbookTableInput[] = [];
@@ -188,13 +188,15 @@ export function resolveWorkbookBasisFromBlocks(
   );
 }
 
+type ReadonlySheets = Readonly<Record<string, string>>;
+
 /**
  * Each sheet's text patched from the same resolved table rows that `resolveWorkbookBasisFromBlocks`
  * stands on (#3920, #3974): preserves unimported cover/notes sheets, keeps the general preview
  * bounded, includes every framing row (even past the preview cut) and drops deleted imported rows.
  */
 export const liveSheetText = cachedPerVerification(
-  (blocks: Y.XmlFragment, verification: Verification): Record<string, string> | undefined => {
+  (blocks: Y.XmlFragment, verification: Verification): ReadonlySheets | undefined => {
     const stored = verification.sheets;
     if (!stored) return undefined;
     if (!verification.workbook?.cells) return { ...stored };
@@ -208,7 +210,7 @@ export const liveSheetText = cachedPerVerification(
 
 /** Each sheet's resolved framing rows only, for bounded delivery when full previews exceed the Tool result bound (#3974). */
 export const liveSheetFramingText = cachedPerVerification(
-  (blocks: Y.XmlFragment, verification: Verification): Record<string, string> | undefined => {
+  (blocks: Y.XmlFragment, verification: Verification): ReadonlySheets | undefined => {
     const stored = verification.sheets;
     if (!stored) return undefined;
     if (!verification.workbook?.cells) return { ...stored };

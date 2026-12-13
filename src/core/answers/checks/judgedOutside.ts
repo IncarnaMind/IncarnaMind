@@ -980,7 +980,6 @@ interface NoteRead extends ReturnType<typeof linesOf> {
   resolveBasis(skipped: ReadonlySet<string>): ResolvedWorkbookBasis | undefined;
   resolveActiveBasis(activeSkippedItems: ReadonlySet<string>): ResolvedWorkbookBasis | undefined;
   byId(): ReadonlyMap<string, Line>;
-  lineIds(): ReadonlySet<string>;
   staticKeys(): ReadonlySet<string>;
   sheets(): ReturnType<typeof workbookSheetsOf>;
   /** A file's reference-list Blocks a check may ask its model about. */
@@ -997,7 +996,6 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
   let bases: WorkbookBases | undefined;
   let sheets: ReturnType<typeof workbookSheetsOf> | undefined;
   let byId: Map<string, Line> | undefined;
-  let lineIds: Set<string> | undefined;
   let staticKeys: Set<string> | undefined;
   const tablesOf = () => {
     if (workbook) tables ??= workbookTablesFromBlocks(blocks, workbook);
@@ -1026,10 +1024,6 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
         }
       }
       return byId;
-    },
-    lineIds: () => {
-      lineIds ??= new Set(read.lines.map(lineId));
-      return lineIds;
     },
     staticKeys: () => {
       staticKeys ??= new Set([
@@ -1111,7 +1105,7 @@ export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): Sh
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
-  const EMPTY_MARKS: ReturnType<typeof markedSentences> = [];
+  const EMPTY_MARKS: readonly ReturnType<typeof markedSentences>[number][] = [];
 
   /** The marks each line carries on its words as they are now, the Note read once. */
   const marksCarried = (blocks: Y.XmlFragment) => {
