@@ -6,6 +6,10 @@
  * English, number-heavy English, and Chinese, both text-only (`content`) and with `structuredContent`
  * (matching `src/core/agents/mcp.ts`). Reads both the raw ACP `tool_call_update` wire output and
  * the model's marker reply to determine whether each result stayed whole or was truncated.
+ *
+ * `--formats request` puts the payload in the request itself, as a stopped meeting's Write notes
+ * request carries its preloaded Transcript (#4341), for Antigravity or (`--program claude-code`)
+ * Claude Code, and reports whether the reply still sees its start, middle and end.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
@@ -15,13 +19,17 @@ import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { ANTIGRAVITY_RESULT_BYTES } from "../../src/core/agents/hostResultLimits";
+import { sendClaudeCodeRequest } from "./claudeCodeRequest";
 import {
   ALL_PROBE_FORMATS,
   ALL_PROBE_KINDS,
   buildProbeCases,
   classifyProbeVerdict,
+  classifyRequestVerdict,
   DEFAULT_CHINESE_EXTRA_SIZES,
   DEFAULT_PROBE_SIZES,
+  DEFAULT_REQUEST_KINDS,
+  DEFAULT_REQUEST_SIZES,
   extractWireToolText,
   inspectWireOutput,
   type ProbeCase,
@@ -32,6 +40,7 @@ import {
   parseModelProbeReply,
   probePromptFor,
   renderProbeMarkdown,
+  requestProbePromptFor,
   summarizeProbeResults,
 } from "./resultLimitProbeCases";
 
@@ -39,9 +48,15 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const MCP_SERVER = join(HERE, "resultLimitProbeMcp.mjs");
 const FAKE_ACP = join(HERE, "resultLimitProbeFake.mjs");
 
+export type ProbeProgram = "antigravity" | "claude-code";
+
 export interface ResultLimitProbeOptions {
   readonly home?: string;
+  /** Claude Code takes only `request` cases. */
+  readonly program?: ProbeProgram;
   readonly programBin?: string;
+  /** Claude Code's `--model`; Antigravity uses the model its own settings choose. */
+  readonly model?: string;
   readonly mode?: "measure" | "assert-bound";
   readonly maxBytes?: number;
   readonly sizes?: readonly number[];
@@ -55,6 +70,9 @@ export interface ResultLimitProbeOptions {
   readonly dryRunCutUnit?: "bytes" | "chars";
   readonly dryRunCountStructured?: boolean;
   readonly dryRunKeep?: number;
+  /** The stand-in's request limit in bytes, and what it does over it. */
+  readonly dryRunRequestLimit?: number;
+  readonly dryRunRequestOver?: "refuse" | "cut";
   readonly quiet?: boolean;
 }
 
@@ -64,6 +82,12 @@ interface McpLogEvent {
   readonly tool?: string;
   readonly structuredBytes?: number;
   readonly mcpResultBytes?: number;
+}
+
+interface ProbeAnswer {
+  wireOutput: string;
+  replyText: string;
+  extraTools: string[];
 }
 
 interface PendingRequest {
@@ -374,10 +398,20 @@ export async function runResultLimitProbe(
 ): Promise<ProbeRunSummary> {
   const mode = options.mode ?? "measure";
   const dryRun = options.dryRun === true;
-  const timeoutMs = (options.timeoutSec ?? 60) * 1000;
-  const kinds = options.kinds ?? ALL_PROBE_KINDS;
+  const program = options.program ?? "antigravity";
   const formats: readonly ProbeFormat[] =
-    options.formats ?? (mode === "assert-bound" ? ["structured"] : ALL_PROBE_FORMATS);
+    options.formats ??
+    (program === "claude-code"
+      ? ["request"]
+      : mode === "assert-bound"
+        ? ["structured"]
+        : ALL_PROBE_FORMATS);
+  const requestsOnly = formats.every((format) => format === "request");
+  if (program === "claude-code" && !requestsOnly) {
+    throw new Error("--program claude-code measures requests only: use --formats request.");
+  }
+  const timeoutMs = (options.timeoutSec ?? (requestsOnly ? 300 : 60)) * 1000;
+  const kinds = options.kinds ?? (requestsOnly ? DEFAULT_REQUEST_KINDS : ALL_PROBE_KINDS);
   const effectiveMaxBytes =
     mode === "assert-bound" ? (options.maxBytes ?? ANTIGRAVITY_RESULT_BYTES) : options.maxBytes;
   if (mode === "assert-bound" && options.sizes !== undefined) {
@@ -391,9 +425,12 @@ export async function runResultLimitProbe(
     options.sizes ??
     (mode === "assert-bound"
       ? [effectiveMaxBytes ?? ANTIGRAVITY_RESULT_BYTES]
-      : DEFAULT_PROBE_SIZES);
+      : requestsOnly
+        ? DEFAULT_REQUEST_SIZES
+        : DEFAULT_PROBE_SIZES);
   const chineseExtraSizes =
-    options.chineseExtraSizes ?? (mode === "measure" ? DEFAULT_CHINESE_EXTRA_SIZES : []);
+    options.chineseExtraSizes ??
+    (mode === "measure" && !requestsOnly ? DEFAULT_CHINESE_EXTRA_SIZES : []);
 
   const cases = buildProbeCases({ sizes, chineseExtraSizes, kinds, formats });
   if (cases.length === 0) {
@@ -406,8 +443,12 @@ export async function runResultLimitProbe(
   const mcpLogFile = join(workDir, "mcp-events.jsonl");
   await writeFile(casesFile, JSON.stringify(cases), "utf8");
 
-  const command = dryRun ? process.execPath : await resolveBinary(options.programBin ?? "agy");
+  const command = dryRun
+    ? process.execPath
+    : await resolveBinary(options.programBin ?? (program === "claude-code" ? "claude" : "agy"));
   const args = dryRun ? [FAKE_ACP] : ["acp", "--dangerously-skip-permissions"];
+  const scratchDir = join(workDir, "scratch");
+  await mkdir(scratchDir, { recursive: true });
 
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   if (dryRun) {
@@ -424,6 +465,12 @@ export async function runResultLimitProbe(
     }
     if (options.dryRunKeep !== undefined) {
       childEnv.PROBE_FAKE_KEEP = String(options.dryRunKeep);
+    }
+    if (options.dryRunRequestLimit !== undefined) {
+      childEnv.PROBE_FAKE_REQUEST_LIMIT = String(options.dryRunRequestLimit);
+    }
+    if (options.dryRunRequestOver !== undefined) {
+      childEnv.PROBE_FAKE_REQUEST_OVER = options.dryRunRequestOver;
     }
   } else if (options.home) {
     // Passed only into the target program's environment; never read by this script.
@@ -451,6 +498,84 @@ export async function runResultLimitProbe(
     return created;
   };
 
+  const askClaudeCode = async (probeCase: ProbeCase): Promise<ProbeAnswer> => {
+    const sent = await sendClaudeCodeRequest({
+      command,
+      ...(dryRun ? { prefixArgs: [FAKE_ACP, "--claude-cli"] } : {}),
+      prompt: requestProbePromptFor(probeCase),
+      cwd: convDir,
+      scratch: scratchDir,
+      env: childEnv,
+      ...(options.model ? { model: options.model } : {}),
+      timeoutMs,
+    });
+    if (sent.model && !modelName) modelName = sent.model;
+    if (sent.version) agentVersion = sent.version;
+    if (sent.error) throw new Error(sent.error);
+    return { wireOutput: "", replyText: sent.reply, extraTools: [] };
+  };
+
+  const askAcp = async (probeCase: ProbeCase, priorListedCount: number): Promise<ProbeAnswer> => {
+    const isRequest = probeCase.format === "request";
+    const active = await ensureClient();
+    const opened = await active.request(
+      "session/new",
+      {
+        cwd: convDir,
+        mcpServers: isRequest
+          ? []
+          : [
+              {
+                name: "incarnamind_note",
+                command: process.execPath,
+                args: [MCP_SERVER, casesFile, mcpLogFile],
+                env: [],
+              },
+            ],
+      },
+      Math.min(timeoutMs, 30_000),
+    );
+    const sessionId = asString(opened.sessionId);
+    if (!sessionId) throw new Error("session/new returned no sessionId.");
+    const detectedModel = modelNameFromSession(opened);
+    if (detectedModel && !modelName) modelName = detectedModel;
+
+    if (!isRequest) await waitForToolsListed(mcpLogFile, priorListedCount, 15_000);
+
+    const capture: ActiveTurnCapture = {
+      sessionId,
+      probeCase,
+      probeToolIds: new Set(),
+      allToolNames: new Map(),
+      extraTools: new Set(),
+      wireOutput: "",
+      replyChunks: [],
+    };
+    active.setActiveTurn(capture);
+    try {
+      await active.request(
+        "session/prompt",
+        {
+          sessionId,
+          prompt: [
+            {
+              type: "text",
+              text: isRequest ? requestProbePromptFor(probeCase) : probePromptFor(probeCase),
+            },
+          ],
+        },
+        timeoutMs,
+      );
+    } finally {
+      active.setActiveTurn(null);
+    }
+    return {
+      wireOutput: capture.wireOutput,
+      replyText: capture.replyChunks.join(""),
+      extraTools: [...capture.extraTools],
+    };
+  };
+
   const results: ProbeCaseResult[] = [];
   try {
     for (let i = 0; i < cases.length; i += 1) {
@@ -469,54 +594,13 @@ export async function runResultLimitProbe(
       let errorText: string | undefined;
 
       try {
-        const active = await ensureClient();
-        const opened = await active.request(
-          "session/new",
-          {
-            cwd: convDir,
-            mcpServers: [
-              {
-                name: "incarnamind_note",
-                command: process.execPath,
-                args: [MCP_SERVER, casesFile, mcpLogFile],
-                env: [],
-              },
-            ],
-          },
-          Math.min(timeoutMs, 30_000),
-        );
-        const sessionId = asString(opened.sessionId);
-        if (!sessionId) throw new Error("session/new returned no sessionId.");
-        const detectedModel = modelNameFromSession(opened);
-        if (detectedModel && !modelName) modelName = detectedModel;
-
-        await waitForToolsListed(mcpLogFile, priorListedCount, 15_000);
-
-        const capture: ActiveTurnCapture = {
-          sessionId,
-          probeCase,
-          probeToolIds: new Set(),
-          allToolNames: new Map(),
-          extraTools: new Set(),
-          wireOutput: "",
-          replyChunks: [],
-        };
-        active.setActiveTurn(capture);
-        try {
-          await active.request(
-            "session/prompt",
-            {
-              sessionId,
-              prompt: [{ type: "text", text: probePromptFor(probeCase) }],
-            },
-            timeoutMs,
-          );
-        } finally {
-          active.setActiveTurn(null);
-        }
-        wireOutput = capture.wireOutput;
-        replyText = capture.replyChunks.join("");
-        extraTools = [...capture.extraTools];
+        const answer =
+          program === "claude-code"
+            ? await askClaudeCode(probeCase)
+            : await askAcp(probeCase, priorListedCount);
+        wireOutput = answer.wireOutput;
+        replyText = answer.replyText;
+        extraTools = answer.extraTools;
       } catch (error) {
         errorText = error instanceof Error ? error.message : String(error);
         await closeClient();
@@ -535,14 +619,17 @@ export async function runResultLimitProbe(
       const toolCalled = sent !== undefined;
       const wire = inspectWireOutput(wireOutput, probeCase);
       const model = parseModelProbeReply(replyText, probeCase);
-      const verdict = classifyProbeVerdict(
-        toolCalled,
-        wire,
-        model,
-        extraTools,
-        errorText,
-        probeCase.payloadBytes,
-      );
+      const verdict =
+        probeCase.format === "request"
+          ? classifyRequestVerdict(model, errorText)
+          : classifyProbeVerdict(
+              toolCalled,
+              wire,
+              model,
+              extraTools,
+              errorText,
+              probeCase.payloadBytes,
+            );
       const elapsedSec = (Date.now() - startedAt) / 1000;
 
       const row: ProbeCaseResult = {
@@ -576,7 +663,7 @@ export async function runResultLimitProbe(
   }
 
   const summary = summarizeProbeResults(results, {
-    program: dryRun ? "antigravity-dry-run" : "antigravity",
+    program: dryRun ? `${program}-dry-run` : program,
     agentVersion,
     model: modelName,
     mode,
@@ -605,7 +692,7 @@ function parseCsvKinds(raw: string): ProbeContentKind[] {
 function parseCsvFormats(raw: string): ProbeFormat[] {
   const out: ProbeFormat[] = [];
   for (const part of raw.split(",").map((each) => each.trim().toLowerCase())) {
-    if (part === "text" || part === "structured") out.push(part);
+    if (part === "text" || part === "structured" || part === "request") out.push(part);
     else if (part) throw new Error(`Unknown --formats value: ${part}`);
   }
   return out;
@@ -627,7 +714,14 @@ function parseCliArgs(argv: readonly string[]): ResultLimitProbeOptions & { help
     else if (arg === "--dry-run") opts.dryRun = true;
     else if (arg === "--quiet") opts.quiet = true;
     else if (arg === "--home") opts.home = next();
-    else if (arg === "--program-bin") opts.programBin = next();
+    else if (arg === "--program") {
+      const program = next();
+      if (program !== "antigravity" && program !== "claude-code") {
+        throw new Error(`Unknown --program value: ${program}`);
+      }
+      opts.program = program;
+    } else if (arg === "--program-bin") opts.programBin = next();
+    else if (arg === "--model") opts.model = next();
     else if (arg === "--mode") opts.mode = next() === "assert-bound" ? "assert-bound" : "measure";
     else if (arg === "--max-bytes") opts.maxBytes = Number(next());
     else if (arg === "--sizes") opts.sizes = parseCsvSizes(next());
@@ -642,7 +736,10 @@ function parseCliArgs(argv: readonly string[]): ResultLimitProbeOptions & { help
     } else if (arg === "--dry-run-count-structured") {
       opts.dryRunCountStructured = next() !== "0";
     } else if (arg === "--dry-run-keep") opts.dryRunKeep = Number(next());
-    else throw new Error(`Unknown option: ${arg}`);
+    else if (arg === "--dry-run-request-limit") opts.dryRunRequestLimit = Number(next());
+    else if (arg === "--dry-run-request-over") {
+      opts.dryRunRequestOver = next() === "cut" ? "cut" : "refuse";
+    } else throw new Error(`Unknown option: ${arg}`);
   }
   return opts as ResultLimitProbeOptions & { help?: boolean };
 }
@@ -657,19 +754,23 @@ if (isEntryPoint) {
       `${[
         "Usage: npm run eval:live:result-limit -- [options]",
         "  --home <dir>                    HOME passed only to the target program",
-        "  --program-bin <path>            Path to agy binary (default: agy on PATH)",
+        "  --program <antigravity|claude-code> Default: antigravity; claude-code takes --formats request only",
+        "  --program-bin <path>            Path to the program (default: agy or claude on PATH)",
+        "  --model <name>                  Claude Code's --model",
         "  --mode <measure|assert-bound>   Default: measure",
         "  --max-bytes <n>                 Payload size for assert-bound mode",
-        "  --sizes <csv>                   Default: 6000,8000,10000,12000,14000,16000,20000",
+        "  --sizes <csv>                   Default: 6000,...,20000; requests: 32000,64000,128000,256000,512000",
         "  --no-chinese-32k                Skip the extra 32000-byte Chinese char-vs-byte case",
-        "  --kinds <csv>                   Default: english,numbers,chinese",
-        "  --formats <csv>                 Default: text,structured",
-        "  --timeout-sec <n>               Per-case timeout in seconds (default: 60)",
+        "  --kinds <csv>                   Default: english,numbers,chinese; requests: english,chinese",
+        "  --formats <csv>                 text,structured (default) or request (the payload in the request)",
+        "  --timeout-sec <n>               Per-case timeout in seconds (default: 60; requests: 300)",
         "  --out <dir>                     Directory for report.md and report.json",
         "  --dry-run                       Run against resultLimitProbeFake.mjs",
         "  --dry-run-cut-limit <n>         Simulated cut limit (default: 10240)",
         "  --dry-run-cut-unit <bytes|chars> Simulated cut unit (default: bytes)",
         "  --dry-run-count-structured <0|1> Count structuredContent toward limit (default: 1)",
+        "  --dry-run-request-limit <n>     Simulated request limit in bytes (default: none)",
+        "  --dry-run-request-over <refuse|cut> What the stand-in does over it (default: refuse)",
       ].join("\n")}\n`,
     );
     process.exit(0);
