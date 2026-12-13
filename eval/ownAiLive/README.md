@@ -50,3 +50,21 @@ npm run eval:live:gemini -- --dry-run
 npm run eval:live:cursor -- --dry-run
 npm run eval:live:copilot -- --dry-run
 ```
+
+## Long meetings: Write notes and the request size (#4341)
+
+Write notes on a stopped meeting of 10, 30 and 60 minutes of speech, by the meeting's own button words. Each length gets a fresh IncarnaMind; the report gives seconds, requests to the model, reads of the Transcript, whether it came in the request, tool results that came back cut, and the Citations from each third of the Transcript with the fact planted in each. `EVAL_LONG_MEETING_MINUTES=60` runs one length.
+
+```sh
+npm run eval:live:profile -- --program claude-code --shapes long-meeting-notes --home "$HOME" --out /tmp/im-long-meeting-claude/report.md
+npm run eval:live:profile -- --program antigravity --shapes long-meeting-notes --home "$HOME" --out /tmp/im-long-meeting-agy/report.md
+npm run eval:live:profile -- --program claude-code --shapes long-meeting-notes --dry-run
+```
+
+The request-size ladder puts a payload in the request itself, in the words and tags a preloaded Transcript goes in, at 32, 64, 128, 256 and 512 kB of English and of Chinese, and reports whether the reply still sees its start, middle and end. Claude Code runs with the launch arguments IncarnaMind gives a turn with no tools.
+
+```sh
+npm run eval:live:result-limit -- --formats request --home "$HOME" --out /tmp/im-request-ladder-agy
+npm run eval:live:result-limit -- --program claude-code --home "$HOME" --out /tmp/im-request-ladder-claude
+npm run eval:live:result-limit -- --program claude-code --dry-run --dry-run-request-limit 300000
+```

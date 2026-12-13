@@ -20,7 +20,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { inspect } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createRequestTraceChannel,
   type RequestTraceChannel,
@@ -29,6 +30,7 @@ import { sweepCodexRuns } from "../../src/main/codex";
 import { createOwnAi } from "../../src/main/ownAi";
 import { requestTraceLine } from "../../src/main/requestTraceStore";
 import { processRunning } from "../helpers/processRunning";
+import { runRecord } from "../helpers/runRecord";
 
 const launch = vi.hoisted(() => vi.fn());
 /** The login shell's PATH, as the launcher reads it. */
@@ -285,6 +287,66 @@ describe("a check run on the User's own Codex (#3639)", () => {
   it("goes on past Codex's resource operations", async () => {
     await mode("resources");
     await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+  });
+
+  // protects=a call Codex refused by the bare name of one of the run's Tools ran nothing, so the run goes on and writes the slip down by name; fails_when=a model's slip it corrects ends the check (#4348)
+  it("goes on past a call Codex refused by the bare name of one of the run's Tools", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const { trace, events } = runRecord("codex");
+    await mode("check-bare");
+    await expect(run(undefined, undefined, {}, trace)).resolves.toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    expect(warn.mock.calls).toEqual([
+      [
+        "A check run on Codex called report_check without its prefix, which Codex refuses; the run goes on (1 in a row, 1 in all).",
+      ],
+    ]);
+    expect(events.filter((each) => each.event === "tool.bareName")).toEqual([
+      expect.objectContaining({ data: { name: "report_check", inARow: 1, total: 1 } }),
+    ]);
+  });
+
+  // protects=a call Codex refused by any other name stops the run, and so does a bare call that shows more than its refusal, or a run that names a Tool bare three times in a row (with or without the items' ids) or ten times in all between right calls, each writing down by name alone what it stopped for; fails_when=a stray call goes on, a bare call that ran goes on, a loop of slips runs to the run's limit, or a stop leaves no name or writes a call's input
+  it.each([
+    ["check-call:Read", "an item of its own (tool_call Read)", 0],
+    ["check-call:create_mind", "an item of its own (tool_call create_mind)", 0],
+    ["check-call:Report_check", "an item of its own (tool_call Report_check)", 0],
+    [
+      "check-call:mcp__incarnamind__report_check",
+      "an item of its own (tool_call mcp__incarnamind__report_check)",
+      0,
+    ],
+    ["other-server", "an item of its own (mcp_tool_call elsewhere search)", 0],
+    ["outside", "an item of its own (command_execution)", 0],
+    ["check-bare-loop", "report_check without its prefix 3 times in a row", 2],
+    ["check-bare-no-id", "report_check without its prefix 3 times in a row", 2],
+    ["check-bare-ran", "a call to report_check without its prefix that Codex ran", 0],
+    ["check-bare-between", "report_check without its prefix 10 times in the run", 9],
+  ])("stops a run that shows %s, naming %s", async (shown, what, slips) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const { trace, events } = runRecord("codex");
+    await mode(shown);
+    await expect(run(undefined, undefined, {}, trace)).resolves.toEqual({
+      kind: "failed",
+      reason: "outside",
+    });
+    const stop = `A check run on Codex showed ${what}, so it was stopped.`;
+    expect(warn.mock.calls.at(-1)).toEqual([stop]);
+    const stopped = events.find((each) => each.event === "error")?.data;
+    expect(stopped).toMatchObject({ message: stop });
+    const written = { depth: null, maxArrayLength: null, maxStringLength: null };
+    expect(inspect([warn.mock.calls, stopped], written)).not.toContain("PLANTED");
+    const slipped = events.filter((each) => each.event === "tool.bareName");
+    expect(slipped).toHaveLength(slips);
+    if (shown === "check-bare-between") {
+      expect(slipped.map((each) => each.data)).toEqual(
+        Array.from({ length: 9 }, (_, at) => ({ name: "report_check", inARow: 1, total: at + 1 })),
+      );
+    }
   });
 
   // protects=a Codex that goes silent past the stall limit, or works past the run's limit, is stopped and says which; fails_when=a stuck or endless run keeps the check and its grant open
