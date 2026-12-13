@@ -85,28 +85,18 @@ export interface VerifiedStanding {
   readonly settled: boolean;
 }
 
-type CarriedCheck = Pick<
-  ClaimCheckAttributes,
-  "id" | "state" | "checkedAt" | "kept" | "figures" | "remainder" | "parts"
->;
+const entrySignatures = new WeakMap<object, string>();
 
-function checkEntrySignature(c: CarriedCheck): string {
-  const base = `${c.id}\u0000${c.state}\u0000${c.checkedAt}\u0000${c.kept ? "1" : "0"}`;
-  if (!c.figures && !c.remainder && !c.parts) return base;
-  const figs = c.figures?.map((f) => (f.kept ? "1" : "0")).join("") ?? "";
-  const rem = c.remainder?.kept ? "1" : "0";
-  const parts =
-    c.parts
-      ?.map(
-        (p) =>
-          `${p.kept ? "1" : "0"}:${p.figures?.map((f) => (f.result.kept ? "1" : "0")).join("") ?? ""}:${p.remainder?.kept ? "1" : "0"}`,
-      )
-      .join(",") ?? "";
-  return `${base}\u0000${figs}\u0000${rem}\u0000${parts}`;
+function checkEntrySignature(c: ClaimCheckAttributes): string {
+  const cached = entrySignatures.get(c);
+  if (cached !== undefined) return cached;
+  const sig = JSON.stringify(c);
+  entrySignatures.set(c, sig);
+  return sig;
 }
 
-/** Signature of a line's carried marks: detects any mark deletion, overwrite, state, or kept change. */
-export function carriedMarkSignature(carried: readonly { check: CarriedCheck }[]): string {
+/** Signature of a line's carried marks: serializes each mark whole so any field change invalidates it. */
+export function carriedMarkSignature(carried: readonly { check: ClaimCheckAttributes }[]): string {
   if (carried.length === 0) return "";
   if (carried.length === 1) {
     const c = carried[0]?.check;

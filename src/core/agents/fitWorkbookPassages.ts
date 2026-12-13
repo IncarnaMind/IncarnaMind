@@ -10,7 +10,8 @@ import type {
   AgentCheckSentence,
   AgentPassage,
 } from "./access";
-import { sameFirstWorkbookRow } from "./workbookPageSize";
+import { fitCheckPassages } from "./preloadCheckPassages";
+import { hasWorkbookCells, sameFirstWorkbookRow } from "./workbookPageSize";
 import type { PassageWindowSpan, WorkbookSentencePassages } from "./workbookRowPassages";
 
 function withPassageRefs(
@@ -284,4 +285,20 @@ export function fitWorkbookCheckPassages(
   }
 
   return { sentences, passages, tooLong, consumed, ...(frames.length > 0 && { frames }) };
+}
+
+export function fitCheckTaskPassages(
+  found: readonly WorkbookSentencePassages[],
+  build: (
+    sentences: AgentCheckSentence[],
+    passages: AgentCheckPassage[],
+    frames: AgentCheckFrame[],
+  ) => object,
+  frameById: ReadonlyMap<number, AgentCheckFrame>,
+  alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
+  fits: (value: object) => boolean,
+) {
+  return hasWorkbookCells(found.map((each) => each.sentence))
+    ? fitWorkbookCheckPassages(found, build, frameById, alone, fits)
+    : fitCheckPassages(found, build, frameById, alone, fits);
 }

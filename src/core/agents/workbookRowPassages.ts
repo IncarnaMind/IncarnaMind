@@ -104,6 +104,21 @@ export interface ResolveWorkbookPassagesDeps<P extends WorkbookPassageCandidate>
   };
 }
 
+function memoizedWindowOf<P extends WorkbookPassageCandidate>(
+  windowFor: ResolveWorkbookPassagesDeps<P>["windowFor"],
+  terms: readonly string[],
+): (passage: P) => ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]> {
+  const cache = new Map<P, ReturnType<ResolveWorkbookPassagesDeps<P>["windowFor"]>>();
+  return (passage) => {
+    let hit = cache.get(passage);
+    if (!hit) {
+      hit = windowFor(passage, terms);
+      cache.set(passage, hit);
+    }
+    return hit;
+  };
+}
+
 export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   deps: ResolveWorkbookPassagesDeps<P>,
@@ -124,10 +139,14 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   const ofCitations = state.resolveCited(sentences);
   return sentences.map((sentence, at) => {
     const terms = keywordTerms(searchTextForSentence(sentence, deps.frameById));
-    const searched = selectSearchedCheckPassages(found[at] ?? [], state.inScope, terms, (passage) =>
-      deps.windowFor(passage, terms),
+    const windowOf = memoizedWindowOf(deps.windowFor, terms);
+    const searched = selectSearchedCheckPassages(
+      found[at] ?? [],
+      state.inScope,
+      terms,
+      windowOf,
     ).map((passage) => {
-      const win = deps.windowFor(passage, terms);
+      const win = windowOf(passage);
       return state.formatWindow(passage, win, win.location);
     });
     const entry = ofCitations[at];
@@ -167,13 +186,14 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   const ofCitations = state.resolveCited(sentences);
   return sentences.map((sentence, at) => {
     const terms = keywordTerms(queries[at] ?? "");
+    const windowOf = memoizedWindowOf(deps.windowFor, terms);
     const formatted: FormattedPassageWithSpan[] = selectSearchedCheckPassages(
       found[at] ?? [],
       state.inScope,
       terms,
-      (passage) => deps.windowFor(passage, terms),
+      windowOf,
     ).map((passage) => {
-      const win = deps.windowFor(passage, terms);
+      const win = windowOf(passage);
       const format = state.formatWindow;
       return {
         passage: format(passage, win, win.location),

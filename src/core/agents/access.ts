@@ -216,7 +216,7 @@ import {
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
-import { fitWorkbookCheckPassages } from "./fitWorkbookPassages";
+import { fitCheckTaskPassages } from "./fitWorkbookPassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
   extractCitationTokens,
@@ -299,11 +299,7 @@ import {
   NOTE_PICTURE_LIMITS,
   readPictures,
 } from "./pictures";
-import {
-  attachPreloadOfferPassages,
-  fitCheckPassages,
-  resolveCitedForTask,
-} from "./preloadCheckPassages";
+import { attachPreloadOfferPassages, resolveCitedForTask } from "./preloadCheckPassages";
 import {
   activatePreloadOffer,
   giveBackHeldTasks,
@@ -6253,10 +6249,14 @@ export function createAgentAccess(
     };
   };
 
+  const citeBest = (passage: WindowedPassage, terms: readonly string[]) =>
+    citeSentence(passage, bestSentence(passage.text, terms));
+
   /**
    * A Passage as a search result: its text around `quote` when given and found there, else around
    * the sentence that best matches the search, and that sentence's Location when the check finds it
-   * there. No Citation: `cite` makes each one.
+   * there. No Citation: `cite` makes each one. `best` is `citeBest`'s answer for it when already
+   * made.
    */
   const asResult = (
     pairing: AdmittedPairing,
@@ -6265,16 +6265,20 @@ export function createAgentAccess(
     cited: boolean,
     quote?: string,
     ownStart = 0,
+    best?: Citation | null,
   ): AgentPassage => {
     const trimmed = ownStart > 0 && ownStart < passage.text.length;
     const own = trimmed ? passage.text.slice(ownStart) : passage.text;
     const quoted = quote === undefined ? null : citeSentence(passage, quote);
-    const ownSentence = quoted?.check === "found" ? null : bestSentence(own, terms);
+    const known = !trimmed && best !== undefined;
+    const ownSentence = quoted?.check === "found" || known ? null : bestSentence(own, terms);
     const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
     const citation =
       quoted?.check === "found"
         ? quoted
-        : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
+        : known
+          ? best
+          : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
     const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
     const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
@@ -6323,15 +6327,16 @@ export function createAgentAccess(
       frameById,
       search: (query, ids, params) => deps.search(query, ids, params),
       windowFor: (passage, terms) => {
-        const c = citeSentence(passage, bestSentence(passage.text, terms));
+        const c = citeBest(passage, terms);
         const found = c?.check === "found" ? c : null;
-        const loc = found
-          ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
-          : undefined;
-        return { ...excerptWindow(passage.text, found?.quote ?? null), location: loc };
+        return {
+          ...excerptWindow(passage.text, found?.quote ?? null),
+          location: found
+            ? label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
+            : undefined,
+        };
       },
       refreshScope: () => {
-        // What the agent reaches may have changed during the search: only what it reaches now is sent.
         const pairing = deps.admit(pairingId);
         noteToCheck(pairing, mindId);
         const reach = checkReach(pairing);
@@ -6347,20 +6352,8 @@ export function createAgentAccess(
     });
   };
 
-  const fitted = (
-    found: Awaited<ReturnType<typeof withPassages>>,
-    build: (
-      sentences: AgentCheckSentence[],
-      passages: AgentCheckPassage[],
-      frames: AgentCheckFrame[],
-    ) => object,
-    frameById: ReadonlyMap<number, AgentCheckFrame>,
-    alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
-    fits: (value: object) => boolean = resultFits,
-  ) =>
-    hasWorkbookCells(found.map((each) => each.sentence))
-      ? fitWorkbookCheckPassages(found, build, frameById, alone, fits)
-      : fitCheckPassages(found, build, frameById, alone, fits);
+  const fitted: typeof fitCheckTaskPassages = (found, build, frameById, alone, fits = resultFits) =>
+    fitCheckTaskPassages(found, build, frameById, alone, fits);
 
   /**
    * The task this connection was last given per Note in a shared check: asking again for sentences
