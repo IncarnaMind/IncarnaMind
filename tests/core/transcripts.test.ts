@@ -12,6 +12,7 @@ import {
 import { askAndFinish, citingModel, onlyCitation, type ShownPassage } from "../helpers/citations";
 import { createTempDataFolder, nextTurn, startCore } from "../helpers/core";
 import { startModelServer } from "../helpers/embedding";
+import { heldClock } from "../helpers/heldClock";
 import { recordingLog } from "../helpers/log";
 import { connectToMind } from "../helpers/mindClient";
 import {
@@ -23,6 +24,8 @@ import {
 } from "../helpers/transcription";
 
 const SECOND = 1000;
+/** How long a recording call's Transcript goes between reads while it is short. */
+const INDEX_SPACING = 20 * SECOND;
 
 async function documentOf(core: Core, documentId: string) {
   const document = (await core.listDocuments()).find((each) => each.id === documentId);
@@ -34,7 +37,9 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
   test("a recorded stream gives a Transcript Document from its first line; a Question cites a time, and the check finds it", async () => {
     const dataDir = await createTempDataFolder();
     const quote = FAKE_LINES[1] as string;
+    const clock = heldClock();
     const { core, record } = await transcribingCore(dataDir, {
+      paceTimers: clock.timers,
       model: citingModel({
         query: "launch",
         records: (passages: ShownPassage[]) => [
@@ -70,7 +75,10 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     );
     expect(vtt.cues.length).toBe(said("Me").length + said("Them").length);
 
-    // Searchable and citable while the Meeting records, though other Documents wait.
+    // Searchable and citable while the Meeting records, though other Documents wait. The first
+    // read of the file may have come before its second line, and the next one is spaced a while
+    // after it: the test ends that wait, rather than wait for the spacing to pass.
+    clock.advance(INDEX_SPACING);
     await vi.waitFor(
       async () => {
         const found = await core.searchPassages("eighteenth of November", { mode: "keyword" });

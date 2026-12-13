@@ -6949,6 +6949,35 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect((await taken.core.noteConversation(takenConv)).length).toBeGreaterThan(0);
   });
 
+  // protects=what Settings › Privacy says of taking back a note's requests: the running request stops, one queued behind it ends never sent, and the conversation stays in History with every request and reply, nothing purged; fails_when=the queued request runs or stays waiting, or the conversation, a request or a reply is deleted or purged
+  it("stops running and queued requests on consent taken back, and keeps the conversation's words", async () => {
+    const run = runner(async (agent, request) =>
+      askedIn(request) === "shorter"
+        ? { kind: "finished", reply: "Shorter now." }
+        : untilStopped(agent, request),
+    );
+    const { core, mindId, claude, ended } = await written(run.adapter);
+    const convId = convOf(await core.askInNote({ mindId, words: "shorter" }));
+    expect(await ended(1)).toMatchObject({ state: "landed" });
+    await core.askInNote({ mindId, words: "and add a title", conversationId: convId });
+    await expect.poll(() => run.runs.length).toBe(2);
+    const queued = await core.askInNote({ mindId, words: "and a summary", conversationId: convId });
+    expect(queued.kind).toBe("sent");
+
+    await core.revokeConsent("hosted-agents", `agent:${claude.pairing.id}`);
+    expect(await ended(2)).toMatchObject({ state: "failed", problem: "taken-back" });
+    await expect
+      .poll(async () => (await core.noteConversation(convId)).map(recordOf))
+      .toEqual([
+        ["shorter", "", "landed", "Shorter now."],
+        ["and add a title", "", "failed", ""],
+        ["and a summary", "", "unsent", ""],
+      ]);
+    expect(run.runs).toHaveLength(2);
+    expect(run.purged).toEqual([]);
+    expect((await core.noteConversations()).map((each) => each.id)).toEqual([convId]);
+  });
+
   // protects=consent taken back, Local mode or a Stop while the conversation's folder is looked up ends the request before anything starts; fails_when=Claude Code starts with the access the User just took back
   it("starts nothing when access ends while the folder is looked up", async () => {
     const held = gate();
