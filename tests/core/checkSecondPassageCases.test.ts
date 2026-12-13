@@ -174,8 +174,47 @@ const BRIEF: Doc = {
 };
 const hullLog = (lines: readonly string[]): Folder => ({
   sentence: HULL,
-  docs: [{ name: "Hull-Metallurgy-Log.md", lines: [...lines, ...log("Log", 111, 15)] }, BRIEF],
+  docs: [
+    {
+      name: "Hull-Metallurgy-Log.md",
+      lines: [
+        ...lines,
+        ...log("Log", 111, 15),
+        "Routine pressure gauge calibration was logged at the shipyard annex.",
+      ],
+    },
+    BRIEF,
+  ],
 });
+
+/**
+ * A report whose first two Passages share `stated` in their overlap, with `later` in the Passage
+ * after them, beside a brief that says something else.
+ */
+const report = (sentence: string, stated: string, later: string, brief: string): Folder => ({
+  sentence,
+  docs: [
+    {
+      name: "Report.md",
+      lines: [
+        "# Report",
+        ...log("Log", 1, 4),
+        stated,
+        ...log("Log", 10, 5),
+        later,
+        ...log("Log", 30, 12),
+      ],
+    },
+    { name: "Brief.md", lines: ["# Brief", brief] },
+  ],
+});
+const LATER = {
+  currency: "Every amount in this account is stated in US dollars, not pounds sterling.",
+  deadline: "Handover slipped nine months past the agreed completion date.",
+  possessive:
+    "Meridian's board rejected commissioning after structural cracks forced an indefinite halt.",
+  exact: "Auditors later found the invoices double-counted and halved the total.",
+};
 
 const COBALT =
   "The Cobalt Refinery acid-leach autoclave operated at 215 degrees Celsius with steady output.";
@@ -240,6 +279,42 @@ describe("the best Document's second Passage, as a Check is given it (#4357)", (
       start: true,
     });
   }, 120_000);
+
+  // protects=#4357 as main has it, four Folders of the review: the next Passage only repeats the cost line the first shows, and the Passage after it holds no word the matcher sees (a currency note, a slipped deadline, a possessive, a later audit); with no word to tell them apart, the copy gives way to that Passage, as on main; fails_when=the copy is kept and the later line is lost
+  it("passes over a copy to the Passage after it when no Passage shows more of the sentence", async () => {
+    const given = await givenIn([
+      report(
+        "The Kestrel substation refit cost £1.8 million.",
+        "The Kestrel substation refit cost £1.8 million.",
+        LATER.currency,
+        "The Kestrel substation refit was budgeted at £1.5 million.",
+      ),
+      report(
+        "The Osprey lock rebuild finished on schedule at £3.6 million.",
+        "The Osprey lock rebuild finished on schedule at £3.6 million.",
+        LATER.deadline,
+        "The Osprey lock rebuild was budgeted at £3.2 million.",
+      ),
+      report(
+        "The Meridian terminal upgrade cost £4.2 million and passed final inspection.",
+        "The Meridian terminal upgrade cost £4.2 million.",
+        LATER.possessive,
+        "The Meridian terminal upgrade was budgeted at £3.9 million.",
+      ),
+      report(
+        "The Heron pump station overhaul cost £2.9 million.",
+        "The Heron pump station overhaul cost £2.9 million.",
+        LATER.exact,
+        "The Heron pump station overhaul was budgeted at £2.5 million.",
+      ),
+    ]);
+    expect(given.map((each) => each.length)).toEqual([3, 3, 3, 3]);
+    expect(
+      Object.fromEntries(
+        Object.entries(LATER).map(([name, line], i) => [name, shows(given[i] ?? [], line)]),
+      ),
+    ).toEqual({ currency: true, deadline: true, possessive: true, exact: true });
+  }, 180_000);
 
   // protects=#4357, a Folder of the review and its mirror before the first: a scanned Passage not next to the first, shown from its start because its best sentence holds an unsure word, shows a contradiction in other words; only a Passage that shows a word of the sentence may take its place, and filler never does; fails_when=the contradiction gives way to a Passage that shows nothing of the sentence
   it("keeps a Passage that shows none of the sentence's words over filler", async () => {

@@ -1,4 +1,5 @@
 import { matchingTerms } from "../answers/citing";
+import { keywordText } from "../documents/keywords";
 import { PASSAGE_PARAMETERS, repeatedStart } from "../documents/passages";
 import type { SearchToolParameters } from "../documents/searchTool";
 
@@ -84,10 +85,37 @@ function showsMore<P extends DiversePassageCandidate>(
   );
 }
 
+const holdsWord = (text: string, terms: readonly string[]): boolean => {
+  if (terms.length === 0 || text.trim() === "") return false;
+  const padded = ` ${keywordText(text)} `;
+  return terms.some((term) => padded.includes(` ${term} `));
+};
+
 /**
- * The best Document's second Passage (#4346): its next-ranked, unless that one matches `terms` but
- * shows nothing of them `first` doesn't; then the next in rank that does, and with none the
- * next-ranked still. A Passage that shows no match never takes a match's place.
+ * Whether `second`, the Passage just before or after `first`, holds `terms` as whole words only in
+ * the part of their overlap that `first` shows: #4328's test, on all of `second`'s text, so that
+ * where no shown word tells two Passages apart the pick stays #4328's.
+ */
+function isOverlappingCopy<P extends DiversePassageCandidate>(
+  first: P,
+  second: P,
+  terms: readonly string[],
+  windowOf: (passage: P) => Span,
+): boolean {
+  if (terms.length === 0 || second.text === undefined) return false;
+  const { start, end } = shownByFirst(first, second, windowOf);
+  return (
+    end > start &&
+    holdsWord(second.text.slice(start, end), terms) &&
+    !holdsWord(second.text.slice(0, start), terms) &&
+    !holdsWord(second.text.slice(end), terms)
+  );
+}
+
+/**
+ * The best Document's second Passage (#4346): the first after the first in rank that shows a word
+ * of `terms` the first doesn't show whole; with none, #4328's choice: the next-ranked, unless it is
+ * an overlapping copy, then the one after it.
  */
 function secondPassageOf<P extends DiversePassageCandidate>(
   bucket: readonly P[] | undefined,
@@ -96,23 +124,20 @@ function secondPassageOf<P extends DiversePassageCandidate>(
 ): P | undefined {
   const first = bucket?.[0];
   const second = bucket?.[1];
-  if (!first || !second) return undefined;
+  const third = bucket?.[2];
+  if (!first || !second || !third) return second;
   const matches = (passage: P) =>
     passage.text !== undefined && matchingTerms(terms, passage.text).length > 0;
-  if (bucket.length < 3 || !matches(second) || showsMore(first, second, terms, windowOf)) {
-    return second;
-  }
   return (
-    bucket.slice(2).find((each) => matches(each) && showsMore(first, each, terms, windowOf)) ??
-    second
+    bucket.slice(1).find((each) => matches(each) && showsMore(first, each, terms, windowOf)) ??
+    (isOverlappingCopy(first, second, terms, windowOf) ? third : second)
   );
 }
 
 /**
  * Selects up to `limit` searched Passages: the best-ranked Passage from each of the top two
- * matching Documents, then each one's second Passage (or, where that shows no match of
- * `searchTerms` the first doesn't, the next that does, `shownWindow` giving what each shows:
- * #4346), and only then a third Document or remaining Passages in rank order (#4322).
+ * matching Documents, then each one's second Passage (`secondPassageOf`, `shownWindow` giving what
+ * each shows: #4346), and only then a third Document or remaining Passages in rank order (#4322).
  */
 export function pickDiversePassages<P extends DiversePassageCandidate>(
   passages: readonly P[],

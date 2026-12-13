@@ -116,10 +116,28 @@ const cutAt = (passage: Candidate, line: string, word: string, into: number) => 
 };
 
 describe("the best Document's second Passage in a Check (#4346)", () => {
-  // protects=#4357: the next Passage, holding the sentence's words only in the overlap the first shows, keeps its place when no later Passage shows a match, since a Passage that shows none never takes a match's place; fails_when=the overlapping copy gives way to filler
-  it("keeps the overlapping copy when no later Passage shows more of the sentence", () => {
+  // protects=#4328 as main has it: with no later Passage showing a word of the sentence the first doesn't, the overlapping copy gives way to the Passage after it, whatever that shows; fails_when=the copy is kept, or the head differs from main with no word to tell the two apart
+  it("passes over the overlapping copy when no later Passage shows more of the sentence", () => {
     expect(holding(COPY, COST)).toEqual(["a0", "a1"]);
-    expect(picked([...COPY, ESTIMATE])).toEqual(["a0", "b0", "a1"]);
+    expect(picked([...COPY, ESTIMATE])).toEqual(["a0", "b0", "a2"]);
+  });
+
+  // protects=#4357's second step is main's choice: with no Passage showing more, a copy gives way to the Passage after it even when that one repeats the first too; fails_when=the second step is judged otherwise than main and the pick differs from main with no word to tell the two apart
+  it("gives the Passage after a copy, as main does, when that one repeats the first too", () => {
+    const AUDITED = "The Berth 4 shore-power upgrade cost was audited.";
+    const both = finalAccount([F, F, F, F, COST, F, F, F, AUDITED, F, F, F, F]);
+    const [a0, a1, a2] = both;
+    if (!a0 || !a1 || !a2) throw new Error("Missing Passages");
+    expect([holding(both, COST), holding(both, AUDITED)]).toEqual([
+      ["a0", "a1"],
+      ["a1", "a2"],
+    ]);
+    const order = [
+      { ...a1, rank: 0 },
+      { ...a0, rank: 1 },
+      { ...a2, rank: 2 },
+    ];
+    expect(picked([...order, ESTIMATE])).toEqual(["a1", "b0", "a2"]);
   });
 
   // protects=the #4328 rule under #4357's walk: the overlapping copy gives way to the first later Passage that shows a word of the sentence the first doesn't, past one that shows none; fails_when=the copy is kept while a later Passage shows the other fact, or the Passage right after the copy is taken whatever it shows
@@ -133,17 +151,17 @@ describe("the best Document's second Passage in a Check (#4346)", () => {
 
   // protects=#4357: a word of the sentence that the first's window cuts at its end is not shown by the first, so the next Passage, which shows it whole, is kept; fails_when=a word split across the window's edge counts as shown by the first
   it("keeps the next Passage when the first's window ends inside a word of the sentence", () => {
-    const [a0] = COPY;
+    const [a0] = COPY_THEN_DONE;
     if (!a0) throw new Error("Missing Passage");
     const cut = cutAt(a0, COST, "million", 3).end;
     expect(a0.text?.slice(cut.end - 3, cut.end)).toBe("mil");
     const shown = (passage: Candidate) => (passage.id === "a0" ? cut : whole(passage));
-    expect(picked([...COPY, ESTIMATE], shown)).toEqual(["a0", "b0", "a1"]);
+    expect(picked([...COPY_THEN_DONE, ESTIMATE], shown)).toEqual(["a0", "b0", "a1"]);
   });
 
   // protects=#4357, the mirror: a word the first's window cuts at its start, the second before the first; fails_when=a word split across the window's start counts as shown by the first
   it("keeps the Passage before the first when the first's window starts inside a word of the sentence", () => {
-    const [a0, a1, a2] = COPY;
+    const [a0, a1, a2] = COPY_THEN_DONE;
     if (!a0 || !a1 || !a2) throw new Error("Missing Passages");
     const cut = cutAt(a1, COST, "Berth", 2).start;
     expect(a1.text?.slice(cut.start, cut.start + 3)).toBe("rth");
@@ -187,13 +205,34 @@ describe("the best Document's second Passage in a Check (#4346)", () => {
     expect(picked([...units, ESTIMATE])).toEqual(["a0", "b0", "a1"]);
   });
 
+  // protects=#4357's second step as main has it: a neighbour whose overlap with the first holds none of the sentence's words, and whose own words lie past what the check is shown of it, is no copy and keeps its place; fails_when=a neighbour that shows none of the sentence's words is passed over as a copy
+  it("keeps a neighbour whose overlap with the first holds none of the sentence's words", () => {
+    const passages = finalAccount([COST, F, F, F, F, F, F, DONE, F, F, F, F, F, F]);
+    const [a0, a1] = passages;
+    const far = passages.find(
+      (passage) =>
+        (passage.position ?? 0) >= 3 &&
+        !holding([passage], COST).length &&
+        !holding([passage], DONE).length,
+    );
+    if (!a0 || !a1 || !far) throw new Error("Missing Passages");
+    expect([holding(passages, COST), holding([a1], DONE)]).toEqual([["a0"], ["a1"]]);
+    const before = { start: 0, end: a1.text?.indexOf(DONE) ?? 0 };
+    const shown = (passage: Candidate) => (passage === a1 ? before : whole(passage));
+    expect(picked([a0, a1, { ...far, rank: 2 }, ESTIMATE], shown)).toEqual(["a0", "b0", "a1"]);
+  });
+
   // protects=with no Passage after the copy, the copy is still given rather than a second Document's next Passage; fails_when=the best Document's second place is left to another Document
   it("gives the overlapping copy when the best Document has no other Passage", () => {
-    const estimates: Candidate[] = [
-      { ...ESTIMATE, rank: 2 },
-      { id: "b1", documentId: "estimate", rank: 3 },
+    const [a0, a1] = COPY;
+    if (!a0 || !a1) throw new Error("Missing Passages");
+    const passages: Candidate[] = [
+      a0,
+      { ...ESTIMATE, rank: 1 },
+      { id: "b1", documentId: "estimate", rank: 2 },
+      { ...a1, rank: 3 },
     ];
-    expect(picked([...COPY.slice(0, 2), ...estimates])).toEqual(["a0", "b0", "a1"]);
+    expect(picked(passages)).toEqual(["a0", "b0", "a1"]);
   });
 
   // protects=only a Passage just before or after the first shares its overlap; fails_when=a Passage further away is judged against the first's text as if it were its neighbour
@@ -251,7 +290,13 @@ describe("the best Document's second Passage in a Check (#4346)", () => {
         text: "北海风电场一期风力发电全年稳定运行，年度可利用率达到设计值。",
       },
       second,
-      { id: "a3", documentId: "review", rank: 2, position: 3, text: log(100, 20) },
+      {
+        id: "a3",
+        documentId: "review",
+        rank: 2,
+        position: 3,
+        text: `${log(100, 10)}\n全年巡检记录已归档。\n${log(120, 10)}`,
+      },
       {
         id: "b0",
         documentId: "study",
@@ -270,7 +315,7 @@ describe("the best Document's second Passage in a Check (#4346)", () => {
     ]);
   });
 
-  // protects=#4357's cost: no window is read for a second place with nothing after it, nor when the first two Passages fill the limit, and a neighbour sharing no text with the first never reads the first's window; fails_when=the cite step runs for an answer that is thrown away
+  // protects=#4357's cost: no window is read for a second place with nothing after it, nor when the first two Passages fill the limit; a neighbour sharing no text with the first never reads the first's window; a Passage that holds none of the sentence's words is never read, and each window is read once; fails_when=the cite step runs for an answer that is thrown away
   it("reads a window only when the answer can change the pick", () => {
     const read: string[] = [];
     const counted = (passage: Candidate) => {
@@ -283,6 +328,9 @@ describe("the best Document's second Passage in a Check (#4346)", () => {
     expect(read).toEqual([]);
     pickDiversePassages([...COPY, ESTIMATE], 2, TERMS, counted);
     expect(read).toEqual([]);
+    pickDiversePassages([...COPY, ESTIMATE], 3, TERMS, counted);
+    expect(read.sort()).toEqual(["a0", "a1"]);
+    read.length = 0;
     const apart = { ...TWO_FACTS[2], id: "n1", rank: 1, position: 1 } as Candidate;
     pickDiversePassages(
       [a0, apart, { ...COPY[2], rank: 2 } as Candidate, ESTIMATE],
