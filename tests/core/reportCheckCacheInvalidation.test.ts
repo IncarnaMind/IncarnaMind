@@ -1517,6 +1517,19 @@ describe("report_check cache invalidation (#4232)", () => {
     expect(carriedMarkSignature([{ check: base }])).not.toBe(
       carriedMarkSignature([{ check: { ...base, reason: "library-unsettled" } }]),
     );
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, fromAnswer: "ans-1" } }]),
+    );
+    const { outside: _outside, ...withoutOutside } = base;
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: withoutOutside }]),
+    );
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, scope: { ...base.scope, widened: true } } }]),
+    );
+    expect(carriedMarkSignature([{ check: base }])).not.toBe(
+      carriedMarkSignature([{ check: { ...base, judgedWith: { framing: "fp-1" } } }]),
+    );
 
     // End-to-end rvBBlindRewrite + M15: after two draws populate verified, rewriting a landed mark
     // in place with the SAME id, state, checkedAt, and kept but stale versions/parts[].versions
@@ -2078,6 +2091,82 @@ describe("report_check cache invalidation (#4232)", () => {
     });
     expect(afterPin.content.read(cPin.targetId, (blocks) => blocks.length)).toBe(2);
     afterPin.close();
+
+    // Docs pinned past KEPT_DOCS (16) during concurrent batches are evicted again once a batch ends.
+    const origGet = db.get.bind(db);
+    const origRunForCount = db.run.bind(db);
+    const docLoads: string[] = [];
+    let nestedUpdateCount = 0;
+    const countedDb: typeof db = {
+      ...db,
+      get: (sql, params) => {
+        if (sql === "SELECT doc FROM file_checks WHERE id = ?" && typeof params?.[0] === "string") {
+          docLoads.push(params[0]);
+        }
+        return origGet(sql, params);
+      },
+      all: db.all.bind(db),
+      transaction: db.transaction.bind(db),
+      close: db.close.bind(db),
+      run: (sql, params) => {
+        if (sql.startsWith("UPDATE file_checks SET doc")) nestedUpdateCount += 1;
+        return origRunForCount(sql, params);
+      },
+    };
+    const countedChanged: string[] = [];
+    const countedChecks = createFileChecks({
+      db: countedDb,
+      now: () => "2026-01-01T00:00:00.000Z",
+      newId: () => `fc-cnt-${tick++}`,
+      changed: (fc) => countedChanged.push(fc.id),
+    });
+    const concurrent = Array.from({ length: 17 }, (_, i) =>
+      countedChecks.create(`doc-conc-${i}`, "v1"),
+    );
+    docLoads.length = 0;
+    const openNested = (index: number): void => {
+      const target = concurrent[index];
+      if (!target) return;
+      countedChecks.content.batch?.(target.targetId, () => {
+        countedChecks.content.edit(target.targetId, (blocks) => {
+          blocks.insert(0, [makeParagraph(`p-c-${index}`, `Batch ${index}`)]);
+        });
+        openNested(index + 1);
+      });
+    };
+    openNested(0);
+    const lastConcurrent = concurrent[16];
+    if (!lastConcurrent) throw new Error("Expected 17th check");
+    docLoads.length = 0;
+    expect(countedChecks.content.read(lastConcurrent.targetId, (blocks) => blocks.length)).toBe(1);
+    expect(docLoads).toContain(lastConcurrent.id);
+
+    // Nested batch on the same target saves only at the outermost end.
+    const cNested = countedChecks.create("doc-nested", "v1");
+    nestedUpdateCount = 0;
+    countedChanged.length = 0;
+    countedChecks.content.batch?.(cNested.targetId, () => {
+      countedChecks.content.edit(cNested.targetId, (blocks) => {
+        blocks.insert(0, [makeParagraph("p-nest-1", "Outer edit.")]);
+      });
+      countedChecks.content.batch?.(cNested.targetId, () => {
+        countedChecks.content.edit(cNested.targetId, (blocks) => {
+          blocks.insert(1, [makeParagraph("p-nest-2", "Inner edit.")]);
+        });
+      });
+      expect(nestedUpdateCount).toBe(0);
+      expect(countedChanged).toEqual([]);
+    });
+    expect(nestedUpdateCount).toBe(1);
+    expect(countedChanged).toEqual([cNested.id]);
+    const afterNested = createFileChecks({
+      db,
+      now: () => "2026-01-01T00:00:00.000Z",
+      newId: () => "unused",
+    });
+    expect(afterNested.content.read(cNested.targetId, (blocks) => blocks.length)).toBe(2);
+    afterNested.close();
+    countedChecks.close();
 
     // M26: close() clears meta cache so deleted SQL rows are not returned stale.
     const cClose = checks.create("doc-close", "v1");
