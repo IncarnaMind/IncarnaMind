@@ -7,6 +7,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { longMeetingTranscript } from "../../eval/ownAiLive/longMeetingTranscript";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
+import { formatAcpFirstPrompt } from "../../src/core/agents/acpFirstPrompt";
 import { NOTE_CONVERSATION_CLIENTS } from "../../src/core/agents/clients";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
@@ -79,7 +80,11 @@ function block(prompt: string, tag: string): string | null {
 
 const transcriptOf = (prompt: string) => block(prompt, "preloaded-transcript-data");
 const offerOf = (prompt: string) => block(prompt, "preloaded-check-data");
-const requestBytes = (sent: Sent) => bytes(sent.instructions) + bytes(sent.prompt);
+/** A request as Antigravity is first sent it, its instructions wrapped in. */
+const requestBytes = (sent: Sent) => bytes(formatAcpFirstPrompt(sent.instructions, sent.prompt));
+/** A Transcript as the request carries it, between its tags. */
+const taggedBytes = (transcript: string) =>
+  bytes(`<preloaded-transcript-data>\n${transcript}\n</preloaded-transcript-data>`);
 /** Each request names a read plan of its own for the Folder's parts. */
 const plansAside = (prompt: string | undefined) => prompt?.replace(/\bplan [a-z0-9]+\b/g, "plan …");
 
@@ -262,7 +267,7 @@ describe("the Transcript put into a Write notes request, by program (#4341)", ()
             expect(sent?.prompt).toContain(READ_TRANSCRIPT_FIRST);
           } else {
             expect(JSON.parse(transcript).next).toBeNull();
-            seenBytes[minutes] = bytes(transcript);
+            seenBytes[minutes] = taggedBytes(transcript);
           }
           if (client === "antigravity") expect(requestBytes(sent as Sent)).toBeLessThan(160_000);
         }
@@ -273,11 +278,11 @@ describe("the Transcript put into a Write notes request, by program (#4341)", ()
     expect(seenBytes[10]).toBeLessThan(32_000);
     expect(seenBytes[30]).toBeGreaterThan(32_000);
     expect(seenBytes[60]).toBeGreaterThan(100_000);
-    expect(seenBytes[60]).toBeLessThanOrEqual(120_000);
+    expect(seenBytes[60]).toBeLessThan(120_000);
   }, 300_000);
 
-  // protects=a Transcript one byte over the program's limit is not put into the request, nothing of it goes in part, the request is the one built without it, and no read of it is recorded; at the limit it goes whole (#4341); fails_when=the limit counts anything but the Transcript as sent, or a Transcript over it goes in part
-  test("leaves out a Transcript one byte over the limit, the request then byte-equal to the plain one", async () => {
+  // protects=a Transcript whose bytes between its tags reach the program's limit is not put into the request, nothing of it goes in part, the request is the one built without it, and no read of it is recorded; one byte under the limit it goes whole (#4341); fails_when=the limit counts anything but the Transcript as sent, lets one reach it, or a Transcript over it goes in part
+  test("leaves out a Transcript that reaches the limit, the request then byte-equal to the plain one", async () => {
     limits.transcript.clear();
     limits.request.clear();
     const runner = programs();
@@ -293,14 +298,14 @@ describe("the Transcript put into a Write notes request, by program (#4341)", ()
       const whole = runner.runs.at(-1);
       const sentWhole = transcriptOf(whole?.prompt ?? "") ?? "";
       expect(sentWhole).not.toBe("");
-      const most = bytes(sentWhole);
+      const most = taggedBytes(sentWhole);
 
-      limits.transcript.set("claude-code", most);
+      limits.transcript.set("claude-code", most + 1);
       await ask(meeting, pairingId);
       expect(transcriptOf(runner.runs.at(-1)?.prompt ?? "")).toBe(sentWhole);
 
       const readsBefore = await transcriptReads(meeting, pairingId, meeting.transcriptId);
-      limits.transcript.set("claude-code", most - 1);
+      limits.transcript.set("claude-code", most);
       await ask(meeting, pairingId);
       runner.rethrowIfFailed();
       const over = runner.runs.at(-1);
@@ -338,7 +343,7 @@ describe("the Transcript put into a Write notes request, by program (#4341)", ()
       await ask(meeting, pairingId);
       expect(runner.runs.at(-1)?.prompt).not.toContain("<preloaded-transcript-data>");
 
-      limits.transcript.set("claude-code", bytes(sent));
+      limits.transcript.set("claude-code", taggedBytes(sent) + 1);
       await ask(meeting, pairingId);
       runner.rethrowIfFailed();
       expect(transcriptOf(runner.runs.at(-1)?.prompt ?? "")).toBe(sent);
@@ -408,10 +413,42 @@ describe("an Antigravity request kept under what it takes whole (#4341)", () => 
     await buildAgentShim();
   }, 60_000);
 
+  // protects=the bound counts the request as Antigravity is first sent it, its instructions wrapped in: a Transcript whose request reaches the bound only with that wrapper is left out whole, and one byte more of room lets it in (#4341); fails_when=a request reaches the bound once its instructions are wrapped in
+  test("leaves the Transcript out of a request that fits only without the instructions' wrapper", async () => {
+    limits.transcript.clear();
+    limits.request.clear();
+    const runner = programs();
+    const meeting = await stoppedMeeting(longMeetingTranscript(10).lines, runner.adapter);
+    try {
+      const pairingId = meeting.pairing.id;
+      limits.request.set("antigravity", 10_000_000);
+      await ask(meeting, pairingId);
+      const whole = runner.runs.at(-1) as Sent;
+      expect(transcriptOf(whole.prompt)).not.toBeNull();
+      const asSent = requestBytes(whole);
+      expect(bytes(whole.instructions) + bytes(whole.prompt)).toBeLessThan(asSent);
+
+      limits.request.set("antigravity", asSent);
+      await ask(meeting, pairingId);
+      const atBound = runner.runs.at(-1) as Sent;
+      expect(atBound.prompt).not.toContain("<preloaded-transcript-data>");
+      expect(atBound.prompt).toContain(READ_TRANSCRIPT_FIRST);
+      expect(requestBytes(atBound)).toBeLessThan(asSent);
+
+      limits.request.set("antigravity", asSent + 1);
+      await ask(meeting, pairingId);
+      runner.rethrowIfFailed();
+      expect(transcriptOf(runner.runs.at(-1)?.prompt ?? "")).not.toBeNull();
+    } finally {
+      limits.request.clear();
+      meeting.core.close();
+    }
+  }, 120_000);
+
   // protects=when a Write notes request with the Transcript and a long Note's Check offer would pass what Antigravity takes whole, the Transcript is left out whole and read with read_passages, the offer still goes, and no read of the Transcript is recorded; another program's request is not touched (#4341); fails_when=Antigravity is sent a request it would cut, the Transcript goes in part, or its read is recorded though it wasn't sent
   test("leaves the Transcript out first when a long Note's Check offer would push the request past it", async () => {
     const sizes = await measureBothPreloads();
-    expect(sizes.whole).toBeLessThanOrEqual(160_000);
+    expect(sizes.whole).toBeLessThan(160_000);
     expect(sizes.offer).toBeGreaterThan(10_000);
     const most = sizes.whole - Math.floor(sizes.transcript / 2);
     limits.request.set("antigravity", most);
@@ -421,7 +458,7 @@ describe("an Antigravity request kept under what it takes whole (#4341)", () => 
       await ask(meeting, pairingId, CHECK_NOTE);
       runner.rethrowIfFailed();
       const sent = runner.runs.at(-1) as Sent;
-      expect(requestBytes(sent)).toBeLessThanOrEqual(most);
+      expect(requestBytes(sent)).toBeLessThan(most);
       expect(sent.prompt).not.toContain("<preloaded-transcript-data>");
       expect(sent.prompt).toContain(READ_TRANSCRIPT_FIRST);
       expect(offerOf(sent.prompt)).not.toBeNull();
@@ -490,7 +527,7 @@ describe("an Antigravity request kept under what it takes whole (#4341)", () => 
       runner.rethrowIfFailed();
       expect(end.state).toBe("landed");
       const sent = runner.runs.at(-1) as Sent;
-      expect(requestBytes(sent)).toBeLessThanOrEqual(most);
+      expect(requestBytes(sent)).toBeLessThan(most);
       expect(sent.prompt).not.toContain("<preloaded-transcript-data>");
       expect(plansAside(sent.prompt)).toBe(plansAside(sent.plainPrompt));
       expect(checked).toBe(LONG_NOTE_SENTENCES);

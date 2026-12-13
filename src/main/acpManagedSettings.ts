@@ -284,12 +284,7 @@ export async function replaceWorkspaceSettingsFile(
   }
 }
 
-/** Delivers multi-line Note instructions in the first JSON-RPC prompt rather than on argv. */
-export function formatAcpFirstPrompt(instructions: string, prompt: string): string {
-  const trimmed = instructions.trim();
-  if (trimmed === "") return prompt;
-  return `<instructions>\n${trimmed}\n</instructions>\n\n${prompt}`;
-}
+export { formatAcpFirstPrompt } from "../core/agents/acpFirstPrompt";
 
 const STRICT_SEMVER = /^(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 

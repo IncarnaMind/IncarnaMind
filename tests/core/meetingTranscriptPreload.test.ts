@@ -401,6 +401,55 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
     }
   });
 
+  // protects=a Transcript renamed between being read for the request and the request going is sent, and shown in the activity, under its new name (#4341); fails_when=the request or the activity row names the Transcript as it was before the rename
+  test("sends and records a Transcript renamed before deliverPrompt under its new name", async () => {
+    const renamed = "Supplier review, Friday";
+    let deliveredPrompt = "";
+    const runner = ownAi(
+      async (_agent, request) => {
+        await started.core.renameDocument(transcriptId, renamed);
+        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Wrote the meeting notes." };
+      },
+      { autoDeliver: false },
+    );
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["The supplier contract renews on the first of March."],
+      "antigravity",
+      { ownAi: runner.adapter },
+    );
+    let transcriptId = "";
+    try {
+      started.push(3000);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      transcriptId = await waitTranscriptReady(started.core, started.meeting.id, saved.documentId);
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      await ended();
+      runner.rethrowIfFailed();
+      expect(parsePreloadedTranscript(deliveredPrompt)?.document).toBe(renamed);
+      const readRows = (await started.core.listAgentActivity(started.pairing.id)).filter(
+        (entry) => entry.tool === "read_passages" && entry.documentIds.includes(transcriptId),
+      );
+      expect(readRows.map((entry) => entry.summary)).toEqual([renamed]);
+    } finally {
+      started.core.close();
+    }
+  });
+
   // protects=if the Transcript changes between prepare and deliverPrompt (for example speaker rename), deliverPrompt drops the stale preloaded text and falls back to read_passages with zero Activity rows (#4213); fails_when=stale Transcript text ships
   test("falls back cleanly when Transcript speakers change before deliverPrompt", async () => {
     let deliveredPrompt = "";

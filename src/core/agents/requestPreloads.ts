@@ -1,4 +1,5 @@
 import type { OwnAiDeliverPrompt } from "../adapters";
+import { formatAcpFirstPrompt } from "./acpFirstPrompt";
 import { requestBytesFor } from "./hostResultLimits";
 
 /** Which of what was prepared for a Note's request goes into it (#4213, #4341). */
@@ -13,9 +14,10 @@ const utf8 = new TextEncoder();
 
 /**
  * What of a request's prepared Transcript and check offer goes to `client`: all of it, unless the
- * request with its instructions would pass what the program takes whole (`requestBytesFor`). Then
- * the Transcript stays out, and then the offer, each read through its Tool as without them: nothing
- * goes in part, and no request goes that the program would cut (#4341).
+ * request as the program is first sent it, its instructions wrapped in, would reach what the
+ * program takes whole (`requestBytesFor`). Then the Transcript stays out, and then the offer, each
+ * read through its Tool as without them: nothing goes in part, and no request goes that the
+ * program would cut (#4341). `requestWith` only builds the request.
  */
 export function preloadsThatFit(
   client: string,
@@ -25,11 +27,28 @@ export function preloadsThatFit(
 ): RequestPreloads {
   const most = requestBytesFor(client);
   if (most === undefined || (!prepared.transcript && !prepared.offer)) return prepared;
-  const room = most - utf8.encode(instructions).length;
-  const fits = (preloads: RequestPreloads) => utf8.encode(requestWith(preloads)).length <= room;
+  const fits = (preloads: RequestPreloads) =>
+    utf8.encode(formatAcpFirstPrompt(instructions, requestWith(preloads))).length < most;
   if (fits(prepared)) return prepared;
   const offerOnly: RequestPreloads = { transcript: false, offer: prepared.offer };
   return prepared.transcript && prepared.offer && fits(offerOnly) ? offerOnly : NO_PRELOADS;
+}
+
+/**
+ * The request built to go: with `only`, or else what of `prepared` fits (`preloadsThatFit`), each
+ * try built without `record` and so without effect.
+ */
+export function fittingRequest<T extends { readonly prompt: string }>(
+  client: string,
+  instructions: string,
+  prepared: RequestPreloads,
+  build: (preloads: RequestPreloads, record?: boolean) => T,
+  record: boolean,
+  only: RequestPreloads | undefined,
+): T {
+  const sent =
+    only ?? preloadsThatFit(client, instructions, prepared, (each) => build(each).prompt);
+  return build(sent, record);
 }
 
 /**

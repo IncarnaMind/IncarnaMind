@@ -134,7 +134,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const upward = place === "upward" || slot === null;
 
   useEffect(listen, []);
-  useLineBackOnRedo(mindId);
+  useLineBackOnRedo(mindId, { conversationId, ask, words });
   // First open after upgrade or launch: seed from this Note's newest conversation (#3731).
   useEffect(() => {
     if (!pairingId) return;
