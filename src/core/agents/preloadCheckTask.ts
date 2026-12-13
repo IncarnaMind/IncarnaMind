@@ -289,18 +289,20 @@ export const buildPreloadChecks = (
 /**
  * Pre-draws `check_mind_yourself` silently on the turn's own `AgentAccess` so a conversation on a
  * client without sealed Checks can offer the task in turn 1 without holding a CheckShare lease or
- * mutating state if dropped or ignored (#4213). Skips workbooks and rules-only/empty/checked Notes.
+ * mutating state if dropped or ignored (#4213). Skips workbooks and rules-only/empty/checked Notes;
+ * with `again`, a checked Note gives every sentence once more.
  */
 export async function prepareCheckTaskOn(
   access: AgentAccess,
   mindId: string,
   hasWorkbookSheets: () => boolean,
   log: Logger,
+  again?: boolean,
 ): Promise<string | null> {
   try {
     if (hasWorkbookSheets()) return null;
     if (!access.preloadCheckTask) return null;
-    return await access.preloadCheckTask(mindId);
+    return await access.preloadCheckTask(mindId, again);
   } catch (error) {
     if (!(error instanceof AgentRefusedError)) {
       log.warn("agents.prepareCheckTask.failed", {

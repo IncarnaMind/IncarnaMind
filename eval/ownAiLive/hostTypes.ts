@@ -84,6 +84,8 @@ export interface LiveCoreHost {
     conversationId: string | null,
     model: string | null,
   ): Promise<void>;
+  /** The interface language, which the words of a pressed Check follow. */
+  setLanguage(language: "en" | "zh-CN"): Promise<void>;
   askInNote(input: NoteRequestInput): Promise<NoteRequestStart>;
   stopInNote(conversationIdOrMindId: string): Promise<void>;
   answerInNote(conversationId: string, questionId: string, answer: NoteAnswer): Promise<void>;

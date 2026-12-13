@@ -1,0 +1,96 @@
+import type { Logger, OwnAiPrompt } from "../adapters";
+import type { NoteRequestPurpose } from "./noteAskPurpose";
+
+export interface SentRequest {
+  turnId: string;
+  purpose?: NoteRequestPurpose;
+  /** The Note's check data drawn for a Check sent meanwhile: null when there was none to draw. */
+  checkTask?: string | null;
+}
+
+/** A Check's check data as its request goes, through the run's own delivery when it has one. */
+export const checkTaskAtDelivery = (
+  task: string | null | undefined,
+  deliver: ((record?: boolean) => string | null) | undefined,
+): string | undefined => (task ? ((deliver ? deliver(true) : task) ?? undefined) : undefined);
+
+/**
+ * How a run hands its AI the requests sent while it goes (#3765), oldest first. A Check sent
+ * meanwhile carries the Note's check data as one asked on its own does, drawn before it is handed,
+ * and the requests after it wait for it. A request of another Note is never handed: the run's grant
+ * is its own Note's, so that one and those after it go once the run ends, in a request of their own
+ * (#4343). One its AI has not taken can be taken back.
+ */
+export function createSentHanding<E extends SentRequest>(deps: {
+  sent: E[];
+  promptFor(entry: E): OwnAiPrompt;
+  /** Whether this run's program and Note take check data with a Check. */
+  drawsChecks(): boolean;
+  drawCheck(again: boolean): Promise<string | null>;
+  /** Whether it is of the run's own Note. */
+  goesHere(entry: E): boolean;
+  log: Logger;
+}) {
+  let write: ((id: string, prompt: OwnAiPrompt) => void) | null = null;
+  let withdraw: ((id: string) => boolean) | null = null;
+  const handed = new Set<E>();
+  const drawing = new Set<E>();
+
+  const draw = async (entry: E, again: boolean) => {
+    try {
+      entry.checkTask = await deps.drawCheck(again);
+    } catch (error) {
+      deps.log.warn("agents.ownAiConversation.sentCheckNotDrawn", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      entry.checkTask = null;
+    }
+    drawing.delete(entry);
+    flush();
+  };
+
+  function flush(): void {
+    if (!write) return;
+    for (const entry of deps.sent) {
+      if (handed.has(entry)) continue;
+      if (!deps.goesHere(entry)) return;
+      const { purpose } = entry;
+      if (purpose?.kind === "check" && entry.checkTask === undefined && deps.drawsChecks()) {
+        if (!drawing.has(entry)) {
+          drawing.add(entry);
+          void draw(entry, purpose.again === true);
+        }
+        return;
+      }
+      handed.add(entry);
+      write(entry.turnId, deps.promptFor(entry));
+    }
+  }
+
+  return {
+    /** Hands on what waits, the request just sent too, once the run can send it. */
+    flush,
+    /** The run's AI can be sent requests from now: a run begun anew is handed each again. */
+    begin(send: (id: string, prompt: OwnAiPrompt) => void, takeBack?: (id: string) => boolean) {
+      write = send;
+      withdraw = takeBack ?? null;
+      handed.clear();
+      flush();
+    },
+    end(): void {
+      write = null;
+      withdraw = null;
+      handed.clear();
+    },
+    /** Takes back a request sent meanwhile that its AI has not taken; whether it did. */
+    takeBack(turnId: string, told: () => void): boolean {
+      const at = deps.sent.findIndex((each) => each.turnId === turnId);
+      const entry = deps.sent[at];
+      if (!entry || (handed.has(entry) && !withdraw?.(turnId))) return false;
+      deps.sent.splice(at, 1);
+      handed.delete(entry);
+      told();
+      return true;
+    },
+  };
+}

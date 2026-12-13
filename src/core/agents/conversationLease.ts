@@ -130,7 +130,12 @@ export interface ConversationLeaseDeps {
   partBound(pairingId: string): ResultBound;
   tools(pairingId: string): readonly AgentToolName[];
   acceptsDiscover?: boolean;
-  prepareCheckTask(access: AgentAccess, pairingId: string, mindId: string): Promise<string | null>;
+  prepareCheckTask(
+    access: AgentAccess,
+    pairingId: string,
+    mindId: string,
+    again?: boolean,
+  ): Promise<string | null>;
   prepareMeetingTranscript?(access: AgentAccess, documentId: string): Promise<string | null>;
 }
 
@@ -222,7 +227,8 @@ export function createConversationLease(
         setPartDelivery: (verified: boolean) => {
           partDelivery = verified;
         },
-        prepareCheckTask: () => deps.prepareCheckTask(turnAccess, pairingId, front.mindId),
+        prepareCheckTask: (again?: boolean) =>
+          deps.prepareCheckTask(turnAccess, pairingId, front.mindId, again),
         deliverPreloadedCheckTask: (record?: boolean) =>
           turnAccess.deliverPreloadedCheckTask?.(record) ?? null,
         prepareMeetingTranscript: (documentId: string) =>
