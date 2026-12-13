@@ -87,6 +87,11 @@ export interface VerifiedStanding {
 
 const entrySignatures = new WeakMap<object, string>();
 
+/**
+ * Serialized signature of one carried mark, cached by object identity in `entrySignatures`.
+ * Callers must never mutate a mark object after it is read, because the cache is keyed on the
+ * object itself and would return the pre-mutation signature.
+ */
 function checkEntrySignature(c: ClaimCheckAttributes): string {
   const cached = entrySignatures.get(c);
   if (cached !== undefined) return cached;
