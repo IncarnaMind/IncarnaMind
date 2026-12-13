@@ -13,7 +13,10 @@
  *   4. Reviewer sweep-2 split-support probe (two facts in neighbouring Passages of Document A with
  *      0 to 4 other Documents on the subject), including the shape where the first fact sits in the
  *      overlap of two Passages and the second repeats none of the claim's other words.
+ *   5. The same shape with Document A a scanned page whose figure has a word the reader was unsure
+ *      of, so a Passage whose best sentence is that figure is shown from its start (#4346).
  */
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,13 +24,15 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createJourneyCorpus, type JourneyLanguage } from "../../e2e/packaged/firstHourFixtures";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { pickDiversePassages } from "../../src/core/agents/diversePassages";
+import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { createTempDataFolder } from "../helpers/core";
+import { createTempDataFolder, NO_MODEL_FILES } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
+import { buildPdf } from "../helpers/pdf";
 
 interface CheckTaskPayload {
   task: string;
@@ -487,6 +492,24 @@ describe("long-Document conflicting Passages and neighbour retention in check_mi
     }
     await expectBothHalves(cells);
   }, 180_000);
+
+  // protects=#4346 and #4328's first-Passage fix on a scanned page whose figure has an unsure word, so a Passage whose best sentence is the figure is shown from its start: before-ph2/5/8 and after-ph7 gave the best Document's second place to a Passage holding the figure only past what it shows; before-ph3/6 lose the figure when the first Passage is judged on its best sentence's window; fails_when=a Passage is judged on more of its text than the check is shown
+  it("gives the Passage that shows the figure when a scanned page's figure has an unsure word", async () => {
+    const cells: SplitCell[] = [];
+    for (const [qual, phase] of [
+      ["before", 2],
+      ["before", 3],
+      ["before", 5],
+      ["before", 6],
+      ["before", 8],
+      ["after", 7],
+    ] as const) {
+      for (const k of [1, 3]) {
+        cells.push({ qual, phase, k, xType: "short", cost: "mid", done: "handover" });
+      }
+    }
+    await expectBothHalves(cells, { scanned: true });
+  }, 180_000);
 });
 
 const SPLIT_SENTENCE =
@@ -618,8 +641,16 @@ function splitDocX(i: number, kind: "short" | "long"): { name: string; text: str
       };
 }
 
-/** Checks `SPLIT_SENTENCE` in a Folder per cell and asserts both of Document A's halves are given. */
-async function expectBothHalves(cells: readonly SplitCell[]): Promise<void> {
+const SCANNED_PAGE = readFileSync(join(import.meta.dirname, "../fixtures/scans/en-clean.jpg"));
+
+/**
+ * Checks `SPLIT_SENTENCE` in a Folder per cell and asserts both of Document A's halves are given;
+ * `scanned` makes Document A a scanned page whose figure the reader was unsure of.
+ */
+async function expectBothHalves(
+  cells: readonly SplitCell[],
+  { scanned = false } = {},
+): Promise<void> {
   let targetMindId = "";
   let seenTask: CheckTaskPayload | null = null;
   const ownAi = makeInspectRunner(
@@ -629,9 +660,15 @@ async function expectBothHalves(cells: readonly SplitCell[]): Promise<void> {
     },
   );
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+  const scans: FakeScanScript = { pages: {} };
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi },
+    {
+      canvasFiles,
+      ownAi,
+      textRecognizer: createFakeTextRecognizer({ script: scans }),
+      textRecognitionModelSource: NO_MODEL_FILES,
+    },
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
@@ -651,10 +688,23 @@ async function expectBothHalves(cells: readonly SplitCell[]): Promise<void> {
   for (const [i, cell] of cells.entries()) {
     const folderId = groups[i];
     if (!folderId) throw new Error("Missing folder");
-    const files = [{ name: "Final-Account.md", text: splitDocA(cell) }];
-    for (let x = 1; x <= cell.k; x += 1) files.push(splitDocX(x, cell.xType));
     const paths: string[] = [];
-    for (const f of files) paths.push(await writeSourceFile(sources, `${i}/${f.name}`, f.text));
+    if (scanned) {
+      const lines = splitDocA(cell).split("\n\n");
+      scans.pages["1"] = {
+        lines: lines.map((line) =>
+          line.includes("£2.4") ? { text: line, unsure: ["£2.4"] } : line,
+        ),
+      };
+      const page = buildPdf([{ scan: SCANNED_PAGE }]);
+      paths.push(await writeSourceFile(sources, `${i}/Final-Account.pdf`, page));
+    } else {
+      paths.push(await writeSourceFile(sources, `${i}/Final-Account.md`, splitDocA(cell)));
+    }
+    for (let x = 1; x <= cell.k; x += 1) {
+      const other = splitDocX(x, cell.xType);
+      paths.push(await writeSourceFile(sources, `${i}/${other.name}`, other.text));
+    }
     const added = await addAndProcess(core, paths);
     for (const d of added) await core.assignDocumentGroup(d.id, folderId);
 
@@ -684,20 +734,22 @@ async function expectBothHalves(cells: readonly SplitCell[]): Promise<void> {
       .filter((p): p is NonNullable<typeof p> => Boolean(p));
 
     const label = `${cell.qual}-ph${cell.phase}-${cell.cost}-${cell.done}-k${cell.k}${cell.xType[0]}`;
-    expect(given, label).toHaveLength(3);
+    expect.soft(given, label).toHaveLength(3);
     const hasCost = given.some(
       (p) => p.document === "Final-Account" && p.text.includes("£2.4 million"),
     );
     const hasDone = given.some(
       (p) => p.document === "Final-Account" && p.text.includes("on schedule on 18 October"),
     );
-    expect(hasCost, `${label}: missing cost half`).toBe(true);
-    expect(hasDone, `${label}: missing schedule half`).toBe(true);
+    expect.soft(hasCost, `${label}: missing cost half`).toBe(true);
+    expect.soft(hasDone, `${label}: missing schedule half`).toBe(true);
     if (cell.k >= 1) {
-      expect(
-        given.some((p) => p.document.startsWith("Estimate-")),
-        `${label}: missing second Document`,
-      ).toBe(true);
+      expect
+        .soft(
+          given.some((p) => p.document.startsWith("Estimate-")),
+          `${label}: missing second Document`,
+        )
+        .toBe(true);
     }
   }
 }
