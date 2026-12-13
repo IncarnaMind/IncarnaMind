@@ -3,9 +3,12 @@ import { runResultLimitProbe } from "../../eval/ownAiLive/resultLimitProbe";
 import {
   buildProbeCases,
   DEFAULT_PROBE_SIZES,
+  DEFAULT_REQUEST_SIZES,
   renderProbeMarkdown,
+  requestProbePromptFor,
   scrubMachinePaths,
 } from "../../eval/ownAiLive/resultLimitProbeCases";
+import { TRANSCRIPT_PRELOADED } from "../../src/core/agents/preloadedRequest";
 
 describe("resultLimitProbe (#4339)", () => {
   it("builds exact-sized cases for english, numbers, and chinese across text and structured formats", () => {
@@ -101,6 +104,97 @@ describe("resultLimitProbe (#4339)", () => {
       quiet: true,
     });
     expect(failSummary.results.every((each) => each.verdict === "cut")).toBe(true);
+  });
+
+  it("builds the request ladder: 32 kB to 512 kB, English and Chinese, a marker at each end and in the middle (#4341)", () => {
+    const cases = buildProbeCases({
+      sizes: DEFAULT_REQUEST_SIZES,
+      chineseExtraSizes: [],
+      kinds: ["english", "chinese"],
+      formats: ["request"],
+    });
+    expect(cases.map((each) => each.caseId)).toEqual([
+      "english-request-32k",
+      "english-request-64k",
+      "english-request-128k",
+      "english-request-256k",
+      "english-request-512k",
+      "chinese-request-32k",
+      "chinese-request-64k",
+      "chinese-request-128k",
+      "chinese-request-256k",
+      "chinese-request-512k",
+    ]);
+    for (const entry of cases) {
+      expect(entry.payloadBytes).toBeLessThanOrEqual(entry.targetBytes);
+      expect(entry.payloadBytes).toBeGreaterThanOrEqual(entry.targetBytes - 4);
+      const middleAt = entry.payloadJson.indexOf(entry.middle ?? "MISSING");
+      expect(middleAt / entry.payloadJson.length).toBeGreaterThan(0.45);
+      expect(middleAt / entry.payloadJson.length).toBeLessThan(0.55);
+      const prompt = requestProbePromptFor(entry);
+      expect(prompt).toContain(TRANSCRIPT_PRELOADED);
+      expect(prompt).toContain(
+        `<preloaded-transcript-data>\n${entry.payloadJson}\n</preloaded-transcript-data>`,
+      );
+    }
+  });
+
+  it("reports which requests Antigravity's stand-in took whole and which it cut (#4341)", async () => {
+    const summary = await runResultLimitProbe({
+      dryRun: true,
+      formats: ["request"],
+      dryRunRequestLimit: 100_000,
+      dryRunRequestOver: "cut",
+      quiet: true,
+    });
+    expect(summary.program).toBe("antigravity-dry-run");
+    const verdicts = Object.fromEntries(summary.results.map((row) => [row.caseId, row.verdict]));
+    expect(verdicts).toEqual({
+      "english-request-32k": "whole",
+      "english-request-64k": "whole",
+      "english-request-128k": "cut",
+      "english-request-256k": "cut",
+      "english-request-512k": "cut",
+      "chinese-request-32k": "whole",
+      "chinese-request-64k": "whole",
+      "chinese-request-128k": "cut",
+      "chinese-request-256k": "cut",
+      "chinese-request-512k": "cut",
+    });
+    const cut = summary.results.find((row) => row.caseId === "english-request-128k");
+    expect(cut?.model).toMatchObject({
+      modelSawStart: true,
+      modelSawMiddle: true,
+      modelSawEnd: false,
+    });
+    expect(renderProbeMarkdown(summary)).toContain(
+      "| english-request-128k | english | 128000 (128000) | yes | yes | no | cut |",
+    );
+  });
+
+  it("reports the request Claude Code's stand-in refused, with its words (#4341)", async () => {
+    const summary = await runResultLimitProbe({
+      dryRun: true,
+      program: "claude-code",
+      kinds: ["english"],
+      dryRunRequestLimit: 300_000,
+      quiet: true,
+    });
+    expect(summary.program).toBe("claude-code-dry-run");
+    expect(summary.agentVersion).toBe("0.0.0-dry-run");
+    expect(summary.results.map((row) => row.verdict)).toEqual([
+      "whole",
+      "whole",
+      "whole",
+      "whole",
+      "error",
+    ]);
+    expect(summary.results.at(-1)?.error).toMatch(
+      /^Prompt is too long: \d+ bytes > 300000 maximum$/,
+    );
+    await expect(
+      runResultLimitProbe({ dryRun: true, program: "claude-code", formats: ["text"], quiet: true }),
+    ).rejects.toThrow("--program claude-code measures requests only");
   });
 
   it("scrubs absolute machine paths from truncation notices", () => {

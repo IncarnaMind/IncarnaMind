@@ -115,6 +115,11 @@ export interface LiveCoreHost {
     folderId: string;
     lines: readonly string[];
     theirLines?: readonly string[];
+    /**
+     * Exactly one Transcript line for each line given, the User's and theirs in turn, a second
+     * of speech each, for meetings of hundreds of lines (#4341).
+     */
+    inTurn?: boolean;
   }): Promise<{ meetingId: string; mindId: string; transcriptDocumentId: string }>;
   setMeetingWriteupTemplate?(meetingId: string, templateId: string | null): Promise<unknown>;
   close(): Promise<void>;

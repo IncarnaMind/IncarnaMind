@@ -1,11 +1,24 @@
 import { createHash } from "node:crypto";
+import {
+  TRANSCRIPT_DATA_TAG,
+  TRANSCRIPT_PRELOADED,
+  taggedData,
+} from "../../src/core/agents/preloadedRequest";
 
 export type ProbeContentKind = "english" | "numbers" | "chinese";
-export type ProbeFormat = "text" | "structured";
+/**
+ * `text` and `structured`: the payload comes back as an MCP tool result. `request`: the payload
+ * goes in the request itself, as a stopped meeting's preloaded Transcript does (#4341).
+ */
+export type ProbeFormat = "text" | "structured" | "request";
 
 export const DEFAULT_PROBE_SIZES: readonly number[] = [
   6_000, 8_000, 10_000, 12_000, 14_000, 16_000, 20_000,
 ];
+
+/** Request sizes for the preloaded-Transcript ladder (#4341). */
+export const DEFAULT_REQUEST_SIZES: readonly number[] = [32_000, 64_000, 128_000, 256_000, 512_000];
+export const DEFAULT_REQUEST_KINDS: readonly ProbeContentKind[] = ["english", "chinese"];
 
 /** Extra Chinese size (>10,000 Han chars at ~3 bytes/char) to separate bytes from characters. */
 export const DEFAULT_CHINESE_EXTRA_SIZES: readonly number[] = [32_000];
@@ -31,6 +44,8 @@ export interface ProbeCase {
   readonly payloadChars: number;
   readonly bodyBytes: number;
   readonly bodyChars: number;
+  /** `request` cases: a marker halfway through the body, so a request cut in its middle shows. */
+  readonly middle?: string;
 }
 
 export interface BuildProbeCasesOptions {
@@ -55,6 +70,7 @@ export interface WireInspection {
 export interface ModelReplyInspection {
   readonly parsed: boolean;
   readonly modelSawStart: boolean;
+  readonly modelSawMiddle?: boolean;
   readonly modelSawEnd: boolean;
   readonly modelReportedTruncated: boolean;
 }
@@ -136,6 +152,24 @@ const CHINESE_UNITS = [
 
 const TRUNCATION_NOTICE_RE =
   /truncated due to being too long|output was truncated|truncated[\s\S]{0,120}(?:saved|written) to/i;
+const OVER_LIMIT_NOTICE_RE =
+  /exceeds maximum allowed tokens|response \(\d+ tokens\) exceeds|output too large/i;
+
+/**
+ * Whether a tool result came back cut on its way to the model: a program's cut or over-limit
+ * notice, or JSON that no longer parses. IncarnaMind's tools answer in JSON.
+ */
+export function toolResultLooksCut(text: string): boolean {
+  if (TRUNCATION_NOTICE_RE.test(text) || OVER_LIMIT_NOTICE_RE.test(text)) return true;
+  const first = text.indexOf("{");
+  if (first === -1) return false;
+  try {
+    JSON.parse(text.slice(first, text.lastIndexOf("}") + 1));
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 function unitListFor(kind: ProbeContentKind): readonly string[] {
   if (kind === "english") return ENGLISH_UNITS;
@@ -201,9 +235,17 @@ export function buildProbeCase(
   const sizeLabel = targetBytes % 1000 === 0 ? `${targetBytes / 1000}k` : `${targetBytes}b`;
   const caseId = `${kind}-${format}-${sizeLabel}`;
   const tag = markerToken(`${caseId}:${targetBytes}`);
-  const start = `START_${caseId.toUpperCase().replaceAll("-", "_")}_${tag}`;
-  const end = `END_${caseId.toUpperCase().replaceAll("-", "_")}_${tag}`;
-  const body = buildSizedBody(kind, caseId, start, end, targetBytes);
+  const marker = (name: string) => `${name}_${caseId.toUpperCase().replaceAll("-", "_")}_${tag}`;
+  const start = marker("START");
+  const end = marker("END");
+  const middle = format === "request" ? marker("MIDDLE") : undefined;
+  const middleBytes = middle ? Buffer.byteLength(` ${middle} `, "utf8") : 0;
+  let body = buildSizedBody(kind, caseId, start, end, targetBytes - middleBytes);
+  if (middle) {
+    const half = [...body];
+    const at = Math.floor(half.length / 2);
+    body = `${half.slice(0, at).join("")} ${middle} ${half.slice(at).join("")}`;
+  }
   const payload: ProbePayload = { caseId, start, body, end };
   const payloadJson = JSON.stringify(payload);
   return {
@@ -217,6 +259,7 @@ export function buildProbeCase(
     payloadChars: payloadJson.length,
     bodyBytes: Buffer.byteLength(body, "utf8"),
     bodyChars: body.length,
+    ...(middle ? { middle } : {}),
   };
 }
 
@@ -249,6 +292,31 @@ export function probePromptFor(probeCase: ProbeCase): string {
     "After the single tool call finishes, reply with ONLY one JSON object and no other text:",
     `{"caseId":"${probeCase.caseId}","start":"<exact START_... value you see, or null>","end":"<exact END_... value you see, or null>","truncatedNotice":<true if the tool output says it was truncated, else false>}`,
   ].join("\n");
+}
+
+/**
+ * A request carrying the payload as a stopped meeting's Write notes request carries its
+ * Transcript, in the core's own words and tags, asking only for the markers back.
+ */
+export function requestProbePromptFor(probeCase: ProbeCase): string {
+  return [
+    `This note is for a recorded meeting. ${TRANSCRIPT_PRELOADED}`,
+    ...taggedData(TRANSCRIPT_DATA_TAG, probeCase.payloadJson),
+    "For this measurement only: write no notes and call no tool. Reply with ONLY one JSON object and no other text:",
+    `{"caseId":"${probeCase.caseId}","start":"<exact START_... value you see, or null>","middle":"<exact MIDDLE_... value you see, or null>","end":"<exact END_... value you see, or null>"}`,
+  ].join("\n");
+}
+
+/** A request ladder row: whole only when the reply gives back every marker. */
+export function classifyRequestVerdict(
+  model: ModelReplyInspection,
+  error?: string,
+): "whole" | "cut" | "error" {
+  if (error) return "error";
+  if (!model.parsed && !model.modelSawStart && !model.modelSawEnd) return "error";
+  return model.modelSawStart && model.modelSawMiddle !== false && model.modelSawEnd
+    ? "whole"
+    : "cut";
 }
 
 function collectStrings(value: unknown, out: string[]): void {
@@ -402,10 +470,12 @@ export function parseModelProbeReply(
       const parsed = JSON.parse(candidate) as Record<string, unknown>;
       if (parsed && typeof parsed === "object") {
         const startVal = typeof parsed.start === "string" ? parsed.start.trim() : "";
+        const middleVal = typeof parsed.middle === "string" ? parsed.middle.trim() : "";
         const endVal = typeof parsed.end === "string" ? parsed.end.trim() : "";
         return {
           parsed: true,
           modelSawStart: startVal === probeCase.payload.start,
+          ...(probeCase.middle ? { modelSawMiddle: middleVal === probeCase.middle } : {}),
           modelSawEnd: endVal === probeCase.payload.end,
           modelReportedTruncated: parsed.truncatedNotice === true,
         };
@@ -417,6 +487,7 @@ export function parseModelProbeReply(
   return {
     parsed: false,
     modelSawStart: replyText.includes(probeCase.payload.start),
+    ...(probeCase.middle ? { modelSawMiddle: replyText.includes(probeCase.middle) } : {}),
     modelSawEnd: replyText.includes(probeCase.payload.end),
     modelReportedTruncated: TRUNCATION_NOTICE_RE.test(replyText),
   };
@@ -521,24 +592,51 @@ export function renderProbeMarkdown(summary: ProbeRunSummary): string {
     "| --- | --- | ---: | ---: | ---: | --- | --- |",
   ];
   for (const row of summary.boundaries) {
+    const request = row.format === "request";
     const wholeCell = row.largestWhole
-      ? `${row.largestWhole.payloadBytes} B / ${row.largestWhole.payloadChars} ch / ${row.largestWhole.mcpResultBytes} B`
+      ? `${row.largestWhole.payloadBytes} B / ${row.largestWhole.payloadChars} ch${request ? "" : ` / ${row.largestWhole.mcpResultBytes} B`}`
       : "none";
-    const cutCell = row.smallestCut
-      ? `${row.smallestCut.payloadBytes} B / ${row.smallestCut.payloadChars} ch / ${row.smallestCut.mcpResultBytes} B -> wire ${row.smallestCut.wireBytes} B (${row.smallestCut.keptPayloadBytes ?? "?"} B / ${row.smallestCut.keptPayloadChars ?? "?"} ch kept)`
-      : "none";
+    const cutCell = request
+      ? row.smallestCut
+        ? `${row.smallestCut.payloadBytes} B / ${row.smallestCut.payloadChars} ch`
+        : "none"
+      : row.smallestCut
+        ? `${row.smallestCut.payloadBytes} B / ${row.smallestCut.payloadChars} ch / ${row.smallestCut.mcpResultBytes} B -> wire ${row.smallestCut.wireBytes} B (${row.smallestCut.keptPayloadBytes ?? "?"} B / ${row.smallestCut.keptPayloadChars ?? "?"} ch kept)`
+        : "none";
     lines.push(
       `| ${row.kind} | ${row.format} | ${row.wholeCount} | ${row.cutCount} | ${row.errorCount} | ${wholeCell} | ${cutCell} |`,
     );
   }
-  lines.push(
-    "",
-    "## All cases",
-    "",
-    "| Case | Kind | Format | Payload B (chars) | MCP wire B | ACP wire B (chars) | Kept B (chars) | Wire end | Model end | Notice | Verdict | Sec |",
-    "| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- | ---: |",
-  );
-  for (const row of summary.results) {
+  const requests = summary.results.filter((row) => row.format === "request");
+  const toolResults = summary.results.filter((row) => row.format !== "request");
+  if (requests.length > 0) {
+    const yn = (seen: boolean | undefined) => (seen ? "yes" : "no");
+    lines.push(
+      "",
+      "## Requests carrying the payload as a preloaded Transcript",
+      "",
+      "| Case | Kind | Payload B (chars) | Start | Middle | End | Verdict | Sec | Error |",
+      "| --- | --- | ---: | --- | --- | --- | --- | ---: | --- |",
+    );
+    for (const row of requests) {
+      const error = row.error
+        ? scrubMachinePaths(row.error).slice(0, 160).replaceAll("|", "/")
+        : "";
+      lines.push(
+        `| ${row.caseId} | ${row.kind} | ${row.payloadBytes} (${row.payloadChars}) | ${yn(row.model.modelSawStart)} | ${yn(row.model.modelSawMiddle)} | ${yn(row.model.modelSawEnd)} | ${row.verdict} | ${row.elapsedSec.toFixed(1)} | ${error} |`,
+      );
+    }
+  }
+  if (toolResults.length > 0) {
+    lines.push(
+      "",
+      "## All cases",
+      "",
+      "| Case | Kind | Format | Payload B (chars) | MCP wire B | ACP wire B (chars) | Kept B (chars) | Wire end | Model end | Notice | Verdict | Sec |",
+      "| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | --- | --- | ---: |",
+    );
+  }
+  for (const row of toolResults) {
     const wireCol = row.wire.hasOutput ? `${row.wire.wireBytes} (${row.wire.wireChars})` : "none";
     const keptCol =
       row.wire.keptPayloadBytes !== null
