@@ -226,6 +226,57 @@ describe("Transcript 60-minute live rendering cost and Find", () => {
     expect(speakerSpy.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
+  // protects=a live Transcript part is one text run, so a turn adds no element per word (Chromium walks every layout object after each layout, so each one slowed every arriving line, #4351), the jump-to-live button stays in the page, hidden, while it records (its coming and going restyled the whole Transcript, #4351), and the words come back once the Meeting stops; fails_when=a live part renders a [data-word] element again, a live turn's text differs from the cue's, the jump button leaves the page while the view follows the newest line, or a stopped Meeting's Transcript loses its word elements (play from a word, split at a word)
+  test("a live part is one text run and a stopped Meeting's words are elements again", async () => {
+    const { TranscriptView } = await import("../../src/renderer/src/viewer/TranscriptView");
+    const { useMeetings } = await import("../../src/renderer/src/meetings");
+
+    const recording = liveMeeting(600);
+    const recordingHere = {
+      ...recording,
+      transcript: { ...recording.transcript, state: "live", documentId: "doc-600" },
+    } as unknown as Meeting;
+    servedVtt = makeVtt(600);
+    await act(async () => {
+      useMeetings.setState({ meetings: [recordingHere] });
+      root?.render(
+        createElement(TranscriptView, { document: transcriptDoc("v600"), target: TARGET }),
+      );
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="transcript-live"]')).not.toBeNull();
+    const turns = container.querySelectorAll('[data-testid="transcript-turn"]');
+    expect(turns).toHaveLength(600);
+    expect(container.querySelectorAll("[data-word]")).toHaveLength(0);
+    const lines = container.querySelectorAll('[data-testid="transcript-line"]');
+    expect(lines[0]?.textContent).toContain(
+      "Turn number 1 discusses Rotterdam roof budget item 1.",
+    );
+    expect(lines[599]?.textContent).toContain(
+      "Turn number 600 discusses Rotterdam roof budget item 600.",
+    );
+    const elementsPerTurn = container.querySelectorAll("*").length / 600;
+    expect(elementsPerTurn).toBeLessThanOrEqual(14);
+    const jump = container.querySelector('[data-testid="transcript-follow"]');
+    expect(jump?.hasAttribute("hidden")).toBe(true);
+
+    const stopped = {
+      ...recordingHere,
+      status: "stopped",
+      stoppedAt: "2026-10-14T10:00:00.000Z",
+      transcript: { ...recordingHere.transcript, state: "saved" },
+    } as unknown as Meeting;
+    await act(async () => {
+      useMeetings.setState({ meetings: [stopped] });
+    });
+    await flush();
+    expect(container.querySelectorAll("[data-word]").length).toBeGreaterThan(600 * 5);
+    expect(container.querySelector('[data-testid="transcript-follow"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="transcript-line"]')[0]?.textContent).toContain(
+      "Turn number 1 discusses Rotterdam roof budget item 1.",
+    );
+  });
+
   // protects=findTranscriptMatches matches English and Chinese case-insensitively and ignores blank queries; fails_when=substring search misses repeated hits or Chinese text
   test("findTranscriptMatches finds case-insensitive English and Chinese matches across lines", () => {
     const row = (startMs: number, endMs: number, speaker: string, text: string): PartRow => ({

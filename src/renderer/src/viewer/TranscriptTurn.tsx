@@ -21,15 +21,22 @@ const FOOT_PX = 70;
  */
 const AIM_REST_MS = 80;
 
-/** A part's words, the one being played washed and the caret before the one it is at. */
+/**
+ * A part's words, the one being played washed and the caret before the one it is at. While the
+ * Meeting records nothing acts on a word, and the part is one text run: Chromium walks every layout
+ * object after each layout (for the title bar's draggable regions), so each word element made
+ * every arriving line of a long Transcript slower (#4351).
+ */
 const PartWords = memo(function PartWords({
   row,
   meetingId,
+  recording,
   playable,
   caretAt,
 }: {
   row: PartRow;
   meetingId: string | null;
+  recording: boolean;
   playable: boolean;
   caretAt: number | null;
 }) {
@@ -62,6 +69,7 @@ const PartWords = memo(function PartWords({
       scroller.scrollTop += shown.top - view.top - view.height / 3;
     }
   }, [reached]);
+  if (recording) return <span ref={text}>{row.pieces.map((piece) => piece.text).join("")}</span>;
   return (
     <span ref={text}>
       {row.pieces.map((piece) =>
@@ -109,6 +117,7 @@ export const TranscriptTurn = memo(function TranscriptTurn({
   caret,
   rest,
   saying,
+  recording,
   onFocus,
   onKeyDown,
   onWord,
@@ -129,6 +138,8 @@ export const TranscriptTurn = memo(function TranscriptTurn({
   caret: { line: string; at: number } | null;
   rest: { step: SpeakersStep; done(): void } | null;
   saying: Saying | null;
+  /** Whether the Meeting is recording. */
+  recording: boolean;
   onFocus(row: PartRow): void;
   onKeyDown(event: KeyboardEvent<HTMLElement>, row: PartRow): void;
   onWord(row: PartRow, at: number): void;
@@ -223,6 +234,7 @@ export const TranscriptTurn = memo(function TranscriptTurn({
                     <PartWords
                       row={row}
                       meetingId={meetingId}
+                      recording={recording}
                       playable={playable(row)}
                       caretAt={caretAt}
                     />

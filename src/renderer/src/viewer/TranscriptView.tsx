@@ -902,6 +902,7 @@ function TranscriptContent({
                       caret={caret && turnHasLine(row.turn, caret.line) ? caret : null}
                       rest={rest?.line === row.turn.id ? rest : null}
                       saying={row.turn === lastTurn && goesOn ? goesOn : null}
+                      recording={live}
                       onFocus={onFocusRow}
                       onKeyDown={onLineKey}
                       onWord={onWord}
@@ -995,9 +996,12 @@ function TranscriptContent({
             </div>
           </article>
         </div>
-        {live && !atEnd && (
+        {live && (
+          // Hidden, not unmounted: a sibling coming after the scroller made it stop being the last
+          // child, and Chromium restyled the whole Transcript for the :last-child rules (#4351).
           <button
             type="button"
+            hidden={atEnd}
             data-testid="transcript-follow"
             onClick={toEnd}
             className="transcript-follow"
