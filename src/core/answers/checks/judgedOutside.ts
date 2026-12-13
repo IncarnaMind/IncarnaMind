@@ -64,7 +64,7 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
-import { proposalIn, skippedIn } from "../../referenceChecks/list";
+import { proposalIn, skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { explanationLanguage } from "./explanations";
 import {
@@ -1032,7 +1032,7 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
       return lineIds;
     },
     staticKeys: () => {
-      staticKeys ??= new Set([
+      staticKeys ??= withBlockTextKeys(blocks, [
         ...read.every.map((each) => sentenceKey(each.text)),
         ...read.lines
           .filter((each) => !each.inWorkbookCell)

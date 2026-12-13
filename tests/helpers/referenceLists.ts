@@ -36,7 +36,7 @@ export interface Page {
   /** What a page of rules alone says to do for its next sentence, too long to come with them. */
   more?: string;
 }
-/** The model's answer to the Blocks a page asks about. */
+/** The model's answer to the Blocks a page asks about, given when it settles. */
 export type Answer = (asked: readonly Asked[]) => unknown;
 
 /** A careful reader's answer: the Blocks that cite a work, not those that say something. */
@@ -119,7 +119,7 @@ async function answerPages(
         verdict: "not found",
         explanation: "The Documents don't say.",
       })),
-      ...(page.references && { references: answer(page.references) }),
+      ...(page.references && { references: await answer(page.references) }),
     });
   }
 }

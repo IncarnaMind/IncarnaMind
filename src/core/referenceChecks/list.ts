@@ -2,7 +2,11 @@
 import type * as Y from "yjs";
 import { perNote } from "../../shared/memo";
 import { mindCheckOf, skippedNow } from "../../shared/mindCheck";
-import { referenceProposalOf } from "../../shared/referenceEntries";
+import {
+  blockTextKeysOf,
+  referenceProposalOf,
+  standingBlocks,
+} from "../../shared/referenceEntries";
 import {
   checkableReferences,
   type ListBlock,
@@ -36,10 +40,16 @@ export const proposalIn = perNote((blocks) => referenceProposalOf(listBlocksOf(b
 
 /**
  * What a Mind's last check left out, as it stands now (#4244): a line left out with its Block only
- * while code still reads that Block as a reference entry.
+ * while code still reads that Block as a reference entry and it still says what the model named.
  */
-export const skippedIn = (blocks: Y.XmlFragment): Set<string> =>
-  skippedNow(
-    (blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? [],
-    () => proposalIn(blocks)?.proposed,
-  );
+export const skippedIn = (blocks: Y.XmlFragment): Set<string> => {
+  const skipped = (blocks.doc && mindCheckOf(blocks.doc)?.skipped) ?? [];
+  return skippedNow(skipped, () => standingBlocks(proposalIn(blocks), skipped));
+};
+
+/**
+ * `keys` with each reference Block's `blockTextKey` as it reads now (#4244): what a check that
+ * rewrites its record keeps, so a Block left out that still says the same stays left out.
+ */
+export const withBlockTextKeys = (blocks: Y.XmlFragment, keys: Iterable<string>): Set<string> =>
+  new Set([...keys, ...blockTextKeysOf(proposalIn(blocks))]);

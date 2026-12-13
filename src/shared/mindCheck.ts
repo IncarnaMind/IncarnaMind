@@ -48,23 +48,31 @@ export const lineKeys = (blockId: string, text: string, byWords = true): string[
 const BLOCK_LINE_KEY = /^([^:\s]+):[0-9a-z]+$/;
 
 /**
+ * The key a check keeps beside the lines it left out with a Block (#4244), from the Block's words
+ * as the model was shown them, so they stay left out only while the Block still says that. Spaces
+ * and inline nodes aside, which the core and the window read differently.
+ */
+export const blockTextKey = (blockId: string, text: string): string =>
+  `${blockId}=${sentenceKey(text.replace(/[\s\uFFFC]+/gu, ""))}`;
+
+/**
  * The keys a check left lines out by, as the Note stands now (#4244): a line left out with its
- * Block only while `proposed`, read when a key needs it, still holds that Block, so a Block edited
+ * Block only while `standing`, read when a key needs it, still holds that Block, so a Block edited
  * or moved out of its reference list is checked again.
  */
 export function skippedNow(
   skipped: Iterable<string>,
-  proposed: () => ReadonlySet<string> | undefined,
+  standing: () => ReadonlySet<string> | undefined,
 ): Set<string> {
   let blocks: ReadonlySet<string> | undefined;
-  const proposedNow = () => {
-    blocks ??= proposed() ?? new Set();
+  const standingNow = () => {
+    blocks ??= standing() ?? new Set();
     return blocks;
   };
   const now = new Set<string>();
   for (const key of skipped) {
     const block = BLOCK_LINE_KEY.exec(key)?.[1];
-    if (block !== undefined && !proposedNow().has(block)) continue;
+    if (block !== undefined && !standingNow().has(block)) continue;
     now.add(key);
   }
   return now;

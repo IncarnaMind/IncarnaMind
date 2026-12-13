@@ -3,7 +3,7 @@
  * out the ones its model names too, and how many entries are left out as the file stands. Read by
  * the core to ask and to judge, and by the window to count, so both read the same entries.
  */
-import { blockLineKey } from "./mindCheck";
+import { blockLineKey, blockTextKey } from "./mindCheck";
 import {
   type ListBlock,
   type ParsedReference,
@@ -83,6 +83,26 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
   const proposed = new Set(kept.flatMap(({ blockIds }) => blockIds));
   return proposed.size > 0 ? { entries: kept, proposed, texts } : null;
 }
+
+/** The `blockTextKey` of each Block of `proposal`, as it reads now. */
+export const blockTextKeysOf = (proposal: ReferenceProposal | null | undefined): string[] =>
+  [...(proposal?.proposed ?? [])].map((id) => blockTextKey(id, proposal?.texts.get(id) ?? ""));
+
+/**
+ * The Blocks of `proposal` whose lines a check left out stay so (#4244): those that still say what
+ * the model named, so a word written into an entry since it answered is checked.
+ */
+export const standingBlocks = (
+  proposal: ReferenceProposal | null | undefined,
+  skipped: Iterable<string>,
+): Set<string> => {
+  const keys = new Set(skipped);
+  return new Set(
+    [...(proposal?.proposed ?? [])].filter((id) =>
+      keys.has(blockTextKey(id, proposal?.texts.get(id) ?? "")),
+    ),
+  );
+};
 
 /**
  * How many proposed entries a check left out, as the file is now (#4244): those with a line left

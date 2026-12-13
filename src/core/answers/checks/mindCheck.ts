@@ -67,7 +67,7 @@ import { parseMindId } from "../../minds";
 import { type CheckVerdictSummary, verdictSummaryOfMarks } from "../../ownAiUsage";
 import type { PreparedChatModel } from "../../providers/chat";
 import { recordCiteSpans } from "../../recordCites/parser";
-import { skippedIn } from "../../referenceChecks/list";
+import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
 import {
@@ -609,7 +609,8 @@ export function createMindCheck(options: MindCheckOptions) {
             each.occurrence === sentence.occurrence,
         );
       // Any line left out with its Block stays so, a claim or not, for its entry's count (#4244).
-      const keys = new Set(
+      const keys = withBlockTextKeys(
+        blocks,
         every.flatMap(({ blockId, text, figures }) =>
           lineKeys(blockId, text, Boolean(figures?.length) || isClaim(text)),
         ),

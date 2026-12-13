@@ -22,12 +22,15 @@ export interface ReferenceAsked {
 /** A Block a page asks about. */
 export interface ReferenceAsk extends ReferenceAsked {
   blockId: string;
+  /** All its words when it was asked about, for its answer to stand only while it says them. */
+  full: string;
 }
 
 /** A Block of an entry a draw offers its page, with the lines a page that asks about it holds. */
 export interface OfferedBlock {
   blockId: string;
   text: string;
+  full: string;
   lines: readonly string[];
 }
 
@@ -44,7 +47,7 @@ const shown = (text: string): string => {
 
 /** The Blocks of `entries` as a page asks about them, numbered from 1. */
 export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =>
-  entries.flat().map(({ blockId, text }, at) => ({ b: at + 1, blockId, text }));
+  entries.flat().map(({ blockId, text, full }, at) => ({ b: at + 1, blockId, text, full }));
 
 /**
  * The Blocks of `asked` the model named as entries: none when its answer isn't a list of whole
@@ -97,11 +100,10 @@ export function referenceOfferIn<L extends { blockId: string }>(
     // Entries a Block holds together are asked about by it once.
     if (blockIds.every((id) => offered.has(id))) return [];
     if (!blockIds.every((id) => waits(id) || !byBlock.has(id))) return [];
-    const blocks = blockIds.filter(waits).map((blockId) => ({
-      blockId,
-      text: shown(proposal.texts.get(blockId) ?? ""),
-      lines: (byBlock.get(blockId) ?? []).map(idOf),
-    }));
+    const blocks = blockIds.filter(waits).map((blockId) => {
+      const full = proposal.texts.get(blockId) ?? "";
+      return { blockId, text: shown(full), full, lines: (byBlock.get(blockId) ?? []).map(idOf) };
+    });
     for (const { blockId } of blocks) offered.add(blockId);
     return blocks.length > 0 ? [blocks] : [];
   });

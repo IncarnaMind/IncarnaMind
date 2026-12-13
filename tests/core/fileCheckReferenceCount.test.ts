@@ -2,21 +2,32 @@
  * The count of a reference list's entries a check left out is what is left out now (#4244): read
  * from the lines skipped by their Block as the Note stands, so an entry edited, removed, moved out
  * of the list or checked as a sentence stops counting at once, and a later check that rewrites the
- * record keeps the count. In a Note made from a handed-over file, checked in its conversation on
- * the User's own AI, through the core's public interface.
+ * record keeps the count. An entry the User edits while the model answers, or after, is left out
+ * only with the words the model was shown. In a Note made from a handed-over file, checked in its
+ * conversation on the User's own AI, through the core's public interface.
  */
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { buildAgentShim } from "../helpers/agents";
 import { heading, note } from "../helpers/minds";
-import { ALDRIDGE, BHATIA, COLE, handedNote, PROSE, reader } from "../helpers/referenceLists";
+import {
+  ALDRIDGE,
+  BHATIA,
+  COLE,
+  every,
+  handedNote,
+  PROSE,
+  reader,
+} from "../helpers/referenceLists";
 
 beforeAll(async () => {
   await buildAgentShim();
 }, 60_000);
 
 const EDITED = "Dredging at Berth 2 finished in June.";
+/** A sentence the User writes into an entry. */
+const ADDED = "The harbour handled 511 vessels in 2025.";
 
 /** Where the Block `id` sits in `blocks`. */
 function placeOf(blocks: Y.XmlFragment, id: string): number {
@@ -46,6 +57,33 @@ function rewrite(blocks: Y.XmlFragment, id: string, text: string): void {
 /** Of `lines`, those `entry` holds. */
 const linesOf = (entry: string, lines: readonly string[]) =>
   lines.filter((line) => entry.includes(line));
+
+/**
+ * A Note of the harbour report with its three entries, for its conversation to check, the model
+ * naming every Block it is asked about; with `whileAnswering`, the User makes that change to the
+ * Note's Blocks, by the entries' ids, while the model answers its first question about them.
+ */
+async function answeredWhile(whileAnswering: (blocks: Y.XmlFragment, ids: string[]) => void) {
+  const entries = [ALDRIDGE, BHATIA, COLE].map((line) => note(line));
+  const ids = entries.map((each) => String(each.attrs?.id));
+  let edit: (() => Promise<void>) | null = null;
+  const handed = await handedNote(
+    [
+      heading(1, "Harbour report"),
+      ...PROSE.map((line) => note(line)),
+      heading(1, "References"),
+      ...entries,
+    ],
+    async (asked) => {
+      const now = edit;
+      edit = null;
+      await now?.();
+      return every(asked);
+    },
+  );
+  edit = () => handed.change((blocks) => whileAnswering(blocks, ids));
+  return { handed, ids };
+}
 
 /**
  * A Note of the harbour report with its three entries, checked once in its conversation; with
@@ -158,6 +196,63 @@ describe("the entries left out are counted as the Note stands (#4244)", () => {
       const { leftOut, counted } = handed.counts();
       expect(linesOf(ALDRIDGE, counted)).toEqual([]);
       expect(leftOut).toBe(3);
+    } finally {
+      handed.close();
+    }
+  }, 60_000);
+
+  // protects=a sentence the User writes into an entry while the model answers about it is checked with its entry on that run, as before #4244, and the entries the User left alone are still left out; fails_when=the sentence, never shown to the model, is left out with the entry the model named
+  test("a sentence written into an entry while the model answers is checked with its entry", async () => {
+    const { handed } = await answeredWhile((blocks, [aldridge]) =>
+      rewrite(blocks, aldridge ?? "", `${ALDRIDGE} ${ADDED}`),
+    );
+    try {
+      expect(await handed.ask()).toMatchObject({ state: "landed" });
+      expect(handed.seen.asked).toEqual([ALDRIDGE, BHATIA, COLE]);
+      expect(handed.seen.drawn).toContain(ADDED);
+      expect(linesOf(ALDRIDGE, handed.seen.drawn).length).toBeGreaterThan(0);
+      const { leftOut, counted, marked } = handed.counts();
+      expect(marked).toContain(ADDED);
+      expect(leftOut).toBe(2);
+      expect(linesOf(`${BHATIA} ${COLE}`, counted)).toEqual([]);
+    } finally {
+      handed.close();
+    }
+  }, 60_000);
+
+  // protects=an entry the User deletes while the model answers about it is passed over, and the entries left are left out; fails_when=the report is refused or throws, or the entries left are checked
+  test("an entry deleted while the model answers is passed over", async () => {
+    const { handed } = await answeredWhile((blocks, [, bhatia]) =>
+      blocks.delete(placeOf(blocks, bhatia ?? ""), 1),
+    );
+    try {
+      expect(await handed.ask()).toMatchObject({ state: "landed" });
+      expect(handed.seen.drawn).toEqual(["Harbour report", ...PROSE, "References"]);
+      const { leftOut, counted } = handed.counts();
+      expect(leftOut).toBe(2);
+      expect(counted).toEqual(PROSE);
+    } finally {
+      handed.close();
+    }
+  }, 60_000);
+
+  // protects=an entry the User edits after its check stays left out no longer than it says what the model was shown: counted at once and checked whole by the next check, though most of its sentences are unchanged; fails_when=its unchanged sentences stay left out while the sentence added is checked alone
+  test("an entry edited after its check is checked again whole", async () => {
+    const { handed, ids } = await checked();
+    try {
+      await handed.change((blocks) => rewrite(blocks, ids.aldridge, `${ALDRIDGE} ${ADDED}`));
+      const edited = handed.counts();
+      expect(edited.leftOut).toBe(2);
+      expect(edited.counted).toContain(ADDED);
+      expect(linesOf(ALDRIDGE, edited.counted).length).toBeGreaterThan(0);
+
+      expect(await handed.ask()).toMatchObject({ state: "landed" });
+      const { drawn } = handed.seen;
+      expect(drawn).toEqual([...linesOf(ALDRIDGE, drawn), ADDED]);
+      expect(drawn).toContain("Coastal Sediment Record.");
+      const { leftOut, marked } = handed.counts();
+      expect(marked).toEqual(expect.arrayContaining(drawn));
+      expect(leftOut).toBe(2);
     } finally {
       handed.close();
     }

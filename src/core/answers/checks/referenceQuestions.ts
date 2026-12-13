@@ -3,7 +3,12 @@
  * Blocks, the lines those pages hold, what a page's answer leaves out, and how the list counts
  * toward the check's progress while the model is yet to say what it is.
  */
-import { blockLineKey, readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
+import {
+  blockLineKey,
+  blockTextKey,
+  readMindCheck,
+  writeMindCheck,
+} from "../../../shared/mindCheck";
 import { namedWhole, type ReferenceProposal } from "../../../shared/referenceEntries";
 import type { MindContent } from "../../mindContent";
 import type { CheckShare } from "./judgedOutside";
@@ -143,8 +148,11 @@ export function referenceQuestionsOf<L extends ListLine>(
         lines.every(
           (line) => line.blockId !== blockId || skipped.has(blockLineKey(blockId, line.key)),
         );
+      // A Block the User changed while the model answered was never shown as it is: its entry is
+      // checked whole.
+      const seen = ask.filter((each) => proposal?.texts.get(each.blockId) === each.full);
       const leaving = proposal
-        ? namedWhole(proposal, namedOf(ask, answer), out)
+        ? namedWhole(proposal, namedOf(seen, answer), out)
         : new Set<string>();
       const leaves = (line: L) => leaving.has(line.blockId);
       let recorded = false;
@@ -156,6 +164,7 @@ export function referenceQuestionsOf<L extends ListLine>(
           // file, in the body or in another entry, stay to check.
           const skipped = new Set([
             ...run.skipped,
+            ...[...leaving].map((id) => blockTextKey(id, proposal.texts.get(id) ?? "")),
             ...lines.filter(leaves).map((line) => blockLineKey(line.blockId, line.key)),
           ]);
           writeMindCheck(settings, { ...run, skipped: [...skipped] });

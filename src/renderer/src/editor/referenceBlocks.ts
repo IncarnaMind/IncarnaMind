@@ -4,7 +4,11 @@
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { skippedNow } from "../../../shared/mindCheck";
-import { type ReferenceProposal, referenceProposalOf } from "../../../shared/referenceEntries";
+import {
+  type ReferenceProposal,
+  referenceProposalOf,
+  standingBlocks,
+} from "../../../shared/referenceEntries";
 import type { ListBlock } from "../../../shared/referenceList";
 
 /** A Note's text Blocks, as a reference list is read from them. */
@@ -33,5 +37,7 @@ export function proposalIn(doc: ProseMirrorNode): ReferenceProposal | null {
 }
 
 /** What a Note's last check left out, as the Note stands now: see `skippedNow`. */
-export const skippedOn = (doc: ProseMirrorNode, skipped: Iterable<string>): Set<string> =>
-  skippedNow(skipped, () => proposalIn(doc)?.proposed);
+export const skippedOn = (doc: ProseMirrorNode, skipped: Iterable<string>): Set<string> => {
+  const keys = [...skipped];
+  return skippedNow(keys, () => standingBlocks(proposalIn(doc), keys));
+};
