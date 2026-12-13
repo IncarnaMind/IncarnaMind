@@ -8,6 +8,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { isRecord } from "../src/core/errors";
 import { heldByAnotherCopy } from "../src/main/instanceLock";
 import { refuseWrites } from "../tests/helpers/failingStorage";
+import { openFromAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -373,7 +374,7 @@ async function expectOneSavedWindow(text = SAVED) {
   const counts = await Promise.all(ports.map(windowsOf));
   const index = counts.indexOf(1);
   await inCopyWindow(ports[index], async (window) => {
-    await window.getByRole("treeitem", { name: /^Saved before the update/ }).click();
+    await openFromAll(window, /^Saved before the update/);
     await expect(frontMind(window).locator(".mind-editor")).toContainText(text);
     expect(await (await coreOf(window)).evaluate((api) => api.saveChangesAgain())).toBeNull();
   });

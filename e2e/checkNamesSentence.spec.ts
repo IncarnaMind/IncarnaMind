@@ -22,8 +22,8 @@ import {
   setWindowSize,
   sizeMind,
   tokenColor,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * Every sentence check says which sentence it is about (#1621): its card opens with the sentence in
@@ -149,9 +149,9 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`each check card names its sentence to a screen reader and outlines it while open; Next opens a sentence's card (${language})`, async () => {
     test.setTimeout(180_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 900, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -424,9 +424,9 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   test(`Next shows a sentence in a paragraph taller than the page (${language})`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 900, 800);
     const bird = (at: number) => (language === "en" ? `Bird ${at} sings.` : `第${at}只鸟在唱歌。`);
@@ -495,9 +495,9 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the line wraps only between names or before the time, and a long name stays in the card (${language})`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 900, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);

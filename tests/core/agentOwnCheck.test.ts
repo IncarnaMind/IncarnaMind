@@ -180,7 +180,7 @@ async function marks(
       folderId,
       scope: null,
     }).state,
-    by: checkedWith(span.check)?.models.map((model) => model.modelId) ?? [],
+    by: checkedWith(span.check)?.models.map((model) => model.modelId ?? model.agent ?? null) ?? [],
     quote: span.check.parts?.[0]?.evidence[0]?.quote ?? null,
   }));
 }

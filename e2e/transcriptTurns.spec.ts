@@ -17,9 +17,9 @@ import {
   setWindowSize,
   stopMeeting,
   turnOf,
-  useLocalChatModel,
 } from "./app";
 import { encode, film } from "./feel";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /**
  * A Transcript reads like a script: one Speaker's lines one after another are one turn, with one
@@ -128,14 +128,13 @@ for (const language of ["en", "zh-CN"] as const) {
       test.setTimeout(240_000);
       const words = WORDS[language];
       const { app, window } = await launchApp(dataDir, {
-        fakeChat: true,
         switches: ["--mute-audio"],
         transcriber: { lines: words.lines },
       });
       await setWindowSize(app, window, 1440, 900);
       await recordOnClose(app, window, `transcript-turns-${language}`);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      await assertNoBuiltInChatModel(window);
 
       // In a room, one microphone, as Settings › Meetings records: whoever speaks is "Speaker ?"
       // until the User says who.
@@ -177,8 +176,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await stopMeeting(window);
       await expect
-        .poll(async () => (await meetingsOf(window))[0]?.fill?.state, { timeout: 60_000 })
-        .toBe("filled");
+        .poll(async () => (await meetingsOf(window))[0]?.transcript?.state, { timeout: 60_000 })
+        .toBe("saved");
       // The sheet stays on the Transcript the User was reading.
       await expect(transcript).toBeVisible();
       await expect(lines.first()).toBeVisible();

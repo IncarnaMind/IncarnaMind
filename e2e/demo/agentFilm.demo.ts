@@ -252,7 +252,7 @@ test(`records a take of the agent film in ${language}`, async () => {
       })
       .toBe("");
     // The window as the film has it: the Library open, the sidebar and the assistant put away.
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
     const assistant = window.getByTestId("assistant");
     if ((await assistant.count()) > 0 && (await assistant.getAttribute("data-folded")) !== "true")
       await window

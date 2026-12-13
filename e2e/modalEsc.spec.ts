@@ -1,9 +1,6 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import {
-  addDocuments,
   agentsToConnect,
   createDataFolder,
   dismissChatSetup,
@@ -47,30 +44,11 @@ interface DialogCase {
 
 const settingsButton = (language: Language) => (language === "en" ? "Settings" : "设置");
 
-/** A Document's Tags menu names the Tags dialog. */
-async function openTagsDialog(window: Page): Promise<void> {
-  const row = window.getByTestId("document-list-item").first();
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("document-tags-menu"));
-  await pointAndClick(
-    window,
-    row.getByTestId("document-tags-popover").getByTestId("open-tags-dialog"),
-  );
-}
-
 /** The sidebar's + menu, then More, then Add a web page. */
 async function openAddWebPage(window: Page): Promise<void> {
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-more"));
   await pointAndClick(window, window.getByTestId("plus-add-web-page"));
-}
-
-/** The front Note's ⋯ menu in the sidebar, then History. */
-async function openHistory(window: Page): Promise<void> {
-  const row = window.getByTestId("mind-row").first();
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.history"));
 }
 
 /** Help ▸ Send feedback, as the application menu has it. */
@@ -100,17 +78,6 @@ const CASES: readonly DialogCase[] = [
     },
   },
   {
-    name: "Manage Tags",
-    testId: "tags-dialog",
-    prepare: async (window, sources) => {
-      const path = join(sources, "Tides.md");
-      await writeFile(path, "# Tides\n\nSpring tides come twice a month, at new and full moon.\n");
-      await addDocuments(window, [path]);
-    },
-    open: (window) => openTagsDialog(window),
-    ask: (window) => openTagsDialog(window),
-  },
-  {
     name: "Send feedback",
     testId: "feedback-dialog",
     open: (_window, app, language) => openFeedback(app, language),
@@ -121,13 +88,6 @@ const CASES: readonly DialogCase[] = [
     testId: "add-web-page-dialog",
     open: (window) => openAddWebPage(window),
     ask: (window) => openAddWebPage(window),
-  },
-  {
-    name: "History",
-    testId: "history",
-    prepare: (window) => newMind(window),
-    open: (window) => openHistory(window),
-    ask: (window) => openHistory(window),
   },
   {
     name: "Export options",
@@ -160,7 +120,7 @@ test.afterEach(async () => {
 
 for (const each of CASES) {
   test(`${each.name}: Esc, then asking for it again at once, shows it, in English and Chinese`, async () => {
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
     try {
       await dismissChatSetup(window);
       await each.prepare?.(window, sources);
@@ -188,7 +148,7 @@ for (const each of CASES) {
 }
 
 test("a dialog that prevents Esc stays open, and the store still agrees", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     // A provider chosen before choosing was the consent: the first Question asks.
@@ -225,7 +185,7 @@ test("a dialog that prevents Esc stays open, and the store still agrees", async 
 });
 
 test("Esc out of a dialog leaves the Note able to type the whole word, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await dismissChatSetup(window);
     for (const [language, word] of [

@@ -43,7 +43,6 @@ export const messages = {
   "deleted.lost.transcript": "Their meetings’ Transcripts are deleted too.",
   "deleted.lost.transcript.one": "Its Transcript is deleted too.",
   "deleted.more": "More for {name}",
-  "deleted.name": "Name",
   "deleted.restore": "Restore",
   "deleted.restore.count": "Restore {count}",
   "deleted.select": "Select {name}",

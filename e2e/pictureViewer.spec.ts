@@ -6,6 +6,7 @@ import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { gradientPng } from "../tests/helpers/png";
+import { expectDocumentStatus, openDocumentFromAll, openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -104,14 +105,14 @@ async function seedNote(window: Page, title: string): Promise<void> {
     },
     { name: title, update: Array.from(Y.encodeStateAsUpdate(doc)) },
   );
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+  await openFromAll(window, title, false);
   await expect(frontMindName(window)).toHaveText(title);
   await expect(window.getByTestId("mind-picture")).toHaveCount(4);
 }
 
 /** Starts the app on a Note with the two pictures of its own and the Answer's two. */
 async function startWithNote(language: "en" | "zh-CN", width: number) {
-  const running = await launchApp(dataDir);
+  const running = await launchApp(dataDir, { assistantPanel: true });
   const { app, window } = running;
   await dismissChatSetup(window);
   await setLanguage(window, language);
@@ -410,7 +411,7 @@ test("a Document's picture opens at full size with its figure, and a drag still 
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const running = await launchApp(dataDir, { web: port });
+  const running = await launchApp(dataDir, { web: port, assistantPanel: true });
   const { app, window } = running;
   try {
     await setWindowSize(app, window, 1600, 900);
@@ -424,11 +425,8 @@ test("a Document's picture opens at full size with its figure, and a drag still 
     await dialog.getByTestId("add-web-page-addresses").fill(`http://127.0.0.1:${port}/report`);
     await dialog.getByTestId("add-web-page-confirm").click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });
-    const row = window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour trade in 2026" });
-    await expect(row).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-    await pointAndClick(window, row.getByTestId("open-document"));
+    await expectDocumentStatus(window, "Harbour trade in 2026", "ready", { timeout: 30_000 });
+    await openDocumentFromAll(window, "Harbour trade in 2026");
 
     const pictures = window.getByTestId("web-picture");
     await expect(pictures).toHaveCount(2);

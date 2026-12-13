@@ -4,17 +4,14 @@ import { CHINESE_SCRIPTS, type ChineseScript } from "../../../shared/meetingWord
 import { useT } from "../i18n";
 import { useSettingsPageOffered } from "../settingsOffered";
 import { useSettingsTarget } from "../settingsTarget";
+import { transcribesHere } from "../speechModelDownload";
 import { useAppStore } from "../store";
-import {
-  ROUTE_LABELS,
-  useAudioKeptKey,
-  useTranscriptionServicesRead,
-} from "../transcriptionServices";
+import { useAudioKeptKey, useTranscriptionServicesRead } from "../transcriptionServices";
 import { CalendarSettings } from "./meetings/CalendarSettings";
 import { HelpSettings } from "./meetings/HelpSettings";
 import { MeetingNotesAgentSetting } from "./meetings/MeetingNotesAgentSetting";
 import { MeetingSummarySetting } from "./meetings/MeetingSummarySetting";
-import { SpeechModelSetting } from "./meetings/SpeechModel";
+import { downloadSpeechModel, SpeechModelStatus, useSpeechModel } from "./meetings/SpeechModel";
 import { TranscriptionRouteLine } from "./meetings/TranscriptionSettings";
 import { WordsToKnow } from "./meetings/WordsToKnow";
 import { SkillsSettings } from "./SkillsSettings";
@@ -32,6 +29,8 @@ const SCRIPT_LABELS: Record<ChineseScript, MessageKey> = {
   traditional: "meetings.script.traditional",
 };
 
+const SPEECH_MODEL_TARGET = ["speech-model"] as const;
+
 export function MeetingsSettings() {
   const t = useT();
   const skillsPage = useSettingsPageOffered("skills");
@@ -44,11 +43,25 @@ export function MeetingsSettings() {
   );
   const device = useAppStore((state) => state.settings?.device);
   const canRecord = useAppStore((state) => state.settings?.meetingAudio);
+  const script = useAppStore((state) => state.settings?.chineseScript);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const openSettings = useAppStore((state) => state.openSettings);
+  const here = useAppStore(transcribesHere);
+  const speechModel = useSpeechModel(here);
+  const speechNotReady =
+    here &&
+    (speechModel.state === "failed" ||
+      (speechModel.state === "ready" &&
+        speechModel.data !== null &&
+        speechModel.data.state !== "ready"));
+  const speechDrawn = Boolean(
+    device && canRecord && script && here && speechModel.state !== "loading",
+  );
+  const speechTarget = useSettingsTarget<HTMLDivElement>(SPEECH_MODEL_TARGET, speechDrawn, () =>
+    speechTarget.current?.focus(),
+  );
   const whatId = useId();
   const scriptId = useId();
-  const script = useAppStore((state) => state.settings?.chineseScript);
   const keptKey = useAudioKeptKey();
   const services = useTranscriptionServicesRead();
   if (!device || !canRecord || !script) return null;
@@ -128,27 +141,42 @@ export function MeetingsSettings() {
             switchTestId="meetings-keep-audio"
           />
           <SettingsRow
+            ref={speechTarget}
+            tabIndex={-1}
+            data-testid={here ? "meetings-speech-model" : undefined}
             label={t("meetings.settings.route")}
             detail={
-              <>
-                <p data-testid="meetings-route-name" className="text-ink-secondary">
-                  {t(ROUTE_LABELS[device.transcriptionRoute ?? "local"])}
-                </p>
+              speechNotReady ? (
+                <SpeechModelStatus read={speechModel} where="settings" />
+              ) : (
                 <TranscriptionRouteLine read={services} />
-              </>
+              )
             }
             control={
-              <button
-                type="button"
-                data-testid="meetings-route-change"
-                onClick={() => openSettings("ai", "transcription")}
-                className={buttonStyle("secondary", "sm")}
-              >
-                {t("meetings.settings.routeChange")}
-              </button>
+              <>
+                {here &&
+                  speechModel.state === "ready" &&
+                  speechModel.data?.state === "not-downloaded" && (
+                    <button
+                      type="button"
+                      data-testid="speech-model-download"
+                      className={buttonStyle("secondary", "sm")}
+                      onClick={() => void downloadSpeechModel()}
+                    >
+                      {t("meetings.model.download")}
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  data-testid="meetings-route-change"
+                  onClick={() => openSettings("ai", "transcription")}
+                  className={buttonStyle("secondary", "sm")}
+                >
+                  {t("meetings.settings.routeChange")}
+                </button>
+              </>
             }
           />
-          <SpeechModelSetting />
           <SettingsRow
             label={t("meetings.script.title")}
             htmlFor={scriptId}

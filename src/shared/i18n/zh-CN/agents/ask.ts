@@ -4,8 +4,14 @@ export const messages = {
   "agents.ask.action": "交给{agent}",
   "agents.ask.continue": "在已打开的对话中继续",
   "agents.ask.continueCopied": "已复制。请打开{agent}，粘贴到你刚才的对话里。",
+  "agents.ask.continueCopiedDefaultTemplate":
+    "已复制。请打开{agent}，粘贴到你刚才的对话里。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.continued": "已复制，并已切到{agent}：粘贴到你刚才的对话里即可。",
+  "agents.ask.continuedDefaultTemplate":
+    "已复制，并已切到{agent}：粘贴到你刚才的对话里即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.copied": "已复制，粘贴到{agent}中即可。",
+  "agents.ask.copiedDefaultTemplate":
+    "已复制，粘贴到{agent}中即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.deckEdit.currentText": "当前文字：{text}",
   "agents.ask.deckEdit.deck": "演示文稿：{name}（documentId：{id}）",
   "agents.ask.deckEdit.request": "要求：{instruction}",
@@ -23,6 +29,10 @@ export const messages = {
   "agents.ask.inNote.fixAll":
     "我笔记里有 {count} 句需要留意。请根据我的文档逐句改正，删去文档里没有的内容，其他内容不要改动：\n\n{sentences}",
   "agents.ask.inNote.quote": "\n\n我的文档写的是：{quote}",
+  "agents.ask.inNote.updateCitation":
+    "我笔记里这句话引用的文档已更新。请只修改这句话，使它与新版{document}一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}\n\n新版本写的是：{quote}",
+  "agents.ask.inNote.updateCitation.noQuote":
+    "我笔记里这句话引用的文档已更新。请查看新版{document}，只修改这句话，使它与新版本一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.ask.line.check": "对照我在 IncarnaMind 中的文档，核对笔记{title}。",
   "agents.ask.line.deckEdit":
@@ -62,6 +72,8 @@ export const messages = {
   "agents.ask.more": "更多提问方式",
   "agents.ask.noteCommand": "就这篇笔记问你的 AI",
   "agents.ask.opened": "已打开{agent}，请求已填好，在那里发送即可。",
+  "agents.ask.openedDefaultTemplate":
+    "已打开{agent}，请求已填好。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.organize.folder":
     "只整理直接放在文件夹 {folder} 里的文档。如果建议移动，只能移入这些子文件夹：{folders}，或按名称新建的子文件夹（会建在这个文件夹里）。没有合适的就留在原处。",
   "agents.ask.organize.loose": "只整理还没放进文件夹的文档（folderId 为 null）。",

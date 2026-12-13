@@ -201,6 +201,57 @@ describe("check_this_note (#4036)", () => {
     const access = accessChecking(vi.fn());
     await expect(access.checkThisNote()).rejects.toMatchObject({ problem: "invalid" });
   });
+
+  it("appends the omission notice on landed check_this_note only when chosen Documents were omitted (#4292)", async () => {
+    let omitted = { deleted: 1, walled: 0 };
+    const landed = {
+      kind: "complete" as const,
+      pairing: {
+        id: "pairing",
+        name: "Codex",
+        client: "codex" as const,
+        folderIds: ["coast"],
+        createdAt: AT,
+        lastUsedAt: null,
+        propose: true,
+      },
+      end: { mindId: "note", pairingId: "pairing", outcome: "landed" as const, problem: null },
+    };
+    const makeCheck = () => ({
+      startedBy: "conversation" as const,
+      result: Promise.resolve(landed),
+      progress: () => undefined,
+      watch: () => () => undefined,
+      stop: () => undefined,
+    });
+    const access = accessChecking(
+      vi.fn(),
+      () => 0,
+      { chosenScopeOmitted: () => omitted },
+      {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "note", selection: null, words: "Check this Note.", folder: null },
+        calling: () => ({
+          own: new Set(),
+          asked: () => undefined,
+          called: () => undefined,
+          stopped: () => false,
+          ended: () => undefined,
+          checkThisNote: makeCheck,
+        }),
+      },
+    );
+    const withOmitted = await access.checkThisNote();
+    expect(withOmitted).toMatchObject({
+      status: "checked",
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
+    omitted = { deleted: 0, walled: 0 };
+    const withoutOmitted = await access.checkThisNote();
+    expect(withoutOmitted.status).toBe("checked");
+    expect("message" in withoutOmitted ? withoutOmitted.message : undefined).toBeUndefined();
+  });
 });
 
 const CHECKED: OutsideCheck = {
@@ -218,11 +269,20 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
           finish = resolve;
         }),
     );
-    const access = accessChecking(checkNote);
-    expect(await access.checkMind({ mindId: "note" })).toMatchObject({ status: "running" });
+    const access = accessChecking(checkNote, () => 0, {
+      chosenScopeOmitted: () => ({ deleted: 1, walled: 0 }),
+    });
+    const running = await access.checkMind({ mindId: "note" });
+    expect(running).toMatchObject({ status: "running" });
+    // Running guard (#4292): never emit the omission notice while the check is still running.
+    expect(running.message).toBeUndefined();
     const second = access.checkMind({ mindId: "note" });
     finish(CHECKED);
-    expect(await second).toMatchObject({ status: "checked", stopped: null });
+    expect(await second).toMatchObject({
+      status: "checked",
+      stopped: null,
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
     expect(checkNote).toHaveBeenCalledTimes(1);
     // Once it has ended, the next call starts a check of what changed since.
     await access.checkMind({ mindId: "note" });
@@ -394,6 +454,109 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     const own = await reportOn(ending([scoped(false)]));
     expect(own.counts).toMatchObject({ supported: 1, notChecked: 0 });
     expect(own.next).toBe(translate("en", "agents.check.counted"));
+  });
+
+  // protects=chosen-scope check marks are counted as supported when chosenScopeWithin confirms the AI reaches every Document in the chosen scope, and masked as notChecked/beyond-reach with countedUnseen when it does not (#4275); fails_when=chosen-scope marks are unconditionally masked as beyond-reach or unconditionally revealed
+  it("counts chosen-scope marks when within reach and masks them when beyond reach", async () => {
+    const chosen = { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b"] };
+    const item = {
+      kind: "sentence" as const,
+      text: "Spring tides come twice a month.",
+      origin: "other" as const,
+      reason: null,
+      row: "supported" as const,
+      result: "supported" as const,
+      says: null,
+      evidence: null,
+      judgedOn: null,
+      toCite: null,
+      check: {
+        model: null,
+        at: "2026-11-01T09:00:00.000Z",
+        scope: { folderId: null, widened: false, chosen },
+      },
+      scope: { folderId: null, widened: false, chosen },
+    };
+    const landed = {
+      marked: 2,
+      unconfirmed: [],
+      unreported: [],
+      unknown: [],
+      changed: [],
+      changesNotKept: [],
+      explainIn: null,
+      evidenceUnkept: [],
+      results: new Map(),
+    };
+    const makeAccess = (covered: boolean) =>
+      accessChecking(
+        async () => CHECKED,
+        () => 0,
+        {
+          chosenScopeWithin: () => covered,
+          checkTask: (_mindId, _reach, _every, _version, _draw, peek) => ({
+            ok: true,
+            value: {
+              task: "t1",
+              sentences: peek ? [] : [{ n: 1, text: item.text, id: "s1" }],
+            },
+          }),
+          landJudged: () => ({ ok: true, value: landed }),
+          checkRecord: async () => ({
+            models: [],
+            sentences: [item, { ...item, text: "Neap tides are smaller." }],
+          }),
+        },
+      );
+
+    const within = makeAccess(true);
+    const { task: t1 } = await within.checkMindYourself({ mindId: "note" });
+    const reportedWithin = await within.reportCheck({
+      mindId: "note",
+      task: t1,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedWithin.counts).toEqual({
+      supported: 2,
+      needLook: 0,
+      notChecked: 0,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedWithin.next).toBe(translate("en", "agents.check.counted"));
+    expect(await within.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 2,
+      notChecked: 0,
+    });
+
+    const outside = makeAccess(false);
+    const { task: t2 } = await outside.checkMindYourself({ mindId: "note" });
+    const reportedOutside = await outside.reportCheck({
+      mindId: "note",
+      task: t2,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedOutside.counts).toEqual({
+      supported: 0,
+      needLook: 0,
+      notChecked: 2,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedOutside.next).toBe(
+      translate("en", "agents.check.countedUnseen.other", { count: 2 }),
+    );
+    expect(await outside.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 0,
+      notChecked: 2,
+      claims: expect.arrayContaining([
+        expect.objectContaining({
+          group: "notChecked",
+          result: "not-checked",
+          reason: "beyond-reach",
+        }),
+      ]),
+    });
   });
 
   // protects=a sentence the check found to be the writer's own view is counted as one, never as supported and never as a claim that needs a look (#3322); fails_when=it is listed among the claims to fix or counted as supported
@@ -3066,8 +3229,8 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(share.tasks.get("t2")?.givenBack).toBe(true);
   });
 
-  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and bounds sheets even when sentences is empty (already-checked workbook) (#3974); fails_when=invalid sheetsFrom is coerced to undefined or an already-checked workbook returns unbounded sheets past #3941
-  it("rejects invalid sheetsFrom and bounds sheets on already-checked workbooks (#3974)", async () => {
+  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and an already-checked workbook's result gives no sheets, so nothing points to a sheetsFrom that is refused (#3974, #4339); fails_when=invalid sheetsFrom is coerced to undefined, or a nothing-left result carries sheetsNext while sheetsFrom on its task is refused, a loop for a model that obeys both
+  it("rejects invalid sheetsFrom and gives no sheets on already-checked workbooks (#3974, #4339)", async () => {
     const hugeSheets = Array.from({ length: 15 }, (_, i) =>
       [
         `Sheet "Notes ${i + 1}":`,
@@ -3103,8 +3266,9 @@ describe("an example the User asks their AI in (#3791)", () => {
     const size = jsonResultSize(done);
     expect(size.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
     expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
-    expect(done.sheetsNext).toBeDefined();
-    expect(done.how).toContain("before judging");
+    expect(done.sheets).toBeUndefined();
+    expect(done.sheetsNext).toBeUndefined();
+    expect(done.how).toBe(translate("en", "agents.check.noSentences"));
 
     // Holding no active task for the Note (already checked, sentences = []) refuses sheetsFrom in plain words.
     await expect(access.checkMindYourself({ mindId: "note", sheetsFrom: 0 })).rejects.toMatchObject(

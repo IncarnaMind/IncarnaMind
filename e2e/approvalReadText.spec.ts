@@ -221,7 +221,7 @@ async function cardFor(
   { pageOnly, titleOnly = false }: { pageOnly: boolean; titleOnly?: boolean },
 ): Promise<{ app: ElectronApplication; window: Page; card: Locator; title: string }> {
   const { baseUrl, close } = await startCompletions(titleOnly);
-  const { app, window } = await launchApp(dataDir, {});
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   try {
     await acceptPlainTextKeys(window);
     await window.evaluate(

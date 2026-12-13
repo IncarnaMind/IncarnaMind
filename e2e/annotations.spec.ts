@@ -102,7 +102,7 @@ async function openMarkdown(
 ) {
   const path = join(sources, name);
   await writeFile(path, text);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   if (language !== "en") await setLanguage(window, language);
@@ -185,8 +185,12 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   // Its colour, from the highlight's own menu.
   await pointAndClick(window, popover.getByTestId("annotation-colour-pink"));
   await expect(viewer.locator("[data-annotation-id]").first()).toHaveClass(/pink/);
-  // Esc closes the note.
+  // Esc and an outside press both close the note.
   await window.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+  await pointAndClick(window, noteMark(viewer));
+  await expect(popover).toBeVisible();
+  await pointAndClick(window, window.getByTestId("viewer-title"));
   await expect(popover).toHaveCount(0);
 
   // Its Document's tab lists it, with its quote, note and Location.
@@ -202,10 +206,6 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   await row.click({ button: "right" });
   await expect(window.getByTestId("annotation.collect")).toContainText("Collect into a note");
   await window.keyboard.press("Escape");
-
-  // The Library's row says it has one.
-  await pointAndClick(window, window.getByTestId("open-library"));
-  await expect(window.getByTestId("library-annotation-count").first()).toHaveText("1");
 
   // Delete, with Undo that puts it back: back in the Document's tab.
   await openDocumentAt(window, { documentId: await documentIdOf(window) });
@@ -381,7 +381,7 @@ test("a PDF highlight selected across a page break is drawn on both pages", asyn
       { lines: ["of the year, as Table 3 shows."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -444,7 +444,7 @@ test("a PDF's area is highlighted from ⌘K, drawn as a region, listed with its 
       },
     ]),
   );
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
@@ -509,7 +509,7 @@ test("a PDF's own highlights and notes are shown, marked From the file, and a ne
       },
     ]);
   await writeFile(path, pdf("Grocers studied across the eleven chains."));
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -577,7 +577,7 @@ test("a PDF's own highlights and notes are shown, marked From the file, and a ne
 test("a plain-text Document draws its highlight and its comment mark", async () => {
   const path = join(sources, "Notes.txt");
   await writeFile(path, "First line of the note.\nSecond line of it.\n");
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -601,7 +601,7 @@ test("a plain-text Document draws its highlight and its comment mark", async () 
 test("a PDF zoom closes a selection's menu with its words", async () => {
   const path = join(sources, "Zoom.pdf");
   await writeFile(path, buildPdf([{ lines: ["The recovery peaks in the second quarter."] }]));
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -630,11 +630,16 @@ test("a PDF zoom closes a selection's menu with its words", async () => {
 async function viewerWidth(window: Page, wanted: number): Promise<void> {
   await window.evaluate(async (width) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const layout = await bridge.getLayout("main");
     const groups = document.querySelector('[data-testid="tab-groups"]');
     if (!groups) throw new Error("No groups.");
     const room = groups.getBoundingClientRect().width - 1;
     if (room - width <= 0) throw new Error(`The viewer width ${width} leaves no room in ${room}.`);
-    await bridge.changeLayout("main", { type: "resize", widths: [room - width, width] });
+    const viewerAt = layout.groups.findLastIndex((group) =>
+      group.tabs.some((tab) => tab.item.kind === "document"),
+    );
+    const widths = viewerAt === 0 ? [width, room - width] : [room - width, width];
+    await bridge.changeLayout("main", { type: "resize", widths });
   }, wanted);
   await expect
     .poll(async () => (await window.getByTestId("viewer").last().boundingBox())?.width ?? 0)

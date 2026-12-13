@@ -8,6 +8,7 @@ import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
 import type { Document, ScannedText } from "../../src/core/api";
 import type { QuarterTurn } from "../../src/core/documents/scan/rotation";
 import { buildPdf, type PdfPage } from "../../tests/helpers/pdf";
+import { documentInAll, openAll } from "../all";
 import { coreOf, dismissChatSetup, openDocumentAt, setWindowSize } from "../app";
 import {
   copyModelsIn,
@@ -51,7 +52,8 @@ async function importPdf(window: Page, name: string, contents: Uint8Array): Prom
   await writeFile(path, contents);
   const started = performance.now();
   await window.getByTestId("add-documents-input").setInputFiles(path);
-  const row = window.getByTestId("document-list-item").filter({ hasText: name });
+  const row = documentInAll(window, name);
+  await openAll(window);
   await expect
     .poll(() => row.getAttribute("data-status"), { timeout: 3 * 60_000 })
     .toMatch(/^(ready|failed)$/);

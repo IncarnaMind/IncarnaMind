@@ -1,7 +1,23 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
+import type { AgentSettings } from "./agents/agentSettingsTypes";
 import type { NoteConversationClientId } from "./agents/clientDefinitions";
+import type {
+  CustomAcpInvalidReason,
+  CustomAcpProbeResult,
+  CustomAcpSetResult,
+} from "./agents/customAcpTypes";
+import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
+import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
+import type {
+  ClaimPartJudgmentKey,
+  FigureScheduleModel,
+  FigureScheduleReason,
+} from "./chatModelNames";
+
+export type { FigureScheduleModel, FigureScheduleReason };
+
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -33,6 +49,12 @@ import type {
   OrganizeReviewRow,
 } from "./organizeReview/types";
 import type { DecisionHost } from "./providers/catalog/decisions";
+import type { VersionsApi, VersionTarget } from "./versions/types";
+
+export type { AgentSettings } from "./agents/agentSettingsTypes";
+export type * from "./agents/noteAskOptions";
+export type * from "./versions/types";
+
 import type { Localized } from "./providers/catalog/types";
 import type { TagKind } from "./tags/kinds";
 import type { UiUsageEvent } from "./usageEvents";
@@ -88,6 +110,7 @@ export type {
 } from "./organizeReview/types";
 export type { DecisionHost } from "./providers/catalog/decisions";
 export type { TagKind } from "./tags/kinds";
+export type { CustomAcpInvalidReason, CustomAcpProbeResult, CustomAcpSetResult };
 
 import type {
   CheckDoc,
@@ -212,6 +235,8 @@ export interface CreateMindInput {
    * it is the Answers default or its provider isn't saved.
    */
   model?: ChatModelChoice | null;
+  /** The Search scope the Note starts with, stored in its Yjs settings (`setMindScope`, #4275). */
+  scope?: SearchScope | null;
 }
 
 /**
@@ -531,8 +556,11 @@ export interface CreateMindInput {
  *   attributes and would strip alignment and row heights on write, so it opens these Notes
  *   read-only. Older content is version 67 content as it is: tables without `align` align left and
  *   rows without `height` size automatically.
+ * - 69: `claimCheck` marks may carry `agent` (the connected AI program's name, #4303). An older
+ *   editor's mark schema doesn't know `agent` and would strip it on write, so it opens these Notes
+ *   read-only. Older content is version 68 content as it is: marks without `agent` read as before.
  */
-export const CONTENT_SCHEMA_VERSION = 68;
+export const CONTENT_SCHEMA_VERSION = 69;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -929,6 +957,8 @@ export interface OutsideAgentRequest {
   source: "outside-agent";
   agent: string;
   pairingId: string;
+  /** Model id reported by the program when proposing, if known (#4303). */
+  modelId?: string;
   /** ISO 8601, UTC. */
   createdAt: string;
   /**
@@ -4474,13 +4504,12 @@ export interface AgentOpened {
 /** At most this many groups sit side by side. */
 export const MAX_TAB_GROUPS = 3;
 
-/** What a tab shows. The Library has one tab per window. */
+/** What a tab shows. All (`library`) and Home have one tab per window. */
 export type TabItem =
   | { kind: "mind"; mindId: string }
   | { kind: "figures"; mindId: string }
   | { kind: "library" }
   | { kind: "home" }
-  | { kind: "artifacts" }
   | { kind: "document"; documentId: string }
   | { kind: "canvas"; canvasId: string };
 
@@ -8132,6 +8161,10 @@ export type ClaimCheckFailure =
   | "found-elsewhere"
   | "kept-inside"
   | "outside-scope"
+  /** The sentence checks against Documents the User's own AI cannot read (#4265). */
+  | "beyond-reach"
+  /** The User's own AI is signed out on this computer (#4265). */
+  | "signed-out"
   | "rows-run-failed"
   | "rows-run-timed-out"
   | "rows-unavailable"
@@ -8337,7 +8370,7 @@ export interface ClaimFirstReading {
 /** A part keeps the model and time that judged it: checking another part again changes neither (#1667). */
 export interface ClaimCheckPart
   extends ClaimPartPlan,
-    Partial<Pick<ClaimCheckBasis, "checkedAt" | "providerId" | "modelId">> {
+    Partial<Pick<ClaimCheckBasis, "checkedAt" | "providerId" | "modelId" | "agent">> {
   verdict: ClaimVerdict | "not-checked" | "checking" | null;
   kept?: true;
   /**
@@ -8416,12 +8449,7 @@ export type ClaimPartJudgment = (
       kept?: true;
     }
 ) &
-  Partial<
-    Pick<
-      ClaimCheckBasis,
-      "id" | "request" | "action" | "text" | "scope" | "checkedAt" | "providerId" | "modelId"
-    >
-  >;
+  Partial<Pick<ClaimCheckBasis, ClaimPartJudgmentKey>>;
 
 export type ClaimPartFigure = FigureFinding & { result: ClaimPartJudgment };
 
@@ -8617,18 +8645,6 @@ export interface FigureSourceFooting {
   agrees: boolean | null;
 }
 
-export type FigureScheduleReason =
-  | "contradicted"
-  | "unsupported"
-  | "not-found"
-  | "quote-not-found"
-  | "needs-recheck"
-  | "doesnt-add-up"
-  | "differs-from-analysis"
-  | "units-may-differ"
-  | "overstated"
-  | "partly-supported";
-
 export interface FigureScheduleRow extends FigureFinding {
   number: number;
   /**
@@ -8642,7 +8658,7 @@ export interface FigureScheduleRow extends FigureFinding {
   sourceValue: number | null;
   sourceShown: string | null;
   checkedAt: string | null;
-  model: ChatModelChoice | null;
+  model: FigureScheduleModel | null;
   /** A Citation already follows the figure in the note, so Add as Citation has nothing to add. */
   cited: boolean;
   /** The User's own check of it (#1933), apart from IncarnaMind's. */
@@ -8672,7 +8688,7 @@ export interface FigureSchedule {
     ownViews: number;
   };
   checkedAt: string | null;
-  model: ChatModelChoice | null;
+  model: FigureScheduleModel | null;
   progress: { done: number; total: number } | null;
 }
 
@@ -8778,6 +8794,8 @@ export interface ClaimCheckScope {
   folderId: string | null;
   widened: boolean;
   chosen?: SearchScope;
+  /** Subset actually searched when an outside AI checked an unfiled, unscoped Note within its reach (#4292). */
+  searched?: SearchScope;
 }
 
 /**
@@ -8802,6 +8820,8 @@ export interface ClaimCheckBasis {
   /** The model that checked it; null on a mark made before it was kept. */
   providerId: string | null;
   modelId: string | null;
+  /** The User's own AI program that checked it (e.g. "Claude Code"); absent on older marks (#4303). */
+  agent?: string | null;
   /** The sentence as checked; part ranges index this exact text. */
   text: string;
   /** "supported" and "contradicted": the Passage that decides it, as a Citation found. */
@@ -8930,6 +8950,13 @@ export type CheckSentencesResult =
   | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
   /** Nothing was sent: local mode is on, and the model isn't on this computer. */
   | { kind: "local-mode" }
+  /** Nothing was sent: the User's own AI can't run this check now, and `problem` says why (#4265). */
+  | {
+      kind: "own-ai-problem";
+      pairing: AgentPairing;
+      problem: OwnAiCheckProblem;
+      versions?: { found: string; lowest: string };
+    }
   /**
    * Nothing was sent: the scope holds no Document with text to check against. `chosen`: that
    * scope is the Search scope the User set for the Mind, while other Documents are there; its
@@ -8993,7 +9020,7 @@ export interface ContradictionCheckOutcome {
 /** What `checkContradictions` did. */
 export type CheckContradictionsResult =
   | ({ kind: "checked" } & ContradictionCheckOutcome)
-  | Exclude<CheckSentencesResult, { kind: "checked" | "waiting" }>;
+  | Exclude<CheckSentencesResult, { kind: "checked" | "waiting" | "own-ai-problem" }>;
 
 /**
  * The last check for contradictions a new version of a Document in the Mind's
@@ -9124,7 +9151,10 @@ export type CheckMindResult =
   | { kind: "failed"; error: ProviderError }
   /** A Check of this Note is running already, asked from this window or another: none started. */
   | { kind: "running" }
-  | Exclude<CheckSentencesResult, { kind: "checked" | "no-folder" | "only-cited" | "waiting" }>;
+  | Exclude<
+      CheckSentencesResult,
+      { kind: "checked" | "no-folder" | "only-cited" | "waiting" | "own-ai-problem" }
+    >;
 
 /**
  * The last whole-Mind check (#737), in the Mind's settings
@@ -9196,7 +9226,10 @@ export interface MindCheckEarly {
 
 /** Why finding or checking a document's claims sent nothing. */
 type VerifyRefusal =
-  | Exclude<CheckSentencesResult, { kind: "checked" } | { kind: "waiting" }>
+  | Exclude<
+      CheckSentencesResult,
+      { kind: "checked" } | { kind: "waiting" } | { kind: "own-ai-problem" }
+    >
   /** Another document's claims are being found or checked, in that Mind: one run at a time. */
   | { kind: "busy"; mindId: string };
 
@@ -11027,6 +11060,12 @@ export const aiUseKinds = [
   "sentence-checked",
   /** A sentence of the Mind's whose check a model replied to, left Not checked (#2897). */
   "sentence-asked",
+  /** A reply written by the User's own AI in a Note without changing the Note (#4303). */
+  "answer",
+  /** A Document search completed by the User's own AI for this Note (#4303). */
+  "search-documents",
+  /** A web search completed by the User's own AI for this Note (#4303). */
+  "search-web",
 ] as const;
 export type AiUseKind = (typeof aiUseKinds)[number];
 
@@ -11052,6 +11091,8 @@ export interface AiUseEntry {
   modelId: string | null;
   /** The outside agent that wrote it, by its name then (#352); null for IncarnaMind's own AI. */
   agent: string | null;
+  /** Check run request id matching `claimCheck.request` for sentence checks (#4303). */
+  checkRequest?: string | null;
   /** How much the AI wrote, in characters. */
   characters: number;
   /** The Blocks it made, by their stable ids; none for a rejected proposal, a suggestion or a check. */
@@ -11067,6 +11108,8 @@ export interface RecordAiUseInput {
   modelId?: string | null;
   /** The outside agent that wrote it (`AiUseEntry.agent`). */
   agent?: string | null;
+  /** Check run request id matching `claimCheck.request` for sentence checks (#4303). */
+  checkRequest?: string | null;
   characters: number;
   /**
    * The Blocks the insertion made, already in the Mind (send the Mind's update
@@ -13284,57 +13327,6 @@ export interface AgentPairing {
   createdAt: string;
 }
 
-export interface AgentSettings {
-  /**
-   * Connecting agents is on. Off by default; Settings and first run turn it on as the User connects
-   * an agent (`agentConnector`); off, nothing listens.
-   */
-  enabled: boolean;
-  /**
-   * "local-mode": Local mode pauses every pairing, because an agent sends what
-   * it reads to an AI model IncarnaMind can't see. Null when nothing pauses them.
-   */
-  paused: "local-mode" | null;
-  pairings: AgentPairing[];
-  /** The pairings whose agent has IncarnaMind's current Skill installed. */
-  skills: string[];
-  /**
-   * The pairings whose agent reads a Skill IncarnaMind wrote and the User changed, after the
-   * Skill's text changed: it was left as it is, and `replaceAgentSkill` replaces it (#3430).
-   */
-  skillsOutOfDate: string[];
-  /**
-   * The pairings whose agent installs an install file IncarnaMind made, hasn't been used and isn't
-   * connected now: the file waits for it, and `openAgentInstallAgain` makes it and opens it once
-   * more. After a restart, one whose agent connected but was never used is among them until its
-   * agent connects again (#3523).
-   */
-  awaitingInstall: string[];
-  /**
-   * The pairings whose agent last connected with a legacy v1 shim instead of the mutual HMAC
-   * handshake (ADR-0036, #2049): still accepted so existing installs aren't cut off, with a line
-   * asking the User to reinstall or reconnect. Cleared once that pairing connects with v2.
-   */
-  shimsOutOfDate: string[];
-  /**
-   * Command-line AI programs currently ticked on for Note conversations and background runs
-   * (live pairing with "hosted-agents" consent).
-   */
-  hostedEnabled?: AgentClientId[];
-  /**
-   * Command-line AI programs with a legacy check-only consent (switch stays Off until Note use is
-   * explicitly allowed).
-   */
-  checksOnly?: AgentClientId[];
-  /**
-   * Pairings created only by ticking a found program in Settings › AI, with no external settings
-   * file or Skill written yet.
-   */
-  tickedOnly?: string[];
-  /** Names of previously connected pairings that were disconnected, keyed by pairing id. */
-  disconnectedNames?: Record<string, string>;
-}
-
 /** What Disconnect left behind (#3430). */
 export interface AgentDisconnected {
   /**
@@ -13435,8 +13427,10 @@ export const AGENT_CLIENT_IDS = [
   "codebuddy",
   "qwen-code",
   "kimi-code",
+  "goose",
   "workbuddy",
   "minimax-code",
+  "custom-acp",
   "other",
 ] as const;
 
@@ -13623,7 +13617,7 @@ export interface AskedSelection {
  */
 export type AgentAsk =
   | { kind: "organize"; target: OrganizeTarget }
-  | { kind: "meeting"; meetingId: string }
+  | { kind: "meeting"; meetingId: string; templateId?: string | null }
   | { kind: "fix"; sentences: AskedSentence[] }
   | { kind: "question"; text: string }
   | { kind: "note" }
@@ -13664,7 +13658,9 @@ export interface AskAgentInput {
  * "opened": the agent's app opened with the request's line typed in it; "copy": the line, `text`,
  * for the User to paste. The rest of the request waits in IncarnaMind for that agent (#3419).
  */
-export type AskAgentResult = { kind: "opened" } | { kind: "copy"; text: string };
+export type AskAgentResult =
+  | { kind: "opened"; templateFallback?: true }
+  | { kind: "copy"; text: string; templateFallback?: true };
 
 /**
  * Why a check IncarnaMind started on the User's own command-line AI (ADR-0032) didn't land: not
@@ -13716,6 +13712,9 @@ export type OwnAiCheckProblem =
   /** Managed system settings on this computer limit this program to Note conversations only (#4049). */
   | "managed-settings"
   | "bad-config"
+  | "missing"
+  /** The program is on disk, but its version or status probe failed (#4260). */
+  | "unreachable"
   | "failed";
 
 /**
@@ -13841,6 +13840,10 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
+import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
+
+export type { NoteRequestPurpose, UpdateCitationTarget };
+
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
   mindId: string;
@@ -13853,6 +13856,8 @@ export interface NoteRequestInput {
   caret?: string;
   /** The agent to ask; absent: the first that can run in the background. */
   pairingId?: string;
+  /** Explicit purpose carried from the control that sent the request (#4267). */
+  purpose?: NoteRequestPurpose;
   /** One of the values `noteModels` gave, or the request is refused; absent: the agent's own default. */
   model?: string;
   /**
@@ -13902,8 +13907,7 @@ export type NoteTurnProblem =
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
-  /** A workspace settings folder or file inside the conversation folder was a link or couldn't be replaced safely (#4049). */
-  | "unsafe-settings"
+  | OwnAiEnvProblem
   /** The conversation's folder couldn't be made (#3959). */
   | "folder"
   /** What the data folder kept of the conversation couldn't be moved out of it, or not yet (#3959). */
@@ -13915,7 +13919,18 @@ export type NoteTurnProblem =
   /** What it read was more than its model holds at once (#3970). */
   | "too-long"
   /** The program is no longer installed on this computer. */
-  | "missing";
+  | "missing"
+  /** IncarnaMind closed while this request was still running (#4270). */
+  | "app-closed"
+  /** A meeting rewrite tried to remove something the User added and never corrected itself (#4319). */
+  | "kept-yours";
+
+/** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
+export interface NoteScopeOutside {
+  target: "folder" | "document" | "documents";
+  /** True when the unreached part is behind a work wall while the AI was given All. */
+  walled?: true;
+}
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
@@ -13931,6 +13946,8 @@ export type NoteRequestStart =
       turnId: string;
       /** Model override the core chose for this request, or null when running on the program's default. */
       model?: string | null;
+      /** Present when the Note's chosen Search scope is wholly or partly outside `pairing`'s reach. */
+      scopeOutside?: NoteScopeOutside;
     }
   | {
       kind: "sent";
@@ -13939,6 +13956,8 @@ export type NoteRequestStart =
       turnId: string;
       /** Model override the core chose for this queued request, or null when running on default. */
       model?: string | null;
+      /** Present when the Note's chosen Search scope is wholly or partly outside `pairing`'s reach. */
+      scopeOutside?: NoteScopeOutside;
     }
   /** A request about words selected, while one of the conversation's runs: it is not sent (#3765). */
   | { kind: "busy"; pairing: AgentPairing }
@@ -14097,8 +14116,12 @@ export interface NoteTurn {
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;
+  /** The model id the program reported for this turn, or null if unreported / pre-#4303. */
+  model?: string | null;
   limit?: NoteTurnLimit;
   versions?: { found: string; lowest: string };
+  /** Explicit purpose recorded when the request was sent (#4267). */
+  purpose?: NoteRequestPurpose;
   seenAt?: string | null;
 }
 
@@ -14160,6 +14183,7 @@ export interface NoteUnseenTurn {
   state: "landed" | "stopped" | "failed";
   request: string;
   quote: string;
+  purpose?: NoteRequestPurpose;
   reply: string;
   newest?: string;
   problem: NoteTurnProblem | null;
@@ -14212,12 +14236,14 @@ export interface NoteAction {
    * may not be the one asking (Claude Code's CLAUDE.md, .claude/ and .mcp.json; Codex's .codex/,
    * .agents/ and its own home; OpenCode's opencode.json, .opencode/, config folder and opencode.db).
    */
-  steers?: NoteConversationClientId;
+  steers?: NoteConversationClientId | "gemini-shared";
   /** For a file: where it really leads can't be told (a loop of links, say), so it is asked about. */
   unsure?: true;
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
   background?: true;
   unsandboxed?: true;
+  /** For kind `"other"`: the program is asking the User a direct question rather than running a tool. */
+  question?: true;
   /** For a command: what the AI says it does, in its own words, as its own prompt shows them. */
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */
@@ -14258,31 +14284,6 @@ export type NoteSuggested =
   /** Folders as `files` names them, `""` the conversation's own. */
   | { kind: "folders"; kept: NoteKept; folders: string[] }
   | { kind: "other"; kept: NoteKept; text: string };
-
-/**
- * An answer to a question: "deny"; "once"; "suggested", the AI's own "don't ask again", which
- * applies every answer its question suggests, as it gave them; or "request", the AI's own "allow
- * until this request ends" where its question offers one (Codex's "for this session").
- */
-export type NoteAnswer = "deny" | "once" | "suggested" | "request";
-
-/** What the User's own AI asks before it does something with a tool of its own (#3653). */
-export interface NoteQuestion {
-  id: string;
-  action: NoteAction;
-  /**
-   * In the card's order: "deny", "suggested" when it suggests any, "request" when it offers it,
-   * "once".
-   */
-  answers: NoteAnswer[];
-  /** The answers its own question suggests, all applied by "suggested". */
-  suggested: NoteSuggested[];
-  /** What "request" allows until the request ends; empty where it isn't offered. */
-  forRequest: NoteSuggested[];
-}
-
-/** How a step of the AI's own went with its question: as answered, or ended before it was. */
-export type NoteAnswered = NoteAnswer | "stopped" | "closed" | "refused";
 
 /**
  * A Citation in a reply at a Note's foot, as IncarnaMind gave it: its Document's name, its quote,
@@ -14405,6 +14406,7 @@ export const NOTE_WRITE_PROBLEMS = [
   "formula",
   "citation",
   "preserve-text",
+  "keep-yours",
   "table",
   "visual",
   "figure",
@@ -14455,6 +14457,8 @@ export type NoteMode = (typeof NOTE_MODES)[number];
 export interface NoteModels {
   /** The pairing the core selected for this Note or conversation, or null when none is available. */
   pairingId?: string | null;
+  /** The selected pairing's client program, or null when none is available. */
+  client?: AgentClientId | null;
   models: NoteModel[];
   /** The model chosen by the input for this conversation or blank Note and pairing, or null. */
   chosenModel?: string | null;
@@ -14468,6 +14472,8 @@ export interface NoteModels {
   mode: string | null;
   /** Whether `mode` was chosen by the input rather than the User's own settings for the AI. */
   chosen: boolean;
+  /** Modes offered in the conversation's mode picker (defaults to `NOTE_MODES`). */
+  offeredModes?: readonly NoteMode[];
   /** Why the AI last refused a mode chosen by the input, by its own code; null for none. */
   refused: string | null;
 }
@@ -14477,32 +14483,9 @@ export interface NoteModels {
  * names (a Note's or Document's title) and how many of that Tool's calls it has made so far; the
  * AI's own words to the User, as it writes them; thinking; or condensing its conversation so far.
  */
-export type NoteDoing =
-  | {
-      kind: "call";
-      tool: AgentToolName;
-      summary: string;
-      count: number;
-      documentIds?: readonly string[];
-      readBatch?: NoteReadBatch;
-    }
-  /** A step with a tool of its own (#3653). */
-  | { kind: "own"; action: NoteAction }
-  | { kind: "said"; text: string }
-  /** `summary`: what the AI said of its thinking so far, where its agent gives it (#3677). */
-  | { kind: "thinking"; summary?: string }
-  /** The paragraph a change or a new Note is at, as the AI writes it (#3677). */
-  | { kind: "writing"; tool: AgentToolName; text: string }
-  /** The Document of the quote the AI is writing, by its name (#3677). */
-  | { kind: "quoting"; document: string }
-  /** Checking a Note's sentences, counting across hand-overs (#4057). */
-  | { kind: "checking"; done: number; total: number }
-  | { kind: "compacting" }
-  /**
-   * It answered with `reply`, and waits on work it put in the background (#3903): `command`, that
-   * work is a command it started so.
-   */
-  | { kind: "background"; reply: string; command: boolean };
+import type { NoteDoing } from "./noteDoingTypes";
+
+export type { NoteDoing };
 
 /** Incremental change delta parsed from a streamed `propose_changes` call (#4046). */
 export interface OwnAiDraftChangeDelta {
@@ -14779,7 +14762,7 @@ export interface AiOutput {
 
 // ---------------------------------------------------------------------------
 
-export interface CoreApi {
+export interface CoreApi extends VersionsApi {
   getLibrary(): Promise<LibrarySnapshot>;
   createLibraryGroup(input: LibraryGroupInput): Promise<LibraryGroup>;
   /**
@@ -17233,6 +17216,8 @@ export interface CoreApi {
    * IncarnaMind; unticking takes that consent away without touching any optional external setup.
    */
   setOwnAiProgram(client: AgentClientId, enabled: boolean): Promise<AgentSettings>;
+  /** Probes and saves (or clears when null/blank) the command for "Another program…" (#4049). */
+  setCustomAcpCommand(command: string | null): Promise<CustomAcpSetResult>;
   /**
    * Pairs a new agent, and records the User's consent to its data flow: call
    * it only once the User has confirmed what the agent will be able to read
@@ -17362,7 +17347,7 @@ export interface CoreApi {
    * Removes a request of the conversation that was never sent, or a message held for it, which
    * then is never sent (#3765); any other stays.
    */
-  discardInNote(conversationId: string, turnId: string): Promise<void>;
+  discardInNote(conversationId: string, turnId: string): Promise<boolean>;
   /**
    * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
    * Says whether it was restored, was already back, or can't be brought back because the
@@ -17607,6 +17592,8 @@ export interface CoreEvents {
   "deck.proposals": { documentId: string; proposals: DeckProposal[] };
   /** A Mind's Checkpoints changed: one was saved, kept for good, or thinned out. Read `listCheckpoints` again. */
   "checkpoints.changed": { mindId: string };
+  /** An item's version list changed: read `listVersions` again (#4171). */
+  "versions.changed": { target: VersionTarget };
   /** A Note's results whose frame changed are worked out (`MindContentSnapshot.judged`): read it again. */
   "mind.reframed": { mindId: string };
   /**
@@ -18354,6 +18341,7 @@ const methods: Record<CoreApiMethod, true> = {
   getAgents: true,
   setAgentsEnabled: true,
   setOwnAiProgram: true,
+  setCustomAcpCommand: true,
   connectAgent: true,
   updateAgent: true,
   disconnectAgent: true,
@@ -18432,6 +18420,11 @@ const methods: Record<CoreApiMethod, true> = {
   listAgentRequests: true,
   listAiOutputs: true,
   readAiOutputNoteSnapshot: true,
+  listVersions: true,
+  putBackVersion: true,
+  readVersionContent: true,
+  compareVersionWithCurrent: true,
+  renameVersion: true,
 };
 
 /** Every method of CoreApi, used to wire the IPC bridge. */

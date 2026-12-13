@@ -14,7 +14,7 @@ import { displayName, sourceOf } from "../../../shared/documentNames";
 import { useAnnotations } from "../annotations";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { CountItLine } from "../components/CountItLine";
-import { YourNoteLabel } from "../components/DocumentsSection";
+import { YourNoteLabel } from "../components/DocumentLabels";
 import { InlineName } from "../components/InlineName";
 import {
   AreaIcon,
@@ -23,19 +23,22 @@ import {
   OpenExternallyIcon,
   PinLineIcon,
 } from "../components/icons";
-import { moveDocumentsBeside } from "../components/library/DocumentMoveTo";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
 import { DocumentTagChips } from "../components/TagChips";
+import { useVersionView } from "../components/versions/useVersions";
+import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChip";
 import { useLeftOutOfEvidence } from "../evidence";
 import { useGap, useLanguage, useT } from "../i18n";
 import { isListedDocument } from "../meetingTranscript";
+import { moveFromMenu } from "../sidebarMoves";
 import { useAppStore, type ViewerTarget } from "../store";
 import { useRename } from "../useRename";
 import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
 import { checksFile, FileCheckButton } from "./FileCheckButton";
+import { narrowMenuTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
@@ -60,8 +63,13 @@ export const ViewerFrameContext = createContext<ViewerFrame>({
 });
 
 /** A thin vertical rule between groups of the header's controls. */
-export function HeaderDivider() {
-  return <span aria-hidden="true" className="viewer-divider" />;
+export function HeaderDivider({ className }: { className?: string } = {}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={className ? `viewer-divider ${className}` : "viewer-divider"}
+    />
+  );
 }
 
 interface ViewerHeaderProps {
@@ -84,6 +92,8 @@ interface ViewerHeaderProps {
    * line under the toolbar says so, after the one that says the Document changed.
    */
   placeGone?: boolean;
+  /** View-specific tools moved into the `⋯` menu when the toolbar is too narrow to show them. */
+  moreTools?: (close: () => void, width: number, hasCheck: boolean) => ReactNode;
 }
 
 const HeaderControls = createContext<((props: ViewerHeaderProps | null) => void) | null>(null);
@@ -130,11 +140,13 @@ function Toolbar({
   onRetry,
   showingCited = false,
   placeGone = false,
+  moreTools,
 }: ViewerHeaderProps) {
   const t = useT();
   const language = useLanguage();
   const gap = useGap();
   const { document, tabId, preview, keep, target, embedded } = useContext(ViewerFrameContext);
+  const viewingOldVersion = useVersionView((state) => (tabId ? tabId in state.byTab : false));
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
@@ -218,6 +230,18 @@ function Toolbar({
     ) : null;
   }
 
+  // Every non-historical Document renders a Check pill (disabled when uncheckable), so narrow
+  // fold widths count it without triggering the wider 800px tag-hiding rule on transcripts/images.
+  const hasCheckPill = Boolean(document && !viewingOldVersion);
+  const hasCheck =
+    hasCheckPill &&
+    Boolean(
+      document &&
+        checksFile(document) &&
+        document.status !== "failed" &&
+        document.status !== "no-text",
+    );
+
   return (
     <>
       <header
@@ -226,6 +250,8 @@ function Toolbar({
         {...(document ? objectMenu.rowProps : {})}
         ref={header}
         className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
+          hasCheck ? " viewer-header--check" : ""
+        }${hasCheckPill ? " viewer-header--check-pill" : ""}${
           listInPlace ? " viewer-header--list-only" : ""
         }`}
       >
@@ -236,7 +262,7 @@ function Toolbar({
             className={`viewer-kind ${leading ? "ml-1" : "ml-1.5"}`}
           />
         )}
-        <div className="viewer-name-area">
+        <div className="viewer-title-slot">
           {document && rename.renaming ? (
             <span className="ml-1 min-w-15 max-w-md flex-1">
               <InlineName
@@ -264,6 +290,8 @@ ${sourceOf(document)}`
               {displayName(document)}
             </button>
           ) : null}
+        </div>
+        <div className="viewer-name-area">
           {document && <YourNoteLabel item={document} />}
           {document && isListedDocument(document) && <DocumentTagChips document={document} />}
         </div>
@@ -284,7 +312,7 @@ ${sourceOf(document)}`
                 : t("viewer.area.selectTip", { key: isMacOS() ? "⌥" : "Alt" })
             }
             onClick={() => areaMode.setActive(!areaMode.active)}
-            className="viewer-icon-button"
+            className="viewer-icon-button viewer-area-select"
           >
             <AreaIcon />
           </button>
@@ -313,16 +341,19 @@ ${sourceOf(document)}`
             aria-label={t(document.web ? "webPages.openLive" : "documents.copy.open")}
             title={document.web ? document.web.address : t("documents.copy.open")}
             onClick={openExternally}
-            className="viewer-icon-button"
+            className="viewer-icon-button viewer-open-externally"
           >
             <OpenExternallyIcon />
           </button>
         )}
-        {document && checksFile(document) && (
+        {document && !viewingOldVersion && (
           <FileCheckButton
             document={document}
             contentHash={showingCited ? (cited?.contentHash ?? null) : null}
           />
+        )}
+        {document && tabId && (
+          <VersionChip tabId={tabId} target={{ kind: "document", id: document.id }} />
         )}
         {document && (
           <button
@@ -349,8 +380,30 @@ ${sourceOf(document)}`
             here={{
               ...(onRetry && { "document.retry": onRetry }),
               "document.rename": rename.start,
-              "document.moveTo": () => moveDocumentsBeside(header.current, [document.id]),
+              "document.moveTo": () =>
+                moveFromMenu(header.current, { kind: "document", id: document.id }),
             }}
+            first={(close) => {
+              const width =
+                header.current?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY;
+              return narrowMenuTools({
+                width,
+                hasCheck: hasCheckPill,
+                preview,
+                keep,
+                areaActive: areaMode?.active,
+                onToggleArea: areaMode ? () => areaMode.setActive(!areaMode.active) : undefined,
+                extra: !listInPlace ? (moreTools?.(close, width, hasCheckPill) ?? null) : null,
+                close,
+              });
+            }}
+            more={
+              tabId
+                ? (close) => (
+                    <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
+                  )
+                : undefined
+            }
             className="viewer-icon-button"
           />
         )}

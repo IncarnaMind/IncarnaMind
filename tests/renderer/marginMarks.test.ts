@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
+  layoutFileMarks,
   MARK_GAP,
   MARK_HEIGHT,
   placeMarginMarks,
-  revealOrder,
 } from "../../src/renderer/src/editor/marginMarks";
 
 /*
@@ -133,19 +133,24 @@ describe("A mark further down", () => {
   });
 });
 
-describe("The reveal", () => {
-  test("comes top to bottom, then left to right within a line", () => {
-    const order = revealOrder([
-      { top: 40, left: 60 },
-      { top: 0, left: 60 },
-      { top: 40, left: 8 },
-      { top: 0, left: 8 },
-    ]);
-    expect(order).toEqual([
-      { top: 0, left: 8 },
-      { top: 0, left: 60 },
-      { top: 40, left: 8 },
-      { top: 40, left: 60 },
+describe("File check margin marks (#4245)", () => {
+  test("staggers marks whose tops are closer than MARK_HEIGHT (e.g. runs of different font size 1px apart)", () => {
+    const spots = layoutFileMarks(
+      [
+        { item: "outer", top: 40, blockLeft: 100 },
+        { item: "inner", top: 41, blockLeft: 100 },
+        { item: "third", top: 40, blockLeft: 100 },
+        { item: "nextLine", top: 40 + MARK_HEIGHT, blockLeft: 100 },
+        { item: "otherColumn", top: 40, blockLeft: 300 },
+      ],
+      22,
+    );
+    expect(spots.map(({ item, left }) => [item, left])).toEqual([
+      ["outer", 78],
+      ["inner", 56],
+      ["third", 34],
+      ["nextLine", 78],
+      ["otherColumn", 278],
     ]);
   });
 });

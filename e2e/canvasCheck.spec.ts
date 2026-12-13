@@ -4,7 +4,6 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -16,6 +15,11 @@ import {
   setWindowSize,
 } from "./app";
 import { connectCanvasAgent, inCanvas, publishCanvas, showCanvasTab } from "./canvases";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -23,7 +27,7 @@ test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION
  * A Canvas's Check (#4170): the Check at the right of its tab's header checks the text its page
  * shows once its scripts have run, and the card lists the results. A row scrolls the page to its
  * sentence and lights it a moment; nothing stays drawn on the page. The scripted model
- * (src/main/fakeChat/) finds a claim supported when it shares three words with a line of a
+ * (e2e/stress/noteOwnAiDriver.mjs) finds a claim supported when it shares three words with a line of a
  * Document, contradicted when it also has a number the line, which has numbers, doesn't, and
  * unsupported otherwise. Set
  * INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
@@ -64,21 +68,33 @@ chart.fillRect(120, 20, 60, 140);
 let dataDir: string;
 let home: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   home = await realpath(await createDataFolder());
   sources = await realpath(await createDataFolder());
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(home);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Canvas (${language}): one press checks what its page shows, and a row of the card shows its sentence`, async () => {
     test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir, { home, sandboxed: true, fakeChat: true });
+    const claude = await installOwnAiDriverShim(ownBin);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      sandboxed: true,
+      ownAi: claude,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
       await dismissChatSetup(window);
       await setWindowSize(app, window, 1440, 900);
@@ -91,8 +107,9 @@ for (const language of ["en", "zh-CN"] as const) {
         ]);
       }, tides);
       await expectReadyDocuments(window, 1);
-      await connectLocalChatModel(window);
-      const agent = await connectCanvasAgent(window);
+      await connectOwnAiStandIn(window);
+      await assertNoBuiltInChatModel(window);
+      const agent = await connectCanvasAgent(window, "Claude Code (Canvas)");
       const canvasId = await publishCanvas(agent, "Harbour report", REPORT);
       const url = await showCanvasTab(window, canvasId);
       await expect.poll(() => inCanvas(app, url, "document.readyState")).toBe("complete");

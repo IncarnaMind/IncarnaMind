@@ -37,7 +37,7 @@ const text = (ref: string, value: string, style = 0) =>
   `<c r="${ref}" t="inlineStr"${style ? ` s="${style}"` : ""}><is><t>${value}</t></is></c>`;
 
 const NOTE =
-  "A long note that starts well left of the view and runs on over the empty cells to its right, past the edge of the columns drawn";
+  "A long note that starts well left of the view and runs on over the empty cells to its right, past the edge of the columns drawn even when unstated columns fit their headers across eleven columns";
 const TITLE = "Regional totals across the middle";
 const CENTRED = "Centred across a run of cells";
 const FAR_LEFT = "Opening balance far left";

@@ -18,7 +18,9 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
+import { withoutPreloadedData } from "../core/agents/preloadedRequest";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   MAX_LINE_BYTES,
   object,
@@ -210,7 +212,7 @@ export async function runCodexConversation(
     child = await processes.spawn(
       run.path,
       [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-      { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
+      { cwd: run.cwd, env: { ...run.server.env, [HOSTED_RUN_ENV]: "1" }, processGroup: true },
     );
     const closed = new Promise((resolve) => child?.once("close", resolve));
     tree = wholeTree(child, closed, run.processes);
@@ -355,6 +357,16 @@ export async function runCodexConversation(
     return { kind: "failed", reason: "service" };
   };
 
+  const deliveredPrompt = (): string => {
+    if (!run.deliverPrompt) return run.prompt;
+    try {
+      return run.deliverPrompt();
+    } catch (error) {
+      console.warn("Could not deliver Codex turn prompt:", error);
+      return withoutPreloadedData(run.prompt);
+    }
+  };
+
   const opened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
     const result = object(message.result);
     const id = object(result.thread).id;
@@ -378,14 +390,14 @@ export async function runCodexConversation(
         mode,
         sandboxed: asking.sandboxed,
       });
-      void run.kept(id).then(
-        () => startTurn(run.deliverPrompt ?? run.prompt, null),
-        (error: unknown) => {
+      void run
+        .kept(id)
+        .then(() => startTurn(deliveredPrompt(), null))
+        .catch((error: unknown) => {
           console.warn("Could not keep the id of Codex's thread:", error);
           if (warm) void warm.close();
           else tree?.end();
-        },
-      );
+        });
       return undefined;
     });
     return undefined;
@@ -415,7 +427,7 @@ export async function runCodexConversation(
       asking.sandboxed = alreadyOpen.sandboxed;
       if (alreadyOpen.mode) progress?.({ kind: "mode", mode: alreadyOpen.mode });
       if (alreadyOpen.model !== "") progress?.({ kind: "model", model: alreadyOpen.model });
-      startTurn(run.prompt, null);
+      startTurn(deliveredPrompt(), null);
       return;
     }
     // The id comes from a file of IncarnaMind's: a thread of another folder is never resumed here.

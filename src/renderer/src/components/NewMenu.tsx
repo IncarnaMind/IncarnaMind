@@ -6,6 +6,7 @@ import { type CommandContext, commands, labelOf, offered } from "../commands/reg
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import {
+  BookLineIcon,
   ChevronDownLineIcon,
   ChevronRightLineIcon,
   DocumentLineIcon,
@@ -51,15 +52,16 @@ const NEW_ITEMS: readonly NewItem[] = [
   { id: "memo.record", testId: "plus-record-memo", icon: MicLineIcon, label: "memos.record.menu" },
 ];
 
+/** All's +: what puts something new in it (#4169). */
+const ALL_ITEMS: readonly NewItem[] = [
+  { id: "mind.new", testId: "all-new-mind", icon: MindLineIcon },
+  { id: "documents.add", testId: "all-add-documents", icon: PlusLineIcon },
+  { id: "linkedFolder.add", testId: "all-link-folder", icon: FolderLineIcon },
+];
+
 const MORE_ITEMS: readonly NewItem[] = [
   { id: "word.import", testId: "plus-import-word", icon: WordIcon },
   { id: "comparison.start", testId: "plus-compare-documents", icon: TableLineIcon },
-  {
-    id: "folder.starters",
-    testId: "plus-starter-folders",
-    icon: FolderLineIcon,
-    label: "folder.fromStarters",
-  },
   { id: "webPage.add", testId: "plus-add-web-page", icon: WebPageIcon },
   {
     id: "sources.find",
@@ -67,17 +69,19 @@ const MORE_ITEMS: readonly NewItem[] = [
     icon: FindSourcesLineIcon,
     label: "sidebar.plus.findSources",
   },
+  { id: "references.import", testId: "plus-import-references", icon: BookLineIcon },
 ];
 
 const WINDOW: CommandContext = { selection: [], focus: null, surface: "sidebar" };
 
 /**
- * The one New menu, opened by the sidebar header's + or by the ▾ beside Home's New Mind
- * (`place`). Each item runs the command ⌘K lists, with its keys, so the two can't drift apart.
+ * The one New menu, opened by the sidebar header's +, by the ▾ beside Home's New Mind, or by All's
+ * + (`place`), which holds only New Note, Add files and Link a folder. Each item runs the command
+ * ⌘K lists, with its keys, so the two can't drift apart.
  */
-export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" }) {
+export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" | "all" }) {
   const t = useT();
-  const menu = usePopoverMenu(place === "home" ? { align: "end" } : {});
+  const menu = usePopoverMenu(place === "sidebar" ? {} : { align: "end" });
   const more = useSubmenu();
   // Both can be in the window at once: Home's carry their own names for tests.
   const testId = (name: string) => (place === "home" ? `home-${name}` : name);
@@ -128,6 +132,17 @@ export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" }) {
         >
           <ChevronDownLineIcon />
         </button>
+      ) : place === "all" ? (
+        <button
+          {...menu.buttonProps}
+          type="button"
+          data-testid="all-add"
+          aria-label={t("all.add")}
+          title={t("all.add")}
+          className={`${iconButtonClass} text-ink-secondary`}
+        >
+          <PlusLineIcon />
+        </button>
       ) : (
         <button
           {...menu.buttonProps}
@@ -148,7 +163,8 @@ export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" }) {
         className={menuClass}
       >
         {/* Made as it opens: what each command offers is read then. */}
-        {menu.open && (
+        {menu.open && place === "all" && ALL_ITEMS.map(item)}
+        {menu.open && place !== "all" && (
           <>
             {NEW_ITEMS.map(item)}
             <button
@@ -164,15 +180,17 @@ export function NewMenu({ place = "sidebar" }: { place?: "sidebar" | "home" }) {
           </>
         )}
       </div>
-      <div
-        {...more.menuProps}
-        role="menu"
-        aria-label={t("sidebar.plus.more")}
-        data-testid={testId("plus-more-menu")}
-        className={menuClass}
-      >
-        {menu.open && MORE_ITEMS.map(item)}
-      </div>
+      {place !== "all" && (
+        <div
+          {...more.menuProps}
+          role="menu"
+          aria-label={t("sidebar.plus.more")}
+          data-testid={testId("plus-more-menu")}
+          className={menuClass}
+        >
+          {menu.open && MORE_ITEMS.map(item)}
+        </div>
+      )}
     </>
   );
 }

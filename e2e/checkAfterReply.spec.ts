@@ -171,7 +171,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the reply comes while what it wrote is checked, a message sent meanwhile is answered, and the check finishes, in ${language}`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Annual report.md"), REVENUE);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -238,7 +238,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`Stop under the reply stops the check of what it wrote, and the line says how many sentences are not checked yet, in ${language}`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Annual report.md"), REVENUE);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -276,7 +276,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`on a fresh profile no check follows the write: the line says how many sentences wait, and Check checks that write alone, in ${language}`, async () => {
     test.setTimeout(120_000);
     await writeFile(join(sources, "Annual report.md"), REVENUE);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
     await useLocalChatModel(window);
@@ -318,7 +318,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(waiting).toHaveCount(0, { timeout: 60_000 });
     const button = noteCheck(window);
     await expect(button).toHaveAttribute("data-state", "check");
-    await expect(button.locator(".note-check-count")).toHaveText("1");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button).toHaveAttribute("title", words.userLeft);
     if (SCREENSHOTS) {
       await window.screenshot({ path: join(SCREENSHOTS, `write-checked-${language}.png`) });

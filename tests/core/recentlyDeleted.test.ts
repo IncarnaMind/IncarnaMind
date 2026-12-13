@@ -13,6 +13,7 @@ import { translate } from "../../src/shared/i18n";
 import { answerEnded } from "../helpers/citations";
 import {
   createTempDataFolder,
+  enableBackgroundTaggingForTests,
   manualClock,
   nextEvent,
   queryDatabase,
@@ -32,6 +33,8 @@ import { note, readMind, writeMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { proposedTagNamesOf, taggingModel, tagNamed, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const DAY = 24 * 60 * 60 * 1000;
 

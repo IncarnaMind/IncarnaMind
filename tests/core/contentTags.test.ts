@@ -8,10 +8,17 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type SaveChatProviderInput } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
-import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
+import {
+  createMemoryKeychain,
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  startCore,
+} from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { scriptedModels } from "../helpers/models";
 import { proposedTagNamesOf, taggingModel, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const LOCAL: SaveChatProviderInput = { kind: "ollama", modelId: "local-model" };
 const ANTHROPIC: SaveChatProviderInput = {

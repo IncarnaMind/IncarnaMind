@@ -10,11 +10,44 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import { OPENCODE_TOOL_OUTPUT } from "../core/agents/resultBound";
-import type { AgentLaunch } from "../core/api";
+import { AGENT_TOOLS, type AgentLaunch } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import { probeAcp } from "./acpAdapter";
 import { findOnPath, older, processes, short } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
+import {
+  effectiveActionEffect,
+  inspectOpenCodePermissions,
+  OPENCODE_UNASKED_MODE,
+  type OpenCodeAgentSummary,
+  type OpenCodePermissionEffect,
+  type OpenCodePermissionRule,
+  type OpenCodePermissionState,
+  opencodeAllowsAllActs,
+  opencodeAsksNothing,
+  parseOpenCodeAgents,
+  readAllOpenCodePermissionStates,
+  readAllOpenCodePermissions,
+  readOpenCodePermissionState,
+  readOpenCodePermissions,
+} from "./opencodePermissions";
+
+export {
+  effectiveActionEffect,
+  inspectOpenCodePermissions,
+  OPENCODE_UNASKED_MODE,
+  type OpenCodeAgentSummary,
+  type OpenCodePermissionEffect,
+  type OpenCodePermissionRule,
+  type OpenCodePermissionState,
+  opencodeAllowsAllActs,
+  opencodeAsksNothing,
+  parseOpenCodeAgents,
+  readAllOpenCodePermissionStates,
+  readAllOpenCodePermissions,
+  readOpenCodePermissionState,
+  readOpenCodePermissions,
+};
 
 /**
  * Lowest OpenCode version whose `opencode acp` unconditionally starts a private standalone server
@@ -22,9 +55,6 @@ import { isRunnableFile } from "./claudeBinary";
  * and mode.
  */
 export const LOWEST_OPENCODE = "2.4.2";
-
-/** Mode emitted when OpenCode's compiled permissions allow write, edit or shell without asking. */
-export const OPENCODE_UNASKED_MODE = "never";
 
 /** Dedicated primary agent id used for sealed background Checks on OpenCode. */
 export const OPENCODE_CHECK_AGENT = "incarnamind_check";
@@ -259,29 +289,30 @@ export function mergeOpenCodeConfig(
     };
   }
 
+  // Allow only the exact Tool names of IncarnaMind's session server (never a prefix glob like
+  // `${runServer}_*` that would override a User's rule for a server whose name starts the same).
+  const ownToolNames = AGENT_TOOLS.map((tool) => `${runServer}_${tool}`);
   if (Array.isArray(base.permissions)) {
     merged.permissions = [
       ...base.permissions,
-      { action: runServer, resource: "*", effect: "allow" },
-      { action: `${runServer}_*`, resource: "*", effect: "allow" },
+      ...ownToolNames.map((action) => ({ action, resource: "*", effect: "allow" })),
     ];
   } else if (typeof base.permission === "string") {
     merged.permission = {
       "*": base.permission,
-      [runServer]: "allow",
-      [`${runServer}_*`]: "allow",
+      ...Object.fromEntries(ownToolNames.map((action) => [action, "allow"])),
     };
   } else if (isPlainObject(base.permission)) {
     merged.permission = {
       ...base.permission,
-      [runServer]: "allow",
-      [`${runServer}_*`]: "allow",
+      ...Object.fromEntries(ownToolNames.map((action) => [action, "allow"])),
     };
   } else {
-    merged.permissions = [
-      { action: runServer, resource: "*", effect: "allow" },
-      { action: `${runServer}_*`, resource: "*", effect: "allow" },
-    ];
+    merged.permissions = ownToolNames.map((action) => ({
+      action,
+      resource: "*",
+      effect: "allow",
+    }));
   }
 
   delete merged.snapshot;
@@ -549,22 +580,6 @@ export async function verifyOpenCodeSealedPermissions(
   return isOpenCodeSealedPermissions(checkAgent.permissions, runServer, tools) ? "ok" : "isolation";
 }
 
-export type OpenCodePermissionEffect = "allow" | "ask" | "deny";
-
-export interface OpenCodePermissionRule {
-  action: string;
-  resource: string;
-  effect: OpenCodePermissionEffect;
-}
-
-export interface OpenCodeAgentSummary {
-  id: string;
-  mode: string;
-  permissions: OpenCodePermissionRule[];
-}
-
-const text = (value: unknown) => (typeof value === "string" ? value : "");
-
 /** Resolves `command` on the login shell's PATH first, falling back to `~/.opencode/bin/opencode`. */
 export async function findOpenCode(command: string): Promise<string | null> {
   const found = await findOnPath(command);
@@ -705,193 +720,4 @@ export async function opencodeStatus(
     }
     return { status: { kind: "ready" }, version: version.version };
   });
-}
-
-const isEffect = (value: unknown): value is OpenCodePermissionEffect =>
-  value === "allow" || value === "ask" || value === "deny";
-
-/**
- * Parses ONLY `id`, `mode` and `permissions` from `opencode debug agents --standalone` output,
- * ignoring `request` (headers) and `system`. Returns `null` on any unrecognized shape.
- */
-export function parseOpenCodeAgents(stdout: string): OpenCodeAgentSummary[] | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(parsed) || parsed.length === 0) return null;
-  const agents: OpenCodeAgentSummary[] = [];
-  for (const raw of parsed) {
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const entry = raw as Record<string, unknown>;
-    if (typeof entry.id !== "string" || entry.id === "") return null;
-    if (typeof entry.mode !== "string" || entry.mode === "") return null;
-    if (!Array.isArray(entry.permissions)) return null;
-    const permissions: OpenCodePermissionRule[] = [];
-    for (const rule of entry.permissions) {
-      if (rule === null || typeof rule !== "object" || Array.isArray(rule)) return null;
-      const item = rule as Record<string, unknown>;
-      if (typeof item.action !== "string" || typeof item.resource !== "string") return null;
-      if (!isEffect(item.effect)) return null;
-      permissions.push({
-        action: item.action,
-        resource: item.resource,
-        effect: item.effect,
-      });
-    }
-    agents.push({ id: entry.id, mode: entry.mode, permissions });
-  }
-  return agents;
-}
-
-function wildcardMatch(pattern: string, value: string): boolean {
-  if (pattern === "*") return true;
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replaceAll("*", ".*")
-    .replaceAll("?", ".");
-  return new RegExp(`^${escaped}$`, "s").test(value);
-}
-
-/**
- * Effective permission for `action` across OpenCode's last-match-wins permission rules. A general
- * `*` rule sets the baseline; a later narrower `ask` rule for the same action prevents treating
- * the action as unasked unless overridden by a subsequent general rule.
- */
-export function effectiveActionEffect(
-  permissions: readonly OpenCodePermissionRule[],
-  action: string | readonly string[],
-): OpenCodePermissionEffect | null {
-  const names = typeof action === "string" ? [action] : action;
-  let effect: OpenCodePermissionEffect | null = null;
-  let narrowAsk = false;
-  for (const rule of permissions) {
-    if (!names.some((each) => wildcardMatch(rule.action, each))) continue;
-    if (wildcardMatch(rule.resource, "*")) {
-      effect = rule.effect;
-      narrowAsk = false;
-    } else if (rule.effect === "ask") {
-      narrowAsk = true;
-    }
-  }
-  if (effect === "allow" && narrowAsk) return "ask";
-  return effect;
-}
-
-/**
- * Whether any of `edit`/`write` or `shell`/`bash` runs unasked. OpenCode v2.4.2 compiles both
- * `edit` and `write` rules into `action: "edit"` (and legacy `bash` alongside `shell`), so each
- * pair shares last-match-wins resolution.
- */
-export function opencodeAsksNothing(permissions: readonly OpenCodePermissionRule[]): boolean {
-  return (
-    effectiveActionEffect(permissions, ["edit", "write"]) === "allow" ||
-    effectiveActionEffect(permissions, ["shell", "bash"]) === "allow"
-  );
-}
-
-/**
- * Inspects all primary/`all` agents' compiled effective permissions through
- * `opencode debug agents --standalone` once, returning a map from agent id to `OPENCODE_UNASKED_MODE`
- * or `null` (confirmed asking), or `undefined` when inspection fails.
- */
-export async function readAllOpenCodePermissions(
-  path: string,
-  cwd: string,
-  version: string,
-  signal?: AbortSignal,
-  timeoutMs?: number,
-  configContent?: string,
-): Promise<Map<string, typeof OPENCODE_UNASKED_MODE | null> | undefined> {
-  const warn = (reason: string) => {
-    console.warn(
-      `Could not read OpenCode (${version || "unknown"}) compiled permissions (${reason}).`,
-    );
-    return undefined;
-  };
-  const result = await short(path, ["debug", "agents", "--standalone"], {
-    cwd,
-    env: {
-      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-      OPENCODE_DISABLE_AUTOUPDATE: "1",
-      ...(configContent !== undefined && { OPENCODE_CONFIG_CONTENT: configContent }),
-    },
-    ...(signal && { signal }),
-    ...(timeoutMs !== undefined && { timeoutMs }),
-  });
-  if (signal?.aborted) return undefined;
-  if (result.kind === "absent") return warn("binary missing");
-  if (result.kind === "no-answer") return warn("no answer or timed out");
-  if (result.code !== 0) return warn(`exit code ${result.code ?? "unknown"}`);
-  const agents = parseOpenCodeAgents(result.stdout);
-  if (!agents) return warn("unrecognized JSON shape");
-  const byId = new Map<string, typeof OPENCODE_UNASKED_MODE | null>();
-  for (const agent of agents) {
-    if (agent.mode === "primary" || agent.mode === "all") {
-      byId.set(agent.id, opencodeAsksNothing(agent.permissions) ? OPENCODE_UNASKED_MODE : null);
-    }
-  }
-  return byId;
-}
-
-/**
- * Inspects OpenCode's compiled effective permissions through `opencode debug agents --standalone`
- * without touching any model, port 49374, or `~/.config/opencode` directly. Distinguishes
- * confirmed asking (`null`) from unreadable/failed inspection (`undefined`) so callers never clear
- * a shown unasked-mode warning when inspection fails.
- */
-export async function readOpenCodePermissions(
-  path: string,
-  cwd: string,
-  activeAgentId: string,
-  version: string,
-  signal?: AbortSignal,
-  timeoutMs?: number,
-  configContent?: string,
-): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined> {
-  const all = await readAllOpenCodePermissions(
-    path,
-    cwd,
-    version,
-    signal,
-    timeoutMs,
-    configContent,
-  );
-  if (!all) return undefined;
-  const target = activeAgentId || "build";
-  if (!all.has(target)) {
-    console.warn(
-      `Could not read OpenCode (${version || "unknown"}) compiled permissions (agent "${text(target)}" not found).`,
-    );
-    return undefined;
-  }
-  return all.get(target);
-}
-
-/**
- * Inspects OpenCode's compiled effective permissions through `opencode debug agents --standalone`
- * without touching any model, port 49374, or `~/.config/opencode` directly. Fails soft on any
- * error or unrecognized JSON shape (logs one warning with the OpenCode version and returns `null`).
- */
-export async function inspectOpenCodePermissions(
-  path: string,
-  cwd: string,
-  activeAgentId: string,
-  version: string,
-  signal?: AbortSignal,
-  timeoutMs?: number,
-  configContent?: string,
-): Promise<typeof OPENCODE_UNASKED_MODE | null> {
-  const result = await readOpenCodePermissions(
-    path,
-    cwd,
-    activeAgentId,
-    version,
-    signal,
-    timeoutMs,
-    configContent,
-  );
-  return result ?? null;
 }

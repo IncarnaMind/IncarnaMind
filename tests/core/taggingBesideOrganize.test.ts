@@ -9,7 +9,7 @@ import { APICallError } from "ai";
 import { describe, expect, test, vi } from "vitest";
 import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { proposedFor } from "../helpers/library";
 import { scriptedModels } from "../helpers/models";
@@ -17,6 +17,8 @@ import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { type ScriptedChat, scriptedChat } from "../helpers/scriptedChat";
 import { proposedTagNamesOf, tagNamed, tagNamesOf, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const LOCAL = { kind: "ollama", modelId: "local-model" } as const;
 const startOn = (dataDir: string, chat: ScriptedChat) =>

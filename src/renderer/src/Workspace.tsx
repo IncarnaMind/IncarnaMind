@@ -17,10 +17,9 @@ import { ErrorNotices } from "./components/ErrorNotices";
 import { FeedbackDialog } from "./components/FeedbackDialog";
 import { DropOverlay, useFileDrop, useWindowDrop } from "./components/FileDrop";
 import { FileWriteDialog } from "./components/FileWriteDialog";
-import { HistoryView } from "./components/history/HistoryView";
 import { InfoPanel } from "./components/InfoPanel";
-import { DocumentMoveTo } from "./components/library/DocumentMoveTo";
 import { MindStyleHost } from "./components/MindStyle";
+import { OldConversationSheet } from "./components/OldConversationSheet";
 import { PanelBoundary } from "./components/PanelBoundary";
 import { Peek } from "./components/Peek";
 import { PictureViewer } from "./components/PictureViewer";
@@ -31,8 +30,8 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
-import { SortMenu } from "./components/SortMenu";
 import { TagsDialog } from "./components/TagsDialog";
+import { useUndoEscape } from "./components/UndoLine";
 import { WordImportDialog } from "./components/WordImportDialog";
 import { files } from "./core";
 import { useDragState } from "./dragDrop";
@@ -44,6 +43,7 @@ import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
 import { useMeetings } from "./meetings";
+import { legacyAssistantPanelAllowed } from "./ownAiPanel";
 import { importReferenceFile, isReferenceFile } from "./referenceImport";
 import { useAppStore } from "./store";
 import { tabTitle } from "./tabs";
@@ -235,6 +235,7 @@ export function Workspace() {
       : null;
   const windowWidth = useWindowWidth();
   const assistantBeside = useAppStore((state) => {
+    if (!legacyAssistantPanelAllowed()) return 0;
     const place = state.layout?.assistant;
     if (!place || !isSide(shownDock(place, windowWidth))) return 0;
     return (place.folded ? RAIL : SIDE_MIN) + GAP;
@@ -259,6 +260,7 @@ export function Workspace() {
   useMeetingHelpInWindow();
   useEditMenu();
   useEscapeToDismiss();
+  useUndoEscape();
   useRememberSidebarWidth(sidebarWidth);
   const workbench = useRef<HTMLDivElement>(null);
   const beforeSlide = useSidebarSlide(workbench);
@@ -278,9 +280,10 @@ export function Workspace() {
       hidden: sidebar.hidden,
       peeking: peek.peeking,
       toggle: sidebar.toggle,
+      show: () => sidebar.setHidden(false),
       takeRefocus: sidebar.takeRefocus,
     }),
-    [sidebar.hidden, peek.peeking, sidebar.toggle, sidebar.takeRefocus],
+    [sidebar.hidden, peek.peeking, sidebar.toggle, sidebar.setHidden, sidebar.takeRefocus],
   );
   useHandle(sidebarHandle, control);
 
@@ -361,12 +364,10 @@ export function Workspace() {
             className="pointer-events-none fixed top-16 left-[calc(50%-8rem)] size-px"
           />
           <SettingsDialog />
-          <HistoryView />
           <TagsDialog />
           <RequestedDialogs />
-          <SortMenu />
-          <DocumentMoveTo />
           <InfoPanel />
+          <OldConversationSheet />
           <Peek />
           <PictureViewer />
           <AddWebPageDialog />

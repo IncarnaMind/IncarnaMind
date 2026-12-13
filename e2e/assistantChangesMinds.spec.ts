@@ -53,7 +53,7 @@ async function writeMind(window: Page, title: string, notes: string[]): Promise<
 }
 
 test("a Question is answered and changes nothing; a request to shorten applies in the Mind at once, which the steps name, and its line's Undo takes it back", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -87,7 +87,7 @@ test("a Question is answered and changes nothing; a request to shorten applies i
 });
 
 test("a request for a new note makes a Mind beside the one in focus, its text applied, and its line has Open and Undo; in Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -139,7 +139,7 @@ const MADE_NOTE_CASES: readonly MadeNoteCase[] = [
 
 for (const { language, first, second, made, question, open } of MADE_NOTE_CASES) {
   test(`a made Note stays behind when the User opens another Note during the Answer (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);
@@ -169,7 +169,7 @@ for (const { language, first, second, made, question, open } of MADE_NOTE_CASES)
 }
 
 test("a change in a Mind not in front names it, with Open and Undo, beside the line of the Mind the turn made", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -201,7 +201,7 @@ test("a change in a Mind not in front names it, with Open and Undo, beside the l
 });
 
 test("one Mind changed: its line counts the paragraphs, and ⌘Z in the Mind takes the change back; in Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -223,7 +223,7 @@ test("one Mind changed: its line counts the paragraphs, and ⌘Z in the Mind tak
 });
 
 test("“Create a new note called Fieldwork plan” makes a Mind at once, its title its first line and the cursor under it, with no Answer", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -253,7 +253,7 @@ test("“Create a new note called Fieldwork plan” makes a Mind at once, its ti
 });
 
 test("with no Mind open, a request to change one says so, and New note makes one and asks it again there", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -278,7 +278,7 @@ test("with no Mind open, a request to change one says so, and New note makes one
 });
 
 test("a change the assistant makes in a Mind comes in paragraph by paragraph, with Writing… on the next, applies, and its line counts them", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -320,7 +320,7 @@ test("a change the assistant makes in a Mind comes in paragraph by paragraph, wi
 });
 
 test("a new Mind's text comes in Block by Block as the assistant writes it, with Writing… where the next goes", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -350,7 +350,7 @@ test("a new Mind's text comes in Block by Block as the assistant writes it, with
 });
 
 test("a table the assistant writes into a Mind is a table, and its line counts it as one, in English and Chinese (#961)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -407,7 +407,7 @@ for (const [language, width, lines, asked, card, said] of [
   ],
 ] as const) {
   test(`an edit asked only to take text out says what went on its card and the Note's line, and Undo puts it back (${language}, ${width} px)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

@@ -18,6 +18,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   fromConversationMenu,
+  frontMindName,
   launchApp,
   motionSettled,
   noteCheck,
@@ -441,9 +442,7 @@ test(`meeting stills, ${LANG}`, async () => {
         { mindId: meeting.mindId, name: title },
       );
     const named = (
-      await window
-        .locator(`[data-testid="mind-row"][data-mind-id="${meeting.mindId}"]`)
-        .first()
+      await frontMindName(window)
         .innerText()
         .catch(() => "")
     ).trim();

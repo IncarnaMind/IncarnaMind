@@ -9,6 +9,7 @@ import {
   type ReferenceServices,
   startReferenceServices,
 } from "../tests/helpers/referenceServices";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -19,6 +20,11 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * Checking a checked file's reference list: the line under its
@@ -79,34 +85,37 @@ const PAPER = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 let services: ReferenceServices;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
   services = await startReferenceServices({ works: [LSTM, DEEP], openalex: [FEW_SHOT] });
 });
 test.afterEach(async () => {
   await services.close();
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
-/** Launches with the scripted model and the Crossref stand-in, and checks the paper. */
+/** Launches with the own-AI stand-in and the Crossref stand-in, and checks the paper. */
 async function verifyPaper(width: number) {
   await writeFile(join(sources, "Memory paper.pdf"), PAPER);
+  const claude = await installOwnAiDriverShim(ownBin);
   const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     referenceLookup: services.url,
   });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
-  // The scripted model, as the Ollama model the setup screen would save, finds the claims.
-  await window.evaluate(async () => {
-    await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveChatProvider({
-      kind: "ollama",
-      modelId: "fake-model",
-    });
-  });
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   // A note of the User's own to check the paper against.
   await writeFile(
     join(sources, "Reading notes.md"),
@@ -116,10 +125,7 @@ async function verifyPaper(width: number) {
     join(sources, "Memory paper.pdf"),
     join(sources, "Reading notes.md"),
   ]);
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").filter({ hasText: "Memory paper" }),
-  );
+  await openDocumentFromAll(window, "Memory paper");
   // One press checks the paper (#4170); its card holds the references line.
   const check = window.getByTestId("file-check").getByTestId("note-check");
   await pointAndClick(window, check);
@@ -154,15 +160,19 @@ test("a checked file's references are looked up, and the invented one is flagged
   await expect(line.getByTestId("references-done")).toHaveText(
     "Checked 4 references·1 not in Crossref or OpenAlex",
   );
-  // The one that needs a look comes first, saying how much its mark can say.
+  // The one that needs a look comes first, with the found ones folded into one disclosure row.
   const listed = window.getByTestId("reference-check");
-  await expect(listed).toHaveCount(4);
+  await expect(listed).toHaveCount(1);
   const flagged = listed.first();
   await expect(flagged).toHaveAttribute("data-mark", "not-listed");
   await expect(flagged).toContainText("Not in Crossref or OpenAlex");
   await expect(flagged).toContainText("Quantum gradient folding");
   await expect(flagged).toContainText("the work may still exist");
-  // The found ones follow, each with the service it was found in, the record and its DOI.
+  // Opening the folded found row reveals the found works with their service, record and DOI.
+  const foundToggle = window.getByTestId("references-found-toggle");
+  await expect(foundToggle).toContainText("3 found");
+  await pointAndClick(window, foundToggle);
+  await expect(listed).toHaveCount(4);
   await expect(listed.nth(1)).toHaveAttribute("data-mark", "found");
   await expect(listed.nth(1)).toContainText("Found in Crossref");
   await expect(listed.nth(3)).toContainText("Found in OpenAlex");

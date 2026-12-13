@@ -11,6 +11,7 @@ import { type CitedSource, useComposer } from "./composer";
 import { core } from "./core";
 import { translateNow } from "./i18n";
 import { currentTabOf } from "./layoutSlice";
+import { closeOldConversationIf, useOldConversationSheet } from "./oldConversationSheet";
 import { type AppState, useAppStore, type ViewerTarget } from "./store";
 
 /** Whether opening the cited place washes the quote: it is there, unless the check could not find it. */
@@ -75,6 +76,7 @@ export function openCited(
     : previous && sourceIsUsable(previous, useAppStore.getState())
       ? { ...previous, documentId: citation.documentId }
       : null;
+  const openSheetId = useOldConversationSheet.getState().openId;
   const opened = useAppStore.getState().openDocument(
     {
       documentId: citation.documentId,
@@ -108,7 +110,10 @@ export function openCited(
   );
   useComposer.setState({ citedSource: source });
   void Promise.resolve(opened).then((layout) => {
-    if (layout) citationPageOpened(layout, how.origin);
+    if (layout) {
+      closeOldConversationIf(openSheetId);
+      citationPageOpened(layout, how.origin);
+    }
   });
 }
 

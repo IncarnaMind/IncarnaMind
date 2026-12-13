@@ -86,6 +86,24 @@ export function snapshotFragment(
   return result;
 }
 
+/** True iff two fragment snapshots have identical block ids, order, and canonical content hashes. */
+export function fragmentSnapshotsEqual(
+  a: ReadonlyMap<string, FragmentBlockSnapshot> | undefined,
+  b: ReadonlyMap<string, FragmentBlockSnapshot> | undefined,
+): boolean {
+  if (!a || !b || a.size !== b.size) return false;
+  for (const [id, left] of a) {
+    const right = b.get(id);
+    if (!right) return false;
+    if (left.prevBlockId !== right.prevBlockId || left.nextBlockId !== right.nextBlockId) {
+      return false;
+    }
+    if (!left.snapshot || !right.snapshot) return false;
+    if (snapshotHash(left.snapshot) !== snapshotHash(right.snapshot)) return false;
+  }
+  return true;
+}
+
 /** Computes the exact block-level revert entries between pre-edit and post-edit fragment snapshots. */
 export function diffFragmentSnapshots(
   before: ReadonlyMap<string, FragmentBlockSnapshot>,

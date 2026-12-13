@@ -21,7 +21,7 @@ import type { ShownClaim } from "./editor/claimChecks";
 import {
   type CheckContext,
   evaluateCheck,
-  parseCheckDoc,
+  parseCheckRoot,
   type ReplyCheckEvaluation,
 } from "./replyDoc";
 import { useAppStore } from "./store";
@@ -84,7 +84,7 @@ export function fileCheckMarks(
 }
 
 /** The check document's text lines, as a reference list is read from them. */
-function listBlocksOf(root: ReturnType<typeof parseCheckDoc>["root"]): ListBlock[] {
+function listBlocksOf(root: ReturnType<typeof parseCheckRoot>["root"]): ListBlock[] {
   const blocks: ListBlock[] = [];
   root.descendants((node) => {
     if (!node.isTextblock) return true;
@@ -101,7 +101,7 @@ function listBlocksOf(root: ReturnType<typeof parseCheckDoc>["root"]): ListBlock
  * What each cell of the check document's tables is called (#3493): its row's first cell and its
  * column's heading, "Staff costs · Change (GBP m)", by the cell's line.
  */
-function cellNamesOf(root: ReturnType<typeof parseCheckDoc>["root"]): Record<string, string> {
+function cellNamesOf(root: ReturnType<typeof parseCheckRoot>["root"]): Record<string, string> {
   const names: Record<string, string> = {};
   root.descendants((table) => {
     if (table.type.name !== "table") return true;
@@ -124,19 +124,67 @@ function cellNamesOf(root: ReturnType<typeof parseCheckDoc>["root"]): Record<str
   return names;
 }
 
+interface CachedStructure {
+  key: string;
+  references: readonly ListedReference[];
+  cellNames: Readonly<Record<string, string>>;
+}
+
+const MAX_CACHED_STRUCTURES = 16;
+const structureCache = new Map<string, CachedStructure>();
+
+function textHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16);
+}
+
+function structureOf(
+  targetId: string,
+  root: ReturnType<typeof parseCheckRoot>["root"],
+  isWorkbook: boolean,
+): CachedStructure {
+  const key = `${root.childCount}:${root.content.size}:${isWorkbook ? 1 : 0}:${textHash(root.textContent)}`;
+  const hit = structureCache.get(targetId);
+  if (hit?.key === key) {
+    structureCache.delete(targetId);
+    structureCache.set(targetId, hit);
+    return hit;
+  }
+  const built: CachedStructure = {
+    key,
+    references: checkableReferences(listBlocksOf(root)),
+    cellNames: isWorkbook ? cellNamesOf(root) : {},
+  };
+  structureCache.set(targetId, built);
+  if (structureCache.size > MAX_CACHED_STRUCTURES) {
+    const oldest = structureCache.keys().next().value;
+    if (oldest !== undefined) structureCache.delete(oldest);
+  }
+  return built;
+}
+
 /** Evaluates a file's check document with what the Note's rules read it with. */
 export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): FileCheckView {
-  const parsed = parseCheckDoc(checkDoc.state);
+  const parsed = parseCheckRoot(checkDoc.state);
   try {
     const verification = readVerification(parsed.doc.getMap(MIND_SETTINGS_FIELD));
     const evaluation = evaluateCheck(parsed, context);
+    const { references, cellNames } = structureOf(
+      checkDoc.targetId,
+      parsed.root,
+      Boolean(verification?.workbook),
+    );
     return {
       checkDoc,
       evaluation,
       verification,
       marks: fileCheckMarks(evaluation.claims, verification),
-      references: checkableReferences(listBlocksOf(parsed.root)),
-      cellNames: verification?.workbook ? cellNamesOf(parsed.root) : {},
+      references,
+      cellNames,
     };
   } finally {
     parsed.doc.destroy();

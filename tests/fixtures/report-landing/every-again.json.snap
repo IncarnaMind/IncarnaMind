@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task1>",
-      "how": "#a3569fa3360b05bf (15044)",
+      "how": "#ec97c6577294b1e4 (15835)",
       "sentences": [
         {
           "n": 1,
@@ -32,7 +32,7 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
       "counts": {
         "supported": 0,
         "needLook": 1,
@@ -62,7 +62,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -144,7 +145,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -159,7 +161,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The harbour wall is 12 metres high.",
           "evidence": null,
           "says": null,
@@ -209,7 +212,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -238,7 +242,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task2>",
-      "how": "#a3569fa3360b05bf (15044)",
+      "how": "#ec97c6577294b1e4 (15835)",
       "sentences": [
         {
           "n": 1,
@@ -262,7 +266,7 @@
       "unreported": [],
       "next": "#ecba2a1c07b00d15 (573)",
       "task": "<task3>",
-      "how": "#999095c6af8b2f9b (15123)",
+      "how": "#445d4488e3e222ac (15914)",
       "sentences": [
         {
           "n": 3,
@@ -284,7 +288,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -366,7 +371,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -381,7 +387,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The harbour wall is 12 metres high.",
           "evidence": null,
           "says": null,
@@ -431,7 +438,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -460,7 +468,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#8789b27a8889cf98 (15618)",
+      "how": "#a7a958fc5fa4cfe2 (16409)",
       "sentences": [
         {
           "n": 3,
@@ -478,7 +486,7 @@
       "marked": 1,
       "unconfirmed": [],
       "unreported": [],
-      "next": "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.\nEvery result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
+      "next": "#9d42ef099dd6144d (463)",
       "counts": {
         "supported": 0,
         "needLook": 1,
@@ -508,7 +516,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Spring tides come twice in every month.",
           "evidence": {
             "pageFrom": 1,
@@ -590,7 +599,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -605,7 +615,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The harbour wall is 12 metres high.",
           "evidence": null,
           "says": null,
@@ -655,7 +666,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -670,7 +682,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Neap tides rise 1 metre at the harbour.",
           "evidence": {
             "pageFrom": 1,
@@ -752,7 +765,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -789,7 +803,7 @@
       "how": "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
       "checked": {
         "models": [
-          "Claude Code (Not recorded), 3 sentence checks"
+          "Claude Code, 3 sentence checks"
         ],
         "supported": 0,
         "needLook": 1,

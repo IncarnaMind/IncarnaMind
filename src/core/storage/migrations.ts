@@ -1,3 +1,5 @@
+import { versionMigrations } from "./versionMigrations";
+
 /**
  * Schema migrations. The `schema_migrations` table records each one applied, so
  * a migration with a lower number that lands after a higher one (tickets built
@@ -3949,5 +3951,18 @@ export const migrations: readonly Migration[] = [
         DELETE FROM passages_own_fts WHERE rowid = old.seq;
       END;
     `,
+  },
+  ...versionMigrations,
+  {
+    version: 189,
+    description: "Persist explicit request purpose on own_ai_turns (#4267)",
+    sql: `
+      ALTER TABLE own_ai_turns ADD COLUMN purpose TEXT;
+    `,
+  },
+  {
+    version: 190,
+    description: "Persist own_ai_turns.model and ai_use.check_request (#4303)",
+    sql: "ALTER TABLE own_ai_turns ADD COLUMN model TEXT;\nALTER TABLE ai_use ADD COLUMN check_request TEXT;",
   },
 ];

@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -23,6 +24,7 @@ import {
   urlsOpened,
   writeNote,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -88,7 +90,7 @@ async function openNote(window: Page, folderId: string): Promise<string> {
     { text: SECOND },
     { text: THIRD },
   ]);
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: TITLE }));
+  await openFromAll(window, TITLE, false);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
   await window.evaluate(
     async (place) => {
@@ -138,6 +140,7 @@ test("with only their own AI, the panel never shows, the bar over a selection on
   await acceptPlainTextKeys(window);
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await catchCopies(window);
     const { folderId, launch } = await connected(window);
     const mindId = await openNote(window, folderId);
@@ -266,10 +269,10 @@ test("with only their own AI, the panel never shows, the bar over a selection on
     await expect(window.getByTestId("own-ai-pill-ask")).toBeVisible();
     await shot(window, "selection-narrow-en");
 
-    // A model set up brings the panel back, and the pill goes.
+    // Even with a model set up (#4255), the old assistant panel stays hidden and the pill stays.
     await setUpLocalChatModel(window);
-    await expect(assistant).toBeVisible();
-    await expect(window.getByTestId("own-ai-pill")).toHaveCount(0);
+    await expect(assistant).toBeHidden();
+    await expect(window.getByTestId("own-ai-pill-ask")).toBeVisible();
   } finally {
     await app.close();
   }

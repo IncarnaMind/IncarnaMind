@@ -4,13 +4,13 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentInAll, openAll, openFromAll } from "./all";
 import {
   addDocuments,
   clickEditItem,
   coreOf,
   createDataFolder,
   dismissChatSetup,
-  documentIdOf,
   editItem,
   focusSettled,
   launchApp,
@@ -20,10 +20,10 @@ import {
   openDocumentMenu,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Undo after Chinese text entered in a Note (#4166):
@@ -91,10 +91,10 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Tides.txt"), "Harbours publish the times of high water.\n");
-    const { app, window } = await launchApp(dataDir);
+    const { app, window } = await launchWithOwnAi(dataDir);
     try {
       await dismissChatSetup(window);
-      await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, 1200, 860);
 
@@ -106,10 +106,7 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(await documentNames(window)).toEqual(["Tides"]);
 
       // Open the existing Note and place the caret inside its text.
-      await pointAndClick(
-        window,
-        window.getByTestId("mind-list-item").filter({ hasText: words.title }),
-      );
+      await openFromAll(window, words.title);
       const editor = window.getByTestId("mind-editor");
       await expect(editor).toContainText(words.seed);
       await pointAndClick(window, editor.locator("p").first());
@@ -172,15 +169,19 @@ for (const language of ["en", "zh-CN"] as const) {
       await undoKey(window);
       expect(await documentNames(window)).toEqual(["Tides"]);
 
-      // Other text places (assistant composer, rename field, Library search) keep Undo local too.
-      const composer = window.getByTestId("composer-input");
+      // Other text places (Note ask box, rename field, Library search) keep Undo local too.
+      const composer = window.getByTestId("note-ask-input");
       await pointAndClick(window, composer);
       await undoKey(window);
       await clickEditItem(app, "edit.undo");
       expect(await documentNames(window)).toEqual(["Tides"]);
 
-      await window.getByTestId("mind-list-item").filter({ hasText: words.title }).dblclick();
-      const rename = window.getByTestId("mind-rename");
+      await window
+        .getByTestId("mind-tab")
+        .filter({ hasText: words.title })
+        .getByTestId("tab-title")
+        .dblclick();
+      const rename = window.getByTestId("tab-rename");
       await expect(rename).toBeFocused();
       await undoKey(window);
       await expect(rename).toBeFocused();
@@ -188,15 +189,15 @@ for (const language of ["en", "zh-CN"] as const) {
       if (await rename.isVisible()) await rename.press("Escape");
       expect(await documentNames(window)).toEqual(["Tides"]);
 
-      await pointAndClick(window, window.getByTestId("open-library"));
-      await expect(window.getByTestId("library")).toBeVisible();
-      const search = window.getByTestId("library-search");
-      await pointAndClick(window, search);
+      await openAll(window);
+      await pointAndClick(window, window.getByTestId("all-search-button"));
+      const search = window.getByTestId("all-search");
+      await expect(search).toBeFocused();
       await undoKey(window);
       await clickEditItem(app, "edit.undo");
       expect(await documentNames(window)).toEqual(["Tides"]);
 
-      // Once focus leaves text in the Library, Library Undo works as before (both add and delete).
+      // Once focus leaves text in All, Library Undo works as before (both add and delete).
       await leaveText(window);
       await expect.poll(async () => (await editItem(app, "edit.undo"))?.enabled).toBe(true);
       await undoKey(window);
@@ -204,13 +205,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await redoKey(window);
       await expect.poll(() => documentNames(window)).toEqual(["Tides"]);
 
-      const tidesRow = window.locator(
-        `[data-testid="document-list-item"][data-document-id="${await documentIdOf(window, "Tides")}"]`,
-      );
+      const tidesRow = documentInAll(window, "Tides");
       await openDocumentMenu(tidesRow);
       await pointAndClick(
         window,
-        tidesRow.getByTestId("document-file-actions").getByTestId("document.delete"),
+        window.getByTestId("document-file-actions").getByTestId("document.delete"),
       );
       await expect.poll(() => documentNames(window)).toEqual([]);
       await leaveText(window);
@@ -225,9 +224,12 @@ for (const language of ["en", "zh-CN"] as const) {
 test("Esc from a single-citation card opened by pressing cited words returns focus to the Note before Undo", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { citationNumbers: false });
+  const { app, window } = await launchApp(dataDir, {
+    citationNumbers: false,
+  });
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, "zh-CN");
     await setWindowSize(app, window, 1100, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);

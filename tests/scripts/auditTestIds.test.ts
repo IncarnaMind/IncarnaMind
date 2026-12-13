@@ -29,6 +29,7 @@ const TAB_OF_A_KIND = ["`${tab.item.kind}-tab`"];
 const BUILT_FROM_PARTS: Record<string, string[]> = {
   "mind-tab": TAB_OF_A_KIND,
   "document-tab": TAB_OF_A_KIND,
+  "library-tab": TAB_OF_A_KIND,
   // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the app's own template.
   "page-menu": ['testId="page"', "`${prefix}-menu`"],
 };

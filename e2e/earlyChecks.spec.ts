@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -80,7 +81,7 @@ async function harbourNotes(app: ElectronApplication, window: Page, language: "e
   await setLanguage(window, language);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await mindWrittenBefore(window, "Harbour notes", [{ note: NOTE }]);
-  await window.getByTestId("mind-list-item").filter({ hasText: "Harbour notes" }).click();
+  await openFromAll(window, "Harbour notes", false);
 }
 
 for (const language of ["en", "zh-CN"] as const) {

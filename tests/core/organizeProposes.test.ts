@@ -14,10 +14,18 @@ import { METADATA_VERSION, PROCESSING_VERSION } from "../../src/core/documents/p
 import { createOrganizeReviewStore } from "../../src/core/organizeReview";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
-import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
+import {
+  createTempDataFolder,
+  enableBackgroundTaggingForTests,
+  manualClock,
+  startCore,
+} from "../helpers/core";
 import { addAndProcess, createSourceFolder, sha256, writeSourceFile } from "../helpers/documents";
 import { proposedFor } from "../helpers/library";
 import { scriptedModels } from "../helpers/models";
+
+enableBackgroundTaggingForTests();
+
 import { buildPdf } from "../helpers/pdf";
 
 const DAY = 24 * 60 * 60 * 1000;

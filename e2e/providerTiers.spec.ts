@@ -53,7 +53,7 @@ async function setUpMistral(window: Page): Promise<void> {
 
 for (const { language, popular } of LANGUAGES) {
   test(`Add a key… lists the popular companies whose key meetings or search use first, and Mistral, set up, is a row with its own page (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await setUpMistral(window);
     await window.evaluate(async (value) => {

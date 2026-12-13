@@ -100,6 +100,7 @@ import { DocumentChipView } from "../editor/DocumentChipView";
 import { useDefaultStyleNotice } from "../editor/defaultStyleNotice";
 import { DocumentChipKeys } from "../editor/documentChipKeys";
 import {
+  buildNoteHintText,
   EndHint,
   type HintPlace,
   type HintText,
@@ -114,7 +115,7 @@ import { FootnotePopover } from "../editor/FootnotePopover";
 import { type FootnoteLabel, footnoteView } from "../editor/FootnoteView";
 import { FigureEvidence } from "../editor/figureEvidence";
 import { FindInMind } from "../editor/findInMind";
-import { FootnoteKeys, focusNow } from "../editor/footnoteSchema";
+import { FootnoteKeys, focusAtEdge, focusNow } from "../editor/footnoteSchema";
 import { HeldSelection } from "../editor/heldSelection";
 import { InlineImageView } from "../editor/InlineImageView";
 import { drawHistory } from "../editor/keptHistories";
@@ -222,7 +223,7 @@ import { useMindTools } from "../mindTools";
 import { onMindWriting, writingPartOf, writingPlaceOf } from "../mindWriting";
 import { forgetNewMindKeys, takeNewMindKeys } from "../newMindKeys";
 import { firstOpenOf } from "../nudges";
-import { writingAsAsked } from "../ownAiInNote";
+import { useNoteAskShown, writingAsAsked } from "../ownAiInNote";
 import { hiddenForOwnAiNow, ownAiOnlyNow, useHiddenForOwnAi, useOwnAiOnly } from "../ownAiPanel";
 import { holdReviewable, useReviewPanes } from "../reviewPane";
 import { holdShownPage } from "../shownPages";
@@ -255,7 +256,7 @@ import {
 import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
 import { meetingTemplateSlashItems } from "./meetings/MeetingTemplatePicker";
-import { NoteAsk, NoteConversationButton } from "./noteAsk/NoteAsk";
+import { NoteAsk } from "./noteAsk/NoteAsk";
 import { setNoteMoreFilled } from "./tabs/noteControls";
 import { useTabPlace } from "./tabs/tabItems";
 
@@ -547,7 +548,6 @@ function useTabPlaceKept(editor: Editor, mindId: string, tabId: string | undefin
 }
 
 /** Stands in for the hint's button in its translated words, which are split around it. */
-const ASK = "\uE000";
 
 /**
  * A local copy of the Mind's Yjs document, kept in step with the core's
@@ -781,29 +781,17 @@ function MindEditorView({
   const notesFocus = notesAsked ?? mineAsked;
   // The example Mind invites a Question of one's own at its end.
   const [explained, setExplained] = useState(mindExplained);
-  const hintText = (place: HintPlace): HintText => {
-    if (place === "empty" && meetingKind) {
-      return {
-        before: t(
-          meetingKind === "memo"
-            ? "memos.hint"
-            : meeting?.status === "stopped"
-              ? "meetings.hint.notes"
-              : "meetings.hint.agenda",
-        ),
-        ask: "",
-        after: "",
-      };
-    }
-    const key =
-      place === "empty"
-        ? explained
-          ? "editor.hint.empty"
-          : "editor.hint.first"
-        : "editor.hint.afterAnswer";
-    const [before = "", after = ""] = t(key, { ask: ASK }).split(ASK);
-    return { before, ask: t(`${key}.ask`, { shortcut: shortcutLabel("composer.focus") }), after };
-  };
+  const noteAskShown = useNoteAskShown(mindId);
+  const hintText = (place: HintPlace): HintText =>
+    buildNoteHintText({
+      t,
+      place,
+      meetingKind,
+      meetingStopped: meeting?.status === "stopped",
+      explained,
+      noteAskShown,
+      shortcut: shortcutLabel("composer.focus"),
+    });
   const label = t("mind.editor.label");
   const emptyFormula = t("editor.math.empty");
   /** How a footnote's marker is named, in the interface's language as it is now. */
@@ -853,7 +841,7 @@ function MindEditorView({
 
   const editor = useEditor(
     {
-      editable: !readOnly,
+      editable: !readOnly && !slots.suspended,
       // CopyCitations owns plain-text serialization from the sanitized slice so Tiptap's core
       // serializer never bypasses `transformCopied` by reading raw `editor.state.doc` (#4059).
       enableCoreExtensions: { clipboardTextSerializer: false },
@@ -1061,8 +1049,8 @@ function MindEditorView({
   useTabPlaceKept(editor, mindId, tabId);
 
   useEffect(() => {
-    if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing);
-  }, [editor, readOnly, importing]);
+    if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing && !slots.suspended);
+  }, [editor, readOnly, importing, slots.suspended]);
 
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -1141,7 +1129,7 @@ function MindEditorView({
 
   // The commands on the Mind's text (⌘K, ⌘↵ and ⌘⌫ on its changes) act on the Mind last written in.
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || slots.suspended) return;
     const lend = () => {
       noteHandle.current = { editor, mindId, doc, place };
     };
@@ -1151,11 +1139,11 @@ function MindEditorView({
       editor.off("focus", lend);
       if (noteHandle.current?.editor === editor) noteHandle.current = null;
     };
-  }, [editor, mindId, doc, place, readOnly]);
+  }, [editor, mindId, doc, place, readOnly, slots.suspended]);
 
   // The Mind the assistant reads (it draws this Mind's composer): Add to note puts an Answer
   // here through this editor, and a second Esc in the assistant comes back here.
-  const reads = dock !== null && !readOnly;
+  const reads = (slots.front ?? dock !== null) && !readOnly && !slots.suspended;
   useEffect(() => {
     if (!reads) return;
     const handle = {
@@ -1314,7 +1302,10 @@ function MindEditorView({
         cursorPlaced.current = true;
       } else if (
         !assistant?.contains(target) &&
-        !(target instanceof Element && target.closest("dialog"))
+        !(
+          target instanceof Element &&
+          target.closest('dialog, .note-ask-foot, [data-testid="note-column"]')
+        )
       ) {
         cursorInMind.current = false;
       }
@@ -1377,7 +1368,7 @@ function MindEditorView({
   const importedFromWord = wordState.file !== null;
   useEffect(() => {
     if (!bodyHere || readOnly || editor.isDestroyed || tookTypedKeys.current) return;
-    editor.commands.focus(importedFromWord ? "start" : "end");
+    focusAtEdge(editor, importedFromWord ? "start" : "end");
     useAppStore.getState().bodyFocused();
   }, [bodyHere, readOnly, editor, importedFromWord]);
 
@@ -1521,7 +1512,6 @@ function MindEditorView({
               )}
               <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
               <CommentsButton editor={editor} mindId={mindId} doc={doc} />
-              {!readOnly && <NoteConversationButton mindId={mindId} />}
             </>,
             slots.menu,
           )}
@@ -1551,7 +1541,7 @@ function MindEditorView({
           createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
         {!readOnly &&
           slots.ask &&
-          createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
+          createPortal(<NoteAsk mindId={mindId} editor={editor} doc={doc} />, slots.ask)}
         {badgeTarget &&
           createPortal(<CheckBadge editor={editor} doc={doc} mindId={mindId} />, badgeTarget)}
         {readOnly && <MindNotice kind="read-only" />}

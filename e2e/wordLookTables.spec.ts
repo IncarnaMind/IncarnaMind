@@ -10,10 +10,11 @@ import {
   launchApp,
   motionSettled,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
+  splitFromPageMenu,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -91,8 +92,7 @@ test("the résumé's tables as the file draws them: layout tables without lines,
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  // With no model and no AI there is no assistant (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+  await assertNoBuiltInChatModel(window);
   await importWordFile(app, window, files, "林晓_简历.docx", resumeFile());
 
   const editor = window.getByTestId("mind-editor");
@@ -134,9 +134,6 @@ test("the résumé's tables as the file draws them: layout tables without lines,
   await setLanguage(window, "zh-CN");
   await expect(window.getByTestId("page-menu")).toHaveAttribute("aria-label", /的更多操作$/);
   await shot(window, "word-look-tables-resume-zh-1440");
-  // As on the 1,100 px board, with the assistant folded.
-  await window.getByTestId("assistant-fold").click();
-  await expect(window.getByTestId("assistant")).toHaveAttribute("data-folded", "true");
   await setWindowSize(app, window, 1100, 900);
   await expect.poll(() => fitsItsFrame(skills)).toBe(true);
   expect(await zoomOf(frameIn(window))).toBeGreaterThanOrEqual(0.8);
@@ -144,7 +141,7 @@ test("the résumé's tables as the file draws them: layout tables without lines,
   await setLanguage(window, "en");
   await shot(window, "word-look-tables-resume-1100");
 
-  await window.getByTestId("split-group").click();
+  await splitFromPageMenu(window);
   await window
     .getByRole("region", { name: "Group 1" })
     .getByRole("tab", { name: "林晓_简历" })
@@ -179,7 +176,7 @@ test("the contract's tables: the bordered definitions with a shaded heading row 
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+  await assertNoBuiltInChatModel(window);
   await importWordFile(
     app,
     window,
@@ -223,7 +220,6 @@ test("the contract's tables: the bordered definitions with a shaded heading row 
     await shot(window, "word-look-tables-contract-zh-1440");
     await setLanguage(window, "en");
   }
-  await window.getByTestId("assistant-fold").click();
   await setWindowSize(app, window, 1100, 900);
   await expect.poll(() => fitsItsFrame(definitions)).toBe(true);
   await shot(window, "word-look-tables-contract-1100");
@@ -255,10 +251,11 @@ const setTableLook = (pane: Locator, key: string | null) =>
 
 test("a table look that arrives while the Mind is open, as the start-up backfill or a sync gives it, redraws the table", async () => {
   const { app, window } = await launchApp(dataDir, { home });
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "Supply agreement.docx", contractFile());
-  await window.getByTestId("split-group").click();
+  await splitFromPageMenu(window);
   const panes = window.locator('[data-testid="mind-pane"]:visible');
   await expect(panes).toHaveCount(2);
   const [here, there] = [panes.nth(0), panes.nth(1)];

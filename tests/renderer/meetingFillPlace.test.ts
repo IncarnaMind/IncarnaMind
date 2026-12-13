@@ -47,6 +47,9 @@ vi.mock("../../src/renderer/src/chatGptSignIn", () => ({ signInAgain: vi.fn() })
 vi.mock("../../src/renderer/src/store", () => ({
   useAppStore: { getState: () => ({ openSettings: vi.fn() }) },
 }));
+vi.mock("../../src/renderer/src/askYourAi", () => ({
+  useNoModel: () => false,
+}));
 vi.mock("../../src/renderer/src/ownAiPanel", () => ({
   useNoAiForNote: () => false,
 }));

@@ -13,6 +13,7 @@ beforeAll(async () => {
   (globalThis as unknown as { window: unknown }).window = {
     incarnamind: bridge,
     incarnamindFiles: bridge,
+    location: { search: "?testAssistantPanel=1" },
   };
   await import("../../src/renderer/src/commands/app");
   palette = await import("../../src/renderer/src/palette");
@@ -466,7 +467,8 @@ describe("⌘K's actions", () => {
     expect(everything.length).toBeGreaterThan(15);
     expect(everything).toContain("command:deleted.empty");
     expect(list(["recently", "deleted"])).toContain("command:deleted.show");
-    expect(list(["open", "the", "library"])[0]).toBe("command:library.open");
+    expect(list(["open", "all"])[0]).toBe("command:library.open");
+    expect(list(["library"])).toContain("command:library.open");
   });
 });
 
@@ -503,6 +505,26 @@ describe("what is typed", () => {
     expect(palette.activeOf([...found, ask], null, true)).toBe(found[0]);
     expect(palette.activeOf([...found, ask], "b", true)).toBe(found[1]);
     expect(palette.activeOf([ask], "ask", true)).toBe(ask);
+
+    // Stale async rows from an earlier query are skipped while the refined query is loading.
+    const stalePassage: Palette.PaletteItem = {
+      kind: "passage",
+      key: "passage:old-151",
+      documentId: "doc-151",
+      documentKind: "pdf",
+      mindId: null,
+      name: "Document 0151",
+      meta: "p. 1",
+      pageFrom: 1,
+      pageTo: 1,
+      excerpt: "token ALPHA-151",
+      highlights: [],
+    };
+    const isStale = (item: Palette.PaletteItem) => item.kind === "passage";
+    expect(palette.activeOf([stalePassage, ask], null, true, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage, ask], stalePassage.key, true, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage, ...found, ask], null, true, isStale)).toBe(found[0]);
+    expect(palette.activeOf([stalePassage, ask], null, false, () => false)).toBe(stalePassage);
   });
 
   test("words in conversations show the first message that holds them, and asking names the conversation", () => {

@@ -12,7 +12,7 @@ export const messages = {
   "agents.check.againUntracked":
     "IncarnaMind has no record of which sentences this check of every sentence again has judged, so it can’t say the check is done. Call check_mind_yourself with again: true to go on: it gives every sentence again.",
   "agents.check.allGiven":
-    "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
+    "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line unless the User asked for more.",
   "agents.check.alreadyReported": "Sentences {sentences} were already reported in this check.",
   "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
   "agents.check.beyondReach":
@@ -38,6 +38,9 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "that Document",
   "agents.check.changedCites.one":
     "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.chosenOmitted": "Some Documents in this note’s Search scope weren’t searched.",
+  "agents.check.chosenOmitted.all":
+    "None of the Documents in this note’s Search scope could be searched here.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":
@@ -48,13 +51,13 @@ export const messages = {
   "agents.check.conversationUnavailable":
     "None of your connected AIs can run this check in the background.",
   "agents.check.counted":
-    "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+    "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
   "agents.check.countedStands":
     "Every result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
   "agents.check.countedUnseen.one":
-    "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own.",
+    "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own. Reply in one short line unless the User asked for more.",
   "agents.check.countedUnseen.other":
-    "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own.",
+    "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own. Reply in one short line unless the User asked for more.",
   "agents.check.editedInConversation":
     "Sentences {sentences} or their context changed before this report. Their results weren’t kept.",
   "agents.check.editedInConversation.one":
@@ -122,6 +125,7 @@ export const messages = {
   "agents.check.noDocuments": "The note’s Folder has no Documents to check it against.",
   "agents.check.noDocuments.unfiled":
     "There are no Documents to check this note against yet. The User can add some in IncarnaMind.",
+  "agents.check.noSentences": "This note has no sentences to check. Tell the User so.",
   "agents.check.notInTask":
     "Nothing of this report was kept: task {task} didn’t give sentence {sentences}. A sentence’s number is its own in the whole check: report each sentence with the task that gave it ({tasks}).",
   "agents.check.notReady":
@@ -137,6 +141,8 @@ export const messages = {
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.offLatestPage.one":
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
+  "agents.check.offerTaken":
+    "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
   "agents.check.readSheetPartsFirst":
     "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
   "agents.check.reading":
@@ -174,6 +180,12 @@ export const messages = {
     "Not read in rows: {rows}. Name a figure by its row as sheets names it, such as “{example}”, not by its label; a row whose answer isn’t read counts for every figure.",
   "agents.check.rulesAlone":
     "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} for it.",
+  "agents.check.rulesOnlyTask":
+    "Nothing of this report was kept: task {task} gave the rules only, no sentences. Call {call} with that task for the sentences.",
+  "agents.check.rulesPart":
+    "Part {part} of {total} of the rules to judge the note’s sentences by. Call {call} with this task for the next part before judging.",
+  "agents.check.rulesPartLast":
+    "Part {part} of {total} of the rules to judge the note’s sentences by (complete). Call {call} with this task for the sentences.",
   "agents.check.rulesRepeated":
     "These rules are the same as before, repeated here so they are in front of you.",
   "agents.check.sentenceHeld": "Sentence {n}: “{text}”",

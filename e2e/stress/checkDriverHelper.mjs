@@ -1,0 +1,554 @@
+// Sealed Check handler (--restricted) for e2e/stress/noteOwnAiDriver.mjs (#4256).
+// Drives IncarnaMind's real MCP server (check_mind_yourself, search, report_check) with
+// deterministic judgment matching the repo's scripted check rules, plus optional scenario
+// overrides via "<scenarioDir>/check.json" (wait, limit, signed-out, holdFile, batchDelayMs, truth).
+
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const HANDLE_RE = /\[:\d+\.\d+[a-z]{2}\]/g;
+const SAYS_A_VIEW = /\b(?:we|I) (?:think|believe|recommend)\b|我们认为|我认为|建议/i;
+const ABOUT_THE_NOTE = /^This note\b|^这份笔记/;
+const SAYS_MORE_THAN_ITS_LINE = /\bscaling constraint\b/;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const readJsonOr = (path, fallback) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return fallback;
+  }
+};
+
+const isChinese = (text) => {
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return han > 0 && han >= (text.match(/\p{Script=Latin}+/gu)?.length ?? 0);
+};
+
+const checkWords = (text) => [...(text.toLowerCase().match(/[a-z]{4,}|\d+(?:[.,]\d+)?/g) ?? [])];
+
+const numbersOf = (text) => text.match(/\d+(?:[.,]\d+)?/g) ?? [];
+
+const hanBigrams = (text) => {
+  const runs = text.match(/\p{Script=Han}+/gu) ?? [];
+  const out = new Set();
+  for (const run of runs) {
+    for (let i = 0; i + 1 < run.length; i += 1) out.add(run.slice(i, i + 2));
+  }
+  return out;
+};
+
+const statesNothing = (text) => {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (/\p{L}{2}/u.test(trimmed) && /\p{N}/u.test(trimmed)) return false;
+  const words = trimmed.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const han = trimmed.match(/\p{Script=Han}/gu)?.length ?? 0;
+  if (han >= 6) return false;
+  return words.length < 4 && !/[.!?。！？]$/.test(trimmed);
+};
+
+/** Splits passage texts into `{ handle, line, document, documentId, passageText }` pairs using the real `[:P.Sxx]` handles. */
+function linesWithHandles(passages, preferredRefs) {
+  const map = new Map();
+  for (const passage of Array.isArray(passages) ? passages : []) {
+    if (passage?.ref && typeof passage.text === "string") map.set(passage.ref, passage);
+  }
+  const ordered =
+    Array.isArray(preferredRefs) && preferredRefs.length > 0
+      ? preferredRefs.map((ref) => map.get(ref)).filter(Boolean)
+      : [...map.values()];
+  // Fall back to all passages in the batch if preferredRefs yielded none.
+  const selected = ordered.length > 0 ? ordered : [...map.values()];
+  const entries = [];
+  for (const passage of selected) {
+    const text = passage.text;
+    const matches = [...text.matchAll(HANDLE_RE)];
+    for (let i = 0; i < matches.length; i += 1) {
+      const m = matches[i];
+      const handle = m[0];
+      const start = (m.index ?? 0) + handle.length;
+      const end = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
+      const line = text.slice(start, end).replace(/\s+/g, " ").trim();
+      if (line) {
+        entries.push({
+          handle,
+          line,
+          document: String(passage.document ?? ""),
+          documentId: String(passage.documentId ?? ""),
+          passageText: text,
+        });
+      }
+    }
+  }
+  return entries;
+}
+
+const subjectWords = (text) => [...(text.toLowerCase().match(/[a-z]{4,}/g) ?? [])];
+const yearsOf = (text) => {
+  const out = new Set();
+  for (const m of text.matchAll(/(?:FY)?((?:19|20)\d{2})/gi)) {
+    if (m[1]) out.add(m[1]);
+  }
+  return out;
+};
+const isAmendmentText = (text) => /\bamendment\b|\bupdates\b|补充协议|更新/i.test(text);
+
+function conflictingEntryFor(matchText, best, entries, sentNumbers, zh) {
+  if (sentNumbers.length === 0 || !best.documentId) return null;
+  const normNum = (s) => s.replace(/,/g, "");
+  const sentSubject = new Set(subjectWords(matchText));
+  const bestSubjectHits = subjectWords(best.line).filter((w) => sentSubject.has(w)).length;
+  const sentHan = hanBigrams(matchText);
+  const bestYears = yearsOf(best.line);
+  const sentYears = yearsOf(matchText);
+  if (isAmendmentText(`${best.document} ${best.passageText}`)) return null;
+
+  for (const entry of entries) {
+    if (!entry.documentId || entry.documentId === best.documentId) continue;
+    if (isAmendmentText(`${entry.document} ${entry.passageText}`)) continue;
+    const otherNums = numbersOf(entry.line).map(normNum);
+    if (otherNums.length === 0) continue;
+    const differs = sentNumbers.some((num) => !otherNums.includes(num));
+    if (!differs) continue;
+    const otherYears = yearsOf(entry.line);
+    if (
+      sentYears.size > 0 &&
+      bestYears.size > 0 &&
+      otherYears.size > 0 &&
+      [...sentYears].some((y) => bestYears.has(y) && !otherYears.has(y))
+    ) {
+      continue;
+    }
+    if (zh) {
+      const otherHan = hanBigrams(entry.line);
+      let shared = 0;
+      for (const bg of sentHan) {
+        if (otherHan.has(bg)) shared += 1;
+      }
+      if (shared >= Math.max(4, Math.ceil(best.sharedHan * 0.45))) return entry;
+    } else {
+      const otherSubject = subjectWords(entry.line).filter((w) => sentSubject.has(w)).length;
+      if (otherSubject >= Math.max(4, Math.ceil(bestSubjectHits * 0.45))) return entry;
+    }
+  }
+  return null;
+}
+
+const detectConflicts = () => process.env.INCARNAMIND_DRY_RUN_DETECT_CONFLICTS === "1";
+
+function bestMatchFor(sentenceText, entries) {
+  const words = checkWords(sentenceText);
+  const sentNums = numbersOf(sentenceText);
+  const sentHan = hanBigrams(sentenceText);
+  const preferExactNumbers = detectConflicts();
+  let best = null;
+
+  for (const entry of entries) {
+    const lineWords = checkWords(entry.line);
+    const sharedWords = lineWords.filter((word) => words.includes(word)).length;
+    const lineHan = hanBigrams(entry.line);
+    let sharedHan = 0;
+    for (const bg of sentHan) {
+      if (lineHan.has(bg)) sharedHan += 1;
+    }
+    const score = Math.max(sharedWords, sharedHan);
+    const entryNums = numbersOf(entry.line);
+    const numTie = preferExactNumbers
+      ? sentNums.length > 0 && sentNums.every((num) => entryNums.includes(num))
+        ? 2
+        : sentNums.some((num) => entryNums.includes(num))
+          ? 1
+          : 0
+      : sentNums.some((num) => entryNums.includes(num))
+        ? 1
+        : 0;
+    const rank = preferExactNumbers ? score + numTie * 2 : score;
+    if (score > 0 && (!best || rank > best.rank || (rank === best.rank && numTie > best.numTie))) {
+      best = { ...entry, score, rank, sharedWords, sharedHan, numTie };
+    }
+  }
+  return best;
+}
+
+function judgeWithEntries(sentence, entries, rule, forceJudge = false, frameText = "") {
+  const text = String(sentence.text ?? "");
+  const matchText = frameText ? `${frameText} ${text}` : text;
+  const zh = isChinese(matchText);
+  const existingCites = Array.isArray(sentence.cited) ? sentence.cited.filter(Boolean) : [];
+
+  if (rule) {
+    const verdict = rule.verdict;
+    let cite = existingCites[0] ?? null;
+    if (!cite && rule.sourceQuote) {
+      const hit = entries.find(
+        (e) => e.line.includes(rule.sourceQuote) || rule.sourceQuote.includes(e.line),
+      );
+      cite = hit?.handle ?? null;
+    }
+    if (!cite && (verdict === "supported" || verdict === "contradicted")) {
+      cite = bestMatchFor(text, entries)?.handle ?? entries[0]?.handle ?? null;
+    }
+    const out = {
+      n: sentence.n,
+      verdict,
+      ...(cite ? { cites: [cite] } : {}),
+      ...(verdict === "contradicted" && cite ? { otherwise: [cite] } : {}),
+      ...(rule.explanation ? { explanation: rule.explanation } : {}),
+      ...(rule.change ? { change: rule.change } : {}),
+    };
+    return out;
+  }
+
+  if (
+    !forceJudge &&
+    !sentence.cell &&
+    (/[?？]$|thank|谢/i.test(text) || ABOUT_THE_NOTE.test(text) || statesNothing(text))
+  ) {
+    return { n: sentence.n, verdict: "nothing to check" };
+  }
+
+  if (/\bno reason\b/i.test(text) || SAYS_MORE_THAN_ITS_LINE.test(text)) {
+    return {
+      n: sentence.n,
+      verdict: "not found",
+      explanation: zh ? "文档没有支撑这一说法。" : "No Document backs this claim.",
+    };
+  }
+
+  const best = bestMatchFor(matchText, entries);
+  const enough =
+    best !== null &&
+    (best.sharedWords >= 3 ||
+      (Boolean(sentence.cell) && best.sharedWords >= 2) ||
+      (zh && best.sharedHan >= 2) ||
+      best.score >= 3);
+  if (!enough) {
+    if (!forceJudge && SAYS_A_VIEW.test(text)) {
+      return {
+        n: sentence.n,
+        verdict: "own view",
+      };
+    }
+    return {
+      n: sentence.n,
+      verdict: "not found",
+      explanation: zh ? "文档没有提到这一点。" : "No Document states this.",
+    };
+  }
+
+  const cite = best.handle || existingCites[0];
+  const normNum = (s) => s.replace(/,/g, "");
+  const lineNumbers = numbersOf(best.line).map(normNum);
+  const sentNumbers = numbersOf(text).map(normNum);
+  const from = sentNumbers.find((num) => !lineNumbers.includes(num));
+  const to = lineNumbers[0];
+  if (from && to) {
+    return {
+      n: sentence.n,
+      verdict: "contradicted",
+      cites: [cite],
+      otherwise: [cite],
+      explanation: zh ? `文档写的是：${best.line}` : `The Document says: ${best.line}`,
+      change: { replace: from, with: to },
+    };
+  }
+  const conflict = detectConflicts()
+    ? conflictingEntryFor(matchText, best, entries, sentNumbers, zh)
+    : null;
+  if (conflict) {
+    const override = process.env.INCARNAMIND_DRY_RUN_CONFLICT_OVERRIDE ?? "";
+    if (override === "supported-plain") {
+      return {
+        n: sentence.n,
+        verdict: "supported",
+        cites: [cite],
+        explanation: zh ? "文档是这样写的。" : "The Document says so.",
+      };
+    }
+    const explanation = zh
+      ? `${best.document}与${conflict.document}说法不同：${best.document}称“${best.line}”，而${conflict.document}称“${conflict.line}”。`
+      : `${best.document} and ${conflict.document} disagree: ${best.document} states "${best.line}", while ${conflict.document} states "${conflict.line}".`;
+    if (override === "supported-with-otherwise") {
+      return {
+        n: sentence.n,
+        verdict: "supported",
+        cites: [cite, conflict.handle],
+        otherwise: [conflict.handle],
+        explanation,
+      };
+    }
+    return {
+      n: sentence.n,
+      verdict: "contradicted",
+      cites: [cite, conflict.handle],
+      otherwise: [conflict.handle],
+      explanation,
+    };
+  }
+  const extraCites = [];
+  if (detectConflicts()) {
+    const entryNumbers = new Set(entries.flatMap((e) => numbersOf(e.line).map(normNum)));
+    const rawMissingNumber = numbersOf(text).find((raw) => !entryNumbers.has(normNum(raw)));
+    if (rawMissingNumber) {
+      return {
+        n: sentence.n,
+        verdict: "not found",
+        explanation: zh ? "给定段落未包含全部数值。" : "Given Passages omit a stated figure.",
+        missingQuery: rawMissingNumber,
+      };
+    }
+    const clauses = text
+      .split(/\s+and\s+|，并/i)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (clauses.length >= 2) {
+      for (const clause of clauses) {
+        const clauseMatch = bestMatchFor(clause, entries);
+        const clauseWords = checkWords(clause);
+        const clauseHan = hanBigrams(clause);
+        const supportedClause =
+          clauseMatch !== null &&
+          (zh
+            ? clauseHan.size < 2 || clauseMatch.sharedHan >= 2
+            : clauseWords.length < 2 || clauseMatch.sharedWords >= 2);
+        if (!supportedClause) {
+          return {
+            n: sentence.n,
+            verdict: "not found",
+            explanation: zh
+              ? "给定段落未覆盖句子全部内容。"
+              : "Given Passages omit part of the claim.",
+            missingQuery: clause,
+          };
+        }
+        if (
+          clauseMatch.handle &&
+          clauseMatch.handle !== cite &&
+          !extraCites.includes(clauseMatch.handle)
+        ) {
+          extraCites.push(clauseMatch.handle);
+        }
+      }
+    }
+  }
+  return {
+    n: sentence.n,
+    verdict: "supported",
+    cites: [cite, ...extraCites],
+    explanation: zh ? "文档是这样写的。" : "The Document says so.",
+  };
+}
+
+/** Handles sealed `--restricted` Check turns (Note, File, Canvas, Reply) via real MCP tools. */
+export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish }) {
+  const readCfg = () => {
+    const fromFile = scenarioDir ? readJsonOr(join(scenarioDir, "check.json"), null) : null;
+    return fromFile ?? scenario ?? {};
+  };
+
+  const cfg0 = readCfg();
+  if (cfg0.mode === "signed-out") {
+    say({
+      type: "assistant",
+      error: "authentication_failed",
+      message: { content: [{ type: "text", text: "Not logged in · Please run /login" }] },
+    });
+    finish("Not logged in · Please run /login", true);
+    return;
+  }
+  if (cfg0.mode === "limit") {
+    say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
+    finish("You've hit your limit · resets 2am", true);
+    return;
+  }
+  if (cfg0.mode === "error") {
+    finish("API Error: 503 Service temporarily overloaded", true);
+    return;
+  }
+  if (cfg0.mode === "wait") {
+    while (readCfg().mode === "wait") await sleep(80);
+  }
+
+  let mindId =
+    prompt.match(/mindId:\s*([^\s)]+)/i)?.[1] ??
+    prompt.match(/mindId["':\s]+([^\s"`.,;)]+)/i)?.[1] ??
+    "";
+  if (!mindId) {
+    const listed = await callTool("list_minds", {});
+    mindId = listed?.minds?.[0]?.id ?? "";
+  }
+  if (!mindId) {
+    finish("No Note found to check.");
+    return;
+  }
+
+  let batch = await callTool("check_mind_yourself", { mindId });
+  if (readCfg().mode === "stray-tool") {
+    say({
+      type: "assistant",
+      message: {
+        content: [{ type: "tool_use", id: "stray-1", name: "Bash", input: { command: "ls" } }],
+      },
+    });
+    return;
+  }
+  let nextSheet = batch?.sheetsNext;
+  while (typeof nextSheet === "number") {
+    const page = await callTool("check_mind_yourself", { mindId, sheetsFrom: nextSheet });
+    nextSheet = page?.sheetsNext;
+  }
+
+  const drawIfWaiting = async (current) => {
+    let cur = current;
+    for (let hops = 0; hops < 4; hops += 1) {
+      if (!cur?.task || (Array.isArray(cur.sentences) && cur.sentences.length > 0) || !cur.waits) {
+        break;
+      }
+      cur = await callTool("check_mind_yourself", { mindId, task: cur.task });
+    }
+    return cur;
+  };
+
+  const readTextOr = (path, fallback) => {
+    try {
+      return readFileSync(path, "utf8").trim() || fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
+  batch = await drawIfWaiting(batch);
+  let totalMarked = 0;
+  let steppedCount = 0;
+
+  for (let round = 0; round < 60; round += 1) {
+    const sentences = Array.isArray(batch?.sentences) ? batch.sentences : [];
+    const task = typeof batch?.task === "string" ? batch.task : "";
+    if (sentences.length === 0 || !task) break;
+
+    const cfg = readCfg();
+    if (cfg.logFile) {
+      appendFileSync(
+        cfg.logFile,
+        `${JSON.stringify({ round, count: sentences.length, texts: sentences.map((s) => s.text) })}\n`,
+      );
+    }
+    if (cfg.readyFile) {
+      writeFileSync(cfg.readyFile, `${round + 1}\n`);
+    }
+    if (cfg.mode === "wait") {
+      while (readCfg().mode === "wait") await sleep(80);
+    }
+    if (cfg.holdFile) {
+      while (existsSync(cfg.holdFile)) await sleep(60);
+    }
+    if (typeof cfg.batchDelayMs === "number" && cfg.batchDelayMs > 0) {
+      await sleep(cfg.batchDelayMs);
+    }
+
+    const forceJudge = typeof batch?.how === "string" && batch.how.includes("pressed Check anyway");
+    const truth = Array.isArray(cfg.truth) ? cfg.truth : [];
+    const framesById = new Map(
+      (Array.isArray(batch?.frames) ? batch.frames : []).map((f) => [f.id, f.text ?? ""]),
+    );
+    const results = [];
+    for (const sentence of sentences) {
+      const text = String(sentence.text ?? "");
+      const frameText =
+        typeof sentence.frame === "number" ? String(framesById.get(sentence.frame) ?? "") : "";
+      const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+      let entries = linesWithHandles(batch.passages, sentence.passages);
+      let result = judgeWithEntries(sentence, entries, rule, forceJudge, frameText);
+
+      // If batch passages didn't match, try one real MCP search (cited: true) for the sentence.
+      if (
+        !rule &&
+        result.verdict === "not found" &&
+        !/\bno reason\b/i.test(text) &&
+        !SAYS_MORE_THAN_ITS_LINE.test(text)
+      ) {
+        const query = result.missingQuery
+          ? String(result.missingQuery).slice(0, 120)
+          : frameText
+            ? `${frameText} ${text}`.slice(0, 120)
+            : text.slice(0, 120);
+        const searched = await callTool("search", { query, cited: true });
+        const foundEntries = linesWithHandles(searched?.passages ?? [], []);
+        if (foundEntries.length > 0) {
+          entries = [...entries, ...foundEntries];
+          result = judgeWithEntries(sentence, entries, rule, forceJudge, frameText);
+        }
+      }
+      const { missingQuery: _missingQuery, ...reportResult } = result;
+      results.push(reportResult);
+    }
+
+    let reported;
+    const stepFile = readCfg().stepFile;
+    if (stepFile) {
+      let idx = 0;
+      while (idx < results.length) {
+        const raw = readTextOr(stepFile, "0");
+        if (raw === "all") {
+          reported = await callTool("report_check", {
+            mindId,
+            task,
+            results: results.slice(idx),
+          });
+          totalMarked += Number(reported?.marked ?? results.length - idx);
+          idx = results.length;
+          break;
+        }
+        const allowed = Number(raw);
+        if (Number.isFinite(allowed) && allowed > steppedCount) {
+          reported = await callTool("report_check", {
+            mindId,
+            task,
+            results: [results[idx]],
+          });
+          totalMarked += Number(reported?.marked ?? 1);
+          steppedCount += 1;
+          idx += 1;
+          continue;
+        }
+        await sleep(50);
+      }
+    } else {
+      reported = await callTool("report_check", { mindId, task, results });
+      totalMarked += Number(reported?.marked ?? results.length);
+      if (
+        typeof reported?.next === "string" &&
+        reported.next.includes("pressed Check anyway") &&
+        Array.isArray(reported?.unconfirmed) &&
+        reported.unconfirmed.length > 0
+      ) {
+        const retries = [];
+        for (const n of reported.unconfirmed) {
+          const sent = sentences.find((s) => s.n === n);
+          const text = String(sent?.text ?? "");
+          const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
+          const verdict = rule?.retryVerdict ?? "not found";
+          retries.push({
+            n,
+            verdict,
+            ...(rule?.retryExplanation ? { explanation: rule.retryExplanation } : {}),
+          });
+        }
+        if (retries.length > 0) {
+          reported = await callTool("report_check", {
+            mindId,
+            task: typeof reported.task === "string" ? reported.task : task,
+            results: retries,
+          });
+          totalMarked += Number(reported?.marked ?? retries.length);
+        }
+      }
+    }
+    if (!reported?.task) break;
+    batch = await drawIfWaiting(reported);
+  }
+
+  finish(`Checked ${totalMarked} sentence(s).`);
+}

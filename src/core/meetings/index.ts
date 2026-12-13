@@ -76,6 +76,7 @@ import { parseFolderChoice } from "../minds";
 import type { Database } from "../storage";
 import {
   listParts,
+  loudness,
   MAX_RECORDING_MS,
   meetingFolder,
   msOf,
@@ -89,7 +90,7 @@ import {
 import { type CandidateReviewScope, candidateReviewUnavailable } from "./candidateReviewLifecycle";
 import type { CaptureHealthRecords } from "./health";
 import type { StoredMeetingSummary } from "./liveSummary";
-import type { FillVersion, Refill } from "./refill";
+import type { StoredMeetingFill } from "./ownAiTemplate";
 import type { SharedScreens } from "./screens";
 import {
   acceptedSummaryCandidates,
@@ -133,14 +134,6 @@ const SWEEP_INTERVAL_MS = 60_000;
 
 const LEVEL_EVERY_MS = 100;
 
-/** Loudness from 0 to 1 for samples: their RMS on a scale where quiet speech is about a third. */
-function loudness(samples: Int16Array): number {
-  let sum = 0;
-  for (const sample of samples) sum += sample * sample;
-  const rms = Math.sqrt(sum / Math.max(1, samples.length)) / 32768;
-  return Math.min(1, Math.sqrt(rms * 8));
-}
-
 type EndedBy = "pause" | "stop" | "sleep" | "interrupted";
 
 /** One stretch recorded. `durationMs` is null while it lasts. */
@@ -180,11 +173,7 @@ const COLUMNS =
   "id, mind_id, kind, status, paused_by, system_audio, periods, started_at, stopped_at, audio_expires_at, audio_kept_at, audio_deleted_at, fill, summary, summary_corrections, edited_summary_content, writeup_template_id, last_transcript_action_id, transcript_document_id, purged_at, created_at, updated_at";
 
 /** A Meeting's fill as stored: as the API has it, and the ids of the Blocks it added, for Undo. */
-export interface StoredFill extends FillVersion {
-  /** The initial note is still being prepared and has not entered the write to the Mind. */
-  unwritten?: true;
-  refill?: Refill;
-}
+export type StoredFill = StoredMeetingFill;
 
 function storedSummaryOf(row: Pick<MeetingRow, "summary">): StoredSummaryWithReview | null {
   return row.summary ? (JSON.parse(row.summary) as StoredSummaryWithReview) : null;
@@ -448,7 +437,7 @@ export function createMeetings(options: MeetingsOptions) {
   function fillOf(row: MeetingRow): MeetingFill | null {
     const stored = storedFillOf(row);
     if (!stored) return null;
-    const { refill, unwritten: _unwritten, ...latest } = stored;
+    const { refill, unwritten: _unwritten, ownAiTemplates: _ownAi, ...latest } = stored;
     const {
       blocks,
       fingerprints: _fingerprints,
@@ -1387,6 +1376,8 @@ export function createMeetings(options: MeetingsOptions) {
         changed();
         throw error;
       }
+      if (before.paused_by === "interrupted")
+        transcripts?.markInterruption(row.id, period.offsetMs, "interrupted");
       log.info("meeting.resumed", { meetingId: row.id, afterStop: stopped });
       changed();
       return toMeeting(rowOf(row.id));
@@ -1968,6 +1959,8 @@ export function createMeetings(options: MeetingsOptions) {
       };
       save(row.id, { periods: JSON.stringify([...periods, period]) });
       begin(rowOf(row.id), period);
+      if (periods.at(-1)?.endedBy === "sleep")
+        transcripts?.markInterruption(row.id, period.offsetMs, "sleep");
       log.info("meeting.awake", { meetingId: row.id });
       changed();
     },

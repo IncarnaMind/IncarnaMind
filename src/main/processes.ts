@@ -16,8 +16,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import crossSpawn from "cross-spawn";
 import type { ProcessLauncher } from "../core";
+import { spawnTrackedChild } from "./hostedProcessTree";
 
 export type Environment = Record<string, string>;
 
@@ -338,33 +338,7 @@ export function createProcessLauncher(environment: () => Promise<Environment>): 
         const inherited = Object.entries(await environment()).filter(([name]) => !omitEnv?.(name));
         env = { ...Object.fromEntries(inherited), ...options.env };
       }
-      return new Promise<ChildProcess>((resolve, reject) => {
-        let child: ChildProcess;
-        try {
-          child = crossSpawn(command, [...args], {
-            cwd: options.cwd,
-            env,
-            stdio: "pipe",
-            windowsHide: true,
-            detached: options.processGroup === true && process.platform !== "win32",
-          });
-        } catch (error) {
-          reject(error);
-          return;
-        }
-        const onError = (error: Error) => {
-          child.off("spawn", onSpawn);
-          reject(error);
-        };
-        const onSpawn = () => {
-          child.off("error", onError);
-          // Later errors go to the caller's listeners; an unheard one mustn't crash the app.
-          child.on("error", () => undefined);
-          resolve(child);
-        };
-        child.once("error", onError);
-        child.once("spawn", onSpawn);
-      });
+      return spawnTrackedChild(command, args, env, options);
     },
   };
 }

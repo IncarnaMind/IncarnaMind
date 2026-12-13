@@ -72,7 +72,7 @@ async function ask(window: Page, text: string): Promise<void> {
 
 test("a Skill script asks first with an approval card: Allow once runs it, and the Answer finishes with its output in a card", async () => {
   const folder = await writeGreeterSkill();
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await importSkill(window, folder);
@@ -131,7 +131,7 @@ test("a Skill script asks first with an approval card: Allow once runs it, and t
 
 test("Always run shows a risk warning first; confirmed, the Skill's scripts run without asking until revoked in Settings, and the switch turns scripts off", async () => {
   const folder = await writeGreeterSkill();
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await importSkill(window, folder);

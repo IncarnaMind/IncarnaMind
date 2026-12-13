@@ -1,7 +1,7 @@
 import { autoUpdate } from "@floating-ui/dom";
 import { type Editor, isMacOS } from "@tiptap/core";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -23,9 +23,29 @@ import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
 import { type ChangeBarBox, footBarPlace } from "./changeBarPlace";
-import { setSelectedCardIds } from "./changeCardDecorations";
-import { type ChangeCardGroup, describeAppliedChange, groupChangeCards } from "./changeCards";
+import {
+  changeCardMarksKey,
+  groupChangeCardsIn,
+  setSelectedCardIds,
+  setShortcutTargetIds,
+  setSteppedCardIds,
+  shortcutProposalIdsIn,
+} from "./changeCardDecorations";
+import { type ChangeCardGroup, describeAppliedChange } from "./changeCards";
 import { useAppliedChangeRecord, useChangeCardsLayout } from "./changeCardsLayout";
+import {
+  type CardSnapshot,
+  clearResolvedAdvanceTarget,
+  focusProposal,
+  resolveCardsAndAdvance,
+  resolvedAdvanceTargetOf,
+  resolveSteppedCard,
+} from "./changeStepper";
+import { undoStackOf } from "./editorUndo";
+import { pendingDomSelection } from "./heldSelection";
+
+export { focusProposal };
+
 import {
   clearHovered,
   editorDoc,
@@ -33,7 +53,6 @@ import {
   type PendingProposal,
   pendingAtSelection,
   pendingIn,
-  shownProposal,
   theirChange,
 } from "./proposalReview";
 import { redrawProposalRewrites, toggleProposalOriginal } from "./proposalRewrites";
@@ -45,67 +64,6 @@ const spokenText = (text: string) => {
   const flat = text.replace(/￼/g, " ").replace(/\s+/g, " ").trim();
   return flat.length > SPOKEN_CHARACTERS ? `${flat.slice(0, SPOKEN_CHARACTERS - 1)}…` : flat;
 };
-
-function visibleProposalTarget(
-  editor: Editor,
-  proposal: Pick<PendingProposal, "from" | "to" | "ranges">,
-): {
-  range: PendingProposal["ranges"][number] | Pick<PendingProposal, "from" | "to">;
-  pos: number;
-} {
-  const { doc } = editor.state;
-  const ranges = proposal.ranges.length > 0 ? proposal.ranges : [proposal];
-  for (const range of ranges) {
-    if ("node" in range && range.node) {
-      return { range, pos: Math.max(0, Math.min(range.from, doc.content.size)) };
-    }
-    let found: number | null = null;
-    doc.nodesBetween(range.from, range.to, (node, nodePos) => {
-      if (found !== null) return false;
-      if (!node.isText) return true;
-      const start = Math.max(nodePos, range.from);
-      const end = Math.min(nodePos + node.nodeSize, range.to);
-      const probe = start < end ? start + 1 : start;
-      const dom = editor.view.domAtPos(probe).node;
-      const element = dom instanceof Element ? dom : dom.parentElement;
-      if (element && element.getClientRects().length > 0) {
-        found = start;
-        return false;
-      }
-      return true;
-    });
-    if (found !== null) return { range, pos: found };
-  }
-  const first = ranges[0] ?? proposal;
-  return { range: first, pos: Math.max(0, Math.min(first.from, doc.content.size)) };
-}
-
-/** Places the cursor in `proposal`, scrolls it into view, and optionally focuses the editor. */
-export function focusProposal(
-  editor: Editor,
-  proposal: Pick<PendingProposal, "from" | "to" | "ranges">,
-  { focusEditor = true }: { focusEditor?: boolean } = {},
-): void {
-  if (editor.isDestroyed) return;
-  const { doc } = editor.state;
-  const { range: first, pos } = visibleProposalTarget(editor, proposal);
-  const node = doc.nodeAt(pos);
-  const selection =
-    "node" in first && first.node && node
-      ? node.isAtom || !node.isTextblock
-        ? NodeSelection.create(doc, pos)
-        : TextSelection.near(doc.resolve(Math.min(pos + 1, doc.content.size)))
-      : TextSelection.near(doc.resolve(pos));
-  if (focusEditor) editor.view.focus();
-  editor.view.dispatch(editor.state.tr.setSelection(selection));
-  const scroller = editor.view.dom.closest<HTMLElement>(".mind-scroller");
-  if (scroller) {
-    const coords = editor.view.coordsAtPos(selection.from);
-    const view = scroller.getBoundingClientRect();
-    const targetY = view.top + view.height * 0.35;
-    scroller.scrollTop += coords.top - targetY;
-  }
-}
 
 export function ProposalBars({
   editor,
@@ -454,18 +412,66 @@ function WaitingChangesFootBar({
   const t = useT();
   const language = useLanguage();
   const bar = useRef<HTMLDivElement>(null);
-  const lastActiveId = useRef<string | null>(null);
+  const [steppedId, setSteppedId] = useState<string | null>(null);
+  const prevSelectedId = useRef<string | null>(null);
+  const prevCards = useRef<readonly CardSnapshot[]>([]);
+  const seenIds = useRef<Set<string>>(new Set());
+  const undoPopped = useRef(false);
+  const userSelectionAfterDoc = useRef(false);
   const beside = useChangeCardsLayout((state) => state.byMind[mindId]?.beside ?? false);
   const appliedRecord = useAppliedChangeRecord(doc);
+
+  useEffect(() => {
+    prevCards.current = [];
+    seenIds.current = new Set();
+    undoPopped.current = false;
+    userSelectionAfterDoc.current = false;
+    const onTransaction = ({ transaction }: { transaction: Editor["state"]["tr"] }) => {
+      if (transaction.docChanged) {
+        userSelectionAfterDoc.current = false;
+        return;
+      }
+      const syncMeta = transaction.getMeta(ySyncPluginKey) as
+        | { isChangeOrigin?: boolean }
+        | undefined;
+      if (
+        transaction.selectionSet &&
+        !transaction.getMeta(changeCardMarksKey) &&
+        !syncMeta?.isChangeOrigin
+      ) {
+        userSelectionAfterDoc.current = true;
+      }
+    };
+    editor.on("transaction", onTransaction);
+    const stack = undoStackOf(editor);
+    if (!stack)
+      return () => {
+        editor.off("transaction", onTransaction);
+      };
+    const onPopped = (event: { type: "undo" | "redo" }) => {
+      if (event.type === "undo") {
+        undoPopped.current = true;
+        queueMicrotask(() => {
+          undoPopped.current = false;
+        });
+      }
+    };
+    stack.on("stack-item-popped", onPopped);
+    return () => {
+      editor.off("transaction", onTransaction);
+      stack.off("stack-item-popped", onPopped);
+    };
+  }, [editor]);
 
   const state = useEditorState({
     editor,
     selector: ({ editor: current }): FootState => {
+      const all = pendingIn(current.state);
       const waiting: PendingProposal[] = [];
       const agentNames: string[] = [];
       let allAgents = true;
       let stale = false;
-      for (const each of pendingIn(current.state)) {
+      for (const each of all) {
         if (each.theirs) continue;
         waiting.push(each);
         stale ||= each.outOfDate;
@@ -473,11 +479,16 @@ function WaitingChangesFootBar({
         if (agent === null) allAgents = false;
         else if (!agentNames.includes(agent)) agentNames.push(agent);
       }
-      const cards = groupChangeCards(current.state.doc, waiting);
-      const selected = pendingAtSelection(current.state).find((each) => !each.theirs) ?? null;
-      const active = selected ?? shownProposal(current.state);
+      const cards = groupChangeCardsIn(current.state, all).filter((card) => !card.theirs);
+      // Only the caret entering a waiting change moves the stepper, never pointer hover (#4226).
+      const atSel = pendingAtSelection(current.state);
+      const shortcutIds = shortcutProposalIdsIn(current.state);
+      const selected =
+        atSel.find((each) => !each.theirs && shortcutIds.includes(each.id)) ??
+        atSel.find((each) => !each.theirs) ??
+        null;
       const activeCard =
-        active && !active.theirs ? cards.find((card) => card.ids.includes(active.id)) : null;
+        selected && !selected.theirs ? cards.find((card) => card.ids.includes(selected.id)) : null;
       return {
         waiting,
         cards,
@@ -489,10 +500,60 @@ function WaitingChangesFootBar({
     },
   });
 
-  if (state.activeId !== null) lastActiveId.current = state.activeId;
+  const stepped = resolveSteppedCard({
+    cards: state.cards,
+    prevCards: prevCards.current,
+    seenIds: seenIds.current,
+    steppedId,
+    activeId: state.activeId,
+    prevActiveId: prevSelectedId.current,
+    undoPopped: undoPopped.current,
+    advancedId: resolvedAdvanceTargetOf(editor),
+  });
+  const clickedIndex =
+    stepped.restoredCard && userSelectionAfterDoc.current && state.activeId !== null
+      ? state.cards.findIndex((card) => card.id === state.activeId)
+      : -1;
+  const resolvedCurrentId =
+    clickedIndex >= 0 ? (state.cards[clickedIndex]?.id ?? stepped.currentId) : stepped.currentId;
+  const activeIndex = clickedIndex >= 0 ? clickedIndex : stepped.activeIndex;
+  const restoredCard = clickedIndex >= 0 ? null : stepped.restoredCard;
+
   // Wide mode with 1-2 cards needs no bar (the cards say everything); 3+ cards, or 2+ in narrow
   // mode where cards fold out of the margin, keep Accept all / Reject all and stepping in reach (#3655).
   const visible = state.cards.length >= 3 || (!beside && state.cards.length >= 2);
+  const narrow = !beside;
+
+  useLayoutEffect(() => {
+    prevSelectedId.current = state.activeId;
+    prevCards.current = state.cards.map((card) => ({ id: card.id, ids: card.ids }));
+    for (const card of state.cards) {
+      for (const id of card.ids) seenIds.current.add(id);
+    }
+    undoPopped.current = false;
+    clearResolvedAdvanceTarget(editor);
+    if (resolvedCurrentId !== steppedId) setSteppedId(resolvedCurrentId);
+    const pendingSel = editor.isDestroyed ? null : pendingDomSelection(editor);
+    if (pendingSel) {
+      editor.view.dispatch(editor.state.tr.setSelection(pendingSel).setMeta("addToHistory", false));
+    }
+    const keepUserSelection =
+      userSelectionAfterDoc.current ||
+      pendingSel !== null ||
+      (!editor.isDestroyed && !editor.state.selection.empty);
+    userSelectionAfterDoc.current = false;
+    if (restoredCard && !editor.isDestroyed && !keepUserSelection) {
+      clearHovered(editor);
+      focusProposal(editor, restoredCard);
+      setShortcutTargetIds(editor, restoredCard.ids);
+      if (!narrow) setSelectedCardIds(editor, restoredCard.ids);
+    }
+  }, [editor, narrow, resolvedCurrentId, restoredCard, state.activeId, state.cards, steppedId]);
+  const steppedIdsKey = visible ? (state.cards[activeIndex]?.ids.join("\0") ?? "") : "";
+  useLayoutEffect(() => {
+    setSteppedCardIds(editor, steppedIdsKey ? steppedIdsKey.split("\0") : []);
+    return () => setSteppedCardIds(editor, []);
+  }, [editor, steppedIdsKey]);
   useUnifiedTopAttr(
     editor,
     "data-unified-top-foot",
@@ -502,19 +563,35 @@ function WaitingChangesFootBar({
 
   if (!visible) return null;
 
-  const currentId = state.activeId ?? lastActiveId.current;
-  const foundIndex = currentId ? state.cards.findIndex((each) => each.id === currentId) : -1;
-  const activeIndex = foundIndex >= 0 ? foundIndex : 0;
   const count = state.cards.length;
 
   const step = (delta: -1 | 1) => {
     const nextIndex = (activeIndex + delta + count) % count;
     const target = state.cards[nextIndex];
     if (!target) return;
-    lastActiveId.current = target.id;
+    setSteppedId(target.id);
     clearHovered(editor);
     focusProposal(editor, target);
-    setSelectedCardIds(editor, target.ids);
+    setShortcutTargetIds(editor, target.ids);
+    setSteppedCardIds(editor, target.ids);
+    if (!narrow) setSelectedCardIds(editor, target.ids);
+  };
+
+  const resolveCurrent = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
+    if (repeated(event.nativeEvent)) return;
+    const target = state.cards[activeIndex];
+    if (!target) return;
+    const waitingIds = new Set(state.waiting.map((each) => each.id));
+    const rangeIds = !editor.state.selection.empty
+      ? shortcutProposalIdsIn(editor.state).filter((id) => waitingIds.has(id))
+      : [];
+    const ids = rangeIds.length > 0 ? rangeIds : target.ids;
+    const { resolved, nextCard } = resolveCardsAndAdvance(editor, mindId, ids, outcome);
+    if (!resolved) {
+      setSteppedId(target.id);
+      return;
+    }
+    setSteppedId(nextCard?.id ?? null);
   };
 
   const resolveAll = (event: ReactMouseEvent, outcome: "accept" | "reject") => {
@@ -537,7 +614,7 @@ function WaitingChangesFootBar({
   };
 
   const fromLabel =
-    state.agents.length > 0
+    !narrow && state.agents.length > 0
       ? t("proposal.foot.from", { names: namesList(state.agents, language) })
       : null;
 
@@ -548,6 +625,7 @@ function WaitingChangesFootBar({
       role="region"
       aria-label={t("proposal.foot.label")}
       data-testid="changes-foot-bar"
+      data-narrow={narrow || undefined}
       className="changes-foot-bar"
       onKeyDown={onKeyDown}
       style={{ visibility: "hidden" }}
@@ -565,7 +643,10 @@ function WaitingChangesFootBar({
           <ChevronLeftLineIcon className="change-bar-icon" />
         </button>
         <span data-testid="changes-foot-position" className="changes-foot-position">
-          {t("proposal.foot.position", { index: activeIndex + 1, count })}
+          {t(narrow ? "proposal.foot.positionCompact" : "proposal.foot.position", {
+            index: activeIndex + 1,
+            count,
+          })}
         </span>
         <button
           type="button"
@@ -579,6 +660,31 @@ function WaitingChangesFootBar({
           <ChevronRightLineIcon className="change-bar-icon" />
         </button>
       </div>
+      {narrow && (
+        <>
+          <div className="change-bar-actions">
+            <button
+              type="button"
+              data-testid="changes-foot-reject"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => resolveCurrent(event, "reject")}
+              className="change-bar-btn change-bar-btn--quiet"
+            >
+              {t("proposal.reject")}
+            </button>
+            <button
+              type="button"
+              data-testid="changes-foot-accept"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => resolveCurrent(event, "accept")}
+              className="change-bar-btn change-bar-btn--primary"
+            >
+              {t("proposal.accept")}
+            </button>
+          </div>
+          <span aria-hidden="true" className="changes-foot-sep" />
+        </>
+      )}
       {fromLabel && (
         <span data-testid="changes-foot-from" className="changes-foot-from" title={fromLabel}>
           {fromLabel}
@@ -609,7 +715,7 @@ function WaitingChangesFootBar({
           title={state.stale ? t("proposal.acceptAll.outOfDate") : undefined}
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => resolveAll(event, "accept")}
-          className="change-bar-btn change-bar-btn--primary"
+          className={`change-bar-btn ${narrow ? "change-bar-btn--quiet" : "change-bar-btn--primary"}`}
         >
           {t("proposal.acceptAll")}
         </button>

@@ -10,13 +10,15 @@ import { describe, expect, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
 import { RATE_LIMIT_PAUSE } from "../../src/core/tags/rateLimit";
 import { RETRY_WAIT_MS } from "../../src/core/tags/transient";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { type Clock, heldClock } from "../helpers/heldClock";
 import { proposedFor } from "../helpers/library";
 import { scriptedModels } from "../helpers/models";
 import { type ScriptedChat, scriptedChat } from "../helpers/scriptedChat";
 import { waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const LOCAL = { kind: "ollama", modelId: "local-model" } as const;
 

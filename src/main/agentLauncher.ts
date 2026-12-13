@@ -36,7 +36,7 @@ export function launcherScript(program: string, shim: string): string {
     '  echo "IncarnaMind isn\'t open. Open it, then try again. / IncarnaMind 没有打开。打开它后再试。" >&2',
     "  exit 1",
     "fi",
-    'ELECTRON_RUN_AS_NODE=1 exec "$program" "$shim"',
+    'ELECTRON_RUN_AS_NODE=1 exec "$program" "$shim" "$@"',
     "",
   ].join("\n");
 }

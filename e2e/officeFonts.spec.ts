@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -60,8 +61,7 @@ test("a Word page's Office faces are the viewer's alone, and the app's own font 
     }),
   );
   await addDocuments(window, [file]);
-  const row = window.getByTestId("document-list-item").filter({ hasText: "Office faces" });
-  await pointAndClick(window, row.getByTestId("open-document"));
+  await openDocumentFromAll(window, "Office faces");
   const viewer = window.getByTestId("viewer");
   await expect(viewer.getByText("Segoe UI memo")).toBeVisible();
 
@@ -121,13 +121,7 @@ test("a Word file whose font comes only from its theme is drawn with the viewer'
     }),
   );
   await addDocuments(window, [file]);
-  await pointAndClick(
-    window,
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Theme font" })
-      .getByTestId("open-document"),
-  );
+  await openDocumentFromAll(window, "Theme font");
   const viewer = window.getByTestId("viewer");
   await expect(viewer.getByText("Theme font memo")).toBeVisible();
   const drawn = await fontsDrawing(window, '[data-testid="viewer"] .docx-view p');

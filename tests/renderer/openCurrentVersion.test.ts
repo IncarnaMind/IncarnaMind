@@ -35,6 +35,7 @@ beforeAll(async () => {
     incarnamind: bridge,
     matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
     innerWidth: 1440,
+    location: { search: "?testAssistantPanel=1" },
   };
   opened = await import("../../src/renderer/src/openCited");
   store = await import("../../src/renderer/src/store");

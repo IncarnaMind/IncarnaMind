@@ -142,7 +142,9 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
     .getByTestId("agent-client")
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-client")));
   expect([...foundPrograms, ...missingPrograms, ...listed].sort()).toEqual(
-    AGENT_CLIENT_DEFINITIONS.map((each) => each.id).sort(),
+    AGENT_CLIENT_DEFINITIONS.map((each) => each.id)
+      .filter((id) => id !== "custom-acp")
+      .sort(),
   );
   await expect(settings.getByTestId("ai-use-model")).toHaveCount(0);
   for (const row of MODEL_ROWS) await expect(settings.getByTestId(row), row).toHaveCount(0);

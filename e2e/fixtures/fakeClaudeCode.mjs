@@ -83,6 +83,13 @@
 // many messages, and never ends.
 // Each run of a Note's conversation notes the folder it runs in, a line of "cwds" beside the mode
 // file, as the fakes of Codex and OpenCode do (#3959).
+// A check whose model names a Tool without its server's prefix (#4348), which Claude Code refuses
+// itself as a tool it doesn't have: "check-bare" calls report_check bare before each report, then
+// as "check" does; "check-bare-loop" calls it bare again and again and never reports;
+// "check-bare-between" calls it bare, then check_mind_yourself right, again and again;
+// "check-bare-ran" calls it bare and answers as a tool that ran would, then waits for ever;
+// "check-call:<name>" starts a call to <name>, then waits for ever, so only a run stopped as that
+// call starts ends.
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -346,6 +353,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   turns = 0;
   if (modeFile !== "") {
     appendFileSync(`${modeFile}.requests`, "request\n");
+    appendFileSync(
+      `${modeFile}.prompts`,
+      `${JSON.stringify(String(message.message?.content ?? ""))}\n`,
+    );
     if (own) appendFileSync(`${modeFile}.modes`, `turn ${permission}\n`);
   }
   for (let next = message; next; next = pending.shift()) {
@@ -1200,6 +1211,21 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "search-default") {
+      const res = await agent.callTool({ name: "search", arguments: { query: "beacon" } });
+      const passages = res?.structuredContent?.passages ?? [];
+      const docs = [
+        ...new Set(passages.map((p) => String(p.document ?? p.documentName ?? ""))),
+      ].filter(Boolean);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: `SEARCH_DEFAULT_DOCS: ${docs.join(", ") || "none"}`,
+      });
+      return;
+    }
     if (mode === "explain" || mode === "explain-gated") {
       if (mode === "explain-gated") await gate(1);
       await agent.close();
@@ -1392,6 +1418,102 @@ async function run(message) {
       end(chinese ? "我已把笔记缩短。" : "I made the note shorter.");
       return;
     }
+    if (mode.startsWith("order-")) {
+      const other = readOr(`${modeFile}.other`, "");
+      const failedResult = {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        result: "API Error: 529 Overloaded",
+      };
+      const appendWrite = async (target, text) => {
+        const read = await use("read_mind", { mindId: target, named: true });
+        const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
+          Number(each[1]),
+        );
+        return use("propose_changes", {
+          mindId: target,
+          version: read?.version,
+          changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
+        });
+      };
+      const finish = async (failed) => {
+        await agent.close();
+        if (failed) say(failedResult);
+        else say({ type: "result", subtype: "success", is_error: false, result: "I wrote it." });
+      };
+      if (mode === "order-one") {
+        await appendWrite(mindId, "Order write 1.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-three") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order write 2.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 3.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-one") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-two") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 2.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-gated-three") {
+        await gate(1);
+        await appendWrite(mindId, "Order write 1.");
+        await gate(2);
+        await appendWrite(mindId, "Order write 2.");
+        await gate(3);
+        await appendWrite(mindId, "Order write 3.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-one-fail") {
+        await appendWrite(mindId, "Order write 1.");
+        await finish(true);
+        return;
+      }
+      if (mode === "order-two-fail") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order write 2.");
+        await finish(true);
+        return;
+      }
+      if (mode === "order-two-notes") {
+        await appendWrite(mindId, "Order A write 1.");
+        await appendWrite(other, "Order B write 1.");
+        await gate(1);
+        await appendWrite(mindId, "Order A write 2.");
+        await appendWrite(other, "Order B write 2.");
+        await finish(false);
+        return;
+      }
+      if (mode === "order-add-strike") {
+        await appendWrite(mindId, "Order write 1.");
+        await gate(1);
+        const read2 = await use("read_mind", { mindId, named: true });
+        await use("propose_changes", {
+          mindId,
+          version: read2?.version,
+          changes: [{ paragraph: "¶1", text: "Typed before AI, now fixed by the AI." }],
+        });
+        await finish(false);
+        return;
+      }
+    }
     if (mode === "summary-two") {
       const told = [];
       // Each change at the Note's end, as the instructions say for a note with named paragraphs.
@@ -1525,7 +1647,59 @@ async function run(message) {
     });
     return;
   }
+  const slip = (name, refused = true) => {
+    const id = `slip-${turns}-${++toolNumber}`;
+    const block = { type: "tool_use", id, name, input: {} };
+    say({
+      type: "stream_event",
+      event: { type: "content_block_start", index: 0, content_block: block },
+    });
+    say({ type: "assistant", message: { content: [{ ...block, input: { mindId } }] } });
+    say({
+      type: "user",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: refused,
+            content: refused
+              ? `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`
+              : "Reported.",
+          },
+        ],
+      },
+    });
+  };
+  if (mode.startsWith("check-call:")) {
+    const name = mode.slice("check-call:".length);
+    say({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "tool_use", id: "stray", name, input: {} },
+      },
+    });
+    await new Promise(() => {});
+  }
   const given = await use("check_mind_yourself", { mindId });
+  if (mode === "check-bare-loop") {
+    for (;;) {
+      slip("report_check");
+      await sleep(20);
+    }
+  }
+  if (mode === "check-bare-between") {
+    for (;;) {
+      slip("report_check");
+      await use("check_mind_yourself", { mindId });
+    }
+  }
+  if (mode === "check-bare-ran") {
+    slip("report_check", false);
+    await new Promise(() => {});
+  }
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
   // A Note's check gives its sentences a few at a time: each report brings the next ones (#3946).
@@ -1534,6 +1708,7 @@ async function run(message) {
     let at = 0;
     do {
       const sentences = batch.sentences ?? [];
+      if (mode === "check-bare") slip("report_check");
       batch = await use("report_check", {
         mindId,
         task: batch.task,

@@ -68,6 +68,7 @@ import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
 import { createUtilityProcessEmbedder } from "./embedder";
+import { isInHostedProcessTree } from "./hostedProcessTree";
 import { summarizeWithMeetingAgent } from "./meetingSummaryAgent";
 import { createElectronAudioCapture } from "./meetings/capture";
 import { type CaptureWindows, createCaptureWindows } from "./meetings/captureWindow";
@@ -91,6 +92,11 @@ import { createUtilityProcessTextRecognizer } from "./scanReader";
 import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFile";
 import { createUtilityProcessSeparator } from "./speakerSeparator";
 import { createSystemCalendar } from "./systemCalendar";
+import {
+  hasTestOwnAiCommand,
+  readTestOwnAiCommands,
+  wrapTestMeetingSummaryAgent,
+} from "./testOwnAiEnv";
 import { createUtilityProcessTranscriber } from "./transcriber";
 import { createPostHogSender } from "./usageData";
 import { systemUserName } from "./userName";
@@ -190,28 +196,13 @@ const testOllamaApp =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OLLAMA_APP : undefined;
 
 /**
- * Test-only launch flag: the command that stands in for the User's Claude Code in a check run in the
- * background. Without it a test build runs none, so no test starts the computer's own `claude`.
- */
-const testOwnAi = import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_AI : undefined;
-/**
  * Test-only launch flag: how long, in ms, the stand-in may send nothing before its run stops as
  * stalled, so a spec sees the stopped line without waiting three minutes.
  */
 const testOwnAiStallMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_STALL_MS ?? 0) : 0;
-/** Test-only launch flag: the same for the User's Codex (#3639), so no test starts the computer's own `codex`. */
-const testOwnCodex =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_CODEX : undefined;
-/** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
-const testOwnOpenCode =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
-/** Test-only launch flag: the same for the User's Qwen Code (#4049). */
-const testOwnQwen =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_QWEN : undefined;
-/** Test-only launch flag: the same for the User's Kimi Code (#4049). */
-const testOwnKimi =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_KIMI : undefined;
+/** Test-only launch flags: stand-in CLI paths so no test starts the computer's own AIs. */
+const testOwnAiCommands = import.meta.env.MODE === "test" ? readTestOwnAiCommands(process.env) : {};
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
@@ -1290,6 +1281,7 @@ export async function createElectronAdapters(
         dataFolder: app.getPath("userData"),
       }),
       shimScript: join(__dirname, "agentShim.js"),
+      isHostedDescendant: isInHostedProcessTree,
       version: app.getVersion(),
       openLink: openAgentLink,
       applications:
@@ -1298,7 +1290,10 @@ export async function createElectronAdapters(
       ...testAgentCallHold(),
     },
     embedder: createUtilityProcessEmbedder({ fake: fakeEmbedder }),
-    summarizeWithMeetingAgent,
+    summarizeWithMeetingAgent:
+      import.meta.env.MODE === "test"
+        ? wrapTestMeetingSummaryAgent(summarizeWithMeetingAgent, testOwnAiCommands)
+        : summarizeWithMeetingAgent,
     ...(import.meta.env.MODE !== "test"
       ? {
           ownAi: createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders }),
@@ -1312,19 +1307,18 @@ export async function createElectronAdapters(
           }),
         }
       : {
-          ...((testOwnAi ||
-            testOwnCodex ||
-            testOwnOpenCode ||
-            testOwnQwen ||
-            testOwnKimi ||
-            testOwnAiInstalledMs > 0) && {
+          ...((hasTestOwnAiCommand(testOwnAiCommands) || testOwnAiInstalledMs > 0) && {
             ownAi: (() => {
               const runner = createOwnAiWhenPlaced(ownAiPlaces, {
-                command: testOwnAi ?? null,
-                codexCommand: testOwnCodex ?? null,
-                opencodeCommand: testOwnOpenCode ?? null,
-                qwenCommand: testOwnQwen ?? null,
-                kimiCommand: testOwnKimi ?? null,
+                command: testOwnAiCommands.command ?? null,
+                codexCommand: testOwnAiCommands.codexCommand ?? null,
+                opencodeCommand: testOwnAiCommands.opencodeCommand ?? null,
+                qwenCommand: testOwnAiCommands.qwenCommand ?? null,
+                kimiCommand: testOwnAiCommands.kimiCommand ?? null,
+                antigravityCommand: testOwnAiCommands.antigravityCommand ?? null,
+                geminiCommand: testOwnAiCommands.geminiCommand ?? null,
+                gooseCommand: testOwnAiCommands.gooseCommand ?? null,
+                extraSearchFolders: cliFolders,
                 ...(testOwnAiStallMs > 0 && {
                   stallMs: testOwnAiStallMs,
                   codexStallMs: testOwnAiStallMs,

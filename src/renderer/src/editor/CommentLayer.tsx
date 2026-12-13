@@ -571,9 +571,10 @@ export function CommentCard({
               <Popover
                 anchor={menuButton.current}
                 placement="bottom-end"
+                role="menu"
                 onDismiss={() => setMenuOpen(false)}
               >
-                <div role="menu" className="comment-menu">
+                <div className="comment-menu">
                   {comment.author === null && (
                     <button
                       type="button"

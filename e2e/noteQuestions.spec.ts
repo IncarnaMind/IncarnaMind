@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { CoreBridge } from "../src/core/api";
 import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
 import type { TestHooks } from "../src/shared/testHooks";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxOf,
@@ -21,7 +22,7 @@ import {
   secondWindow,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 import {
@@ -39,6 +40,8 @@ import {
  * Stop with it open; and IncarnaMind closed with it open. With the stand-in for Claude Code (no
  * model, no key). Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
+
+test.describe.configure({ mode: "parallel" });
 
 let dataDir: string;
 let sources: string;
@@ -160,14 +163,7 @@ async function harbourNotes(window: Page): Promise<{ mindId: string; otherId: st
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -985,7 +981,7 @@ async function conversationInColumn(app: ElectronApplication, window: Page) {
   const card = await ask(window, "ask-command", "Check the late crossings and save a table");
   await pointAndClick(window, card.getByTestId("own-ask-deny"));
   await ended(window, mindId, before);
-  await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+  await toggleConversationFromPageMenu(window, group(window));
   await fromConversationMenu(window, group(window), "conversation-move-left");
   return { mindId, column: window.getByTestId("note-column") };
 }
@@ -4588,7 +4584,7 @@ test("a question asked with the conversation folded shows whole once the convers
     await window.keyboard.type("What does the harbour plan add?");
     await window.keyboard.press("Enter");
     await ended(window, mindId, before);
-    await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group(window));
     await fromConversationMenu(window, group(window), "conversation-move-left");
     const column = window.getByTestId("note-column");
     await fromConversationMenu(window, column, "note-column-close");
@@ -4599,7 +4595,7 @@ test("a question asked with the conversation folded shows whole once the convers
     await ask(window, "ask-web", "What does the harbour's notice about the ramp works say?");
     await setWindowSize(app, window, 900, 760);
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(760);
-    await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group(window));
     await expect(column).toHaveCount(0);
     const card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
     await expect(card).toBeVisible();
@@ -4675,15 +4671,10 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await shot(window, "card-auto-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // Elsewhere: the Note's tab and its row carry the dot an approval waiting shows.
+    // Elsewhere: the Note's tab carries the dot an approval waiting shows.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-command", "Count the late crossings");
     await open(window, notes.otherId);
-    const row = window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first();
-    await expect(row.getByTestId("mind-approval")).toHaveAttribute(
-      "aria-label",
-      "Waiting for your approval",
-    );
     await expect(
       window.locator('[data-testid="mind-tab-status"][data-status="waiting-for-approval"]'),
     ).toHaveCount(1);

@@ -99,12 +99,17 @@ function linkedByFollows(
  * Groups waiting Proposals into Change Cards. Proposals from the same request (non-Word, same
  * out-of-date state) belong on one card when linked by `follows`, inside the same top-level Block,
  * or adjacent whole-Block proposals (e.g. a Block replaced by another, or consecutive added Blocks).
+ * When `lockedCards` names card id sets kept separate (the card under review and any card already
+ * split from a newly arriving neighbor, #4263), proposals outside a locked set never merge into it.
  */
 export function groupChangeCards(
   doc: ProseMirrorNode,
   proposals: readonly PendingProposal[],
+  lockedCards?: readonly ReadonlySet<string>[],
 ): ChangeCardGroup[] {
   if (proposals.length === 0) return [];
+  const locks = lockedCards?.filter((set) => set.size > 0) ?? [];
+  const lockOf = (id: string) => locks.find((set) => set.has(id)) ?? null;
   const follows = followsMapIn(doc);
   const groups: { group: ChangeCardGroup; lastBlock: number }[] = [];
 
@@ -112,8 +117,15 @@ export function groupChangeCards(
     const firstBlock = topBlockIndexOf(doc, proposal.from);
     const lastBlock = topBlockIndexOf(doc, Math.max(proposal.from, proposal.to - 1));
     const prev = groups.at(-1);
+    const prevLock =
+      locks.length > 0 && prev !== undefined
+        ? (prev.group.ids.map(lockOf).find((each) => each !== null) ?? null)
+        : null;
+    const propLock = locks.length > 0 ? lockOf(proposal.id) : null;
+    const lockedBoundary = prevLock !== propLock;
     const canJoin =
       prev !== undefined &&
+      !lockedBoundary &&
       !proposal.theirs &&
       !prev.group.theirs &&
       prev.group.request === proposal.request &&

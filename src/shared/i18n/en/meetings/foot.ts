@@ -1,11 +1,13 @@
 export const messages = {
+  "meetings.foot.copied": "Transcript copied",
+  "meetings.foot.copyTranscript": "Copy transcript",
   "meetings.foot.hide": "Hide the Transcript ({keys})",
   "meetings.foot.languageTip": "Languages in the Transcript",
   "meetings.foot.micDenied": "IncarnaMind can’t use your mic",
   "meetings.foot.micEnded": "Your mic stopped",
   "meetings.foot.micMissing": "No mic found",
   "meetings.foot.micSilent": "Your mic isn’t heard",
-  "meetings.foot.pause": "Pause",
+  "meetings.foot.pause": "Pause recording",
   "meetings.foot.resume": "Resume",
   "meetings.foot.resumeTip": "Record more of this meeting",
   "meetings.foot.screen": "Shared screen…",
@@ -16,4 +18,6 @@ export const messages = {
   "meetings.foot.tipClose": "Close",
   "meetings.foot.writeNotes": "Write notes",
   "meetings.foot.writeNotesRequest": "Write the notes from the call",
+  "meetings.foot.writeNotesRequestWithTemplate":
+    "Write the notes from the call using the “{template}” template",
 } as const satisfies Record<string, string>;

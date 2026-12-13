@@ -143,7 +143,7 @@ function pressedWords(view: EditorView, event: MouseEvent): CitedWords | null {
   return null;
 }
 
-function drawnRange(view: EditorView, { from, to }: Range): globalThis.Range {
+export function drawnRange(view: EditorView, { from, to }: Range): globalThis.Range {
   const start = view.domAtPos(from);
   const end = view.domAtPos(to);
   const range = view.dom.ownerDocument.createRange();

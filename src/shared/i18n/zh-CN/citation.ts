@@ -130,6 +130,7 @@ export const messages = {
   "citation.unnumbered.label": "引用：{document}。{badge}",
   "citation.unsupported": "{model} 无法添加引用：这里的内容均未核对",
   "citation.unsupported.choose": "换一个模型",
+  "citation.notUpdated": "未能更新这句话。",
   "citation.update": "更新这句话",
   "citation.updated": "已改为引用新版本",
   "citation.useDocumentWording": "改用文档原文",

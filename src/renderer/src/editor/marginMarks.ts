@@ -132,7 +132,26 @@ export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButto
   return null;
 }
 
-/** The order a check's marks appear in: top to bottom, then left to right within a line. */
-export function revealOrder<T extends { top: number; left: number }>(marks: readonly T[]): T[] {
-  return [...marks].sort((a, b) => a.top - b.top || a.left - b.left);
+/**
+ * Places file-check margin marks left of their block, staggering horizontally by `room` whenever
+ * another placed mark overlaps vertically (`|a.top - b.top| < MARK_HEIGHT`) and horizontally.
+ */
+export function layoutFileMarks<T>(
+  entries: readonly { item: T; top: number; blockLeft: number }[],
+  room: number,
+): { item: T; top: number; left: number }[] {
+  const placed: { item: T; top: number; left: number }[] = [];
+  for (const entry of entries) {
+    let left = Math.round(entry.blockLeft - room);
+    while (
+      placed.some(
+        (other) =>
+          Math.abs(other.top - entry.top) < MARK_HEIGHT && Math.abs(other.left - left) < room,
+      )
+    ) {
+      left -= room;
+    }
+    placed.push({ item: entry.item, top: entry.top, left });
+  }
+  return placed;
 }

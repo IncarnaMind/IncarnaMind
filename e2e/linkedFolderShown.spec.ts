@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { documentInAll } from "./all";
 import {
   addDocuments,
   confirmLink,
@@ -16,9 +17,8 @@ import {
 } from "./app";
 
 /**
- * After linking a folder, the sidebar shows where it is (#763): linking makes its Folder (#3613),
- * in the one list of Folders beside the User's own, in sight, open and washed for a moment, its
- * files in it, sub-folders' too.
+ * After linking a folder, the window shows where it is (#763): linking makes its Folder (#3613),
+ * and All shows that Folder, its files in it, sub-folders' too.
  */
 let dataDir: string;
 let sources: string;
@@ -32,12 +32,12 @@ test.afterEach(async () => {
 });
 
 const WORDS = {
-  en: { folders: "Folders", name: "contracts" },
-  "zh-CN": { folders: "文件夹", name: "contracts" },
+  en: { name: "contracts" },
+  "zh-CN": { name: "contracts" },
 } as const;
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`a folder just linked reveals the sidebar and is in sight in Folders, its row washed and open with its files (${language})`, async () => {
+  test(`a folder just linked reveals the sidebar, and All shows its Folder with its files (${language})`, async () => {
     test.setTimeout(120_000);
     const words = WORDS[language];
     const linked = join(sources, words.name);
@@ -69,31 +69,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await confirmLink(dialog);
 
     await expect(panel).not.toHaveAttribute("data-hidden", "true");
-    // Its Folder comes in the one list of Folders, beside the User's own, with its mark.
-    await expect(window.getByTestId("folders-title")).toHaveText(words.folders);
-    const row = linkedFolderRow(window, words.name);
-    await expect(row).toBeInViewport();
-    await expect(row).toHaveAttribute("data-just-linked", "true");
-    await expect(row.getByTestId("folder-bound")).toBeVisible();
-    await expect(window.getByTestId("folders-section").getByTestId("library-folder")).toHaveCount(
-      2,
-    );
-    // A moment later the wash is gone, and the row stays where it was.
-    await expect(row).not.toHaveAttribute("data-just-linked", "true", { timeout: 10_000 });
-    await expect(row).toBeVisible();
-
-    // It is open, its files, from its top and its folder, in it; none in Not in a Folder.
-    const folder = window.getByTestId("library-folder").filter({ has: row });
-    await expect(row.getByTestId("folder-row")).toHaveAttribute("aria-expanded", "true");
-    await expect(
-      folder.getByTestId("document-list-item").filter({ hasText: /^(Lease|Renewal)/ }),
-    ).toHaveCount(2);
-    await expect(
-      window
-        .getByTestId("not-in-a-folder")
-        .getByTestId("document-list-item")
-        .filter({ hasText: /^(Lease|Renewal)/ }),
-    ).toHaveCount(0);
+    // All shows its Folder, its files in it, from its top and its sub-folder, and none of the rest.
+    const line = linkedFolderRow(window, words.name);
+    await expect(line).toBeVisible();
+    await expect(documentInAll(window, /^(Lease|Renewal)/)).toHaveCount(2);
+    await expect(documentInAll(window, "Own")).toHaveCount(0);
     await app.close();
   });
 }

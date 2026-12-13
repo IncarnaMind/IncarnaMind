@@ -5,6 +5,7 @@ import { useAnswerBeingWritten, useConversations } from "./conversations";
 import { useNewestHandedFile } from "./homeFile";
 import { chooseHomeNextStep, type HomeSavedWord, shownAnswer } from "./homeNextStep";
 import type { NoteReading } from "./noteState";
+import { useHiddenForOwnAi } from "./ownAiPanel";
 import { allExamples, isOwnDocument, useAppStore } from "./store";
 
 /**
@@ -20,7 +21,8 @@ export function useHomeNextStep(
   saved: HomeSavedWord | null,
 ) {
   const messages = useConversations((state) => state.messages);
-  const folded = useAppStore((state) => state.layout?.assistant.folded ?? false);
+  const hidden = useHiddenForOwnAi();
+  const folded = useAppStore((state) => state.layout?.assistant.folded ?? false) || hidden;
   const onItsWay = useAnswerBeingWritten() !== null;
   const examples = useAppStore((state) =>
     allExamples(state)

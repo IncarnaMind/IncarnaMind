@@ -36,10 +36,12 @@ const MAX_ASAR_BYTES = 157_000_000;
 // and about 5 MB, so a mistake of that size trips it. A PR's CI builds no installers; the release
 // build is the first to measure the others. The Windows installer measured 242.9 MB in
 // 0.1.0-alpha.6's build, 0.9 MB over that estimate, so its limit is that size and about 5 MB.
+// The macOS dmg measured 270.1 MB and the zip 262.5 MB in 0.1.0-alpha.9's build (269.4 and
+// 261.9 MB in 0.1.0-alpha.8), so their limits are those sizes and about 5 MB.
 const MAX_INSTALLER_BYTES = {
 	".AppImage": 275_000_000,
-	".dmg": 270_000_000,
-	".zip": 263_000_000,
+	".dmg": 275_000_000,
+	".zip": 268_000_000,
 	".exe": 248_000_000,
 	".deb": 226_000_000,
 };

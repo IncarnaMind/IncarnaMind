@@ -19,14 +19,18 @@ import {
   removeDataFolder,
   renameInTab,
   savedLine,
-  saveProvider,
   setLanguage,
   setWindowSize,
   slideSelect,
   splitFromTabMenu,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * The reviewing pane of someone else's changes in a Word file (#697; the
@@ -97,11 +101,10 @@ async function inView(window: Page, target: Locator): Promise<boolean> {
 
 test("the reviewing pane lists their changes in order, follows the text both ways, filters by status and author, and folds under a narrow Mind", async () => {
   const { app, window } = await launchApp(dataDir, { home });
-  // The sidebar and the assistant both shown.
+  // The sidebar shown.
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+  await assertNoBuiltInChatModel(window);
   await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
   await motionSettled(window);
 
@@ -215,7 +218,7 @@ test("the reviewing pane lists their changes in order, follows the text both way
 
   // Under a 760px Mind it folds to "Changes ({n})", which opens it at the page's right edge,
   // the page narrowing so a card's change shows beside it.
-  await setWindowSize(app, window, 1100, 800);
+  await setWindowSize(app, window, 900, 800);
   const fold = window.getByTestId("review-fold");
   await expect(fold).toHaveText("修订（6）");
   await expect(pane).toHaveCount(0);
@@ -226,20 +229,15 @@ test("the reviewing pane lists their changes in order, follows the text both way
   await expect(picked).toHaveText(["8%, on 30 days’ notice", /^6%, on 45 days’ notice/]);
   await expect.poll(() => inView(window, picked.last())).toBe(true);
   await expectClearOf(window, pane, picked.last());
-  await screenshot(window, "review-pane-zh-1100");
+  await screenshot(window, "review-pane-zh-900");
   await pointAndClick(window, fold);
   await expect(pane).toHaveCount(0);
   await setLanguage(window, "en");
   await expect(fold).toHaveText("Changes (6)");
-  await screenshot(window, "review-pane-folded-1100");
-
-  // At 900 px the assistant goes under the tabs; the Mind is still under 760 px, so the pane stays folded.
-  await setWindowSize(app, window, 900, 800);
-  await expect(fold).toHaveText("Changes (6)");
+  await screenshot(window, "review-pane-folded-900");
   await pointAndClick(window, fold);
   await expect(pane).toHaveAttribute("data-placement", "over");
   await expectClearOf(window, pane);
-  await screenshot(window, "review-pane-900");
   await pane.getByTestId("review-close").click();
   await expect(pane).toHaveCount(0);
   await expect(fold).toHaveCount(0);
@@ -263,6 +261,7 @@ test("Accept and Reject on the selected card act at once with Undo, from the mou
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
   await window.keyboard.press("ControlOrMeta+Backslash");
   await expect(window.getByTestId("sidebar-panel")).toHaveAttribute("data-hidden", "true");
@@ -393,6 +392,7 @@ test("decisions one after another are each taken back by ⌘Z in the pane, an ol
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
   await window.keyboard.press("ControlOrMeta+Backslash");
   await expect(window.getByTestId("sidebar-panel")).toHaveAttribute("data-hidden", "true");
@@ -441,6 +441,7 @@ test("⌘K's Undo with the pane focused is the pane's own history: it takes back
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
   await window.keyboard.press("ControlOrMeta+Backslash");
   await expect(window.getByTestId("sidebar-panel")).toHaveAttribute("data-hidden", "true");
@@ -490,83 +491,102 @@ test("⌘K's Undo with the pane focused is the pane's own history: it takes back
   await app.close();
 });
 
-test("⌘Z and ⇧⌘Z in the pane are the note's own, as in the text: the last step whatever it is, a decision or an Edit with AI, whole, and never the rename", async () => {
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
-  await setWindowSize(app, window, 1600, 900);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
-  await window.keyboard.press("ControlOrMeta+Backslash");
-  await expect(window.getByTestId("sidebar-panel")).toHaveAttribute("data-hidden", "true");
-  await renameInTab(window, "Northwind supply");
-  await pointAndClick(window, window.getByTestId("their-changes-review"));
-  const pane = window.getByTestId("review-pane");
-  const editor = window.getByTestId("mind-editor");
-  const cards = cardsOf(pane);
-  const [supply, notice, prices] = [cards.nth(0), cards.nth(1), cards.nth(2)];
-  const accept = async (card: Locator) => {
-    await pointAndClick(window, card.locator("[data-review-id]"));
-    await pointAndClick(window, card.getByTestId("review-accept"));
-    await expect(card).toHaveAttribute("data-state", "accepted");
-  };
-  const undo = () => window.keyboard.press("ControlOrMeta+z");
-  const redo = () => window.keyboard.press("ControlOrMeta+Shift+z");
+test("⌘Z and ⇧⌘Z in the pane are the note's own, as in the text: the last step whatever it is, a decision or an AI edit, whole, and never the rename", async () => {
+  const scenarioDir = await createDataFolder();
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    home,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  try {
+    await setWindowSize(app, window, 1600, 900);
+    await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
+    await importFile(window, app, "Supply agreement v5.docx", supplyRedline());
+    await window.keyboard.press("ControlOrMeta+Backslash");
+    await expect(window.getByTestId("sidebar-panel")).toHaveAttribute("data-hidden", "true");
+    await renameInTab(window, "Northwind supply");
+    await pointAndClick(window, window.getByTestId("their-changes-review"));
+    const pane = window.getByTestId("review-pane");
+    const editor = window.getByTestId("mind-editor");
+    const cards = cardsOf(pane);
+    const [supply, notice, prices] = [cards.nth(0), cards.nth(1), cards.nth(2)];
+    const accept = async (card: Locator) => {
+      await pointAndClick(window, card.locator("[data-review-id]"));
+      await pointAndClick(window, card.getByTestId("review-accept"));
+      await expect(card).toHaveAttribute("data-state", "accepted");
+    };
+    const undo = () => window.keyboard.press("ControlOrMeta+z");
+    const redo = () => window.keyboard.press("ControlOrMeta+Shift+z");
 
-  // Two decisions, ⌘Z, a third: ⌘Z ⌘Z take back the third, then the first.
-  await accept(supply);
-  await accept(notice);
-  await undo();
-  await expect(notice).toHaveAttribute("data-state", "waiting");
-  await accept(prices);
-  await undo();
-  await expect(prices).toHaveAttribute("data-state", "waiting");
-  await undo();
-  await expect(supply).toHaveAttribute("data-state", "waiting");
-  await expect(notice).toHaveAttribute("data-state", "waiting");
-  await expect(frontMindName(window)).toHaveText("Northwind supply");
+    // Two decisions, ⌘Z, a third: ⌘Z ⌘Z take back the third, then the first.
+    await accept(supply);
+    await accept(notice);
+    await undo();
+    await expect(notice).toHaveAttribute("data-state", "waiting");
+    await accept(prices);
+    await undo();
+    await expect(prices).toHaveAttribute("data-state", "waiting");
+    await undo();
+    await expect(supply).toHaveAttribute("data-state", "waiting");
+    await expect(notice).toHaveAttribute("data-state", "waiting");
+    await expect(frontMindName(window)).toHaveText("Northwind supply");
 
-  // Two decisions, then an Edit with AI in the text: ⌘Z in the pane takes back the edit whole, then
-  // each decision; ⇧⌘Z does them again in order.
-  await accept(supply);
-  await accept(notice);
-  const liability = editor.locator("p", { hasText: "6.1 Nothing in this agreement" });
-  // The decisions scrolled the Mind to the top clauses: 6.1 is further down, and it comes to the
-  // page's foot, where a press once landed on the Undo pill and took a decision back (#1914).
-  await liability.scrollIntoViewIfNeeded();
-  await slideSelect(window, liability, "negligence");
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("selection-edit-field")).toBeFocused();
-  await window.keyboard.type("replace negligence with gross negligence");
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("selection-edit-working")).toHaveCount(0);
-  await expect(liability).toContainText("caused by gross negligence");
-  await pointAndClick(window, notice.locator("[data-review-id]"));
-  await expect(notice).toHaveAttribute("data-state", "accepted");
-  await undo();
-  await expect(liability).toHaveText(
-    "6.1 Nothing in this agreement limits liability for death or personal injury caused by negligence.",
-  );
-  await expect(notice).toHaveAttribute("data-state", "accepted");
-  await undo();
-  await expect(notice).toHaveAttribute("data-state", "waiting");
-  await expect(supply).toHaveAttribute("data-state", "accepted");
-  await undo();
-  await expect(supply).toHaveAttribute("data-state", "waiting");
-  await expect(frontMindName(window)).toHaveText("Northwind supply");
-  await redo();
-  await expect(supply).toHaveAttribute("data-state", "accepted");
-  await expect(notice).toHaveAttribute("data-state", "waiting");
-  await redo();
-  await expect(notice).toHaveAttribute("data-state", "accepted");
-  await redo();
-  await expect(liability).toContainText("caused by gross negligence");
-  await app.close();
+    // Two decisions, then an AI edit from the selection: ⌘Z in the pane takes back the edit whole, then
+    // each decision; ⇧⌘Z does them again in order.
+    await accept(supply);
+    await accept(notice);
+    const liability = editor.locator("p", { hasText: "6.1 Nothing in this agreement" });
+    // The decisions scrolled the Mind to the top clauses: 6.1 is further down, and it comes to the
+    // page's foot, where a press once landed on the Undo pill and took a decision back (#1914).
+    await liability.scrollIntoViewIfNeeded();
+    await slideSelect(window, liability, "negligence");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [
+        {
+          matchText: "6.1 Nothing in this agreement",
+          text: "6.1 Nothing in this agreement limits liability for death or personal injury caused by gross negligence.",
+        },
+      ],
+    });
+    await window.keyboard.press("ControlOrMeta+j");
+    const askInput = window.getByTestId("note-ask-input");
+    await expect(askInput).toBeFocused();
+    await window.keyboard.type("replace negligence with gross negligence");
+    await window.keyboard.press("Enter");
+    await expect(liability).toContainText("caused by gross negligence", { timeout: 30_000 });
+    await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
+    await pointAndClick(window, notice.locator("[data-review-id]"));
+    await expect(notice).toHaveAttribute("data-state", "accepted");
+    await undo();
+    await expect(liability).toHaveText(
+      "6.1 Nothing in this agreement limits liability for death or personal injury caused by negligence.",
+    );
+    await expect(notice).toHaveAttribute("data-state", "accepted");
+    await undo();
+    await expect(notice).toHaveAttribute("data-state", "waiting");
+    await expect(supply).toHaveAttribute("data-state", "accepted");
+    await undo();
+    await expect(supply).toHaveAttribute("data-state", "waiting");
+    await expect(frontMindName(window)).toHaveText("Northwind supply");
+    await redo();
+    await expect(supply).toHaveAttribute("data-state", "accepted");
+    await expect(notice).toHaveAttribute("data-state", "waiting");
+    await redo();
+    await expect(notice).toHaveAttribute("data-state", "accepted");
+    await redo();
+    await expect(liability).toContainText("caused by gross negligence");
+  } finally {
+    await app.close();
+    await removeDataFolder(scenarioDir);
+  }
 });
 
 test("words typed into a change decided in the pane are the User's: ⌘Z takes them back, then the decision, and the other person's change goes back to Word exactly as it was", async () => {
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   const output = join(files, "Exports");
   await mkdir(output);
   await useOutputLocation(window, output);
@@ -620,7 +640,7 @@ test("⌘Z in a pane takes back that half's own decision: the same Mind in both 
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1600, 900);
   await dismissChatSetup(window);
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+  await assertNoBuiltInChatModel(window);
   await importFile(window, app, "Supply A.docx", supplyRedline());
   await window.keyboard.press("ControlOrMeta+Backslash");
   await expect(window.getByTestId("sidebar-panel")).toHaveAttribute("data-hidden", "true");
@@ -668,15 +688,16 @@ test("⌘Z in a pane takes back that half's own decision: the same Mind in both 
     "true",
   );
   const rightCards = cardsOf(await opened(right));
-  await pointAndClick(window, leftCards.nth(1).locator("[data-review-id]"));
-  await pointAndClick(window, leftCards.nth(1).getByTestId("review-accept"));
-  await expect(leftCards.nth(1)).toHaveAttribute("data-state", "accepted");
+  const reopenedLeftCards = cardsOf(await opened(left));
+  await pointAndClick(window, reopenedLeftCards.nth(1).locator("[data-review-id]"));
+  await pointAndClick(window, reopenedLeftCards.nth(1).getByTestId("review-accept"));
+  await expect(reopenedLeftCards.nth(1)).toHaveAttribute("data-state", "accepted");
   await pointAndClick(window, rightCards.nth(2).locator("[data-review-id]"));
   await pointAndClick(window, rightCards.nth(2).getByTestId("review-accept"));
   await expect(rightCards.nth(2)).toHaveAttribute("data-state", "accepted");
-  await pointAndClick(window, leftCards.nth(1).locator("[data-review-id]"));
+  await pointAndClick(window, reopenedLeftCards.nth(1).locator("[data-review-id]"));
   await window.keyboard.press("ControlOrMeta+z");
-  await expect(leftCards.nth(1)).toHaveAttribute("data-state", "waiting");
+  await expect(reopenedLeftCards.nth(1)).toHaveAttribute("data-state", "waiting");
   await expect(rightCards.nth(2)).toHaveAttribute("data-state", "accepted");
   await pointAndClick(window, rightCards.nth(2).locator("[data-review-id]"));
   await window.keyboard.press("ControlOrMeta+z");
@@ -688,6 +709,7 @@ test("a Word file without anyone's changes or comments offers no review", async 
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await importFile(
     window,
     app,

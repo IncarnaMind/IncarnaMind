@@ -7,8 +7,11 @@ import { describe, expect, test } from "vitest";
 import type { ConversationAnswer, Core } from "../../src/core";
 import { askAssistant } from "../helpers/assistant";
 import { setUpWithDocuments } from "../helpers/citations";
+import { enableBackgroundTaggingForTests } from "../helpers/core";
 import { scriptedModel } from "../helpers/models";
 import { tagNamesOf, waitForTagging } from "../helpers/tags";
+
+enableBackgroundTaggingForTests();
 
 const DOCUMENTS = [
   { name: "Lease Harbour Street.md", contents: "# Harbour Street\n\nThe rent is 900 euros.\n" },

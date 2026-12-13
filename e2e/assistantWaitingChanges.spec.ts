@@ -43,7 +43,7 @@ async function writeMind(window: Page, title: string, note: string): Promise<voi
 }
 
 test("over changes it can't revise, the assistant changes nothing, says why, and Review shows them; in English and Chinese; the line goes once none wait", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");

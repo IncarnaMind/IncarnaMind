@@ -6,12 +6,12 @@ import {
   NOT_IN_A_FOLDER_ID,
 } from "../../../../core/api";
 import { foldersReached } from "../../agentFolders";
-import { useAgentsToAskRead, useNoModel, useReadAgentsToAsk } from "../../askYourAi";
+import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { useNoAiForNote, useOwnAiOnly, useOwnAiPillAt } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { noAiFor } from "../ExampleLine";
-import { ProblemLine } from "../ProblemLine";
+import { NoAiLine } from "../NoAiLine";
 import { NoteCantReadLine } from "./NoteCantReadLine";
 import { OwnAiPill } from "./OwnAiPill";
 
@@ -39,15 +39,13 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const pill = useOwnAiPillAt(mindId);
   const noAi = useNoAiForNote(mindId);
   const only = useOwnAiOnly();
-  const noModel = useNoModel();
   useReadAgentsToAsk(null);
-  const connected = useAgentsToAskRead(null);
-  const agents = useAgentsToAskRead(mindId);
+  const connected = useConnectedAgentsRead(null);
+  const agents = useConnectedAgentsRead(mindId);
   const folderId = useAppStore(
     (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
   );
   const folders = useAppStore((state) => state.library?.groups);
-  const openSettings = useAppStore((state) => state.openSettings);
   if (pill) {
     const first = pill.agents[0];
     const elsewhere = first !== undefined && asksOutsideNote(first.client);
@@ -81,7 +79,7 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   }
   if (connected === null) return null;
   // The example's own line says it, in the same block (ExampleLine).
-  if (example && noAiFor(noModel, connected)) return null;
+  if (example && noAiFor(only === true, connected)) return null;
   if (!noAi) return null;
   if (connected.length > 0) {
     return (
@@ -92,17 +90,7 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   }
   return (
     <div data-testid="note-foot-ask" data-mind-id={mindId} className="mind-measure note-foot-ask">
-      <ProblemLine
-        role="status"
-        testId="note-ask-no-ai"
-        action={{
-          label: t("agents.install.connectYourAi"),
-          testId: "note-ask-connect",
-          onClick: () => openSettings("ai"),
-        }}
-      >
-        {t("noteAsk.noAi")}
-      </ProblemLine>
+      <NoAiLine testId="note-ask" />
     </div>
   );
 }

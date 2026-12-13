@@ -52,6 +52,9 @@ export const messages = {
     "未添加：共享给此智能体的文件夹中没有段落“{passageId}”。请原样填写 search 或 read_passages 返回的 passageId。",
   "agents.propose.citationUnknownToken":
     "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
+  "agents.propose.doneApplied": "修改已写入笔记。如果没有其他要求，用简短一句话回复，或无需多写。",
+  "agents.propose.doneWaiting":
+    "修改已在笔记中等待用户确认。如果没有其他要求，用简短一句话回复，或无需多写。",
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.figureHandle":
@@ -75,6 +78,12 @@ export const messages = {
     "列出 1 到 {max} 处修改。其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
   "agents.propose.lost":
     "{name} 中有引用放在了公式或链接地址这类无法保留引用的地方：把它写在所引用的文字之后。",
+  "agents.propose.meetingKeepUser.one":
+    "未写入任何内容：{name} 是用户自己的内容，整理会议笔记时不能删除或替换。请保留 {name} 原样，只修改或替换此前由 AI 写的会议笔记，或新增内容。",
+  "agents.propose.meetingKeepUser.other":
+    "未写入任何内容：{names} 是用户自己的内容，整理会议笔记时不能删除或替换。请保留这些段落原样，只修改或替换此前由 AI 写的会议笔记，或新增内容。",
+  "agents.propose.meetingKeepUserTable":
+    "未写入任何内容：对 {names} 的修改会连带删除或覆盖表格 {table} 中用户自己的内容（在被替换的行、列或单元格里），整理会议笔记时不能删除这些内容。请保留用户写的部分：只修改 AI 写的单元格本身的文字，或新增行，然后重新发送。",
   "agents.propose.misnamed": "{name} 的文字没有说清替换哪一段，因此没有写入任何修改。",
   "agents.propose.missingNumber":
     "{name} 的文字漏掉了[缺少数字]，它表示一个未能计算的数字，因此没有写入任何修改。请按原样保留[缺少数字]。",
@@ -154,6 +163,18 @@ export const messages = {
   "agents.propose.tableWordsWithTable":
     "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，把文字连同其后的整张表格一起发送给 {name}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
   "agents.propose.text": "给出 {name} 的文字。",
+  "agents.propose.updateCitationEmpty":
+    "更新引用时不能删去原句或将其留空。请只改写这一句，使其与新版本一致。",
+  "agents.propose.updateCitationNeedNewCite":
+    "改写后的句子必须引用文档的新版本，并替换原有的旧引用。请带 cited: true 读取或搜索新版本，把它的 [:…] 标记放在这一句中。",
+  "agents.propose.updateCitationOtherNote":
+    "这次更新只能修改点击了引用的那篇笔记，不要改动其他笔记。",
+  "agents.propose.updateCitationOutside":
+    "这次修改改动了被引用句子之外的文字或格式。请保持笔记中其他段落、句子和引用不变，只改写被引用的这一句。",
+  "agents.propose.updateCitationTargetGone":
+    "点击“更新这句话”后，用户修改或删除了被引用的句子，这次改写未应用。请用 read_mind（named: true）重新读取笔记或告知用户。",
+  "agents.propose.updateCitationUnchanged":
+    "被引用句子的文字没有变化。请按新版本改写这句话的文字，而不要只替换引用。",
   "agents.propose.textTooLong":
     "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",

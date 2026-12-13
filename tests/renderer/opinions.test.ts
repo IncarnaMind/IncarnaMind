@@ -189,7 +189,11 @@ describe("Check anyway after its menu opened", () => {
           "mind",
           stored,
           "check-against-documents",
-          { ranges: [current?.range], part: { id: captured.id, span: captured.span } },
+          {
+            ranges: [current?.range],
+            part: { id: captured.id, span: captured.span },
+            followPlace: "place",
+          },
         );
       }
     },

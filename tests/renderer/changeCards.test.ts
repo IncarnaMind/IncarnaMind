@@ -169,6 +169,62 @@ describe("Change Card grouping, description, metadata and margin stacking", () =
     expect(groupChangeCards(doc, [wordA, wordB]).map((c) => c.ids)).toEqual([["w1"], ["w2"]]);
   });
 
+  // protects=a locked card under review never absorbs proposals outside its id set, whether adjacent in the same block, in an adjacent block, or linked by follows (#4263); fails_when=groupChangeCards merges an unlocked proposal into a locked card or splits proposals already inside the locked card
+  test("keeps a locked card under review separate from newly arriving same-request proposals (#4263)", () => {
+    const doc = makeDoc([
+      { text: "One paragraph with three edits." },
+      { text: "Block A.", proposal: { id: "b1", request: "req-1", kind: "insert" } },
+      {
+        text: "Block B.",
+        proposal: { id: "b2", request: "req-1", kind: "insert", follows: ["b1"] },
+      },
+      { text: "Block C.", proposal: { id: "b3", request: "req-1", kind: "insert" } },
+    ]);
+    const pos: number[] = [];
+    doc.forEach((_node, offset) => {
+      pos.push(offset);
+    });
+    const p1a = proposal({ id: "p1a", request: "req-1", from: 1, to: 5 });
+    const p1b = proposal({ id: "p1b", request: "req-1", from: 6, to: 11 });
+    const p1c = proposal({ id: "p1c", request: "req-1", from: 12, to: 18 });
+    const b1 = proposal({
+      id: "b1",
+      request: "req-1",
+      block: "insert",
+      from: pos[1] ?? 0,
+      to: (pos[1] ?? 0) + doc.child(1).nodeSize,
+    });
+    const b2 = proposal({
+      id: "b2",
+      request: "req-1",
+      block: "insert",
+      from: pos[2] ?? 0,
+      to: (pos[2] ?? 0) + doc.child(2).nodeSize,
+    });
+    const b3 = proposal({
+      id: "b3",
+      request: "req-1",
+      block: "insert",
+      from: pos[3] ?? 0,
+      to: (pos[3] ?? 0) + doc.child(3).nodeSize,
+    });
+
+    // Multi-proposal locked card stays together while rejecting an arriving same-paragraph proposal.
+    expect(
+      groupChangeCards(doc, [p1a, p1b, p1c], [new Set(["p1a", "p1b"])]).map((c) => c.ids),
+    ).toEqual([["p1a", "p1b"], ["p1c"]]);
+    // Locked card rejects a proposal arriving immediately before it too.
+    expect(groupChangeCards(doc, [p1a, p1b], [new Set(["p1b"])]).map((c) => c.ids)).toEqual([
+      ["p1a"],
+      ["p1b"],
+    ]);
+    // Locked whole-block card stays separate even when the arriving block has `follows`; unlocked siblings still group.
+    expect(groupChangeCards(doc, [b1, b2, b3], [new Set(["b1"])]).map((c) => c.ids)).toEqual([
+      ["b1"],
+      ["b2", "b3"],
+    ]);
+  });
+
   test("describes waiting and applied changes in one plain sentence in English and Chinese", () => {
     const tEn = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
       translate("en", key, params);

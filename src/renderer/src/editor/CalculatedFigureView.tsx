@@ -238,7 +238,7 @@ export function CalculatedFigureView({
               onSignOff={canSignOff ? toggleSignOff : null}
             />
           </Popover>,
-          editor.view.dom.ownerDocument.body,
+          marker.current.closest("dialog[open]") ?? editor.view.dom.ownerDocument.body,
         )}
     </NodeViewWrapper>
   );

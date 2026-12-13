@@ -22,11 +22,14 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
+import { promptOf } from "../../src/core/agents/noteRequestPrompt";
 import type { NoteAnswer } from "../../src/core/api";
+import { LANGUAGE_NAMES } from "../../src/core/language";
 import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
 import { runCodexConversation } from "../../src/main/codexConversation";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
+import { HOSTED_RUN_ENV } from "../../src/shared/agentSocket";
 import { processRunning } from "../helpers/processRunning";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -212,7 +215,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       "check_for_update_on_startup=false",
     ]);
     expect(start?.cwd).toBe(folder);
-    expect(start?.env).toEqual(SERVER.env);
+    expect(start?.env).toEqual({ ...SERVER.env, [HOSTED_RUN_ENV]: "1" });
     expect(start?.args.join(" ")).not.toContain(TOKEN);
     const [opened] = await sent("thread/start");
     expect(opened).toEqual({
@@ -1742,5 +1745,120 @@ rl.on("line", (line) => {
     expect(deliveryStates).toEqual([true, false]);
     expect(settled).toBe(0);
     expect(truncatedFractions).toEqual([10_000 / 36_500]);
+  });
+
+  // protects=a refusal thrown inside deliverPrompt on Codex's post-kept .then() path finishes delivery cleanly with the request as built without the preloads, and never produces an unhandled rejection (#4253 item 2, #4341); fails_when=deliverPrompt throwing triggers unhandledRejection, or the delivered Codex prompt differs from the one built without the preloaded Transcript and check offer
+  it("handles a throwing deliverPrompt cleanly inside kept().then() without unhandled rejection or preload (#4253)", async () => {
+    const script = join(bin, "codex-deliver-prompt-guard.mjs");
+    const promptLog = join(bin, "codex-turn-prompt.txt");
+    await writeFile(
+      script,
+      `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const write = (v) => process.stdout.write(JSON.stringify(v) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === "initialize") return write({ id: m.id, result: { userAgent: "codex/0.170.0" } });
+  if (m.method === "thread/start") return write({ id: m.id, result: { thread: { id: "t-guard" }, model: "gpt-5.4", sandbox: { type: "readOnly" } } });
+  if (m.method === "thread/memoryMode/set") return write({ id: m.id, result: {} });
+  if (m.method === "turn/start") {
+    const text = m.params?.input?.[0]?.text ?? "";
+    writeFileSync(${JSON.stringify(promptLog)}, text, "utf8");
+    write({ id: m.id, result: { turn: { id: "turn-guard" } } });
+    write({ method: "item/completed", params: { threadId: "t-guard", turnId: "turn-guard", item: { type: "agentMessage", id: "msg-guard", text: "Handled cleanly." } } });
+    write({ method: "turn/completed", params: { threadId: "t-guard", turn: { id: "turn-guard", status: "completed" } } });
+  }
+});
+`,
+    );
+    launch.mockImplementationOnce(
+      async (
+        _command: string,
+        _args: string[],
+        options: { cwd?: string; env?: Record<string, string> },
+      ) => {
+        const child = spawnNode(process.execPath, [script], {
+          cwd: options.cwd,
+          env: { ...process.env, ...options.env },
+          detached: process.platform !== "win32",
+          stdio: "pipe",
+        });
+        await new Promise<void>((resolve, reject) => {
+          child.once("spawn", resolve);
+          child.once("error", reject);
+        });
+        return child;
+      },
+    );
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const meeting = {
+        transcript: "Launch",
+        documentId: "doc-1",
+        stopped: true,
+        unconfirmed: [],
+      };
+      const requestOf = (preloaded: boolean) =>
+        promptOf(
+          "Q3 Brief",
+          "mind-1",
+          "Check this note.",
+          "",
+          "",
+          preloaded
+            ? {
+                ...meeting,
+                preloadedTranscript:
+                  '{"documentId":"doc-1","passages":[{"text":"stale transcript secret"}]}',
+              }
+            : meeting,
+          LANGUAGE_NAMES.en,
+          false,
+          null,
+          false,
+          false,
+          preloaded ? '{"task":"t1","passages":[{"text":"stale secret"}]}' : undefined,
+        );
+      const promptWithPreload = requestOf(true);
+      const end = await runCodexConversation({
+        path: join(bin, "codex"),
+        cwd: bin,
+        server: { command: "node", args: ["server.js"], env: { INCARNAMIND_TOKEN: TOKEN } },
+        tools: "all",
+        instructions: "Use tools.",
+        prompt: promptWithPreload,
+        deliverPrompt: () => {
+          throw new Error("pairing revoked during delivery");
+        },
+        thread: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        signal: new AbortController().signal,
+        maxBytes: 1_000_000,
+        stallMs: 10_000,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(end).toEqual({ kind: "finished", reply: "Handled cleanly." });
+      expect(unhandled).toEqual([]);
+      const delivered = await readFile(promptLog, "utf8");
+      expect(delivered).toBe(requestOf(false));
+      expect(delivered).toContain("Check this note.");
+      expect(delivered).toContain("check_mind_yourself");
+      expect(delivered).toContain("report_check");
+      expect(delivered).toContain("Read it with read_passages (cited: true) before writing notes.");
+      expect(delivered).toContain("from read_passages (cited: true)");
+      expect(delivered).not.toContain("<preloaded-check-data>");
+      expect(delivered).not.toContain("stale secret");
+      expect(delivered).not.toContain("<preloaded-transcript-data>");
+      expect(delivered).not.toContain("stale transcript secret");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      warnSpy.mockRestore();
+    }
   });
 });

@@ -17,6 +17,8 @@ export const messages = {
   "references.export": "导出…",
   "references.failed": "无法按 {style} 生成参考文献：{reason}",
   "references.formatting": "正在生成参考文献…",
+  "references.found": "已找到 {count} 条",
+  "references.found.one": "已找到 1 条",
   "references.hide": "收起",
   "references.import.addFiles": "添加为文档",
   "references.import.addPdf": "添加 PDF…",

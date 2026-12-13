@@ -7,6 +7,7 @@ import {
   test,
 } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { allItem, expectNoteCount, fromAllItemMenu, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -52,8 +53,19 @@ const activeTab = (window: Page) => window.locator('[role="tab"][aria-selected="
 /** The tab of the Mind with this title (a tab's tooltip is its full title). */
 const tabNamed = (window: Page, title: string) =>
   window.locator(`[data-testid="mind-tab"][title=${JSON.stringify(title)}]`);
-const sidebarMind = (window: Page, title: string) =>
-  window.getByTestId("mind-list-item").filter({ hasText: title });
+/** A Note's name in All, which opens it; All is opened first. */
+async function inAll(window: Page, title: string) {
+  await openAll(window);
+  return allItem(window, title).getByTestId("all-open");
+}
+const mindIdOf = (window: Page, title: string) =>
+  window.evaluate(
+    async (wanted) =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMinds()).find(
+        (each) => each.title === wanted,
+      )?.id ?? "",
+    title,
+  );
 
 /** Creates a Mind with "+" in the tab strip, in a new tab, and names it. */
 async function newMind(window: Page, title: string): Promise<void> {
@@ -77,11 +89,11 @@ test("Minds open as tabs; the sidebar shows an open one, opens another in a new 
   await expect(activeTab(window)).toContainText("Gamma");
   await expect(window.getByRole("tablist", { name: "Group 1" })).toBeVisible();
 
-  // A Mind already open: the sidebar shows its tab.
-  await sidebarMind(window, "Alpha").click();
+  // A Mind already open: All shows its tab.
+  await (await inAll(window, "Alpha")).click();
   await expect(tabsOf(window)).toHaveCount(3);
   await expect(activeTab(window)).toContainText("Alpha");
-  const alphaId = await sidebarMind(window, "Alpha").getAttribute("data-mind-id");
+  const alphaId = await mindIdOf(window, "Alpha");
   await expect(window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", `${alphaId}`);
   const panel = window.getByRole("tabpanel");
   await expect(panel).toHaveAttribute(
@@ -97,27 +109,30 @@ test("Minds open as tabs; the sidebar shows an open one, opens another in a new 
   await tabNamed(window, "Alpha").getByTestId("tab-close").click();
   await tabNamed(window, "Gamma").getByTestId("tab-close").click();
   await expect(titlesOf(window)).toHaveText(["Beta"]);
-  await sidebarMind(window, "Gamma").click();
+  await (await inAll(window, "Gamma")).click();
   await expect(titlesOf(window)).toHaveText(["Beta", "Gamma"]);
   await expect(activeTab(window)).toContainText("Gamma");
 
   // ⌘-click (Ctrl-click) selects it and opens nothing.
   const groups = window.getByTestId("tab-group");
-  await sidebarMind(window, "Alpha").click({ modifiers: ["ControlOrMeta"] });
+  await (await inAll(window, "Alpha")).click({ modifiers: ["ControlOrMeta"] });
   await expect(groups).toHaveCount(1);
   await expect(titlesOf(window)).toHaveText(["Beta", "Gamma"]);
-  // The open Mind and Alpha are selected, so their menu has only what applies to both; Esc clears.
+  await expect(window.getByTestId("all-selection")).toBeVisible();
+  // Esc clears the selection.
   await window.keyboard.press("Escape");
+  await expect(window.getByTestId("all-selection")).toHaveCount(0);
   // The menu's "Open in new tab" and a middle click each open it in a new tab of the same group.
-  await pointAndClick(window, sidebarMind(window, "Alpha"), { button: "right" });
+  await pointAndClick(window, await inAll(window, "Alpha"), { button: "right" });
   await pointAndClick(window, window.getByTestId("mind.openTab"));
-  await expect(titlesOf(window)).toHaveText(["Beta", "Gamma", "Alpha"]);
+  // A new tab opens after the one in front, All's, as in a browser.
+  await expect(titlesOf(window)).toHaveText(["Beta", "Alpha", "Gamma"]);
   await expect(activeTab(window)).toContainText("Alpha");
   await expect(groups).toHaveCount(1);
   await tabNamed(window, "Alpha").getByTestId("tab-close").click();
   await expect(titlesOf(window)).toHaveText(["Beta", "Gamma"]);
-  await pointAndClick(window, sidebarMind(window, "Alpha"), { button: "middle" });
-  await expect(titlesOf(window)).toHaveText(["Beta", "Gamma", "Alpha"]);
+  await pointAndClick(window, await inAll(window, "Alpha"), { button: "middle" });
+  await expect(titlesOf(window)).toHaveText(["Beta", "Alpha", "Gamma"]);
   await expect(groups).toHaveCount(1);
   // Split to the right, in the tab's menu, is the one way to put it beside.
   await splitFromTabMenu(window);
@@ -188,10 +203,11 @@ test("tabs close, reopen, move and switch by mouse and keyboard; a deleted Mind'
   await expect(titlesOf(window)).toHaveText(["Alpha", "Gamma"]);
 
   // Deleting a Mind closes its tab.
-  const gammaRow = window.getByTestId("mind-row").filter({ hasText: "Gamma" });
-  await gammaRow.hover();
-  await gammaRow.getByTestId("mind-menu").click();
-  await gammaRow.getByTestId("mind.delete").click();
+  await pointAndClick(window, tabNamed(window, "Gamma"), { button: "right" });
+  await pointAndClick(
+    window,
+    window.getByTestId("tab-actions").filter({ visible: true }).getByTestId("mind.delete"),
+  );
   await expect(titlesOf(window)).toHaveText(["Alpha"]);
   await expect(activeTab(window)).toContainText("Alpha");
 
@@ -249,7 +265,7 @@ test("a Mind's tab is renamed in place: a double-click or F2, Enter saves, Esc c
   await field.fill("Alpha, revised");
   await field.press("Enter");
   await expect(titlesOf(window)).toHaveText(["Alpha, revised"]);
-  await expect(sidebarMind(window, "Alpha, revised")).toHaveCount(1);
+  await expect.poll(() => mindIdOf(window, "Alpha, revised")).not.toBe("");
   await expect(tab).toBeFocused();
 
   await window.keyboard.press("F2");
@@ -306,7 +322,7 @@ test("open tabs and their order come back after a restart, with the active Note 
   });
   await expect(titlesOf(first.window)).toHaveText(["Beta", "Alpha", "Gamma"]);
   await tabNamed(first.window, "Beta").click();
-  const betaId = await sidebarMind(first.window, "Beta").getAttribute("data-mind-id");
+  const betaId = await mindIdOf(first.window, "Beta");
   await first.app.close();
 
   const second = await launchApp(dataDir);
@@ -387,8 +403,6 @@ test("the shown tab joins the Mind below with no edge under it, and long titles 
 test("a new Mind's first line has the focus, so typing names it instead of making more Minds", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  const minds = window.getByTestId("mind-list-item");
-
   // Clicked, the "+" menu's New note keeps no focus: a space typed next is part of the first line.
   for (const testId of ["plus-menu", "plus-new-mind"]) {
     const button = await boxOf(window.getByTestId(testId));
@@ -401,7 +415,7 @@ test("a new Mind's first line has the focus, so typing names it instead of makin
   const editor = frontMind(window).getByTestId("mind-editor");
   await expect(editor).toBeFocused();
   await window.keyboard.type("Hello world");
-  await expect(minds).toHaveCount(1);
+  await expectNoteCount(window, 1);
   await expect(editor).toHaveText("Hello world");
   await expect(titlesOf(window)).toHaveText(["Hello world"]);
 
@@ -409,7 +423,7 @@ test("a new Mind's first line has the focus, so typing names it instead of makin
   await window.getByTestId("new-tab").click();
   await expect(frontMind(window).getByTestId("mind-editor")).toBeFocused();
   await window.keyboard.type("Second one");
-  await expect(minds).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await expect(titlesOf(window)).toHaveText(["Hello world", "Second one"]);
   await app.close();
 });
@@ -486,7 +500,7 @@ test("the application menu makes a new Mind, opens Settings, and closes, reopens
   await dismissChatSetup(window);
 
   await chooseMenuItem(app, "New note");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(1);
+  await expectNoteCount(window, 1);
   await enterContent(window);
   await chooseMenuItem(app, "Settings…");
   await expect(window.getByTestId("settings")).toBeVisible();
@@ -513,14 +527,14 @@ test("the application menu makes a new Mind, opens Settings, and closes, reopens
   expect(fileLabels).toContain("关闭全部");
   expect(fileLabels.filter((label) => !/\p{Script=Han}/u.test(label))).toEqual([]);
   await chooseMenuItem(app, "新建笔记");
-  await expect(window.getByTestId("mind-list-item")).toHaveCount(2);
+  await expectNoteCount(window, 2);
   await chooseMenuItem(app, "向右拆分");
   await expect(window.getByTestId("tab-group")).toHaveCount(2);
   await expect(window.getByRole("tablist", { name: "第 2 栏" })).toBeVisible();
   await app.close();
 });
 
-test("a Mind is renamed in place from its sidebar row", async () => {
+test("a Note is renamed in place from its item in All", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   for (const name of ["Alpha notes", "Beta research"]) {
@@ -528,38 +542,31 @@ test("a Mind is renamed in place from its sidebar row", async () => {
     await enterContent(window);
     await window.keyboard.type(name);
   }
-  const rows = window.getByTestId("mind-list-item");
-  const alpha = rows.filter({ hasText: "Alpha notes" });
+  await openAll(window);
+  const field = window.getByTestId("all-rename");
 
-  // A double click types a new title in place; Enter saves it, and the tab follows.
-  await alpha.dblclick();
-  const field = window.getByTestId("mind-rename");
+  // F2 on its name types a new title in place; Enter saves it, and the tab follows.
+  await allItem(window, "Alpha notes").getByTestId("all-open").focus();
+  await window.keyboard.press("F2");
   await expect(field).toBeFocused();
   await field.fill("Alpha, revised");
   await field.press("Enter");
-  await expect(rows.filter({ hasText: "Alpha, revised" })).toHaveCount(1);
+  await expect(allItem(window, "Alpha, revised")).toHaveCount(1);
   await expect(titlesOf(window)).toContainText(["Alpha, revised"]);
+  await expect(allItem(window, "Alpha, revised").getByTestId("all-open")).toBeFocused();
 
-  // From the row's menu, Esc changes nothing.
-  const beta = window
-    .getByTestId("mind-row")
-    .filter({ has: rows.filter({ hasText: "Beta research" }) });
-  await beta.hover();
-  await beta.getByTestId("mind-menu").click();
-  await beta.getByTestId("mind.rename").click();
+  // From its ⋯ menu, Esc changes nothing.
+  await fromAllItemMenu(window, allItem(window, "Beta research"), "mind.rename");
+  await expect(field).toBeFocused();
   await field.fill("Not this");
   await field.press("Escape");
-  await expect(rows.filter({ hasText: "Beta research" })).toHaveCount(1);
+  await expect(allItem(window, "Beta research")).toHaveCount(1);
 
-  // By keyboard: Enter on the open Mind's row only opens it; F2 types its title in place.
-  const betaRow = rows.filter({ hasText: "Beta research" });
-  await betaRow.click();
-  await betaRow.focus();
+  // By keyboard: Enter on its name opens it, and starts no rename.
+  await allItem(window, "Beta research").getByTestId("all-open").focus();
   await window.keyboard.press("Enter");
   await expect(field).toHaveCount(0);
-  await window.keyboard.press("F2");
-  await expect(field).toBeFocused();
-  await window.keyboard.press("Escape");
+  await expect(activeTab(window)).toContainText("Beta research");
 
   await app.close();
 });

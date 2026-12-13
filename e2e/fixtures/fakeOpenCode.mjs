@@ -705,6 +705,62 @@ async function runPrompt(promptMode, promptText) {
     sendText("Scripted reply.");
     return { stopReason: "end_turn" };
   }
+  // A call OpenCode 2.5 refuses, having no tool by its name (#4348): "check-call:<name>" makes
+  // one, "check-bare" calls report_check once by its bare name before each right call,
+  // "check-bare-loop" only ever calls it so, and "check-bare-between" calls it so and then
+  // check_mind_yourself right, for ever. As a tool OpenCode had by that name would: "check-bare-ran"
+  // goes on to run it, "check-bare-done" ends it done; "check-titled:<name>" names one by its title.
+  let refusals = 0;
+  const refused = (name) => {
+    const call = { toolCallId: `call_refused_${++refusals}`, name, title: name, kind: "other" };
+    sendUpdate({ sessionUpdate: "tool_call", ...call, status: "pending", rawInput: {} });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      ...call,
+      status: "failed",
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text: `No tool named "${name}" is currently available. Please use a tool from the available tool list.`,
+          },
+        },
+      ],
+    });
+  };
+  if (promptMode.startsWith("check-call:")) {
+    refused(promptMode.slice("check-call:".length));
+    return { stopReason: "end_turn" };
+  }
+  if (promptMode === "check-bare-ran" || promptMode === "check-bare-done") {
+    const call = { toolCallId: "call_bare_1", name: "report_check", title: "report_check" };
+    sendUpdate({ sessionUpdate: "tool_call", ...call, kind: "other", status: "pending" });
+    if (promptMode === "check-bare-ran") {
+      sendUpdate({ sessionUpdate: "tool_call_update", ...call, status: "in_progress" });
+    }
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      ...call,
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: "Reported." } }],
+      rawOutput: { output: "Reported." },
+    });
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
+  if (promptMode.startsWith("check-titled:")) {
+    const title = promptMode.slice("check-titled:".length);
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_titled_1",
+      title,
+      kind: "other",
+      status: "pending",
+    });
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
   if (promptMode === "check-outside-tool") {
     sendUpdate({
       sessionUpdate: "tool_call",
@@ -731,6 +787,12 @@ async function runPrompt(promptMode, promptText) {
     throw Object.assign(new Error("Upstream service overloaded"), { code: -32603 });
   }
 
+  if (promptMode === "check-bare-loop") {
+    for (;;) {
+      refused("report_check");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
   if (promptMode === "check-ok" || configuredDefaultAgent === "incarnamind_check") {
     // Recorded OpenCode 2.4.2 ACP check stream: passive updates, thought, direct tool_call / tool_call_update, reply.
     sendUpdate({
@@ -781,7 +843,12 @@ async function runPrompt(promptMode, promptText) {
         return result;
       };
       let given = await runTool("check_mind_yourself", { mindId });
+      while (promptMode === "check-bare-between") {
+        refused("report_check");
+        await runTool("check_mind_yourself", { mindId });
+      }
       while (given?.sentences?.length) {
+        if (promptMode === "check-bare") refused("report_check");
         given = await runTool("report_check", {
           mindId,
           task: given.task,
@@ -2929,7 +2996,8 @@ async function runPrompt(promptMode, promptText) {
     process.exit(1);
   }
 
-  if (promptText.includes("follow-up")) {
+  const userRequest = promptText.match(/the User's request: ([^\n]*)/)?.[1] ?? promptText;
+  if (userRequest.includes("follow-up")) {
     sendText(`Followed up: ${promptText}`);
   } else {
     sendText("Done.");
@@ -3070,8 +3138,9 @@ lines.on("line", async (line) => {
 
   if (message.method === "session/prompt") {
     const promptText = Array.isArray(params.prompt) ? (params.prompt[0]?.text ?? "") : "";
+    const userRequest = promptText.match(/the User's request: ([^\n]*)/)?.[1] ?? promptText;
     const promptMode =
-      promptText.includes("follow-up") && liveMode !== "request-trace" ? "" : liveMode;
+      userRequest.includes("follow-up") && liveMode !== "request-trace" ? "" : liveMode;
     try {
       const result = await runPrompt(promptMode, promptText);
       answer(result);

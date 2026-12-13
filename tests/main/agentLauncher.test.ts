@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_LAUNCHER_SCRIPT, agentLauncher } from "../../src/main/agentLauncher";
+import { HOSTED_SESSION_ARG } from "../../src/shared/agentSocket";
 
 const made: string[] = [];
 afterEach(async () => {
@@ -78,6 +79,9 @@ describe.skipIf(process.platform === "win32")("the agent connection's command", 
     });
     expect(again.command).toBe(launcher.command);
     expect(run(launcher.command).stdout).toBe(`node mode: 1\narg: ${second.shim}\n`);
+    expect(spawnSync(launcher.command, [HOSTED_SESSION_ARG], { encoding: "utf8" }).stdout).toBe(
+      `node mode: 1\narg: ${second.shim}\narg: ${HOSTED_SESSION_ARG}\n`,
+    );
   });
 
   // protects=the script is its owner's alone and carries no token: the token stays in the AI app's own settings, as before (#3643); fails_when=anyone else may write or run it, or it holds the pairing's token

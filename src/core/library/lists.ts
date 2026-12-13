@@ -8,6 +8,8 @@ import type { AnalysisCell } from "../../shared/analysis";
 import type { Document, LibraryListName, LibrarySource } from "../api";
 import type { LibraryGroup } from "./types";
 
+export { removeEmptyFolders } from "./removeEmptyFolders";
+
 export interface LibraryList {
   columns: readonly string[];
   rows: readonly (readonly AnalysisCell[])[];

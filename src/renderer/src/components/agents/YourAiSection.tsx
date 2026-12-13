@@ -24,18 +24,14 @@ import { buttonStyle, noticeClass } from "../ui";
 import { AgentFinder } from "./AgentFinder";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
-import {
-  DisconnectAll,
-  type LeftBehind,
-  RepairAll,
-  useAgentsNeedingRepair,
-} from "./AllAgentsActions";
+import { DisconnectAll, RepairAll, useAgentsNeedingRepair } from "./AllAgentsActions";
 import { clientName, kindWords } from "./agentWords";
 import { ClaudeCodeInstallRow } from "./ClaudeCodeInstallRow";
 import { ConnectAgentDialog } from "./ConnectAgentDialog";
 import { type AgentChoice, useAgentConnection } from "./ConnectAgentFields";
 import { ConnectManyDialog } from "./ConnectManyDialog";
 import { type ManyAgentsChoice, useManyAgentConnection } from "./ConnectManyFields";
+import { leftBehindBy } from "./leftBehind";
 import { OwnAiProgramsSection } from "./OwnAiProgramsSection";
 
 /** One empty list for every read before the Library is: a new one each time would redraw forever. */
@@ -145,32 +141,6 @@ export function useAgentsRead(): AgentsRead {
 }
 
 /**
- * What each Disconnect left, by the app that had it: the Skills the User changed, and the settings
- * files whose entry it couldn't take out.
- */
-const leftBehindBy = (left: readonly LeftBehind[]) =>
-  left.flatMap((each) => [
-    ...(each.left.skillsLeft.length > 0
-      ? [
-          {
-            agent: each.agent,
-            paths: each.left.skillsLeft.map((skill) => skill.shown),
-            words: "agents.settings.skillLeft" as const,
-          },
-        ]
-      : []),
-    ...(each.left.settingsLeft
-      ? [
-          {
-            agent: each.agent,
-            paths: each.left.settingsLeft.map((file) => file.shown),
-            words: "agents.settings.settingsLeft" as const,
-          },
-        ]
-      : []),
-  ]);
-
-/**
  * Settings › AI › Your AI (#351, #3645): the AI the User already uses (Claude Code, Codex, Claude's
  * app…), searching what they share, with checked Citations. It leads the page. While nothing is
  * set up it lists the agents to connect, those on this computer first; otherwise each connected
@@ -214,11 +184,12 @@ export function YourAiSection({
   const repair = useAgentsNeedingRepair(connected);
   const hasClaudeCodePairing = connected.some((each) => each.client === "claude-code");
   const foundPrograms = (clients ?? []).filter(
-    (client) => client.noteConversation === true && client.noteConversationReady === true,
+    (c) => c.id !== "custom-acp" && c.noteConversation === true && c.noteConversationReady === true,
   );
   // Keep Your AI folded to a single row when a chat model is already set up and nothing is connected.
   const showPrograms =
-    foundPrograms.length > 0 && (noModel || connected.length > 0 || addingAnother);
+    (foundPrograms.length > 0 || Boolean(settings?.customAcpCommand) || clients !== null) &&
+    (noModel || connected.length > 0 || addingAnother);
   // Open while nothing at all is set up (and no local CLI programs were found); otherwise one row unfolds it.
   const listed = (connected.length === 0 && foundPrograms.length === 0 && noModel) || addingAnother;
 
@@ -318,26 +289,28 @@ export function YourAiSection({
   const tickedOnly = new Set(settings.tickedOnly ?? []);
   const foundProgramIds = new Set<string>(foundPrograms.map((client) => client.id));
   const missingPrograms = (clients ?? []).filter(
-    (client) =>
-      client.noteConversation === true &&
-      client.noteConversationReady !== true &&
-      !inUse.has(client.id) &&
-      !(showInstallRow && client.id === "claude-code"),
+    (c) =>
+      c.id !== "custom-acp" &&
+      c.noteConversation === true &&
+      c.noteConversationReady !== true &&
+      !inUse.has(c.id) &&
+      !(showInstallRow && c.id === "claude-code"),
   );
   const missingProgramIds = new Set(missingPrograms.map((client) => client.id));
   const otherConnected = connected.filter(
-    (pairing) => !(pairing.client && foundProgramIds.has(pairing.client)),
+    (p) => p.client !== "custom-acp" && !(p.client && foundProgramIds.has(p.client)),
   );
   const externalConnected = connected.filter((pairing) => !tickedOnly.has(pairing.id));
   const toConnect = (clients ?? []).filter(
-    (client) =>
-      client.id === "other" ||
-      (!inUse.has(client.id) &&
-        !(showInstallRow && client.id === "claude-code") &&
-        !(
-          foundPrograms.length > 0 &&
-          (foundProgramIds.has(client.id) || missingProgramIds.has(client.id))
-        )),
+    (c) =>
+      c.id !== "custom-acp" &&
+      (c.id === "other" ||
+        (!inUse.has(c.id) &&
+          !(showInstallRow && c.id === "claude-code") &&
+          !(
+            foundPrograms.length > 0 &&
+            (foundProgramIds.has(c.id) || missingProgramIds.has(c.id))
+          ))),
   );
   const foundToConnect = toConnect.filter((client) => client.installed && client.id !== "other");
 

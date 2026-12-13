@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxesOverlap,
@@ -20,7 +21,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   urlsOpened,
   writeNote,
@@ -101,14 +101,7 @@ async function connected(
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -178,7 +171,7 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
     await shot(window, "one-way-palette-en");
     await window.keyboard.press("Escape");
 
-    // Its Tag waits for a model to tag by itself, and the sidebar's foot says nothing of it.
+    // Background tagging is frozen while Tags are frozen, and the sidebar's foot says nothing of it.
     await expect
       .poll(() =>
         window.evaluate(async () =>
@@ -187,13 +180,13 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
           ).map((each) => each.tagging),
         ),
       )
-      .toEqual(["waiting-for-provider"]);
+      .toEqual(["off"]);
     await expect(window.getByTestId("sidebar-footer").getByTestId("tagging-waiting")).toHaveCount(
       0,
     );
 
     // The Library with the report open beside it: no pill floats over either.
-    await pointAndClick(window, window.getByTestId("open-library").first());
+    await pointAndClick(window, window.getByTestId("sidebar-all").first());
     await openDocumentAt(window, { documentId });
     await expect(window.getByTestId("viewer").first()).toContainText("second ramp");
     await expect(window.locator("[data-ask-pill]")).toHaveCount(0);

@@ -40,7 +40,6 @@ import {
   type KeptMark,
   type NoteFooting,
   readClaimCheck,
-  type StoredClaimCheck,
   sameJudgedWith,
   showsPartRows,
   workedOutOf,
@@ -53,46 +52,8 @@ import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
 import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
+import { CLAIM_CHECK_ATTRIBUTES, CLAIM_CHECK_UNDEFINED_DEFAULT } from "./claimCheckAttrs";
 import { rowLabelAt, withRowsOfChanged } from "./workbookCells";
-
-/** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
-const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
-  "id",
-  "request",
-  "action",
-  "state",
-  "parts",
-  "reason",
-  "detail",
-  "providerId",
-  "modelId",
-  "text",
-  "evidence",
-  "correction",
-  "change",
-  "otherwise",
-  "says",
-  "unsupported",
-  "calculation",
-  "citedCaseUnchecked",
-  "citedCaseFound",
-  "scope",
-  "versions",
-  "excluded",
-  "readDocuments",
-  "recordCites",
-  "checkedAt",
-  "kept",
-  "read",
-  "fromAnswer",
-  "readBeyondEvidence",
-  "citedOnly",
-  "outside",
-  "judgedWith",
-  "judgedRows",
-  "figures",
-  "remainder",
-];
 
 /** The room a sentence's check mark takes at the end of its sentence when the Mind's margin folds. */
 const INLINE_ROOM = "claim-inline-room";
@@ -108,7 +69,7 @@ export const ClaimCheck = Mark.create({
   inclusive: false,
   addAttributes: () =>
     Object.fromEntries(
-      ATTRIBUTES.map((name) => [
+      CLAIM_CHECK_ATTRIBUTES.map((name) => [
         name,
         {
           // Only a carried check names its Answer or says it read only Citations, a check made
@@ -116,18 +77,7 @@ export const ClaimCheck = Mark.create({
           // a change, the quotes that say otherwise and the rows a workbook's figure was read by:
           // a null stored on every other checked sentence would take a long Note past its size
           // bound (#2220).
-          default:
-            name === "remainder" ||
-            name === "fromAnswer" ||
-            name === "readBeyondEvidence" ||
-            name === "citedOnly" ||
-            name === "outside" ||
-            name === "judgedWith" ||
-            name === "judgedRows" ||
-            name === "change" ||
-            name === "otherwise"
-              ? undefined
-              : null,
+          default: CLAIM_CHECK_UNDEFINED_DEFAULT.has(name) ? undefined : null,
           parseHTML: () => null,
           rendered: false,
         },

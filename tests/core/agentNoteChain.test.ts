@@ -11,7 +11,7 @@ import {
 import { namedNote } from "../../src/core/agents/proposals";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
 import { createConversationSessions } from "../../src/core/agents/sessionState";
-import { SHORT_CITE_BIGRAMS } from "../../src/core/agents/shortCiteHandles";
+import { SHORT_CITE_BIGRAMS, shortCiteCheck } from "../../src/core/agents/shortCiteHandles";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -4406,9 +4406,10 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const flipChar = (ch: string) => (ch === "a" ? "b" : "a");
     const subOne = (s: string) => flipChar(s[0] ?? "a") + s.slice(1);
     const transposeEnd = (s: string) => {
-      const n = s.length;
-      if (s[n - 2] !== s[n - 1]) return `${s.slice(0, n - 2)}${s[n - 1]}${s[n - 2]}`;
-      return `${s[1]}${s[0]}${s.slice(2)}`;
+      for (let i = s.length - 2; i >= 0; i -= 1) {
+        if (s[i] !== s[i + 1]) return `${s.slice(0, i)}${s[i + 1]}${s[i]}${s.slice(i + 2)}`;
+      }
+      throw new Error(`Expected non-constant token to transpose: ${s}`);
     };
     const takenChecks = new Set([
       harbour1?.[2] ?? "",
@@ -4451,7 +4452,9 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const otherPairingNearHandle = `[:9${secretNum}.1${subBigram(secret1Check)}]`;
     const otherPairingNearToken = `[cite:${subOne(secretToken)}]`;
     const outOfRangeMulti = `[:${harbourNum}.7${harbour2Dist2Check}]`;
-    const outOfRangeOne = `[:${soloNum}.2${solo1Check}]`;
+    // Use sentence 9 (not 2) so this single-digit out-of-range typo stays distance 1 from Solo's
+    // `[:2.1xx]` without colliding with Harbour's `[:1.2xx]` when their check bigrams match (1/422).
+    const outOfRangeOne = `[:${soloNum}.9${solo1Check}]`;
 
     // 1. Multi-paragraph + table propose_changes: paragraph names pinpoint each broken Citation,
     //    allowing a one-shot targeted fix on ¶3 without re-reading the Note.
@@ -4788,6 +4791,136 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const unique = await access.checkCitations({ text: "Unique [cite:ab23cd4h]." });
     expect(unique.citations[0]?.text).toContain("[cite:ab23cd4e]");
     expect(unique.citations[0]?.text).toContain(inScopeQuote1);
+  });
+
+  // protects=when two in-scope short sentence handles share a check bigram so a mistyped out-of-range handle sits at edit distance 1 from both, near advice is suppressed and out-of-range bounds are reported instead of guessing (#3000); fails_when=the ambiguous handle guesses either candidate
+  it("falls back to out-of-range advice instead of guessing when two short handles sit at distance 1", async () => {
+    const harbourText = [
+      "North pier handles twelve cargo ferries each morning.",
+      "South pier closes whenever gale warnings exceed forty knots.",
+      "East slipway opens at dawn for pilot launches.",
+    ].join(" ");
+    const soloText = "Beacon light flashes green every four seconds.";
+    const harbourPassageId = "p-harbour";
+    const harbourCheck2 = shortCiteCheck("pairing", harbourPassageId, "h-harbour", 2);
+    let soloPassageId = "";
+    for (let i = 1; i < 5_000; i += 1) {
+      const candidate = `p-solo-${i}`;
+      if (shortCiteCheck("pairing", candidate, "h-solo", 1) === harbourCheck2) {
+        soloPassageId = candidate;
+        break;
+      }
+    }
+    expect(soloPassageId).not.toBe("");
+
+    const passages = [
+      {
+        seq: 1,
+        passageId: harbourPassageId,
+        documentId: "doc-harbour",
+        documentName: "Harbour",
+        documentKind: "markdown" as const,
+        contentHash: "h-harbour",
+        position: 0,
+        windowFrom: 0,
+        windowTo: 0,
+        text: harbourText,
+        pageFrom: null,
+        pageTo: null,
+        location: null,
+        headings: [],
+      },
+      {
+        seq: 2,
+        passageId: soloPassageId,
+        documentId: "doc-solo",
+        documentName: "Solo",
+        documentKind: "markdown" as const,
+        contentHash: "h-solo",
+        position: 0,
+        windowFrom: 0,
+        windowTo: 0,
+        text: soloText,
+        pageFrom: null,
+        pageTo: null,
+        location: null,
+        headings: [],
+      },
+    ];
+    const byId = new Map(passages.map((each) => [each.passageId, each]));
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["doc-harbour", "doc-solo"],
+        documentsNamed: (ids) =>
+          passages
+            .filter((each) => ids.includes(each.documentId))
+            .map((each) => ({ id: each.documentId, name: each.documentName, kind: "markdown" })),
+        liveDocuments: () => [
+          {
+            id: "doc-harbour",
+            name: "Harbour",
+            contentHash: "h-harbour",
+            folderId: "coast",
+            kind: "markdown",
+          },
+          {
+            id: "doc-solo",
+            name: "Solo",
+            contentHash: "h-solo",
+            folderId: "coast",
+            kind: "markdown",
+          },
+        ],
+        passage: (id) => byId.get(id) ?? null,
+        passagesBetween: (documentId, from, to) =>
+          passages.filter(
+            (each) =>
+              each.documentId === documentId && each.position >= from && each.position <= to,
+          ),
+        citing: {
+          citeQuote: (passageId, quote) => {
+            const p = byId.get(passageId);
+            if (!p?.text.includes(quote)) return null;
+            return {
+              passageId: p.passageId,
+              documentId: p.documentId,
+              documentName: p.documentName,
+              contentHash: p.contentHash,
+              pageFrom: p.pageFrom,
+              pageTo: p.pageTo,
+              location: p.location,
+              quote,
+              check: "found",
+              checkReason: null,
+            };
+          },
+          locate: () => null,
+        },
+        passageCites: createPassageCiteRegistry(),
+      },
+    );
+
+    const harbourRead = await access.readPassages({ documentId: "doc-harbour", cited: true });
+    const soloRead = await access.readPassages({ documentId: "doc-solo", cited: true });
+    const harbourTag2 = /\[:1\.2[a-z]{2}\]/.exec(harbourRead.passages[0]?.text ?? "")?.[0] ?? "";
+    const soloTag1 = /\[:2\.1[a-z]{2}\]/.exec(soloRead.passages[0]?.text ?? "")?.[0] ?? "";
+    expect(harbourTag2).toBe(`[:1.2${harbourCheck2}]`);
+    expect(soloTag1).toBe(`[:2.1${harbourCheck2}]`);
+
+    // `[:2.2xx]` is edit distance 1 from both `[:1.2xx]` and `[:2.1xx]`: refuse to guess and report Solo's range.
+    const ambiguous = await access.checkCitations({ text: `Ambiguous [:2.2${harbourCheck2}].` });
+    const ambiguousText = ambiguous.citations[0]?.text ?? "";
+    expect(ambiguousText).toContain(
+      "sentence 2 is out of range for “Solo”, which has only 1 sentence",
+    );
+    expect(ambiguousText).not.toContain(harbourTag2);
+    expect(ambiguousText).not.toContain(soloTag1);
+
+    // `[:2.9xx]` stays uniquely distance 1 from `[:2.1xx]` even with matching check bigrams.
+    const unique = await access.checkCitations({ text: `Unique [:2.9${harbourCheck2}].` });
+    expect(unique.citations[0]?.text).toContain(soloTag1);
+    expect(unique.citations[0]?.text).toContain(soloText);
   });
 
   // protects=near Citation advice never leaks an unshared Document admitted only via citedOutside on any Tool that prints advice (check_citations, propose_changes, create_mind, save_as_word) with no run grant; fails_when=a typo near an outside-cited token prints the unshared Document's name or quote

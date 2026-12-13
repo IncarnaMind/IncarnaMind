@@ -11,15 +11,12 @@ import { countNow, translateNow } from "../i18n";
 import { currentTabOf } from "../layoutSlice";
 import { bridgeFrom, type LibraryBridge } from "../libraryBridges";
 import { fileStatusLabel, folderName } from "../linkedFolders";
-import { organizeFolder } from "../organizeDocuments";
 import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
-import { findTab } from "../tabs";
 import { deleteTag } from "../tagChanges";
-import { stoppedPlaces, tagWithAi } from "../taggingStop";
 import { type Command, type CommandContext, needsHere } from "./registry";
-import { documentsOf, everyDocument, idsOf, onlyOne } from "./targets";
+import { documentsOf, everyDocument, idsOf, liveObjectMindId, onlyOne } from "./targets";
 
 const store = () => useAppStore.getState();
 const reportError = (error: unknown) => store().reportError(error);
@@ -40,10 +37,7 @@ const besideFront = (ctx: CommandContext, kind: "mind" | "document"): boolean =>
 
 /** The Mind a Mind's row, or the tab showing it, stands for. */
 const mindOf = (ctx: CommandContext) => {
-  const target = ctx.selection[0] ?? ctx.focus;
-  const shown = target?.kind === "tab" ? findTab(store().layout, target.id)?.item : undefined;
-  const id =
-    shown?.kind === "mind" ? shown.mindId : target?.kind === "mind" ? target.id : undefined;
+  const id = liveObjectMindId(ctx);
   return store().minds.find((each) => each.id === id);
 };
 const ofMind = (ctx: CommandContext) => mindOf(ctx) !== undefined;
@@ -500,39 +494,6 @@ export const folderCommands: readonly Command[] = [
     },
   },
   {
-    id: "folder.organize",
-    label: "folder.organize",
-    group: "main",
-    top: 24,
-    appliesTo: ["folder"],
-    enabled: (ctx) =>
-      folderDocumentIds(ctx).length > 0 ? true : { reason: "folder.organize.empty" },
-    // What it proposes waits in the Review, where nothing moves before Confirm (#1569).
-    reversible: true,
-    // The assistant's Organize is documents.organize, which replies with its Review (#2252).
-    assistant: false,
-    async run(ctx) {
-      const id = idsOf(ctx, "folder")[0];
-      if (id) await organizeFolder(id);
-    },
-  },
-  {
-    id: "folder.tagWithAi",
-    label: "folder.tagWithAi",
-    keywords: ["tagging.resume.keywords"],
-    group: "main",
-    appliesTo: ["folder"],
-    when: (ctx) => {
-      const id = idsOf(ctx, "folder")[0];
-      return !!id && stoppedPlaces(store().library).includes(id);
-    },
-    reversible: true,
-    async run(ctx) {
-      const id = idsOf(ctx, "folder")[0];
-      if (id) return tagWithAi([id]);
-    },
-  },
-  {
     id: "folder.editDescription",
     label: "folder.editDescription",
     group: "main",
@@ -608,11 +569,7 @@ export const tagCommands: readonly Command[] = [
     group: "open",
     appliesTo: ["tag"],
     reversible: true,
-    run(ctx) {
-      // Its Documents, in the Library: the Tag filter the Library and the sidebar share.
-      store().setTagFilter(idsOf(ctx, "tag").slice(0, 1));
-      store().openLibrary();
-    },
+    run: (ctx) => manageTag(ctx, "edit"),
   },
   {
     id: "tag.colour",

@@ -43,6 +43,7 @@ export const messages = {
   "setupPage.ai.lead.none": "IncarnaMind 要搭配你自己的 AI 应用使用。",
   "setupPage.ai.left.many": "还差几步。",
   "setupPage.ai.left.one": "还差一步，在{agent}里完成。",
+  "setupPage.ai.loading": "正在查找这台电脑上的 AI 应用…",
   "setupPage.ai.moreFound": "还找到 {count} 个",
   "setupPage.ai.notInstalled": "这台电脑未安装{agent}，可在 {site} 安装。",
   "setupPage.ai.ready.many": "现在就能继续，下面的步骤是可选的。",

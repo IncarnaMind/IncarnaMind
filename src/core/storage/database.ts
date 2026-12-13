@@ -14,6 +14,15 @@ export interface Database {
   run(sql: string, params?: readonly SqlValue[]): void;
   get<Row>(sql: string, params?: readonly SqlValue[]): Row | undefined;
   all<Row>(sql: string, params?: readonly SqlValue[]): Row[];
+  /**
+   * Streams rows as column-value tuples without materializing the full result set in memory.
+   * Optional on the port so alternate drivers that omit it fall back to `all` or SQL.
+   */
+  eachRow?(
+    sql: string,
+    params: readonly SqlValue[],
+    onRow: (row: readonly SqlValue[]) => void,
+  ): void;
   /** Runs `fn` in a transaction: commits if it returns, rolls back if it throws. Nested calls join the outer one. */
   transaction<T>(fn: () => T): T;
   /** Closing an already closed database does nothing. */

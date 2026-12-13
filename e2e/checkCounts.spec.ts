@@ -108,7 +108,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(240_000);
     const words = WORDS[language];
     await writeFile(join(sources, "Annual report.md"), REPORT);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
     await useCloudChatModel(window);
@@ -131,7 +131,7 @@ for (const language of ["en", "zh-CN"] as const) {
     // The Note's old sentence is the one left: the button waits to check it, its title saying so.
     const button = noteCheck(window);
     await expect(button).toHaveAttribute("data-state", "check");
-    await expect(button.locator(".note-check-count")).toHaveText("1");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button).toHaveAttribute("title", new RegExp(`^${words.buttonTitle}(?: · |$)`));
     await screenshot(window, `check-counts-line-${language}`);
 

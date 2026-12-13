@@ -37,6 +37,7 @@ import type {
   ExternalService,
   NoteAction,
   NoteAnswer,
+  NoteAskOption,
   NoteSuggested,
   OpenAtLogin,
   SandboxLevel,
@@ -76,6 +77,15 @@ import type { UsageEventName, UsageValue } from "./usageEvents";
 
 export type { LogFields, Logger, LogValue } from "./logger";
 export type { OpenNoteAcceptInput, OpenNoteAcceptResult, OpenNoteEditor, OpenNotePrepareResult };
+
+/** Process ids reported by an `agentShim` v2 handshake so the host can check its process tree (#4049). */
+export interface AgentPeerProcess {
+  pid?: number;
+  ppid?: number;
+}
+
+/** Whether an incoming `agentShim` sits inside a live hosted run, outside, or could not be classified. */
+export type HostedDescendantResult = "hosted" | "outside" | "indeterminate";
 
 export interface Paths {
   /**
@@ -1375,6 +1385,8 @@ export interface CoreAdapters {
     version?: string;
     /** The shim's script, built (`out/main/agentShim.js`): Claude's install file carries a copy. */
     shimScript?: string;
+    /** Classifies whether an incoming `agentShim` process sits inside a live hosted AI run's process tree (#4049). */
+    isHostedDescendant?(peer: AgentPeerProcess): Promise<HostedDescendantResult>;
     /**
      * Where apps are installed, to tell which agents are on this computer: macOS's Applications
      * folders, Windows' program folders, Linux's folders of launchers. Defaults, on macOS, to the
@@ -1432,6 +1444,11 @@ export interface CoreAdapters {
    * is recorded, so a smoke test can press Check while the Documents are still being read.
    */
   readingHeldUntil?: Promise<void>;
+  /**
+   * Overrides the frozen-Tags switch (`BACKGROUND_TAGGING` in `core.ts`, #4169). The app passes
+   * nothing so background tagging never runs; tests of the kept tagging engine pass `true`.
+   */
+  backgroundTagging?: boolean;
   /**
    * Where the built-in reranking model's files come from. Defaults to the
    * pinned Hugging Face revision; tests give no files for a fake that needs none.
@@ -1705,6 +1722,8 @@ export interface CoreAdapters {
    */
   ownAi?: OwnAiRunner;
   requestTraces?: import("./agents/requestTrace").RequestTraceStore;
+  /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
+  traceAllOwnAiPrograms?: boolean;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.
@@ -1769,6 +1788,7 @@ export type OwnAiStatus =
   | { kind: "ready" }
   | { kind: "missing" }
   | { kind: "signed-out" }
+  | { kind: "restricted-mode" }
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unknown" }
   | { kind: "unsupported" };
@@ -1809,6 +1829,13 @@ export type OwnAiFailure =
    * be replaced safely, so the turn did not start (#4049).
    */
   | "unsafe-settings"
+  /**
+   * The program's own settings still list a standing IncarnaMind server that this program won't
+   * let IncarnaMind suppress per run, so the turn did not start (#4049).
+   */
+  | "standing-server"
+  /** Restricted mode (`GEMINI_RESTRICTED_MODE=true`) in the login shell stops our server from starting (#4049). */
+  | "restricted-mode"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */
@@ -1882,7 +1909,7 @@ export type OwnAiEnd =
       endedBy?: OwnAiFailure;
       endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit; handOnQueued?: true };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):
@@ -1898,6 +1925,8 @@ export interface OwnAiAsk {
    * this session", #3653): the card's "request" answer, applied whole.
    */
   forRequest?: NoteSuggested[];
+  /** Offered ACP options in the program's order, when the program supplies its own choices (#4049). */
+  options?: NoteAskOption[];
 }
 
 /** A model the User's command-line AI offers, as it lists them itself. */
@@ -1927,6 +1956,8 @@ export interface OwnAiRunner {
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.
    */
   choosesModes(client: OwnAiClient): boolean;
+  /** Modes offered in the conversation's mode picker when `choosesModes` is true (defaults to `NOTE_MODES`). */
+  offeredModes?(client: OwnAiClient): readonly ("default" | "auto")[];
   status(
     client: OwnAiClient,
     warm?: {
@@ -1978,7 +2009,9 @@ export interface OwnAiRunner {
      * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a
      * prompt (#3966).
      */
-    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    waitForToolsListed?(signal: AbortSignal, fresh?: boolean): Promise<void>;
+    /** False when a warm lease's MCP child connection died between turns, forcing a cold restart. */
+    toolsAlive?(): boolean;
     tools: readonly string[] | "all";
     /**
      * The agent works with its own tools too, on the User's own settings for it (#3653): beside
@@ -2019,7 +2052,10 @@ export interface OwnAiRunner {
      * once, which takes it from its next step; one it refuses is heard as a "modeRefused" step.
      * No `start`: the User's own settings for the agent. Nothing is written to those settings.
      */
-    modes?: { start?: string; hear(listener: (mode: string) => void): () => void };
+    modes?: {
+      start?: string;
+      hear(listener: (mode: string, restore?: boolean) => void): () => void;
+    };
     /**
      * Asks the agent, in this run's own process and before the prompt goes, which models it
      * offers: a question it answers itself, with no model call. Heard as a "models" step.
@@ -2047,6 +2083,13 @@ export interface OwnAiRunner {
    * `client` (leaving it to Note conversations only), without starting the program (#4049).
    */
   sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
+  /** Updates the active command for the User's custom ACP v1 program ("Another program…"; #4049). */
+  setCustomAcpCommand?(command: string | null): void;
+  /** Probes `command` via ACP `initialize` to verify ACP v1 & per-session server support. */
+  probeCustomAcp?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<import("./api").CustomAcpProbeResult>;
   /**
    * The real path a kept conversation's working folder has, by its key; null, or absent, where
    * the runner keeps none.

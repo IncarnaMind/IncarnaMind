@@ -47,11 +47,17 @@ export function scannedPage(
  * The scanned pages of the Document's current version, by page number:
  * read again when its version or status changes, as once its pages are read.
  */
-export function useScannedPages(document: Document): ReadonlyMap<number, ScannedPage> {
+export function useScannedPages(document: Document | null): ReadonlyMap<number, ScannedPage> {
   const [pages, setPages] = useState<ReadonlyMap<number, ScannedPage>>(() => new Map());
-  const { id, contentHash, status } = document;
+  const id = document?.id ?? null;
+  const contentHash = document?.contentHash ?? null;
+  const status = document?.status ?? null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as its status changes, as when its pages have been read
   useEffect(() => {
+    if (!id) {
+      setPages((before) => (before.size === 0 ? before : new Map()));
+      return;
+    }
     let current = true;
     core.readScannedText(id).then(
       (scanned) => {

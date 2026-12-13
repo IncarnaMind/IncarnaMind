@@ -28,6 +28,8 @@ export const messages = {
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.managed-settings":
     "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.missing":
+    "{agent} isn’t installed on this computer. Install it or choose another AI in Settings › AI.",
   "agents.ownCheck.problem.no-answer":
     "{agent} didn’t answer on this computer, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.no-marks":
@@ -69,6 +71,7 @@ export const messages = {
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was checked. Try again.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
+  "agents.ownCheck.problem.unreachable": "{agent} can’t be reached right now.",
   "agents.ownCheck.problem.unreadable":
     "{agent} stopped before finishing. Open the check in {agent}.",
 } as const satisfies Record<string, string>;

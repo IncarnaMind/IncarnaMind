@@ -43,6 +43,7 @@ interface SizeBenchReport {
   zhTwoWord: LatencyStats;
   questionShaped: LatencyStats;
   rg45: LatencyStats | null;
+  memoryMb: { rss: number; heapUsed: number };
   recall: Record<string, { hits: number; total: number }>;
 }
 
@@ -149,6 +150,11 @@ async function benchSize(size: number): Promise<SizeBenchReport> {
         }
       }
 
+      const mem = process.memoryUsage();
+      const memoryMb = {
+        rss: Number((mem.rss / 1_048_576).toFixed(1)),
+        heapUsed: Number((mem.heapUsed / 1_048_576).toFixed(1)),
+      };
       const rg45 = timeRg(lib.filesDir, BENCH_45_QUERIES);
       const recall: Record<string, { hits: number; total: number }> = {};
       for (const [k, v] of recallMap) recall[k] = v;
@@ -159,6 +165,7 @@ async function benchSize(size: number): Promise<SizeBenchReport> {
         zhTwoWord: statsOf(timesZh2),
         questionShaped: statsOf(timesQuestion),
         rg45,
+        memoryMb,
         recall,
       };
     } finally {
@@ -183,7 +190,7 @@ test("large-Library search latency and recall benchmark (#3989)", async () => {
       .map(([k, v]) => `${k}:${v.hits}/${v.total}`)
       .join(" ");
     console.log(
-      `[size=${r.size}] search45 med/p95/max=${r.search45.median}/${r.search45.p95}/${r.search45.worst} ms | zh2 med/p95/max=${r.zhTwoWord.median}/${r.zhTwoWord.p95}/${r.zhTwoWord.worst} ms | q med/p95/max=${r.questionShaped.median}/${r.questionShaped.p95}/${r.questionShaped.worst} ms | ${rgStr}${recStr ? ` | ${recStr}` : ""}`,
+      `[size=${r.size}] search45 med/p95/max=${r.search45.median}/${r.search45.p95}/${r.search45.worst} ms | zh2 med/p95/max=${r.zhTwoWord.median}/${r.zhTwoWord.p95}/${r.zhTwoWord.worst} ms | q med/p95/max=${r.questionShaped.median}/${r.questionShaped.p95}/${r.questionShaped.worst} ms | ${rgStr} | mem rss/heap=${r.memoryMb.rss}/${r.memoryMb.heapUsed} MB${recStr ? ` | ${recStr}` : ""}`,
     );
   }
   const outPath = process.env.INCARNAMIND_BENCH_OUT;

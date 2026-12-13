@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   askInAssistant,
@@ -119,7 +120,7 @@ async function ask(window: Page, question: string): Promise<Locator> {
 
 async function start(language: "en" | "zh-CN", file: string, text: string) {
   await writeFile(join(sources, file), text);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   // biome-ignore lint/correctness/useHookAtTopLevel: an e2e helper whose name begins with "use", not a React hook.
@@ -339,12 +340,9 @@ test("quit while a write is checked, the Note keeps it, its sentences read not c
   });
   await forceQuit(app);
 
-  const restarted = await launchApp(dataDir, { fakeChat: true });
+  const restarted = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await setWindowSize(restarted.app, restarted.window, 1440, 900);
-  await pointAndClick(
-    restarted.window,
-    restarted.window.getByTestId("sidebar").getByText("Tide summary", { exact: true }),
-  );
+  await openFromAll(restarted.window, "Tide summary");
   const editor = restarted.window.locator('[data-testid="mind-editor"]:visible');
   await expect(editor).toContainText("Your Documents answer this");
   // The check that was running when IncarnaMind quit leaves no sentence shown as still checked.

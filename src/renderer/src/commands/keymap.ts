@@ -53,6 +53,15 @@ export function objectAt(target: EventTarget | null): ObjectRef | null {
   return named && kind ? { kind, id: named.slice(colon + 1) } : null;
 }
 
+/**
+ * Whether the focus is among the rows of the list that holds the selection, by the list's own
+ * mark: the Figure schedule holds a selection without being a command surface. An object beside
+ * the list's rows, such as the line of the Folder All shows, is its own.
+ */
+export const amongSelectedRows = (target: Element | null, surface: string): boolean =>
+  target?.closest<HTMLElement>("[data-surface]")?.dataset.surface === surface &&
+  (objectAt(target) === null || target.closest("[data-select-ref]") !== null);
+
 const isSurface = (value: string | undefined): value is Surface =>
   (SURFACES as readonly (string | undefined)[]).includes(value);
 

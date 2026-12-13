@@ -31,15 +31,13 @@ function describeLayout(layout: WindowLayout, names: Record<string, string>): st
             ? "Library"
             : tab.item.kind === "home"
               ? "Home"
-              : tab.item.kind === "artifacts"
-                ? "Artifacts"
-                : (names[
-                    tab.item.kind === "mind" || tab.item.kind === "figures"
-                      ? tab.item.mindId
-                      : tab.item.kind === "canvas"
-                        ? tab.item.canvasId
-                        : tab.item.documentId
-                  ] ?? "?");
+              : (names[
+                  tab.item.kind === "mind" || tab.item.kind === "figures"
+                    ? tab.item.mindId
+                    : tab.item.kind === "canvas"
+                      ? tab.item.canvasId
+                      : tab.item.documentId
+                ] ?? "?");
         return `${tab.id === group.activeTabId ? "*" : ""}${tab.pinned ? "^" : ""}${tab.preview ? "~" : ""}${name}`;
       })
       .join(" "),
@@ -671,6 +669,21 @@ describe("Tabs and groups", () => {
     expect(shown(layout)).toEqual(["Beta *Alpha"]);
     expect(shownMind(layout)).toBe(alpha.mindId);
     expect(await core.listDeleted()).toEqual([]);
+  });
+
+  test("a deleted Mind shown between two tabs gives the screen to its neighbour, as a close does (#4169)", async () => {
+    const { core, mind, change, shown } = await setUp();
+    const beta = await mind("Beta");
+    const alpha = await mind("Alpha");
+    await change({ type: "open", item: { kind: "library" } });
+    await change({ type: "open", item: beta });
+    await change({ type: "open", item: alpha });
+    await change({ type: "show", tabId: tabOf(await core.getLayout(WINDOW), beta).tab.id });
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["Library *Beta Alpha"]);
+
+    if (beta.kind !== "mind") throw new Error("A Mind.");
+    await core.deleteMind(beta.mindId);
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["Library *Alpha"]);
   });
 
   test("every tab a Mind's delete closed comes back, in its group, shown as it was", async () => {

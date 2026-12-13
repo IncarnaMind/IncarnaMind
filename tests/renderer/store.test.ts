@@ -276,26 +276,26 @@ describe("the store follows the Library's assignments", () => {
   });
 });
 
-describe("the sidebar's Review (#2308)", () => {
-  test("a second press before the Library has shown the first Document keeps it; the next press after goes on", () => {
+describe("Review of what needs attention (#2308, #4169)", () => {
+  test("each press opens the next Document that needs attention in its own tab", async () => {
     useAppStore.setState({
       library: snapshot([assignment("a", "failed"), assignment("b", "failed")]),
-      reviewTarget: null,
       reviewedAttention: new Set(),
     });
+    method("changeLayout").mockClear().mockResolvedValue({ groups: [], focusedGroupId: null });
     const { reviewAttention } = useAppStore.getState();
 
-    // A double click: the Library opens only once the layout answers, so it hasn't taken "a" yet.
     reviewAttention();
     reviewAttention();
-    expect(useAppStore.getState().reviewTarget).toBe("a");
-    expect([...useAppStore.getState().reviewedAttention]).toEqual(["a"]);
+    reviewAttention();
+    await Promise.resolve();
 
-    // The Library shows "a" and clears the target, as LibraryPane does.
-    useAppStore.setState({ reviewTarget: null });
-    reviewAttention();
-    expect(useAppStore.getState().reviewTarget).toBe("b");
     expect([...useAppStore.getState().reviewedAttention]).toEqual(["a", "b"]);
+    const opened = method("changeLayout").mock.calls.map(([, change]) => change.item);
+    expect(opened).toEqual([
+      { kind: "document", documentId: "a" },
+      { kind: "document", documentId: "b" },
+    ]);
   });
 });
 

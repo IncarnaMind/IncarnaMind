@@ -450,4 +450,25 @@ describe("a change that can't be written is never offered", () => {
     expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(false);
     expect(errors()).toEqual(["error.check.partChanged"]);
   });
+
+  // protects=accepting a check change carries the own-AI program and reported model into recordAiUse (#4303 M7d); fails_when=acceptChange drops modelId or agent
+  test("accepting a check change records both agent and reported model in ai_use", () => {
+    const text = "The pontoon takes two boats at a time.";
+    const check: ClaimCheckAttributes = {
+      ...overstated(text, { replace: "two boats", with: "one boat" }),
+      modelId: "claude-sonnet-5-5[1m]",
+      agent: "Claude Code",
+    };
+    const { editor, doc } = editorWith([marked(text, check)]);
+    expect(acceptChange(editor, MIND, doc, claim(editor), false)).toBe(true);
+    expect(recordAiUse).toHaveBeenCalledWith([
+      expect.objectContaining({
+        mindId: MIND,
+        kind: "outside-agent-change-accepted",
+        providerId: null,
+        modelId: "claude-sonnet-5-5[1m]",
+        agent: "Claude Code",
+      }),
+    ]);
+  });
 });

@@ -46,7 +46,11 @@ async function heldModel(window: Page) {
 }
 
 test("a Note deleted while its Question waits is named no more: the line says what it searches", async () => {
-  const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+  const { app, window } = await launchApp(dataDir, {
+    examples: true,
+    fakeChat: true,
+    assistantPanel: true,
+  });
   let model: Awaited<ReturnType<typeof heldModel>> | null = null;
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -81,7 +85,11 @@ test("a Note deleted while its Question waits is named no more: the line says wh
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Question asked inside a Note names it on both lines (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { examples: true, fakeChat: true });
+    const { app, window } = await launchApp(dataDir, {
+      examples: true,
+      fakeChat: true,
+      assistantPanel: true,
+    });
     let model: Awaited<ReturnType<typeof heldModel>> | null = null;
     try {
       await setWindowSize(app, window, 1440, 900);

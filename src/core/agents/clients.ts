@@ -191,9 +191,10 @@ export async function isCommandInstalled(
   client: ClientDefinition,
   places: Pick<InstallPlaces, "home" | "platform" | "commandFolders">,
   look: Pick<InstallLook, "runnable">,
+  commands = client.noteCommands ?? client.commands,
 ): Promise<boolean> {
   const candidates: string[] = [
-    ...(client.commands ?? []).flatMap((command) =>
+    ...(commands ?? []).flatMap((command) =>
       (places.platform === "win32"
         ? WINDOWS_COMMAND_ENDINGS.map((end) => command + end)
         : [command]
@@ -201,9 +202,7 @@ export async function isCommandInstalled(
     ),
     ...(client.homePrograms ?? []).map((segments) => join(places.home, ...segments)),
   ];
-  for (const path of candidates) {
-    if (await look.runnable(path)) return true;
-  }
+  for (const path of candidates) if (await look.runnable(path)) return true;
   return false;
 }
 
@@ -224,7 +223,7 @@ export async function isInstalled(
       if (await look.exists(join(folder, ...segments))) return true;
     }
   }
-  if (await isCommandInstalled(client, places, look)) return true;
+  if (await isCommandInstalled(client, places, look, client.commands)) return true;
   if (!client.extension) return false;
   return extensionInstalled(client.extension, places.home, look);
 }

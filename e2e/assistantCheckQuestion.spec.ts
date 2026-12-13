@@ -36,7 +36,7 @@ test("a Check's question changes the assistant card line, EN and ZH", async () =
   test.setTimeout(180_000);
   const dataDir = await createDataFolder();
   const sources = await createDataFolder();
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   try {
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);

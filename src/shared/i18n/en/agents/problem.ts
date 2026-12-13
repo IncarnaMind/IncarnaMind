@@ -37,6 +37,10 @@ export const messages = {
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   "agents.problem.failed": "Something went wrong in IncarnaMind. Try again.",
+  "agents.problem.hostedIndeterminate":
+    "IncarnaMind couldn’t tell where this request came from, so it didn’t run it. Try again in a moment. If it keeps happening, restart this program.",
+  "agents.problem.hostedStanding":
+    "IncarnaMind didn’t run this. It came from a chat or check that IncarnaMind is running, and those can only use the IncarnaMind tools they were given. Use those tools. If you opened this program yourself, close it and open it again once the chat or check has finished.",
   "agents.problem.invalid": "IncarnaMind couldn’t read that request.",
   "agents.problem.local-mode":
     "Agents are paused: “Keep everything on this computer” is on. Turn it off in Settings → Privacy.",

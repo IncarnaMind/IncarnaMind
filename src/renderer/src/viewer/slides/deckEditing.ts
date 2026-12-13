@@ -7,19 +7,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import type {
-  DeckEdit,
-  DeckSaved,
-  DeckUnwritable,
-  Document,
-  KeptDeckStates,
-} from "../../../../core/api";
+import type { DeckEdit, DeckSaved, DeckUnwritable, Document } from "../../../../core/api";
 import type { EditedParagraph, ShapeEdit } from "../../../../core/exports/pptxPatch/shapeEdit";
 import type { Language } from "../../../../core/language";
 import { formatDateTime } from "../../../../shared/dates";
 import { core } from "../../core";
 import { describeError } from "../../errors";
-import { languageNow, useLanguage } from "../../i18n";
+import { useLanguage } from "../../i18n";
 import type { Words, WordsInLine } from "../../lineNames";
 import { chooseOutputLocation } from "../../outputFiles";
 import { useAppStore } from "../../store";
@@ -28,21 +22,11 @@ import {
   adopt,
   beginWrite,
   forget,
+  onForget,
   steadyVersion,
   useHandVersions,
   useSteadyVersion,
 } from "./handVersions";
-
-/** What each deck can be put back to, by Document, as its menu offers it. */
-export const useKeptDecks = create<{ byDocument: Readonly<Record<string, KeptDeckStates>> }>(
-  () => ({ byDocument: {} }),
-);
-
-/** Reads again a Document's kept states, for its menu. */
-export async function refreshKept(documentId: string): Promise<void> {
-  const kept = await core.keptDeckStates(documentId);
-  useKeptDecks.setState((state) => ({ byDocument: { ...state.byDocument, [documentId]: kept } }));
-}
 
 /** What a shape's text box that runs past it would fit at, to say so where it is. */
 export interface Overflow {
@@ -188,6 +172,8 @@ function endHere(documentId: string): void {
     .catch((error: unknown) => console.error("The deck's sitting couldn't close.", error));
 }
 
+onForget(endHere);
+
 const shownIn = (layout: ReturnType<typeof useAppStore.getState>["layout"]) =>
   new Set(
     (layout?.groups ?? []).flatMap((group) =>
@@ -236,12 +222,6 @@ export function useDeckEditing(document: Document, tabId: string | null): DeckEd
   // The line about text past its box names words of the version it was said of.
   // biome-ignore lint/correctness/useExhaustiveDependencies: what names the deck changed
   useEffect(() => setOverflow(null), [steady]);
-
-  useEffect(() => {
-    void refreshKept(document.id).catch((error: unknown) =>
-      console.error("The deck's kept states couldn't be read.", error),
-    );
-  }, [document.id]);
 
   // A change that waits outlives its viewer: the deck opened again, after a closed tab, a reload
   // or in another window, takes it up from the core, which keeps it until it is saved.
@@ -339,11 +319,6 @@ export function useDeckEditing(document: Document, tabId: string | null): DeckEd
       });
       if (result.saved.kind === "file") {
         setWroteFile(true);
-        if (result.saved.keptId) {
-          void refreshKept(document.id).catch((error: unknown) =>
-            console.error("The deck's kept states couldn't be read.", error),
-          );
-        }
       }
       return result;
     },
@@ -546,60 +521,4 @@ export function useDeckEditing(document: Document, tabId: string | null): DeckEd
     shrinkToFit,
     wroteFile,
   };
-}
-
-/**
- * Puts the deck back as it was before its latest sitting (`sitting`), or as it was before
- * IncarnaMind first changed it (`first`), as one step to undo and redo. The version it is made
- * from is read as its turn comes, after any gesture still being written.
- */
-export function putBack(document: Document, which: keyof KeptDeckStates): void {
-  const language = languageNow();
-  /** Writes a kept state over the deck at `from`; what it put back, to go the other way from. */
-  const restore = async (keptId: string, from: string) => {
-    const restored = await core.restoreKeptDeck({ documentId: document.id, keptId, shown: from });
-    endHere(document.id);
-    forget(document.id);
-    await refreshKept(document.id);
-    return restored;
-  };
-  const refused = () => new UndoRefused((t) => t("viewer.deck.undoRefused"), null);
-  void makeInTurn(async () => {
-    const kept = useKeptDecks.getState().byDocument[document.id]?.[which];
-    if (!kept) return;
-    try {
-      let now = await restore(kept.id, versionHere(document));
-      useUndo.getState().push({
-        said: (t, cut) => {
-          const restored =
-            which === "first"
-              ? t("viewer.deck.restoredFirst", { name: cut(document.name) })
-              : t("viewer.deck.restored", {
-                  name: cut(document.name),
-                  time: formatDateTime(kept.keptAt, language),
-                });
-          const [letGo] = now.letGo;
-          return letGo
-            ? `${restored} ${t("viewer.deck.saved.letGo", { date: formatDateTime(letGo, language) })}`
-            : restored;
-        },
-        undo: async () => {
-          const before = now.before;
-          if (!before) throw refused();
-          now = await restore(before, now.contentHash).catch((error: unknown) => {
-            console.error("Putting the deck back couldn't be undone.", error);
-            throw refused();
-          });
-        },
-        redo: async () => {
-          now = await restore(kept.id, now.contentHash).catch((error: unknown) => {
-            console.error("Putting the deck back couldn't be done again.", error);
-            throw refused();
-          });
-        },
-      });
-    } catch (error) {
-      useAppStore.getState().reportError(error);
-    }
-  });
 }

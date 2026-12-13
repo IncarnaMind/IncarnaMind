@@ -5,6 +5,7 @@ export const messages = {
 
   "reference.citeAs": "Cite as",
   "reference.citeAs.label": "Cite as: {name}",
+  "reference.citeAs.menu": "Cite as…",
   "reference.confirm": "Mark as checked",
   "reference.doi.invalid": "Not a DOI: a DOI starts with 10. and has a slash",
   "reference.editHint": "Click or press Enter to edit",

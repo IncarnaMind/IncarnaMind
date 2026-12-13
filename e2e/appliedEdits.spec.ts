@@ -51,7 +51,7 @@ test.afterEach(async () => {
 });
 
 async function launch(width = 1440) {
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const running = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
   await dismissChatSetup(running.window);
   await setWindowSize(running.app, running.window, width, 900);
   return running;

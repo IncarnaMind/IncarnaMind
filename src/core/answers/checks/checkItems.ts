@@ -52,7 +52,7 @@ export interface CheckItemsOptions {
   cancel(requestId: string): void;
   runningBuiltIn(): RunningNoteCheck[];
   ownAi: {
-    check(targetId: string, pairingId?: string): Promise<OwnAiCheckStart>;
+    check(targetId: string, pairingId?: string, again?: boolean): Promise<OwnAiCheckStart>;
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
@@ -243,6 +243,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       const pairingId = optionalText(input.pairingId);
       const requestId = optionalText(input.requestId) ?? randomUUID();
       const allDocuments = input.allDocuments === true;
+      const again = input.again === true;
       const model = parseModel(input.model);
       if (item.kind === "file") {
         return pressed(item, requestId, (stop) =>
@@ -272,7 +273,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         }
         if (stop.aborted)
           return { kind: "own-ai", targetId: item.mindId, start: { kind: "stopped" } };
-        return withOwnAi(item.mindId, await options.ownAi.check(item.mindId, pairingId));
+        return withOwnAi(item.mindId, await options.ownAi.check(item.mindId, pairingId, again));
       });
     },
 

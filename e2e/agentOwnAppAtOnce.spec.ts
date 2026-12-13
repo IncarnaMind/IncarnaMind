@@ -8,11 +8,11 @@ import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   enterContent,
@@ -27,6 +27,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
@@ -158,6 +159,7 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, 1440, 900);
 
@@ -404,15 +406,39 @@ for (const language of ["en", "zh-CN"] as const) {
             "Spring and neap tides",
             "Spring tides happen at new moon and at full moon.",
             "Harbour ferries sail across the strait every morning.",
+            "The lighthouse lamp turns on at dusk along the north breakwater.",
           ],
         },
       ]),
     );
-    const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+    const scenarioDir = await createDataFolder();
+    await writeOwnAiCheckConfig(scenarioDir, {
+      truth: [
+        {
+          match: "Spring tides happen",
+          verdict: "supported",
+          sourceQuote: "Spring tides happen at new moon and at full moon.",
+        },
+        {
+          match: "Harbour ferries sail",
+          verdict: "supported",
+          sourceQuote: "Harbour ferries sail across the strait every morning.",
+        },
+        {
+          match: "The lighthouse lamp",
+          verdict: "supported",
+          sourceQuote: "The lighthouse lamp turns on at dusk along the north breakwater.",
+        },
+      ],
+    });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      home,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, 1440, 900);
       await addDocuments(window, [pdfPath]);
 
@@ -440,9 +466,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await enterContent(window);
       const s1 = "Spring tides happen at new and full moon.";
       const s2 = "Harbour ferries sail across the strait every morning.";
+      const s3 = "The lighthouse lamp turns on at dusk along the north breakwater.";
       await window.keyboard.insertText(s1);
       await window.keyboard.press("Enter");
       await window.keyboard.insertText(s2);
+      await window.keyboard.press("Enter");
+      await window.keyboard.insertText(s3);
       const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
       await window.evaluate(
         async ({ id, folder }) => {
@@ -514,6 +543,7 @@ for (const language of ["en", "zh-CN"] as const) {
               changes: [
                 { paragraph: "¶1", text: "Coastal water rises sharply during lunar alignments." },
                 { paragraph: "¶2", text: "Vessels depart the pier at dawn each weekday." },
+                { paragraph: "¶3", text: "The beacon illuminates the channel after sunset." },
               ],
             },
           }),
@@ -533,11 +563,8 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         expect(checkpointsWhileHeld).toBe(checkpointsBefore);
 
-        // Reopen closed Note from sidebar -> held changes use Change Card + foot bar, no held line or top bar!
-        await pointAndClick(
-          window,
-          window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-        );
+        // Reopen closed Note from All -> held changes use Change Card + foot bar, no held line or top bar!
+        await openFromAllByKey(window, `mind:${mindId}`);
         await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
         await expect(frontMind(window).getByTestId("applied-line")).toHaveCount(0);
         await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
@@ -556,6 +583,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(paragraphsOf(window)).toHaveText([
           "Coastal water rises sharply during lunar alignments.",
           "Vessels depart the pier at dawn each weekday.",
+          "The beacon illuminates the channel after sunset.",
         ]);
         await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
         await expect(badge).toHaveAttribute("data-state", "check");
@@ -574,6 +602,7 @@ for (const language of ["en", "zh-CN"] as const) {
       }
     } finally {
       await app.close();
+      await removeDataFolder(scenarioDir);
     }
   });
 }
@@ -589,6 +618,7 @@ for (const [label, composeParagraph] of [
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, "zh-CN");
       await setWindowSize(app, window, 1440, 900);
 

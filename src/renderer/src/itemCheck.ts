@@ -41,7 +41,9 @@ export const useItemChecks = create<{
   running: Readonly<Record<string, true>>;
   /** How a file's last check ended, when it says something, by `itemKey`. */
   outcomes: Readonly<Record<string, FileCheckOutcome>>;
-}>(() => ({ running: {}, outcomes: {} }));
+  /** The file's contentHash when its outcome was recorded, by `itemKey`. */
+  outcomeHashes: Readonly<Record<string, string>>;
+}>(() => ({ running: {}, outcomes: {}, outcomeHashes: {} }));
 
 const setRunning = (key: string, on: boolean) =>
   useItemChecks.setState((state) => {
@@ -51,12 +53,26 @@ const setRunning = (key: string, on: boolean) =>
     return { running };
   });
 
-const setOutcome = (key: string, outcome: FileCheckOutcome | null) =>
+const currentHashOf = (item: CheckItem): string | undefined => {
+  if (item.kind !== "file") return undefined;
+  if (item.contentHash) return item.contentHash;
+  const { documents } = useAppStore.getState();
+  return documents.find((doc) => doc.id === item.documentId)?.contentHash;
+};
+
+const setOutcome = (key: string, outcome: FileCheckOutcome | null, hash?: string) =>
   useItemChecks.setState((state) => {
     const outcomes = { ...state.outcomes };
-    if (outcome) outcomes[key] = outcome;
-    else delete outcomes[key];
-    return { outcomes };
+    const outcomeHashes = { ...state.outcomeHashes };
+    if (outcome) {
+      outcomes[key] = outcome;
+      if (hash) outcomeHashes[key] = hash;
+      else delete outcomeHashes[key];
+    } else {
+      delete outcomes[key];
+      delete outcomeHashes[key];
+    }
+    return { outcomes, outcomeHashes };
   });
 
 /** Forgets how an item's last check ended, once its problem is dealt with. */
@@ -138,6 +154,7 @@ async function follow(
   item: CheckItem,
   start: CheckItemStart,
   retry?: (allDocuments?: boolean) => void,
+  startHash?: string | null,
 ): Promise<boolean> {
   switch (start.kind) {
     case "refused":
@@ -153,7 +170,7 @@ async function follow(
         return true;
       }
       if (start.result && start.result.kind !== "cancelled")
-        setOutcome(itemKey(item), start.result);
+        setOutcome(itemKey(item), start.result, startHash ?? currentHashOf(item));
       return true;
     case "own-ai":
       return item.kind === "reply"
@@ -169,7 +186,11 @@ async function follow(
           await startCheckAsking(item.mindId);
           return true;
         }
-        setOutcome(itemKey(item), { kind: "not-asked", reason: "not-ready" });
+        setOutcome(
+          itemKey(item),
+          { kind: "not-asked", reason: "not-ready" },
+          startHash ?? currentHashOf(item),
+        );
       }
       return asked === "asked";
     }
@@ -187,6 +208,7 @@ export async function pressCheck(
   allDocuments = false,
 ): Promise<boolean> {
   const key = itemKey(item);
+  const startHash = currentHashOf(item);
   setOutcome(key, null);
   if (item.kind === "note") dismissCheckProblem(item.mindId);
   const runs = item.kind === "file" || item.kind === "canvas";
@@ -199,7 +221,12 @@ export async function pressCheck(
       ...(allDocuments && { allDocuments: true }),
     });
     if (runs) setRunning(key, false);
-    return await follow(item, start, (all) => void pressCheck(item, pairingId, page, all === true));
+    return await follow(
+      item,
+      start,
+      (all) => void pressCheck(item, pairingId, page, all === true),
+      startHash,
+    );
   } catch (error) {
     useAppStore.getState().reportError(error);
     return false;
@@ -213,12 +240,13 @@ export async function pressCheck(
  * when that AI can't run it now and the line says why; false when it can only be asked by its link.
  */
 export async function checkInBackground(item: CheckItem, pairingId: string): Promise<boolean> {
+  const startHash = currentHashOf(item);
   const start = await core.checkItem({ item, pairingId });
   if (start.kind === "refused") {
     useAppStore.getState().reportError(new Error(refusalWords(start.made)));
     return true;
   }
-  return start.kind === "own-ai" && (await follow(item, start));
+  return start.kind === "own-ai" && (await follow(item, start, undefined, startHash));
 }
 
 /** Stops the item's check, whoever runs it: what is done stays. */

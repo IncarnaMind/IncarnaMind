@@ -6,7 +6,7 @@ import type {
   MeetingSpeakerSuggestion,
 } from "../../../core/api";
 import type { Cue } from "../../../core/documents/formats/vtt";
-import { paddedClockTime } from "../../../shared/clock";
+import { clockTime } from "../../../shared/clock";
 import {
   nameOf,
   speakerName,
@@ -309,7 +309,7 @@ export function TranscriptSpeakerReview({
                       );
                     const stale = decision === "stale" || (!current && !accepted);
                     const resolved = accepted || (decision === "kept" && current);
-                    const time = paddedClockTime(suggestion.startMs);
+                    const time = clockTime(suggestion.startMs);
                     const from = who(suggestion.currentLabel);
                     const to = who(suggestion.suggestedLabel);
                     return (

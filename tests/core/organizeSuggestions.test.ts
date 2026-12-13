@@ -15,7 +15,7 @@ import { METADATA_VERSION, PROCESSING_VERSION } from "../../src/core/documents/p
 import { isRecord } from "../../src/core/errors";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -23,6 +23,9 @@ import {
   sha256,
   writeSourceFile,
 } from "../helpers/documents";
+
+enableBackgroundTaggingForTests();
+
 import { proposedFor } from "../helpers/library";
 import { proposedTagNamesOf } from "../helpers/tags";
 
