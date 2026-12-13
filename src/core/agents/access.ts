@@ -6207,10 +6207,14 @@ export function createAgentAccess(
       ? deps.citing.citeQuote(passage.passageId, sentence)
       : null;
 
+  const citeBest = (passage: WindowedPassage, terms: readonly string[]) =>
+    citeSentence(passage, bestSentence(passage.text, terms));
+
   /**
    * A Passage as a search result: its text around `quote` when given and found there, else around
    * the sentence that best matches the search, and that sentence's Location when the check finds it
-   * there. No Citation: `cite` makes each one.
+   * there. No Citation: `cite` makes each one. `best` is `citeBest`'s answer for it when already
+   * made.
    */
   const asResult = (
     pairing: AdmittedPairing,
@@ -6219,16 +6223,20 @@ export function createAgentAccess(
     cited: boolean,
     quote?: string,
     ownStart = 0,
+    best?: Citation | null,
   ): AgentPassage => {
     const trimmed = ownStart > 0 && ownStart < passage.text.length;
     const own = trimmed ? passage.text.slice(ownStart) : passage.text;
     const quoted = quote === undefined ? null : citeSentence(passage, quote);
-    const ownSentence = quoted?.check === "found" ? null : bestSentence(own, terms);
+    const known = !trimmed && best !== undefined;
+    const ownSentence = quoted?.check === "found" || known ? null : bestSentence(own, terms);
     const ownMatch = ownSentence !== null && matchingTerms(terms, ownSentence).length > 0;
     const citation =
       quoted?.check === "found"
         ? quoted
-        : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
+        : known
+          ? best
+          : citeSentence(passage, ownMatch ? ownSentence : bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
     const useOwn = trimmed && quoted?.check !== "found" && ownMatch;
     const subWindow = excerptWindow(useOwn ? own : passage.text, found?.quote ?? null);
@@ -6317,10 +6325,15 @@ export function createAgentAccess(
     );
     return task.sentences.map((sentence, at) => {
       const terms = keywordTerms(searchTextForSentence(sentence, frameById));
+      const cites = new Map<WindowedPassage, Citation | null>();
+      const citeOnce = (passage: WindowedPassage) => {
+        if (!cites.has(passage)) cites.set(passage, citeBest(passage, terms));
+        return cites.get(passage) ?? null;
+      };
       const searched = selectSearchedCheckPassages(found[at], inScope, terms, (passage) => {
-        const citation = citeSentence(passage, bestSentence(passage.text, terms));
+        const citation = citeOnce(passage);
         return excerptWindow(passage.text, citation?.check === "found" ? citation.quote : null);
-      }).map((passage) => asResult(pairing, passage, terms, true));
+      }).map((passage) => asResult(pairing, passage, terms, true, undefined, 0, citeOnce(passage)));
       const entry = ofCitations[at];
       return {
         sentence: entry?.sentence ?? (({ id: _id, ...pub }) => pub)(sentence),

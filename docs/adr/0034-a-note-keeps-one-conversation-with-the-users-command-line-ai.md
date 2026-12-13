@@ -1,8 +1,10 @@
 ---
-status: accepted (2026-12-05); proposed 2026-11-22
+status: accepted (2026-12-05), amended 2026-12-13 (#4369); proposed 2026-11-22
 ---
 
 # A Note keeps one conversation with the User's own command-line AI
+
+**Amended 2026-12-13 (#4369):** taking the consent back no longer deletes a conversation. It stops a run going, keeps the requests queued behind it as not sent, and leaves both copies of every saved conversation (decisions 5, 6 and 10, and the deletion lifecycle of the 2026-11-27 addendum). A User who switches the background AI off for a while keeps their history, and deleting stays one deliberate act: deleting the conversation in History, deleting its Note for good, or disconnecting the program.
 
 To change a Note with their own AI, the User today leaves the Note: the request opens the AI's app in a new chat, they press send there, and come back to see what changed. A second request starts another chat that knows nothing of the first (#3627).
 
@@ -120,14 +122,13 @@ The assistant panel hosting a whole conversation stays ADR-0026's; this conversa
   - IncarnaMind's instructions and the Tool definitions.
 - **What IncarnaMind keeps,** in its own database: the conversation's id, and each request's words, selection quote and one-line reply (decision 3). Its tables are sync-ready: random ids, UTC times and soft deletes.
 - **When both go:**
-  - the Note is deleted for good (from Recently deleted, or after its 30 days there);
-  - the connection is removed;
-  - the consent is taken back.
+  - the Note is deleted for good (from Recently deleted, or after its 30 days there; `dropPurged`);
+  - the connection is removed (`forgetPairing`).
 
   IncarnaMind deletes its record (what was typed, selected and replied goes; the rows stay only as deletions to sync) and, once a run of that conversation has stopped, runs `claude purge <the Note's working folder> --yes`, which deletes that folder's transcripts on this computer, and then the working folder goes. A Note in Recently deleted keeps its conversation, so a restore brings it back whole.
   - If `claude` can't be run then, the record still goes, and the transcript goes in Claude Code's own sweep after 30 days. Settings › Privacy says so.
   - Claude Code's own sweep may delete a transcript sooner, if the User set it shorter. Then the next request starts a new conversation (decision 3).
-- **In Settings › Privacy and `docs/privacy.md`,** in the flow's line: "Claude Code keeps each Note's conversation on this computer, in its own folder, until you delete the Note for good, disconnect it or take this back; then IncarnaMind deletes it. Claude Code also deletes one left unused for 30 days."
+- **In Settings › Privacy and `docs/privacy.md`,** in the flow's line: "Claude Code keeps each conversation on this computer until you delete it from History, delete its only note for good or disconnect it (a conversation shared with another note stays), and deletes one left unused for 30 days. Taking this back stops running and queued requests and keeps saved conversations, but can’t recall a request already sent, or what it carried."
 
 ### 6. Consent (ADR-0022)
 
@@ -138,7 +139,7 @@ The assistant panel hosting a whole conversation stays ADR-0026's; this conversa
   - ADR-0026 names this flow for a hosted conversation too.
 - **Asked again once,** as ADR-0022 does when a flow sends a new kind: a User who allowed the check-only line is asked at their first request typed at a Note's foot. No keeps the link for that request. One flow keeps one answer, so that No also sends Check by the link, until the User allows the flow in Settings › Privacy or connects the agent again.
 - **The connect sheet's sentence,** in the owner's words of 2026-11-22, replacing the check-only one: "With no AI model set up here, Check and the box at the bottom of a note run your Claude Code in the background. Nothing opens and no chat is added. It works only through IncarnaMind, and uses your own Claude plan or API key." (没设置 AI 模型时，“核对”和笔记底部的输入框会在后台运行你的 Claude Code，不打开窗口，也不新增对话。它只通过 IncarnaMind 工作，用的是你自己的 Claude 订阅或 API 密钥。)
-- **Taken back,** a run going stops at once, both copies of every conversation of that connection are deleted (decision 5), and requests go by the link, as for the check.
+- **Taken back,** a run going stops at once, the requests queued behind it are kept as not sent, both copies of every saved conversation stay (`stopPairing`), and requests go by the link, as for the check.
 - **A new flow was considered and rejected:** two consents for one act, IncarnaMind starting the User's AI, would be one question asked twice.
 
 ### 7. Where it shows
@@ -206,7 +207,7 @@ The owner's next step gives the conversation the command line's own abilities, a
 - Run two processes on one conversation.
 - Start a run without the User's request.
 - Give the run a tool of the command line's own, a file by its path, or the web.
-- Keep the conversation after the Note is deleted for good, the connection is removed or the consent is taken back.
+- Keep the conversation after the Note is deleted for good or the connection is removed.
 
 ## Considered options
 
@@ -221,7 +222,7 @@ The owner's next step gives the conversation the command line's own abilities, a
 
 ## Consequences
 
-- `src/core/agents/` gains the Note's conversation beside the check run: its record and id (one migration, sync-ready), one run per Note, the label's progress from the run's Tool calls, and deletion on the three events of decision 5. The grant takes two forms: a check's, held to six Tools and one Note, and a conversation's, standing for the pairing and refusing a file by its path.
+- `src/core/agents/` gains the Note's conversation beside the check run: its record and id (one migration, sync-ready), one run per Note, the label's progress from the run's Tool calls, and deletion on the events of decision 5. The grant takes two forms: a check's, held to six Tools and one Note, and a conversation's, standing for the pairing and refusing a file by its path.
 - `src/main/claudeCode.ts` gains a kept conversation (`--session-id` and `--resume`) and the working folder per Note. `src/main/ownAi.ts` gains `purge`.
 - The renderer gains the Note's input, its label and its conversation, each in a component of its own, and moves the selection toolbar's four actions to it when the User's AI is a command-line one.
 - The "hosted-agents" flow's line, the connect sheet's sentence, `docs/privacy.md` and `docs/where-your-data-goes.md` say what is sent and what is kept.
@@ -281,10 +282,11 @@ This amends decisions 3, 5, 7 and 10 as follows:
 - **Scope and continuity (replaces per-Note binding in decision 3).** Multiple live conversations may coexist per `pairing_id` (the unique `(mind_id, pairing_id)` index is dropped). Each turn records the `mind_id` (and title snapshot) it was asked from, and `own_ai_conversation_notes` records every Note the conversation asked from, edited or created. Switching Notes while idle keeps the same active conversation (including its model and permission mode) and moves the input's target-Note chip to the Note in front. While a request is running, the run stays locked to the Note it started on (`front.mindId`), the chip stays on that Note ("Working in “…”" with a click back), and its changes apply to that Note—never to the Note opened meanwhile.
 - **Change actions when the edited Note is out of sight.** A reply whose edited Note is not currently in front never offers Undo, Review changes or Accept all; it renders a change card naming that Note with Open (and in the folded foot line, "Open “…”").
 - **History and New conversation (replaces #3765's inline divider in decision 7).** A dedicated clock control at the right end of the conversation's top row opens a History popover listing live conversations newest first, with conversations that touched the open Note grouped first under its name, active conversation ticked, inline Rename, and Delete…. Pressing New conversation clears the column to a fresh blank conversation (not persisted until its first request is sent) while keeping the earlier conversation in History; the `#3765` inline `New conversation` divider line is removed. On the first Note opened after upgrading from per-Note conversations, the column shows the newest conversation that touched that Note (matching pre-update behaviour; empty if none), and from then on follows the User.
-- **Deletion lifecycle (amends decisions 5 and 10).** A conversation that other Notes share stays in History when one of those Notes is deleted for good (its turns keep their stored title fallback, with Open disabled for deleted Notes). A conversation whose Notes have all been deleted for good — in particular one that touched only that Note — goes with it when the Note is deleted for good, transcript included (`claude purge <folder> --yes`, or Codex's `thread/delete`). Both copies (IncarnaMind's SQLite rows scrubbed of user text and the agent's transcript or thread) are also deleted when:
-  1. the User deletes the conversation from History, confirmed once with a permanent-delete dialog;
-  2. the connection is removed (`forgetPairing`);
-  3. consent for `hosted-agents` is taken back (`forgetPairing`).
+- **Deletion lifecycle (amends decisions 5 and 10).** A conversation that other Notes share stays in History when one of those Notes is deleted for good (its turns keep their stored title fallback, with Open disabled for deleted Notes). A conversation whose Notes have all been deleted for good — in particular one that touched only that Note — goes with it when the Note is deleted for good (`dropPurged`), transcript included (`claude purge <folder> --yes`, or Codex's `thread/delete`). Both copies (IncarnaMind's SQLite rows scrubbed of user text and the agent's transcript or thread) are also deleted when:
+  1. the User deletes the conversation from History, confirmed once with a permanent-delete dialog (`remove`);
+  2. the connection is removed (`forgetPairing`).
+
+  Each of these deletes through `forget`. Taking the consent for `hosted-agents` back deletes neither copy (decision 6).
 
 ## Addendum, 2026-11-29: the conversation on OpenCode (#3653)
 
