@@ -966,12 +966,8 @@ export function createAgents(options: AgentsOptions) {
     };
   };
 
-  const prepareCheckFor = (
-    access: AgentAccess,
-    pairingId: string,
-    mindId: string,
-    again?: boolean,
-  ) => prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log, again);
+  const prepareCheckFor = (access: AgentAccess, pairingId: string, mindId: string, again = false) =>
+    prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log, again);
 
   const leaseFor = (pairingId: string, scope: { conversationId: string; mindId: string }) =>
     createConversationLease(
