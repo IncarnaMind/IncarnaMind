@@ -1659,6 +1659,90 @@ describe("report_check cache invalidation (#4232)", () => {
     );
   });
 
+  it("carriedMarkSignature differs when any carried-mark field changes", () => {
+    const base = supportedMark("chk-1", "Alpha output was 500 units.");
+    const baseSig = carriedMarkSignature([{ check: base }]);
+    const cases: readonly [keyof ClaimCheckAttributes, ClaimCheckAttributes][] = [
+      ["id", { ...base, id: "chk-2" }],
+      ["versions", { ...base, versions: [{ documentId: "doc-a", contentHash: "h-1" }] }],
+      [
+        "evidence",
+        {
+          ...base,
+          evidence: {
+            passageId: "p-1",
+            documentId: "doc-a",
+            documentName: "Report",
+            contentHash: "h-1",
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: "Alpha output was 500 units.",
+            check: "found",
+            checkReason: null,
+          },
+        },
+      ],
+      [
+        "excluded",
+        {
+          ...base,
+          excluded: [{ documentId: "doc-x", documentName: "Draft", reason: "own-workings" }],
+        },
+      ],
+      ["citedCaseFound", { ...base, citedCaseFound: true }],
+      ["citedCaseUnchecked", { ...base, citedCaseUnchecked: true }],
+      ["recordCites", { ...base, recordCites: [{ raw: "305 U.S. 1", outcome: "supported" }] }],
+      [
+        "readDocuments",
+        {
+          ...base,
+          readDocuments: [
+            { documentId: "doc-a", documentName: "Report", contentHash: "h-1", locations: [] },
+          ],
+        },
+      ],
+      ["action", { ...base, action: "check-against-documents" }],
+      ["citedOnly", { ...base, citedOnly: true }],
+      ["read", { ...base, read: { pages: 3, of: 5 } }],
+      ["text", { ...base, text: "Alpha output was 600 units." }],
+      ["request", { ...base, request: "req-2" }],
+      ["says", { ...base, says: "The report states 500 units." }],
+      [
+        "unsupported",
+        { ...base, unsupported: { reason: "Not stated.", covered: null, uncovered: null } },
+      ],
+      [
+        "calculation",
+        {
+          ...base,
+          calculation: {
+            figure: {
+              label: "Output",
+              formula: "500",
+              inputs: [],
+              value: 500,
+              unit: { kind: "ratio" },
+              approximate: false,
+              shown: "500",
+              show: { language: "en", as: null, decimals: null, scale: null },
+              literals: [],
+              engine: 1,
+              written: null,
+            },
+            stated: "500",
+            agrees: true,
+          },
+        },
+      ],
+      ["detail", { ...base, detail: "Provider timeout" }],
+      ["agent", { ...base, agent: "Codex" }],
+    ];
+    for (const [field, changed] of cases) {
+      expect(carriedMarkSignature([{ check: changed }]), `field=${field}`).not.toBe(baseSig);
+    }
+  });
+
   it("isPending, unlandMoved, resolveActiveBasis, and liveTables handout check invalidate cleanly (M20, M27, M28, M29, M30)", () => {
     // M20: createBasisCache.resolveActive must key on activeSkippedItems.
     {
