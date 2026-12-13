@@ -2127,7 +2127,8 @@ export async function runAcpSealedCheck(
       }
       if (partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
-      if (callId === "" || finished.has(callId)) return undefined;
+      if (callId === "") return stray("a tool call with no id");
+      if (finished.has(callId)) return undefined;
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       toolCalls.set(callId, merged);
       const directTool = asks.directOurTool(merged, serverName);
