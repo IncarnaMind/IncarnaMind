@@ -82,6 +82,24 @@ test("live Transcript style and layout per arriving line stays O(1) from 100 to 
       await scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight),
     ).toBeLessThanOrEqual(48);
 
+    // Selecting over several lines copies the words of each.
+    const copied = await sheet.getByTestId("transcript-lines").evaluate((list) => {
+      const lines = [...list.querySelectorAll('[data-testid="transcript-line"]')].slice(10, 13);
+      const range = document.createRange();
+      range.setStartBefore(lines[0] as Element);
+      range.setEndAfter(lines[2] as Element);
+      const selection = globalThis.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const text = selection?.toString() ?? "";
+      selection?.removeAllRanges();
+      return {
+        text: text.replace(/\s+/g, " "),
+        lines: lines.map((line) => line.textContent ?? ""),
+      };
+    });
+    for (const line of copied.lines) expect(copied.text).toContain(line.trim());
+
     // Scrolled up to read, a line that arrives leaves the view where it is.
     await scroller.evaluate((el) => {
       el.scrollTop = 5000;
