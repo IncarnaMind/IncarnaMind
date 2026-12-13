@@ -125,7 +125,7 @@ import {
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { enrichOutsideResult } from "./excludedOutside";
 import { createFastPaths } from "./fastPaths";
-import { withFileChecks } from "./fileChecks";
+import { routeCheckContent, withFileChecks } from "./fileChecks";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
@@ -1677,12 +1677,7 @@ export function createChecks(given: ChecksOptions) {
   };
   const contentForTarget = (targetId: string) =>
     replyTurnIdOf(targetId) !== null && options.replyTarget ? options.replyTarget.content : content;
-  const judgedContent: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> = {
-    read: (targetId, look) => contentForTarget(targetId).read(targetId, look),
-    edit: (targetId, change) => contentForTarget(targetId).edit(targetId, change),
-    readSettings: (targetId, look) => contentForTarget(targetId).readSettings(targetId, look),
-    editSettings: (targetId, change) => contentForTarget(targetId).editSettings(targetId, change),
-  };
+  const judgedContent = routeCheckContent(contentForTarget);
 
   const { libraryLists } = options;
   const judgedOutside = createJudgedOutside({

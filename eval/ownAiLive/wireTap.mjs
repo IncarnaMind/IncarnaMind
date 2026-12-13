@@ -217,6 +217,9 @@ const sniffFromAgent = createLineSniffer((frame) => {
         rawInput !== null &&
         (typeof rawInput !== "object" || Object.keys(rawInput).length > 0);
       const inputBytes = hasInput ? Buffer.byteLength(JSON.stringify(rawInput), "utf8") : 0;
+      const hasOutput =
+        kind === "tool_call_update" &&
+        (update?.content !== undefined || update?.rawOutput !== undefined);
       logWire({
         direction: "agent->client",
         kind,
@@ -226,6 +229,8 @@ const sniffFromAgent = createLineSniffer((frame) => {
         hasInput,
         inputBytes,
         ...ident,
+        // What the program passed on to its model, so a report can tell a cut result (#4341).
+        ...(hasOutput ? { output: { content: update.content, rawOutput: update.rawOutput } } : {}),
       });
       appendJsonl(config.metricsOut, {
         at: new Date().toISOString(),
@@ -250,6 +255,18 @@ const sniffFromAgent = createLineSniffer((frame) => {
       messageId: frame.message?.id ?? null,
       usage: frame.message?.usage ?? null,
     });
+    return;
+  }
+  if (frame.type === "user" && Array.isArray(frame.message?.content)) {
+    for (const block of frame.message.content) {
+      if (block?.type !== "tool_result") continue;
+      logWire({
+        direction: "agent->client",
+        kind: "claude.toolResult",
+        toolCallId: block.tool_use_id ?? null,
+        output: { content: block.content },
+      });
+    }
     return;
   }
   if (frame.type === "result") {

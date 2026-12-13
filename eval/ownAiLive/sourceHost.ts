@@ -305,7 +305,7 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     createSkill: (input) => core.createSkill(input),
     setMeetingWriteupTemplate: (meetingId, templateId) =>
       core.setMeetingWriteupTemplate(meetingId, templateId),
-    async seedStoppedMeeting({ folderId, lines, theirLines }) {
+    async seedStoppedMeeting({ folderId, lines, theirLines, inTurn }) {
       if (!fakeCapture) throw new Error("sourceHost was opened without enableSeededMeetings.");
       seededLines.lines = [...lines];
       seededLines.theirLines = [...(theirLines ?? lines)];
@@ -314,17 +314,37 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       });
       const created = await core.createMeeting({ folderId });
       await core.startMeeting({ meetingId: created.id, systemAudio: true });
-      const deadline = Date.now() + 30_000;
       const micCount = lines.length;
       const theirCount = theirLines?.length ?? 0;
       const targetLines = micCount + theirCount;
+      const deadline = Date.now() + 30_000 + (inTurn ? 150 * targetLines : 0);
       while (Date.now() < deadline) {
         const current = (await core.listMeetings()).find((m) => m.id === created.id);
         if (current?.transcript?.state === "live") break;
         await new Promise<void>((r) => setTimeout(r, 25));
       }
-      let micPushed = 0;
-      let theirPushed = 0;
+      if (inTurn) {
+        for (let index = 0; index < targetLines; index += 1) {
+          const speaking = index % 2 === 0 && index / 2 < micCount ? "microphone" : "system";
+          const listening = speaking === "microphone" ? "system" : "microphone";
+          // Half a second of speech, then the half second of quiet that ends a stretch: one line.
+          for (const quiet of [false, true]) {
+            seededNowMs += 500;
+            fakeCapture.push(speaking, 500, quiet);
+            fakeCapture.push(listening, 500, true);
+          }
+          // Audio far ahead of the live text stops it (BEHIND_MS): let it catch up every 10 lines.
+          if (index % 10 === 9) {
+            while (Date.now() < deadline) {
+              const current = (await core.listMeetings()).find((m) => m.id === created.id);
+              if ((current?.transcript?.lines ?? 0) >= index - 9) break;
+              await new Promise<void>((r) => setTimeout(r, 20));
+            }
+          }
+        }
+      }
+      let micPushed = inTurn ? micCount : 0;
+      let theirPushed = inTurn ? theirCount : 0;
       while (Date.now() < deadline) {
         const current = (await core.listMeetings()).find((m) => m.id === created.id);
         if ((current?.transcript?.lines ?? 0) >= targetLines) break;
@@ -344,7 +364,9 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
         }
         if (micPushed >= micCount && theirPushed >= theirCount) {
           seededNowMs += 500;
-          fakeCapture.push("microphone", 500);
+          // Quiet after the last line ends it without saying another one.
+          fakeCapture.push("microphone", 500, inTurn);
+          if (inTurn) fakeCapture.push("system", 500, true);
         }
         await new Promise<void>((r) => setTimeout(r, 40));
       }

@@ -9,7 +9,10 @@ import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import type { AgentCheckTask, AgentProposed, AgentReadResult } from "../../src/core/agents/access";
+import { AGENT_CLIENT_DEFINITIONS } from "../../src/core/agents/clients";
+import { resultBoundFor, transcriptPreloadBoundFor } from "../../src/core/agents/resultBound";
 import type { NoteTurnEvent } from "../../src/core/api";
+import { checkReadOf } from "../../src/shared/checkRead";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { citationOf } from "../helpers/citations";
@@ -22,6 +25,7 @@ import {
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
+import { noteCheckView } from "../helpers/noteCheckView";
 import { until } from "../helpers/transcription";
 
 type Summarize = NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>;
@@ -599,7 +603,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
     }
   });
 
-  // protects=when a stopped meeting Note request both offers a preloaded Check and carries the preloaded Transcript, deliverPrompt delivers both payloads cleanly, records both Activity rows, and lets propose_changes and report_check land without read_passages or check_mind_yourself (#4213, #4253); fails_when=either preload suppresses the other or misses its Activity row
+  // protects=when a stopped meeting Note request both offers a preloaded Check and carries the preloaded Transcript, deliverPrompt delivers both payloads cleanly, records both Activity rows, keeps the Transcript in what the check reports the AI was handed, and lets propose_changes and report_check land without read_passages or check_mind_yourself (#4213, #4253, #4341); fails_when=either preload suppresses the other, misses its Activity row, or the check's read list leaves the sent Transcript out
   test("delivers both preloaded Transcript and preloaded Check offer in one meeting-notes request", async () => {
     const docText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
     const seen: { transcript: AgentReadResult | null; check: AgentCheckTask | null } = {
@@ -721,6 +725,12 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
           (row) => row.tool === "check_mind_yourself" && row.documentIds.includes(doc.id),
         ),
       ).toHaveLength(1);
+      await mindClient.settled();
+      const view = await noteCheckView(started.core, started.meeting.mindId);
+      view.client.doc.destroy();
+      const reported = view.marks.find((each) => each.check?.state === "supported")?.check;
+      expect(reported).toBeDefined();
+      expect(checkReadOf(mindClient.doc, reported?.request ?? "")).toContain(transcriptId);
     } finally {
       mindClient?.doc.destroy();
       started.core.close();
@@ -906,5 +916,182 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
       mindClient?.doc.destroy();
       started.core.close();
     }
+  });
+
+  // protects=a Write notes request that Claude Code loses its conversation on and sends again carries the same Transcript but records its read once (#4341); fails_when=the retry writes a second read_passages Activity row for the Transcript or drops the preload
+  test("records the preloaded Transcript once when a lost conversation is sent again", async () => {
+    const runner = ownAi(async (_agent, request) => {
+      if (runner.runs.length === 1) return { kind: "failed", reason: "lost-conversation" };
+      expect(parsePreloadedTranscript(request.prompt)).not.toBeNull();
+      return { kind: "finished", reply: "Wrote the meeting notes." };
+    });
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["We approved the Q3 hiring plan."],
+      "claude-code",
+      { ownAi: runner.adapter },
+    );
+    try {
+      started.push(3000);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      const transcriptId = await waitTranscriptReady(
+        started.core,
+        started.meeting.id,
+        saved.documentId,
+      );
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      const turnEnd = await ended();
+      runner.rethrowIfFailed();
+      expect(turnEnd.state).toBe("landed");
+      expect(runner.runs).toHaveLength(2);
+      expect(parsePreloadedTranscript(runner.runs[0]?.prompt ?? "")?.documentId).toBe(transcriptId);
+      const readRows = (await started.core.listAgentActivity(started.pairing.id)).filter(
+        (entry) => entry.tool === "read_passages" && entry.documentIds.includes(transcriptId),
+      );
+      expect(readRows).toHaveLength(1);
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=a speaker renamed between draw and delivery never reaches the AI under the old label in the Check offer that rides on the same Write notes request (#4341); fails_when=the delivered offer still shows a Transcript Passage under the speaker's name from before the rename
+  test("never sends the Check offer with a speaker's name from before a rename", async () => {
+    const line = "We confirm the September release.";
+    let transcriptId = "";
+    let drawnPrompt = "";
+    let deliveredPrompt = "";
+    const runner = ownAi(
+      async (_agent, request) => {
+        drawnPrompt = request.prompt;
+        await started.core.setTranscriptSpeakers({
+          documentId: transcriptId,
+          speakers: { labels: { Them: "Dr. Chen" }, lines: {} },
+        });
+        deliveredPrompt = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Delivered after the rename." };
+      },
+      { autoDeliver: false },
+    );
+    const started = await startLiveAgentMeeting(vi.fn<Summarize>(), false, [line], "antigravity", {
+      ownAi: runner.adapter,
+    });
+    let mindClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
+    try {
+      await started.core.updateAgent(started.pairing.id, { propose: true });
+      started.push(3000, "system");
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      transcriptId = await waitTranscriptReady(started.core, started.meeting.id, saved.documentId);
+      const transcript = (await started.core.listDocuments()).find(
+        (each) => each.id === transcriptId,
+      );
+      if (!transcript) throw new Error("Expected the saved Transcript.");
+      mindClient = await connectToMind(started.core, started.meeting.mindId);
+      writeMind(mindClient, [
+        citedParagraph("The September release is confirmed.", [
+          await citationOf(started.core, transcript, line),
+        ]),
+      ]);
+      await mindClient.settled();
+
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Check this note against the documents.",
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      await ended();
+      runner.rethrowIfFailed();
+
+      const drawnPassages = parsePreloadedCheck(drawnPrompt)?.passages ?? [];
+      expect(JSON.stringify(drawnPassages)).toContain("[0:00 Them]");
+      const offer = parsePreloadedCheck(deliveredPrompt);
+      expect(offer).not.toBeNull();
+      expect(offer?.sentences).toHaveLength(1);
+      expect(JSON.stringify(offer?.passages ?? [])).not.toContain("Them");
+      expect(JSON.stringify(offer?.sentences ?? [])).not.toContain("Them");
+      expect(deliveredPrompt).not.toContain("<preloaded-transcript-data>");
+    } finally {
+      mindClient?.doc.destroy();
+      started.core.close();
+    }
+  });
+
+  // protects=with the Transcript put into a Write notes request, the AI is still told which Documents of the Note's Folder were not read (#4341); fails_when=the preloaded request drops the Folder's "Not read" line
+  test("still names the Folder's Documents not read when the Transcript is preloaded", async () => {
+    const runner = ownAi(async () => ({ kind: "finished", reply: "Wrote the meeting notes." }));
+    const started = await startLiveAgentMeeting(
+      vi.fn<Summarize>(),
+      false,
+      ["We approved the Q3 hiring plan."],
+      "antigravity",
+      { ownAi: runner.adapter },
+    );
+    const sources = await createSourceFolder();
+    try {
+      started.push(3000);
+      await until(started.core, started.meeting.id, (state) => state.lines >= 1);
+      await started.core.stopMeeting(started.meeting.id);
+      const saved = await until(
+        started.core,
+        started.meeting.id,
+        (state) => state.state === "saved" && !!state.documentId,
+      );
+      await waitTranscriptReady(started.core, started.meeting.id, saved.documentId);
+      const broken = await writeSourceFile(
+        sources,
+        "Broken report.pdf",
+        "This is not a PDF at all.",
+      );
+      const [doc] = await addAndProcess(started.core, [broken]);
+      if (!doc) throw new Error("Expected the broken Document.");
+      expect(doc.status).toBe("failed");
+      const [folderId] = started.pairing.folderIds;
+      if (folderId) await started.core.assignDocumentGroup(doc.id, folderId);
+
+      const { ended } = turnsOf(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      expect(ask.kind).toBe("started");
+      await ended();
+      runner.rethrowIfFailed();
+      const prompt = runner.runs[0]?.prompt ?? "";
+      expect(prompt).toContain("<preloaded-transcript-data>");
+      expect(prompt).toContain("Not read: “Broken report” (could not be read).");
+      expect(prompt).not.toContain("When the request needs their whole text");
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=each program's bound for a Transcript put whole into a request has its own place among the program's limits and is still the result bound it was read under, for every program and an unknown one (#4341); fails_when=any program's preload bound moves without a decision
+  test("bounds the preloaded Transcript by each program's result bound, unchanged", () => {
+    for (const client of [...AGENT_CLIENT_DEFINITIONS.map((each) => each.id), "unknown", null]) {
+      expect(transcriptPreloadBoundFor(client)).toEqual(resultBoundFor(client));
+    }
+    expect(transcriptPreloadBoundFor("antigravity").bytes).toBe(10_000);
+    expect(transcriptPreloadBoundFor("claude-code").bytes).toBe(32_000);
   });
 });

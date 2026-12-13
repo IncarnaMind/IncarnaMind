@@ -2,6 +2,16 @@ import { join } from "node:path";
 import type { DryRunExtractedHandle, LiveShape } from "../shapeRegistry";
 
 const RECORDED_MEETING_RE = /This note is for a recorded meeting\./;
+/** The most sentences the stand-in writes into notes, taken evenly from the whole Transcript. */
+const MOST_NOTE_LINES = 24;
+
+function evenly<T>(items: readonly T[], most: number): T[] {
+  if (items.length <= most) return [...items];
+  return Array.from(
+    { length: most },
+    (_, index) => items[Math.floor((index * (items.length - 1)) / (most - 1))] as T,
+  );
+}
 
 export const shape: LiveShape = {
   name: "meeting-templates",
@@ -73,11 +83,21 @@ export const shape: LiveShape = {
         }
       }
       if (!passages && documentId) {
-        const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
-        passages = (read.passages as Record<string, unknown>[] | undefined) ?? [];
+        passages = [];
+        let from: unknown = null;
+        do {
+          const read = await session.mcp.callTool("read_passages", {
+            documentId,
+            cited: true,
+            ...(typeof from === "string" ? { from } : {}),
+          });
+          passages.push(...((read.passages as Record<string, unknown>[] | undefined) ?? []));
+          from = read.next;
+        } while (typeof from === "string");
       }
       if (passages) {
         const seenQuotes = new Set<string>();
+        const found: DryRunExtractedHandle[] = [];
         for (const h of helpers.extractHandles(passages)) {
           const key = String(h.text ?? "")
             .replace(/\s+/g, " ")
@@ -86,8 +106,9 @@ export const shape: LiveShape = {
             .toLowerCase();
           if (!key || seenQuotes.has(key)) continue;
           seenQuotes.add(key);
-          handles.push(h);
+          found.push(h);
         }
+        handles.push(...evenly(found, MOST_NOTE_LINES));
       }
       const sectionMatch = promptText.match(
         /Organize the meeting notes under these exact level-2 Markdown headings \(## Heading\), in this order, omitting any section not supported by the Transcript:\s*(\[[^\n]+\])\./,

@@ -252,6 +252,7 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
   passageReading: (passage: P) => { timedText?: string };
   documentsNamed: (documentIds: readonly string[]) => { id: string; contentHash?: string }[];
   passage: (passageId: string) => { contentHash?: string } | null;
+  speakersOf: (documentId: string) => string;
   recordDisclosure: (
     tool: "check_mind_yourself" | "read_passages",
     docIds: readonly string[],
@@ -267,6 +268,7 @@ export function createAccessPreloadStates<R, P extends { contentHash: string }>(
     liveReach: deps.checkReach,
     documentsNamed: deps.documentsNamed,
     passage: deps.passage,
+    speakersOf: deps.speakersOf,
     recordDisclosure: (docIds) => deps.recordDisclosure("check_mind_yourself", docIds),
     recordActivity: deps.recordActivity,
     reportError: deps.reportError,

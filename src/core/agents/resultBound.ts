@@ -15,6 +15,7 @@ export {
   RESULT_TOKENS,
   type ResultBound,
   resultBoundFor,
+  transcriptPreloadBoundFor,
 } from "./hostResultLimits";
 
 /**
