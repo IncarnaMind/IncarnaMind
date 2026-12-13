@@ -574,7 +574,6 @@ export function createVerify(options: VerifyOptions) {
                 unexamined: previous?.unexamined ?? [],
                 ...(previous?.unchecked && { unchecked: previous.unchecked }),
                 ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
-                ...(previous?.referenceEntries && { referenceEntries: previous.referenceEntries }),
               });
             }
           }
@@ -978,7 +977,6 @@ export function createVerify(options: VerifyOptions) {
           unexamined: previous?.unexamined ?? [],
           ...(previous?.unchecked && { unchecked: previous.unchecked }),
           ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
-          ...(previous?.referenceEntries && { referenceEntries: previous.referenceEntries }),
         });
       });
     }

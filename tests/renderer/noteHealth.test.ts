@@ -392,21 +392,40 @@ describe("A Mind's health", () => {
     expect(healthOf(doc, { skipped: [sentenceKey(opinion)] }).toCheck).toHaveLength(2);
   });
 
-  // protects=a line a check left out with its Block is left out there alone, and a sentence still names the top-level Block it sits in, a table's for a cell (#4244); fails_when=the same words in another Block are left out too, or a cell's sentence names its cell, so a reply's table counts nothing left to check
+  // protects=a line a check left out with its Block is left out there alone, and only while that Block is an entry of a reference list; a sentence still names the top-level Block it sits in, a table's for a cell (#4244); fails_when=the same words in another Block are left out too, a Block that is no entry stays left out by its key, or a cell's sentence names its cell, so a reply's table counts nothing left to check
   test("a line left out with its Block is left out there alone, and a cell's sentence names its table (#4244)", () => {
-    const said = "The east breakwater was overtopped during the winter storms.";
-    const cell = { type: "paragraph", attrs: { id: "cell" }, content: [text(said)] };
+    const said = "Aldridge, A. (2001). Coastal Sediment Record. Maritime Press, 14(2), 45-62.";
+    const next = "Bhatia, B. (2004). Harbour Dredging Survey. Ocean Journal, 8(1), 10-22.";
+    const block = (id: string, words: string) => ({
+      type: "paragraph",
+      attrs: { id },
+      content: [text(words)],
+    });
     const doc = docOf(
-      { type: "paragraph", attrs: { id: "body" }, content: [text(said)] },
-      { ...table(cell), attrs: { id: "t1" } },
+      block("body", said),
+      { ...table(block("cell", said)), attrs: { id: "t1" } },
+      { ...heading("References"), attrs: { level: 2, id: "references" } },
+      block("e1", said),
+      block("e2", next),
     );
-    const places = (...skipped: string[]) =>
-      sentencesToCheck(EditorState.create({ doc }), new Set(skipped)).map(({ blockId }) => blockId);
+    const state = EditorState.create({ doc });
+    /** The keys of `said`'s lines: with the Block `id`, or by their words alone. */
+    const keys = (id: string | null) =>
+      sentencesToCheck(state)
+        .filter(({ blockId }) => blockId === "body")
+        .map(({ text: words }) =>
+          id === null ? sentenceKey(words) : blockLineKey(id, sentenceKey(words)),
+        );
+    const places = (...skipped: string[]) => [
+      ...new Set(sentencesToCheck(state, new Set(skipped)).map(({ blockId }) => blockId)),
+    ];
 
-    expect(places()).toEqual(["body", "t1"]);
-    expect(places(blockLineKey("cell", sentenceKey(said)))).toEqual(["body"]);
-    expect(places(blockLineKey("body", sentenceKey(said)))).toEqual(["t1"]);
-    expect(places(sentenceKey(said))).toEqual([]);
+    expect(places()).toEqual(["body", "t1", "e1", "e2"]);
+    expect(places(...keys("e1"))).toEqual(["body", "t1", "e2"]);
+    expect(places(...keys("cell"))).toEqual(["body", "t1", "e1", "e2"]);
+    expect(places(...keys("body"))).toEqual(["body", "t1", "e1", "e2"]);
+    // By its words alone a line is left out everywhere, but for a cell's figure.
+    expect(places(...keys(null))).toEqual(["t1", "e2"]);
   });
 
   test("a sentence the last whole-Mind check didn't examine is still to check, and counted as not examined until a check marks it (#1682)", () => {

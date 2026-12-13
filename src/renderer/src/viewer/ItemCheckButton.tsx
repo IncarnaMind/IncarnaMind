@@ -64,7 +64,9 @@ export function ItemCheckButton({
   const rawOutcome = useItemChecks((state) => state.outcomes[key]);
   const outcomeHash = useItemChecks((state) => state.outcomeHashes[key]);
   const outcome = version && outcomeHash && outcomeHash !== version ? undefined : rawOutcome;
-  const asked = useAskedAgent(file ? { kind: "check", mindId: file.checkDoc.targetId } : null);
+  const asked = useAskedAgent(file ? { kind: "check", mindId: file.checkDoc.targetId } : null, {
+    item: true,
+  });
   const everyResult = useEveryCheckResult(key);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);

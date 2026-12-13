@@ -2,15 +2,21 @@ export const messages = {
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.access": "{agent} can no longer read this note, so the check stopped.",
+  "agents.ownCheck.problem.access.item": "{agent} can no longer read this, so the check stopped.",
   "agents.ownCheck.problem.bad-config":
     "{agent} couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON. Fix it, then try again.",
   "agents.ownCheck.problem.beyond-reach":
     "This note checks against Documents {agent} can’t read. Check its Folders in Settings.",
+  "agents.ownCheck.problem.beyond-reach.item":
+    "This checks against Documents {agent} can’t read. Check its Folders in Settings.",
   "agents.ownCheck.problem.billing":
     "{agent} stopped: its account can’t be billed. Check its billing, then try again.",
   "agents.ownCheck.problem.changed": "The note changed while {agent} was checking it. Try again.",
+  "agents.ownCheck.problem.changed.item": "This changed while {agent} was checking it. Try again.",
   "agents.ownCheck.problem.check-unsupported":
     "This version of {agent} can’t run background checks. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.check-unsupported.item":
+    "This version of {agent} can’t run background checks. Ask it in {agent} instead.",
   "agents.ownCheck.problem.compaction":
     "The check stopped: {agent} spent ten minutes condensing its conversation. Try again.",
   "agents.ownCheck.problem.evidence-unkept":
@@ -24,16 +30,22 @@ export const messages = {
     "A hook or plugin your organization set stops {agent} here. Ask in {agent} instead.",
   "agents.ownCheck.problem.isolation.sealed":
     "{agent} tried an outside action and was stopped. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.isolation.sealed.item":
+    "{agent} tried an outside action and was stopped. Ask it in {agent} instead.",
   "agents.ownCheck.problem.local-mode":
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.managed-settings":
     "Settings here limit {agent} to note conversations. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.managed-settings.item":
+    "Settings here keep {agent} from background checks. Ask it in {agent} instead.",
   "agents.ownCheck.problem.missing":
     "{agent} isn’t installed on this computer. Install it or choose another AI in Settings › AI.",
   "agents.ownCheck.problem.no-answer":
     "{agent} didn’t answer on this computer, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.no-marks":
     "{agent} finished without marking this note. Try again, or ask it in {agent}.",
+  "agents.ownCheck.problem.no-marks.item":
+    "{agent} finished without marking anything. Try again, or ask it in {agent}.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":
     "{agent} asked to act outside this check and was stopped. Open the check in {agent}.",
@@ -52,9 +64,13 @@ export const messages = {
     "{agent} stopped before finishing. Check your sign-in and usage in {agent}.",
   "agents.ownCheck.problem.service.apiKey":
     "{agent} stopped before finishing. Ask for a check in this note’s conversation, or try again.",
+  "agents.ownCheck.problem.service.apiKey.item":
+    "{agent} stopped before finishing. Ask it in {agent}, or try again.",
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.apiKey":
     "{agent} has no API key for background checks here. Ask for a check in this note’s conversation.",
+  "agents.ownCheck.problem.signed-out.apiKey.item":
+    "{agent} has no API key for background checks here. Ask it in {agent} instead.",
   "agents.ownCheck.problem.signed-out.other":
     "{agent} isn’t signed in on this computer. Sign in to {agent}, then Check again.",
   "agents.ownCheck.problem.stalled": "{agent} stopped answering, so the check stopped. Try again.",

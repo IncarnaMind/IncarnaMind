@@ -7717,7 +7717,7 @@ export function createCore(adapters: CoreAdapters): Core {
         checks.finalizeUnkeptOutside(mindId, share, runKey),
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
       giveBack: (task, share, redoIds) => checks.giveBackOutside(task, share, redoIds),
-      answerReferences: checks.answerReferencesOutside,
+      ...checks.referenceQuestions,
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
       markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
@@ -8215,7 +8215,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    stillReading: (mindId) => checks.stillReading(mindId),
+    emptyScope: (mindId) => checks.emptyScope(mindId),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
     finalizeUnkept: (mindId, share, runPrefix) =>

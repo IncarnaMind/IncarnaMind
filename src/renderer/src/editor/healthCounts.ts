@@ -78,6 +78,7 @@ import {
 } from "../../../shared/workbookTable";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { skippedOn } from "./referenceBlocks";
 import { cellRawWords, cellWords, proposed, workbookRowCells } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
@@ -387,7 +388,7 @@ function readParagraphSentences(
   });
 }
 
-function sentencesOf(
+export function sentencesOf(
   paragraph: ProseMirrorNode,
   fallbackToWorkbookCells = false,
 ): readonly ParagraphSentence[] {
@@ -482,7 +483,7 @@ function eachSentence(
   visitTable?: (table: ProseMirrorNode, pos: number) => void,
 ): void {
   const disjointClaims = claimsDisjoint(input.claims);
-  const skipped = input.skipped ?? new Set<string>();
+  const skipped = skippedOn(doc, input.skipped ?? []);
   const uncheckedBlocks = input.uncheckedBlocks ?? new Set<string>();
   const kept = input.kept ?? [];
   const verification = input.verification ?? null;

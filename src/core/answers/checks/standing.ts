@@ -12,7 +12,6 @@ import {
   judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
-import { mindCheckOf } from "../../../shared/mindCheck";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import {
   importedSheetPages,
@@ -37,6 +36,7 @@ import {
   type SearchScope,
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
+import { skippedIn } from "../../referenceChecks/list";
 import {
   framesAbove,
   type SectionsRead,
@@ -540,9 +540,6 @@ function fileNow(
 
 const verificationIn = (blocks: Y.XmlFragment): Verification | null =>
   blocks.doc ? (readVerification(blocks.doc.getMap<unknown>(MIND_SETTINGS_FIELD)) ?? null) : null;
-
-const skippedIn = (blocks: Y.XmlFragment): ReadonlySet<string> =>
-  new Set((blocks.doc ? mindCheckOf(blocks.doc)?.skipped : undefined) ?? []);
 
 /**
  * What each result in `blocks` that keeps what it was judged with would be judged with now, by

@@ -226,19 +226,47 @@ export const helpUrl = (client: AgentClientId | string, language: Language) =>
     language === "zh-CN" ? "agents.zh-CN.md" : "agents.md"
   }#${(AGENT_CLIENT_IDS as readonly string[]).includes(client) ? client : "other"}`;
 
+/** A file's or a Canvas's words for a problem whose words for a Note say "this note" (#4244). */
+const ITEM_KEYS = new Map<MessageKey, MessageKey>(
+  (
+    [
+      "access",
+      "beyond-reach",
+      "changed",
+      "check-unsupported",
+      "isolation.sealed",
+      "managed-settings",
+      "no-marks",
+      "service.apiKey",
+      "signed-out.apiKey",
+    ] as const
+  ).map((each) => [`agents.ownCheck.problem.${each}`, `agents.ownCheck.problem.${each}.item`]),
+);
+
 /**
  * Translation key for a background check problem, accounting for per-client sign-in vs. API-key
- * wording (Qwen Code never prompts to sign in; ADR-0026, ADR-0037) and counts.
+ * wording (Qwen Code never prompts to sign in; ADR-0026, ADR-0037) and counts; with `item`, for a
+ * file's or a Canvas's check, which is no note.
  */
 export function ownCheckProblemKey(
   problem: OwnAiCheckProblem | "unavailable",
   client: string | null,
-  options: { background?: boolean; count?: number } = {},
+  options: { background?: boolean; count?: number; item?: boolean } = {},
+): MessageKey {
+  const key = noteProblemKey(problem, client, options);
+  return (options.item && ITEM_KEYS.get(key)) || key;
+}
+
+function noteProblemKey(
+  problem: OwnAiCheckProblem | "unavailable",
+  client: string | null,
+  options: { background?: boolean; count?: number },
 ) {
   const { background = true, count } = options;
   const sealedApiKeyClient = client === "qwen-code";
   const sealedAcpClient = client === "qwen-code" || client === "opencode";
   if (problem === "missing") return "noteAsk.problem.missing" as const;
+  if (problem === "no-documents") return "checks.problem.no-documents.all" as const;
   if (problem === "signed-out") {
     if (sealedApiKeyClient) {
       return background
