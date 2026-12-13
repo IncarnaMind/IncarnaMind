@@ -1971,7 +1971,11 @@ export function createChecks(given: ChecksOptions) {
       mindId: string,
       reach: ReadonlySet<string>,
       agentLibraryVersion?: string | null,
-    ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
+      allDocuments?: boolean,
+    ) =>
+      withScopeMind(mindId, () =>
+        judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion, allDocuments),
+      ),
     sheetDeliveryOutside: judgedOutside.sheetDelivery,
     landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) => {
       const landed = withScopeMind(args[0], () => judgedOutside.land(...args));
@@ -2209,7 +2213,8 @@ export function createChecks(given: ChecksOptions) {
     retainEvidence,
 
     /** Why the Note's Check would search no Document, a file's copies left out; null if it has one. */
-    emptyScope: (mindId: string): NoDocuments | null => scopeOf(mindId, false).empty,
+    emptyScope: (mindId: string, allDocuments: boolean): NoDocuments | null =>
+      scopeOf(mindId, allDocuments).empty,
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
     runningChecks(): RunningNoteCheck[] {

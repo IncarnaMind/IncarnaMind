@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { buildAgentShim } from "../helpers/agents";
 import { heading, note } from "../helpers/minds";
-import { ALDRIDGE, BHATIA, COLE, handedNote, PROSE } from "../helpers/referenceLists";
+import { ALDRIDGE, BHATIA, COLE, handedNote, PROSE, reader } from "../helpers/referenceLists";
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -85,6 +85,36 @@ describe("the entries left out are counted as the Note stands (#4244)", () => {
       const { leftOut, counted } = handed.counts();
       expect(leftOut).toBe(0);
       expect(linesOf(ALDRIDGE, counted).length).toBeGreaterThan(0);
+    } finally {
+      handed.close();
+    }
+  }, 60_000);
+
+  // protects=an entry edited into prose between two others is read as going on from the entry before it, which is counted while its own Block is still left out, and the edited Block is checked; fails_when=the card drops an entry whose Block is still left out
+  test("an entry edited into prose between two others keeps the one before it counted", async () => {
+    const entries = [ALDRIDGE, BHATIA, COLE].map((line) => note(line));
+    const handed = await handedNote(
+      [
+        heading(1, "Harbour report"),
+        ...PROSE.map((line) => note(line)),
+        heading(1, "References"),
+        ...entries,
+      ],
+      reader,
+    );
+    try {
+      expect(await handed.ask()).toMatchObject({ state: "landed" });
+      expect(handed.counts().leftOut).toBe(3);
+      await handed.change((blocks) => rewrite(blocks, String(entries[1]?.attrs?.id), EDITED));
+      expect(handed.counts().leftOut).toBe(2);
+
+      handed.seen.drawn.length = 0;
+      expect(await handed.ask()).toMatchObject({ state: "landed" });
+      expect(handed.seen.drawn).toEqual([EDITED]);
+      const { leftOut, counted, marked } = handed.counts();
+      expect(marked).toContain(EDITED);
+      expect(linesOf(ALDRIDGE, counted)).toEqual([]);
+      expect(leftOut).toBe(2);
     } finally {
       handed.close();
     }

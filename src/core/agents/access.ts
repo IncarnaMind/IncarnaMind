@@ -1905,6 +1905,7 @@ export interface AgentAccessDeps {
     mindId: string,
     documentIds: ReadonlySet<string>,
     libraryVersion?: string | null,
+    allDocuments?: boolean,
   ): Judged<{
     sheets: string[];
     framingSheets: string[];
@@ -14398,6 +14399,7 @@ export function createAgentAccess(
               mind.id,
               checkReach(pairing),
               libraryVersionOf(pairing, scopeMindId),
+              narrowCheck.narrowOf(grant)?.allDocuments,
             );
             // Models have taken sheetsFrom for paging an ordinary Note's sentences (#3948).
             if (sheetsNow?.ok && sheetsNow.value.sheets.length === 0) {
@@ -15113,6 +15115,7 @@ export function createAgentAccess(
               mind.id,
               checkReach(pairing),
               libraryVersionOf(pairing, scopeMindId),
+              narrowCheck.narrowOf(grant)?.allDocuments,
             );
             if (!live.ok) throw notJudged(live.reason, mind);
             if (live.value.sheets.length > 0) throw notJudged("changed", mind);

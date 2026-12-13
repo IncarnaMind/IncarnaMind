@@ -1669,13 +1669,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       mindId: string,
       reach: ReadonlySet<string>,
       agentLibraryVersion?: string | null,
+      allDocuments?: boolean,
     ): Judged<{
       sheets: string[];
       framingSheets: string[];
       sheetFraming: WorkbookSheetFraming[];
     }> {
       options.requireMind(mindId);
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion, allDocuments);
       if (!scope.ok) return scope;
       return content.read(mindId, (blocks) => {
         const verification = blocks.doc ? verificationOf(blocks.doc) : null;
@@ -1740,7 +1741,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       (mindId) =>
         content.read(mindId, (blocks) => {
           const note = noteReadOf(blocks);
-          return { lines: note.lines, proposal: note.references() };
+          return { lines: note.lines, proposal: note.references(), skipped: skippedIn(blocks) };
         }),
       lineId,
     ),

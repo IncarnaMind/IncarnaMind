@@ -35,6 +35,17 @@ beforeAll(async () => {
   await buildAgentShim();
 }, 60_000);
 
+/** Sentences that name an author and a year and say what was found, as no entry does. */
+const SMITHS = [
+  "J. Smith reported that 511 vessels called at Berth 1 in 2025.",
+  "J. Smith reviewed the harbour data for 2025 and found 511 calls at Berth 1.",
+  "Smith, J. (2025) reported that 511 vessels called at Berth 1.",
+  "Smith, J. reviewed the 2025 harbour data and found 511 calls at Berth 1.",
+] as const;
+const ZHANG = "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。";
+/** Two entries as an author-date list writes them, with no number. */
+const UNNUMBERED = [ALDRIDGE, BHATIA].map((entry) => entry.replace(/^\[\d+\] /, ""));
+
 describe("a file's Check leaves its reference list out of its sentences (#4244)", () => {
   // protects=a file with no reference list is checked exactly as before #4244; fails_when=a page or report it is given differs by a byte from main's
   test("a file with no reference list is given the very pages it was given before", async () => {
@@ -62,10 +73,10 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(3);
   });
 
-  // protects=a wrapped entry is one entry with its lines when the model names them all, and a line it omits is checked and no longer lets its entry count as left out; fails_when=a wrapped entry counts twice, an omitted line is left out, or an entry with a line checked still counts
-  test("a wrapped entry counts once with all its lines; a line the model omits is checked", async () => {
+  // protects=a wrapped entry is one entry with its lines when the model names them all, and a line it omits has the whole entry checked; fails_when=a wrapped entry counts twice, part of an entry is left out while the rest is checked, or an entry checked still counts
+  test("a wrapped entry counts once with all its lines; a line the model omits checks the entry", async () => {
     const wrapped = [
-      "Cole, M. (2019). Widgets and the tide. Journal of Maritime",
+      "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:",
       "Springer,",
       "Smith, J. (2020). Harbour sediment transport. Marine Geology, 14(2), 1-10.",
       "Jones, K. (2021). Coastal currents in winter. Ocean Science. doi:10.5555/winter.2021",
@@ -78,8 +89,46 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     const omitted = await checkFile(paragraphs, (asked) =>
       every(asked.filter(({ text }) => text !== "Springer,")),
     );
-    expect(omitted.checked).toEqual([...PROSE, "Springer,"]);
+    expect(omitted.checked).toEqual([...PROSE, ...wrapped.slice(0, 2)]);
     expect(omitted.leftOut).toBe(2);
+  });
+
+  // protects=an entry is proposed whole or not at all: one that goes on into a Block longer than the model is shown is checked with it, and one that goes on into a short Block is left out with it, counted once; fails_when=part of an entry is left out while the rest is checked, or the count misses an entry left out
+  test("an entry going on into another Block is left out whole or checked whole", async () => {
+    const middle = "[2] Bhatia, B. (2004). Harbour Dredging Survey.";
+    const goingOn = (times: number) =>
+      `journal of maritime sediment transport${", records of the northern quays".repeat(times)}, 8(1), 10-22.`;
+    const [short, long] = [goingOn(1), goingOn(7)];
+    expect([short.length <= 200, long.length > 200]).toEqual([true, true]);
+    const listed = (rest: string) =>
+      checkFile(
+        ["# Harbour report", ...PROSE, "# References", ALDRIDGE, middle, rest, COLE],
+        every,
+      );
+
+    const whole = await listed(short);
+    expect(whole.asked).toEqual([ALDRIDGE, middle, short, COLE]);
+    expect(whole.checked).toEqual(PROSE);
+    expect(whole.leftOut).toBe(3);
+
+    const none = await listed(long);
+    expect(none.asked).toEqual([ALDRIDGE, COLE]);
+    expect(none.checked).toEqual([...PROSE, middle, long]);
+    expect(none.leftOut).toBe(2);
+  });
+
+  // protects=two short entries in one Block are asked about once and left out together, each counted; fails_when=the Block is asked about twice
+  test("two entries in one Block are asked about by it once", async () => {
+    const both =
+      "[1] Aldridge, A. (2001). Coastal Record. Press. [2] Bhatia, B. (2004). Dredging Survey. Ocean.";
+    const after = "Berth 3 handled 120 vessels in 2025.";
+    const { asked, checked, leftOut } = await checkFile(
+      ["# Harbour report", ...PROSE, "# References", both, "# Appendix", after],
+      every,
+    );
+    expect(asked).toEqual([both]);
+    expect(checked).toEqual([...PROSE, after]);
+    expect(leftOut).toBe(2);
   });
 
   // protects=a Block longer than the model is shown is asked about, its start and end shown, only when the whole Block is one entry; a long Block of several entries is checked whatever the model says; fails_when=a long Block of three entries is asked about or left out, or a long entry is shown cut with its end hidden
@@ -311,21 +360,22 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       ])[] = [
         ["# Literature", [verified], 0],
         ["# Literature", [verified, ALDRIDGE, BHATIA], 2],
+        ["# Literature", UNNUMBERED, 2],
+        ["# Literature", [SMITHS[0], SMITHS[2].replace("Berth 1", "Berth 2")], 0],
         ["# References", [verified], 0],
         ...[
           "The harbour expects more calls in 2026.",
           "1. Recommendation: upgrade shore power at Berth 1 in 2026.",
           "and the harbour expects more calls in 2026.",
-          "J. Smith reported that 511 vessels called at Berth 1 in 2025.",
-          "J. Smith reviewed the harbour data for 2025 and found 511 calls at Berth 1.",
-          "Smith, J. (2025) reported that 511 vessels called at Berth 1.",
+          ...SMITHS,
           "Yes.",
           "Revenue.",
           "Conclusion",
         ].map((sentence) => ["# References", [ALDRIDGE, BHATIA, sentence], 2] as const),
+        ...SMITHS.map((sentence) => ["# References", [...UNNUMBERED, sentence], 2] as const),
       ];
       for (const [heading, lines, leftOutCount] of cases) {
-        const said = lines.filter((line) => line !== ALDRIDGE && line !== BHATIA);
+        const said = lines.filter((line) => ![ALDRIDGE, BHATIA, ...UNNUMBERED].includes(line));
         const { checked, leftOut } = await checkFile(
           ["# Harbour report", ...PROSE, heading, ...lines],
           answer,
@@ -345,6 +395,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     "every Simplified Chinese sentence the issue lists is still checked (%s)",
     async (_, answer) => {
       const [first, second] = ZH;
+      const ZH_UNNUMBERED = [first, second].map((entry) => entry.replace(/^\[\d+\] /, ""));
       const verified = "以下文献均已与 2025 年海事登记册核对。";
       const cases: readonly (readonly [
         heading: string,
@@ -358,14 +409,15 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
           "我们认为青港明年应当升级岸电设备。",
           "1. 建议：明年为一号泊位升级岸电设备。",
           "张三报告称 2025 年有 511 艘船停靠一号泊位。",
-          "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。",
+          ZHANG,
           "是。",
           "收入。",
           "结论",
         ].map((sentence) => ["# 参考文献", [first, second, sentence], 2] as const),
+        ["# 参考文献", [...ZH_UNNUMBERED, ZHANG], 2],
       ];
       for (const [heading, lines, leftOutCount] of cases) {
-        const said = lines.filter((line) => line !== first && line !== second);
+        const said = lines.filter((line) => ![first, second, ...ZH_UNNUMBERED].includes(line));
         const { checked, leftOut } = await checkFile(
           ["# 港口报告", ...ZH_PROSE, heading, ...lines],
           answer,
@@ -376,6 +428,19 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     },
     120_000,
   );
+
+  // protects=a list of prose alone under a Literature heading is never asked about: each sentence is checked and shows its own verdict, and the card counts no entry; fails_when=a sentence naming an author and a year is proposed, left out or counted
+  test("prose alone under a Literature heading is checked, and no entry is counted", async () => {
+    const lines = [SMITHS[0], SMITHS[2].replace("Berth 1", "Berth 2")];
+    const { asked, checked, marked, leftOut } = await checkFile(
+      ["# Harbour report", ...PROSE, "# Literature", ...lines],
+      every,
+    );
+    expect(asked).toEqual([]);
+    expect(checked).toEqual([...PROSE, ...lines]);
+    expect(marked).toEqual([...PROSE, ...lines]);
+    expect(leftOut).toBe(0);
+  });
 
   // protects=a file checked from an AI's own app, which takes the direct path, is checked as before: its entries as sentences, nothing asked and nothing left out, every page inside Antigravity's 10,000-byte bound; fails_when=the direct path drops an entry, asks a question it can't take the answer to, or a page passes the bound
   test("from an AI's own app, a file's entries are checked as sentences, as before", async () => {

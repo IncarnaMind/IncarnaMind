@@ -117,7 +117,7 @@ export interface OwnAiChecksOptions {
   /** Why a run of the agent for the Note may no longer go on, or null while it may. */
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
   /** Why the Note's check would search no Document, told before any request is spent (#4244). */
-  emptyScope(mindId: string): NoDocuments | null;
+  emptyScope(mindId: string, allDocuments: boolean): NoDocuments | null;
   /** About how many of the Note's sentences hold no result yet. */
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
@@ -287,7 +287,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // Nothing starts with no Document to search: a reply's Check doesn't wait for its Note's
       // Documents being read as the Note's Check does (#3906), and a file's copies are left out
       // of its own check (#4244).
-      const empty = options.emptyScope(target.scopeMindId);
+      const empty = options.emptyScope(
+        target.scopeMindId,
+        target.kind === "note" && target.narrow?.allDocuments === true,
+      );
       if (empty) {
         const problem = empty.unsearchable === "reading" ? "reading" : "no-documents";
         return { kind: "problem", pairing, problem };

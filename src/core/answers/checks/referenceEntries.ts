@@ -92,14 +92,17 @@ export function referenceOfferIn<L extends { blockId: string }>(
       ofBlock.every((line) => free.has(line))
     );
   };
-  const offer = proposal.entries.flatMap((entry) => {
-    const ids = entry.blockIds.filter((id) => proposal.proposed.has(id));
-    if (!ids.every((id) => waits(id) || !byBlock.has(id))) return [];
-    const blocks = ids.filter(waits).map((blockId) => ({
+  const offered = new Set<string>();
+  const offer = proposal.entries.flatMap(({ blockIds }) => {
+    // Entries a Block holds together are asked about by it once.
+    if (blockIds.every((id) => offered.has(id))) return [];
+    if (!blockIds.every((id) => waits(id) || !byBlock.has(id))) return [];
+    const blocks = blockIds.filter(waits).map((blockId) => ({
       blockId,
       text: shown(proposal.texts.get(blockId) ?? ""),
       lines: (byBlock.get(blockId) ?? []).map(idOf),
     }));
+    for (const { blockId } of blocks) offered.add(blockId);
     return blocks.length > 0 ? [blocks] : [];
   });
   if (offer.length === 0) return null;

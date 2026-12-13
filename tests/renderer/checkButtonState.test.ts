@@ -400,6 +400,7 @@ for (const language of ["en", "zh-CN"] as const) {
         wholeCheck: false,
         hasCheckDoc: false,
         referenceCount: 0,
+        referencesLeftOut: 0,
         running: null,
         asked: null,
         appRunning: false,
@@ -448,6 +449,28 @@ for (const language of ["en", "zh-CN"] as const) {
         words: words.check,
         title: translate(language, "checkButton.nothingToCheck"),
         disabled: true,
+      });
+    });
+
+    // protects=#4244: a file that is its reference list alone, its entries left out by its check, says it has nothing to check and opens its card on a press; fails_when=it shows Check, whose press checks it again, or a button that can't open the card counting the entries
+    test("file Check button: a file whose check left out its whole reference list", () => {
+      const base = {
+        state: null,
+        wholeCheck: false,
+        hasCheckDoc: true,
+        referenceCount: 3,
+        running: null,
+        asked: null,
+        appRunning: false,
+        outcome: undefined,
+      };
+      expect(itemCheckButtonView({ ...base, referencesLeftOut: 3 }, t, language)).toMatchObject({
+        kind: "unavailable",
+        title: translate(language, "checkButton.nothingToCheck"),
+        disabled: false,
+      });
+      expect(itemCheckButtonView({ ...base, referencesLeftOut: 0 }, t, language)).toMatchObject({
+        kind: "check",
       });
     });
   });

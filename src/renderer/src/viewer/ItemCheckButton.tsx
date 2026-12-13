@@ -103,6 +103,7 @@ export function ItemCheckButton({
       wholeCheck: evaluation?.wholeCheck ?? false,
       hasCheckDoc: file !== null,
       referenceCount: file?.references.length ?? 0,
+      referencesLeftOut: file?.referencesLeftOut ?? 0,
       running: progress,
       asked: shownAsked ? { short: asked.short, words: asked.words, failed: askedFailed } : null,
       outcome,

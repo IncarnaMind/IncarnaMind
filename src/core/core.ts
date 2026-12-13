@@ -7709,8 +7709,8 @@ export function createCore(adapters: CoreAdapters): Core {
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
       checkTask: (...args) => checks.checkTaskOutside(...args),
-      checkSheets: (mindId, documentIds, libVersion) =>
-        checks.checkSheetsOutside(mindId, documentIds, libVersion),
+      checkSheets: (mindId, documentIds, libVersion, allDocuments) =>
+        checks.checkSheetsOutside(mindId, documentIds, libVersion, allDocuments),
       sheetDelivery: checks.sheetDeliveryOutside,
       landJudged: (...args) => checks.landJudgedOutside(...args),
       finalizeUnkept: (mindId, share, runKey) =>
@@ -8215,7 +8215,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
-    emptyScope: (mindId) => checks.emptyScope(mindId),
+    emptyScope: (mindId, allDocuments) => checks.emptyScope(mindId, allDocuments),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
     finalizeUnkept: (mindId, share, runPrefix) =>

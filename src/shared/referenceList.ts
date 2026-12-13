@@ -186,15 +186,39 @@ export function titleOf(reference: string): string | null {
 }
 
 /**
+ * Where an entry says it was published, which a sentence naming an author and a year doesn't
+ * (#4244): a volume, issue or pages, a publisher, a type mark, or "In:" and its venue.
+ */
+const SOURCE_MARK = new RegExp(
+  [
+    "\\d+\\s*\\(\\d+\\)",
+    "\\b(?:[Vv]ol|[Pp]p?|[Nn]o)\\.\\s*\\d",
+    "[,:]\\s*\\d+\\s*[-–—]\\s*\\d+",
+    "\\p{Lu}[\\p{L}&]*\\s+(?:Press|Publishers?|Publishing|Verlag)\\b",
+    "出版社",
+    "\\[(?:J|M|C|D|R|S|P|N|EB/OL|Z)\\]",
+    "(?:^|[.,;]\\s*)In:\\s*\\S",
+    "[.,]\\s+In\\s+(?:Proc|Proceedings|Advances)\\b",
+  ].join("|"),
+  "u",
+);
+
+const namesSource = (text: string) =>
+  [SOURCE_MARK, DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text));
+
+/**
  * Whether a paragraph is an entry by itself, as the reference check reads one (#4244): its authors
- * or an organisation first, then a year and a title.
+ * or an organisation first, then a year and a title, and, unless it is numbered, where it was
+ * published.
  */
 export function readsAsEntry(text: string): boolean {
   const said = joinBrokenDoi(text.replace(/\s+/g, " ").trim());
+  const unnumbered = said.replace(LIST_NUMBER, "");
   return (
-    ENTRY_START.test(said.replace(LIST_NUMBER, "")) &&
+    ENTRY_START.test(unnumbered) &&
     yearOf(said.replace(DOI_IN_TEXT, " ").replace(ARXIV_IN_TEXT, " ")) !== null &&
-    titleOf(said) !== null
+    titleOf(said) !== null &&
+    (unnumbered !== said || namesSource(said))
   );
 }
 

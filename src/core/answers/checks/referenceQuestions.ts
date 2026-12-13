@@ -4,7 +4,7 @@
  * toward the check's progress while the model is yet to say what it is.
  */
 import { blockLineKey, readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
-import type { ReferenceProposal } from "../../../shared/referenceEntries";
+import { namedWhole, type ReferenceProposal } from "../../../shared/referenceEntries";
 import type { MindContent } from "../../mindContent";
 import type { CheckShare } from "./judgedOutside";
 import {
@@ -104,7 +104,11 @@ export interface ReferenceQuestionsApi {
 
 export function referenceQuestionsOf<L extends ListLine>(
   content: Pick<MindContent, "editSettings">,
-  listOf: (mindId: string) => { lines: readonly L[]; proposal: ReferenceProposal | null },
+  listOf: (mindId: string) => {
+    lines: readonly L[];
+    proposal: ReferenceProposal | null;
+    skipped: ReadonlySet<string>;
+  },
   idOf: (line: L) => string,
 ): ReferenceQuestionsApi {
   return {
@@ -134,10 +138,15 @@ export function referenceQuestionsOf<L extends ListLine>(
       if (!ask) return;
       share.references?.byTask.delete(task);
       const asked = new Set(ask.map((each) => each.blockId));
-      const named = namedOf(ask, answer);
-      const { lines, proposal } = listOf(mindId);
-      const leaves = (line: L) =>
-        named.has(line.blockId) && proposal?.proposed.has(line.blockId) === true;
+      const { lines, proposal, skipped } = listOf(mindId);
+      const out = (blockId: string) =>
+        lines.every(
+          (line) => line.blockId !== blockId || skipped.has(blockLineKey(blockId, line.key)),
+        );
+      const leaving = proposal
+        ? namedWhole(proposal, namedOf(ask, answer), out)
+        : new Set<string>();
+      const leaves = (line: L) => leaving.has(line.blockId);
       let recorded = false;
       if (proposal && lines.some(leaves)) {
         content.editSettings(mindId, (settings) => {

@@ -57,7 +57,8 @@ export function fileCheckProblem(
  * Only a real failure (`outcome.kind === "failed"` or a failed external AI ask) shows the Failed
  * pill; non-failure problems (no other Documents, busy, local mode, not ready, not asked) keep the
  * Check pill and explain in the card. A file with no checkable sentences gets the quiet
- * not-pressable state.
+ * not-pressable state; one whose check left out its reference list too, pressable to open its
+ * card, which counts them (#4244).
  */
 export function itemCheckButtonView(
   input: {
@@ -65,6 +66,7 @@ export function itemCheckButtonView(
     wholeCheck: boolean;
     hasCheckDoc: boolean;
     referenceCount: number;
+    referencesLeftOut: number;
     running: { words: string; done: number; total: number; short?: string } | null;
     asked: { short: string; words: string; failed: boolean } | null;
     outcome: FileCheckOutcome | undefined;
@@ -81,7 +83,7 @@ export function itemCheckButtonView(
     input.running === null &&
     !askedFailed &&
     !checkFailed &&
-    input.referenceCount === 0 &&
+    (input.referenceCount === 0 || input.referencesLeftOut > 0) &&
     (input.outcome?.kind === "nothing" || (input.hasCheckDoc && input.state === null));
   if (nothingToCheck) {
     return {
@@ -92,7 +94,7 @@ export function itemCheckButtonView(
       title: t("checkButton.nothingToCheck"),
       tone: "neutral",
       mark: "check",
-      disabled: true,
+      disabled: input.referencesLeftOut === 0,
       fresh: false,
       widest: t("checkButton.checking.uncounted"),
     };

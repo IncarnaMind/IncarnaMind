@@ -17,7 +17,9 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { reasonText } from "../../src/shared/claimReason";
 import { translate } from "../../src/shared/i18n";
 import { mindCheckOf } from "../../src/shared/mindCheck";
+import { setMindScope } from "../../src/shared/mindScope";
 import { readOpinionSentences, writeOpinionSentences } from "../../src/shared/opinions";
+import { folderScope } from "../../src/shared/searchScope";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
@@ -313,6 +315,54 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
       allDocuments: true,
     });
     expect(widened).toMatchObject({ kind: "checked", checked: 1 });
+    expect(await spans()).toEqual([
+      expect.objectContaining({ text: ALPINE, state: "supported", widened: true }),
+    ]);
+  });
+
+  // protects=Search all Documents on a Note whose chosen scope holds no Document starts the User's own AI, as it searches every Document; fails_when=the check stops before its run, saying there is no Document to search
+  it("starts a Search all Documents check when the Note's chosen scope holds none", async () => {
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const cite = await citeIn(agent, "Alpine glaciers", "Alpine glaciers retreat fastest");
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: [{ n: given.sentences[0]?.n, verdict: "supported", cites: [cite] }],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ids, spans } = await setup({
+      ownAi: run.adapter,
+      sentences: [ALPINE],
+    });
+    const empty = await core.createLibraryGroup({ name: "Empty", description: "Nothing yet." });
+    setMindScope(client.doc, folderScope(empty.id));
+    await client.settled();
+    const blockId = ids[0];
+    if (!blockId) throw new Error("Missing block id.");
+    const check = (allDocuments: boolean) =>
+      core.checkSentences({
+        requestId: `req-all-${allDocuments}`,
+        mindId,
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: ALPINE.length },
+        action: "check-against-documents",
+        allDocuments,
+      });
+
+    expect(await check(false)).toMatchObject({ kind: "no-documents" });
+    expect(run.runs).toHaveLength(0);
+    expect(await check(true)).toMatchObject({ kind: "checked", checked: 1 });
+    expect(run.runs).toHaveLength(1);
     expect(await spans()).toEqual([
       expect.objectContaining({ text: ALPINE, state: "supported", widened: true }),
     ]);
