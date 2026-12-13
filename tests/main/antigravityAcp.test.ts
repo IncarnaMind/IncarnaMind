@@ -38,6 +38,7 @@ import { HOSTED_RUN_ENV, NOTE_SESSION_SERVER } from "../../src/shared/agentSocke
 import { translate } from "../../src/shared/i18n";
 import { startAgentsCore } from "../helpers/agents";
 import { replyingModel } from "../helpers/models";
+import { RECORDS_BEFORE_ENDING, recordedBy } from "../helpers/standInRecords";
 
 const tempDirs: string[] = [];
 
@@ -569,7 +570,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       dir,
       "fake-agy-slow.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
       let promptId = null;
@@ -582,7 +583,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
           promptId = msg.id;
           send({ method: "session/update", params: { sessionId: "s-stop", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working..." } } } });
         } else if (msg.method === "session/cancel") {
-          writeFileSync(${JSON.stringify(cancelledFlag)}, "cancelled");
+          record(${JSON.stringify(cancelledFlag)}, "cancelled");
           if (promptId !== null) send({ id: promptId, result: { stopReason: "cancelled" } });
         }
       });
@@ -612,7 +613,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       }),
     ).rejects.toThrow();
     expect(seenModes).toEqual(["accept-edits"]);
-    expect(existsSync(cancelledFlag)).toBe(true);
+    expect(await recordedBy(cancelledFlag)).toBe("cancelled");
 
     // Signed-out session/new returns -32000 Authentication required -> "signed-out".
     const signedOutCli = await writeFakeCli(

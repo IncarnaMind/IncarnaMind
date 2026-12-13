@@ -5519,10 +5519,6 @@
       "task": "<task10>",
       "sentences": [],
       "how": "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
-      "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#55d7277e58df5ef0 (17413)"
-      ],
       "checked": {
         "models": [
           "Claude Code, 2 sentence checks"

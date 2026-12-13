@@ -1417,7 +1417,17 @@ async function runTurn(message) {
         prompt,
       ))
   ) {
-    await runMeetingFill({ prompt, scenario, targetMindId, callTool, streamAndPropose, finish });
+    await runMeetingFill({
+      prompt,
+      scenario,
+      targetMindId,
+      callTool,
+      streamAndPropose,
+      finish,
+      key,
+      markStage,
+      waitGate,
+    });
     await agent.close();
     return;
   }

@@ -20,7 +20,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
 import type { AgentLaunch, NoteAnswer } from "../../src/core/api";
@@ -70,6 +70,8 @@ import { ASKS_NOTHING } from "../../src/renderer/src/components/noteAsk/ownAskWo
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey } from "../../src/renderer/src/opencodeHosted";
 import { type MessageKey, translate } from "../../src/shared/i18n";
+import { runRecord } from "../helpers/runRecord";
+import { RECORDS_BEFORE_ENDING, recordedBy } from "../helpers/standInRecords";
 
 const qwenPkg = process.env.INCARNAMIND_QWEN_PACKAGE;
 const hasQwenPkg = Boolean(qwenPkg && existsSync(join(qwenPkg, "cli-entry.js")));
@@ -1096,6 +1098,145 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
     expect(end).toEqual({ kind: "failed", reason: "isolation" });
   });
 
+  // protects=a call Qwen Code refused by the bare name of one of the run's Tools ran nothing, so the check goes on, writing the slip down by name and counting slips in a row from the last right call; any other name, a call named by its title alone, a third bare name in a row, or a bare call shown going ahead or done, as a tool of that name would be, still stops it; fails_when=a model's slip it corrects ends the check, a stray call or one that ran goes on, or a loop of slips runs to the run's limit (#4348)
+  it("goes on past a call Qwen Code refused by the bare name of one of the run's Tools, and stops at any other, or at one that ran", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const dir = await makeTempDir("incarnamind-qwen-bare-");
+    // As Qwen Code 0.29 tells a call it has no tool by: one failed update, with no call before it.
+    const refused = (name: string, n: number) => ({
+      sessionUpdate: "tool_call_update",
+      toolCallId: `${name}-${n}-1`,
+      status: "failed",
+      content: [
+        {
+          type: "content",
+          content: { type: "text", text: `Tool "${name}" not found in registry.` },
+        },
+      ],
+      _meta: { toolName: name },
+    });
+    const ours = (tool: string, n: number) =>
+      ["in_progress", "completed"].map((status) => ({
+        sessionUpdate: status === "completed" ? "tool_call_update" : "tool_call",
+        toolCallId: `call-${n}`,
+        status,
+        title: tool,
+        kind: "other",
+        _meta: { toolName: `mcp__${QWEN_SERVER}__${tool}` },
+      }));
+    const check = async (updates: readonly Record<string, unknown>[]) => {
+      const { trace, events } = runRecord("qwen-code");
+      const cli = await writeFakeCli(
+        dir,
+        `fake-qwen-${updates.length}-${warn.mock.calls.length}.mjs`,
+        `
+        import { createInterface } from "node:readline";
+        if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
+        const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+        const rl = createInterface({ input: process.stdin });
+        rl.on("line", (line) => {
+          const msg = JSON.parse(line);
+          if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+          else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c1" } });
+          else if (msg.method === "session/prompt") {
+            for (const update of ${JSON.stringify(updates)}) send({ method: "session/update", params: { sessionId: "c1", update } });
+            send({ method: "session/update", params: { sessionId: "c1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checked." } } } });
+            send({ id: msg.id, result: { stopReason: "end_turn" } });
+          }
+        });
+        `,
+      );
+      const end = await runQwenSealedCheck({
+        path: cli,
+        server: DUMMY_SERVER,
+        tools: ["check_mind_yourself", "cite", "report_check"],
+        instructions: "Check only.",
+        prompt: "Check note.",
+        systemSettingsPath: join(dir, "absent.json"),
+        systemDefaultsPath: join(dir, "absent-defaults.json"),
+        scratchRoot: dir,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        trace,
+      });
+      const slips = events
+        .filter((each) => each.event === "tool.bareName")
+        .map((each) => each.data);
+      const stop = events.find((each) => each.event === "error")?.data;
+      return { end, slips, stop, warned: warn.mock.calls.at(-1)?.join(" ") };
+    };
+
+    const slipped = await check([
+      ...ours("check_mind_yourself", 1),
+      refused("report_check", 2),
+      refused("cite", 3),
+      ...ours("cite", 4),
+      refused("report_check", 5),
+      ...ours("report_check", 6),
+    ]);
+    expect(slipped.end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(slipped.slips).toEqual([
+      { name: "report_check", inARow: 1, total: 1 },
+      { name: "cite", inARow: 2, total: 2 },
+      { name: "report_check", inARow: 1, total: 3 },
+    ]);
+    expect(slipped.warned).toBe(
+      "A check run on Qwen Code called report_check without its prefix, which Qwen Code refuses; the run goes on (1 in a row, 3 in all).",
+    );
+
+    for (const name of ["read_file", "Report_check", "create_mind", "mcp__github__report_check"]) {
+      const stray = await check([refused(name, 1)]);
+      expect(stray.end).toEqual({ kind: "failed", reason: "isolation" });
+      expect(stray.warned).toBe(
+        `A sealed check run on Qwen Code showed a tool call outside IncarnaMind's server (${name}), so it was stopped.`,
+      );
+      expect(stray.stop).toMatchObject({
+        name: `StrayRunError (a tool call outside IncarnaMind's server (${name}))`,
+      });
+    }
+
+    const looped = await check([1, 2, 3].map((n) => refused("report_check", n)));
+    expect(looped.end).toEqual({ kind: "failed", reason: "isolation" });
+    expect(looped.slips).toHaveLength(2);
+    expect(looped.warned).toBe(
+      "A sealed check run on Qwen Code showed report_check without its prefix 3 times in a row, so it was stopped.",
+    );
+
+    const asked = {
+      sessionUpdate: "tool_call",
+      toolCallId: "bare-1",
+      status: "pending",
+      kind: "other",
+      _meta: { toolName: "report_check" },
+    };
+    for (const next of [
+      { status: "in_progress" },
+      {
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "Reported." } }],
+      },
+    ]) {
+      const ran = await check([
+        asked,
+        { sessionUpdate: "tool_call_update", toolCallId: "bare-1", ...next },
+      ]);
+      expect(ran.end).toEqual({ kind: "failed", reason: "isolation" });
+      expect(ran.warned).toBe(
+        "A sealed check run on Qwen Code showed a call to report_check without its prefix that Qwen Code ran, so it was stopped.",
+      );
+    }
+
+    const titled = await check([
+      { sessionUpdate: "tool_call", toolCallId: "t-1", title: "report_check", status: "pending" },
+    ]);
+    expect(titled.end).toEqual({ kind: "failed", reason: "isolation" });
+    expect(titled.warned).toBe(
+      "A sealed check run on Qwen Code showed a tool call outside IncarnaMind's server (a tool with no name), so it was stopped.",
+    );
+  });
+
   it("refuses a foreign-server permission ask in a sealed Check, stops on unknown sessionUpdate (current_mode_update), and denies unknown option kinds live", async () => {
     const dir = await makeTempDir("incarnamind-m3-d3-");
     const permReplyFile = join(dir, "perm-reply.json");
@@ -1103,7 +1244,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       dir,
       "fake-qwen-foreign-perm.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -1130,7 +1271,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 77) {
-          writeFileSync(${JSON.stringify(permReplyFile)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(permReplyFile)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1149,7 +1290,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       stallMs: 10_000,
     });
     expect(permEnd).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(permReplyFile, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(permReplyFile))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 
@@ -1162,6 +1303,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       "fake-qwen-own-perm.mjs",
       `
       import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       writeFileSync(${JSON.stringify(ownArgvFile)}, JSON.stringify(process.argv.slice(2)));
@@ -1189,7 +1331,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 78) {
-          writeFileSync(${JSON.stringify(ownReplyFile)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(ownReplyFile)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1208,7 +1350,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       stallMs: 10_000,
     });
     expect(ownPermEnd).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(ownReplyFile, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(ownReplyFile))).toEqual({
       outcome: { outcome: "cancelled" },
     });
     const sealedArgv = JSON.parse(await readFile(ownArgvFile, "utf8")) as string[];
@@ -1297,7 +1439,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       dir,
       "fake-qwen-foreign-sess-perm.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -1322,7 +1464,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 79) {
-          writeFileSync(${JSON.stringify(foreignSessPermReply)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(foreignSessPermReply)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1342,7 +1484,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(foreignSessPermReply, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(foreignSessPermReply))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 
@@ -1390,7 +1532,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
       dir,
       "fake-qwen-missing-sess-perm.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -1414,7 +1556,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
             },
           });
         } else if (msg.id === 80) {
-          writeFileSync(${JSON.stringify(missingSessPermReply)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(missingSessPermReply)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -1434,7 +1576,7 @@ describe("Qwen Code ACP protocol, isolation, version gating, and workspace hygie
         stallMs: 10_000,
       }),
     ).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(missingSessPermReply, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(missingSessPermReply))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 
@@ -5273,7 +5415,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       dir,
       "sealed-perm-spoof.mjs",
       `
-      import { writeFileSync } from "node:fs";
+      ${RECORDS_BEFORE_ENDING}
       import { createInterface } from "node:readline";
       if (process.argv.includes("--version")) { console.log("0.29.1"); process.exit(0); }
       const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
@@ -5300,7 +5442,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
             },
           });
         } else if (msg.id === 88) {
-          writeFileSync(${JSON.stringify(sealedPermOutcomeFile)}, JSON.stringify(msg.result));
+          record(${JSON.stringify(sealedPermOutcomeFile)}, JSON.stringify(msg.result));
         }
       });
       `,
@@ -5319,7 +5461,7 @@ describe("ACP security hardening: title identity, symlink settings, managed allo
       stallMs: 10_000,
     });
     expect(sealedPermEnd).toEqual({ kind: "failed", reason: "isolation" });
-    expect(JSON.parse(await readFile(sealedPermOutcomeFile, "utf8"))).toEqual({
+    expect(JSON.parse(await recordedBy(sealedPermOutcomeFile))).toEqual({
       outcome: { outcome: "cancelled" },
     });
 

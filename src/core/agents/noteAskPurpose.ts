@@ -146,17 +146,90 @@ export interface MeetingNotesTurnEndInfo {
 export interface MeetingWriteAccumulator {
   addedIds: string[];
   rewrittenBefore: Record<string, string>;
+  requests: string[];
+  appliedRequests?: string[];
+  heldRequests?: string[];
 }
 
 export function appendMeetingWrite(
   acc: MeetingWriteAccumulator,
-  info: { addedBlockIds: readonly string[]; rewrittenBefore?: Readonly<Record<string, string>> },
+  info: {
+    addedBlockIds: readonly string[];
+    rewrittenBefore?: Readonly<Record<string, string>>;
+    request?: string;
+    applied?: boolean;
+  },
 ): void {
   acc.addedIds.push(...info.addedBlockIds);
+  if (info.request) {
+    if (!acc.requests.includes(info.request)) acc.requests.push(info.request);
+    acc.appliedRequests ??= [];
+    acc.heldRequests ??= [];
+    if (info.applied) {
+      if (!acc.appliedRequests.includes(info.request)) acc.appliedRequests.push(info.request);
+      acc.heldRequests = acc.heldRequests.filter((id) => id !== info.request);
+    } else if (
+      !acc.appliedRequests.includes(info.request) &&
+      !acc.heldRequests.includes(info.request)
+    ) {
+      acc.heldRequests.push(info.request);
+    }
+  }
   if (!info.rewrittenBefore) return;
   for (const [blockId, fp] of Object.entries(info.rewrittenBefore)) {
     if (!(blockId in acc.rewrittenBefore)) acc.rewrittenBefore[blockId] = fp;
   }
+}
+
+export function notifyMeetingNotesHeld(
+  db: { get<T>(sql: string, params?: readonly unknown[]): T | undefined },
+  onMeetingNotesTurnEnd: ((info: MeetingNotesTurnEndInfo) => void) | undefined,
+  turn: { mindId: string; turnId: string },
+  meetingWrite: MeetingWriteAccumulator,
+): void {
+  if (!onMeetingNotesTurnEnd) return;
+  if (
+    meetingWrite.addedIds.length === 0 &&
+    Object.keys(meetingWrite.rewrittenBefore).length === 0 &&
+    meetingWrite.requests.length === 0
+  ) {
+    return;
+  }
+  const row = db.get<{ purpose: string | null }>("SELECT purpose FROM own_ai_turns WHERE id = ?", [
+    turn.turnId,
+  ]);
+  const purpose = parseStoredNoteRequestPurpose(row?.purpose ?? null);
+  if (!isMeetingNotesPurpose(purpose)) return;
+  const appliedCount = meetingWrite.appliedRequests?.length ?? 0;
+  const heldCount = meetingWrite.heldRequests?.length ?? 0;
+  const waitingCount =
+    heldCount > 0 ? heldCount : appliedCount > 0 ? 0 : Math.max(1, meetingWrite.requests.length);
+  onMeetingNotesTurnEnd({
+    mindId: turn.mindId,
+    turnId: turn.turnId,
+    templateId: purpose.templateId ?? null,
+    changedCount: appliedCount > 0 ? Math.max(1, meetingWrite.addedIds.length) : 0,
+    waitingCount,
+    addedIds: meetingWrite.addedIds,
+    rewrittenBefore: meetingWrite.rewrittenBefore,
+    requests: meetingWrite.requests,
+  });
+}
+
+export function recordMeetingWrite(
+  db: { get<T>(sql: string, params?: readonly unknown[]): T | undefined },
+  onMeetingNotesTurnEnd: ((info: MeetingNotesTurnEndInfo) => void) | undefined,
+  turn: { mindId: string },
+  of: { turnId: string; meetingWrite: MeetingWriteAccumulator },
+  info: Parameters<typeof appendMeetingWrite>[1],
+): void {
+  appendMeetingWrite(of.meetingWrite, info);
+  notifyMeetingNotesHeld(
+    db,
+    onMeetingNotesTurnEnd,
+    { mindId: turn.mindId, turnId: of.turnId },
+    of.meetingWrite,
+  );
 }
 
 export function notifyMeetingNotesTurnEnd(
@@ -184,6 +257,6 @@ export function notifyMeetingNotesTurnEnd(
     waitingCount,
     addedIds: meetingWrite?.addedIds ?? [],
     rewrittenBefore: meetingWrite?.rewrittenBefore ?? {},
-    requests: entry?.requests ?? [],
+    requests: entry?.requests ?? meetingWrite?.requests ?? [],
   });
 }

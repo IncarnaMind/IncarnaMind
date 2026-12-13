@@ -108,7 +108,7 @@ import {
   prepareMeetingTranscriptOn,
 } from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
-import { partBoundFor, resultBoundFor } from "./resultBound";
+import { partBoundFor, resultBoundFor, transcriptPreloadBoundFor } from "./resultBound";
 import {
   AgentEndpointError,
   type AgentListener,
@@ -848,6 +848,7 @@ export function createAgents(options: AgentsOptions) {
     ...options.access,
     admit,
     resultBound: (id) => resultBoundFor(findPairing(id)?.client),
+    transcriptPreloadBound: (id) => transcriptPreloadBoundFor(findPairing(id)?.client),
     partBound: partBoundOf,
     handedPlans: new Map(),
     reachOf,

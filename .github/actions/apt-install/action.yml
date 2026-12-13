@@ -1,9 +1,9 @@
 name: Install apt packages from a cache
 description: >
-  Installs apt packages. On some runners the package mirror serves package files at about
-  50 kB/s (#1731), so the packages' .deb files are restored from a cache and apt downloads only
-  what the cache lacks. Only a run on main saves a cache that every other ref reads, so the
-  action saves one only there: the nightly run keeps it current.
+  Installs apt packages, and fails the job when it cannot. On some runners the package mirror
+  serves package files at about 50 kB/s (#1731), so the packages' .deb files are restored from
+  a cache and apt downloads only what the cache lacks. Only a run on main saves a cache that
+  every other ref reads, so the action saves one only there: the nightly run keeps it current.
 
 inputs:
   packages:
@@ -36,28 +36,78 @@ runs:
       env:
         PACKAGES: ${{ inputs.packages }}
         DIR: ${{ steps.key.outputs.dir }}
+        EXACT_CACHE: ${{ steps.restore.outputs.cache-hit }}
       run: |
         mkdir -p "$DIR/partial"
         printf 'Acquire::Retries "1";\nAcquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n' | sudo tee /etc/apt/apt.conf.d/99ci-timeouts >/dev/null
         options=(-y --no-install-recommends -o "Dir::Cache::archives=$DIR" -o APT::Sandbox::User=root -o APT::Keep-Downloaded-Packages=true)
-        # A download is dropped after 5 minutes and tried from the other mirror, which also stops
-        # a slow one from holding the runner; the last try has no limit, so an install that
-        # would pass slowly still passes. It is downloaded before it is installed so that the
-        # limit never stops dpkg half way.
-        for attempt in 1 2 3; do
-          case $attempt in
-            1) host=archive.ubuntu.com limit=300 ;;
-            2) host=azure.archive.ubuntu.com limit=300 ;;
-            3) host=archive.ubuntu.com limit=0 ;;
-          esac
-          sudo sed -i -E "s#//(azure\.)?archive\.ubuntu\.com/#//$host/#g" /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
-          sudo timeout 120 apt-get update -qq || echo "::warning::apt-get update failed, so apt uses the package lists the runner has"
+
+        # dpkg's own record, which holds whatever apt's lists say.
+        missing() {
+          local p
+          for p in $PACKAGES; do
+            [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || printf '%s ' "$p"
+          done
+        }
+        # apt-get update has ended with exit 0 and lists that held none of the packages, so every
+        # try after it was "Unable to locate package" (#1741): it is the lists that are checked.
+        unlisted() {
+          local p candidate
+          for p in $PACKAGES; do
+            candidate=$(apt-cache policy "$p" 2>/dev/null | awk '/Candidate:/ {print $2}' || true)
+            if [ -z "$candidate" ] || [ "$candidate" = "(none)" ]; then printf '%s ' "$p"; fi
+          done
+        }
+
+        # Up to 5 tries. Each try after the first waits a little longer, throws away the lists
+        # (which updating then fetches whole) and uses the other mirror of the archive. A download
+        # is dropped after 5 minutes, which also stops a slow mirror from holding the runner; the
+        # last try has no limit, so an install that would pass slowly still passes. It is
+        # downloaded before it is installed so that the limit never stops dpkg half way.
+        tries=5
+        update_log=$(mktemp)
+        for attempt in $(seq "$tries"); do
+          if [ $((attempt % 2)) = 1 ]; then host=archive.ubuntu.com; else host=azure.archive.ubuntu.com; fi
+          if [ "$attempt" = "$tries" ]; then limit=0; else limit=300; fi
+          if [ "$attempt" -gt 1 ]; then
+            sleep $((15 * (attempt - 1)))
+            sudo rm -rf /var/lib/apt/lists/*
+          fi
+          sudo sed -i -E "s#//([a-z0-9-]+\.)*archive\.ubuntu\.com/#//$host/#g" /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
+          if ! sudo timeout 120 apt-get update >"$update_log" 2>&1; then
+            echo "::warning::apt-get update from $host failed, so apt uses the package lists the runner has"
+            tail -n 20 "$update_log"
+          fi
+          if [ -n "$(unlisted)" ]; then
+            echo "::warning::After updating from $host, apt lists no version of $(unlisted)(try $attempt of $tries; $(ls /var/lib/apt/lists | grep -c Packages) package lists). What update said:"
+            tail -n 40 "$update_log"
+            continue
+          fi
           if sudo timeout "$limit" apt-get install --download-only "${options[@]}" $PACKAGES; then
             sudo apt-get install "${options[@]}" $PACKAGES
-            exit 0
+            if [ -z "$(missing)" ]; then exit 0; fi
           fi
-          echo "::warning::Downloading $PACKAGES from $host did not finish (try $attempt of 3)"
+          echo "::warning::Downloading $PACKAGES from $host did not finish (try $attempt of $tries)"
         done
+
+        # Every try failed. The files of this runner image's cache need no list or mirror; with
+        # another image's files, dpkg could replace a library with an older one.
+        if [ "$EXACT_CACHE" = true ]; then
+          declare -A newest
+          for deb in "$DIR"/*.deb; do
+            [ -e "$deb" ] || continue
+            name=$(dpkg-deb -f "$deb" Package) || continue
+            if [ -z "${newest[$name]:-}" ] || dpkg --compare-versions "$(dpkg-deb -f "$deb" Version)" gt "$(dpkg-deb -f "${newest[$name]}" Version)"; then
+              newest[$name]=$deb
+            fi
+          done
+          if [ "${#newest[@]}" -gt 0 ]; then
+            echo "::warning::apt did not serve $(missing)in $tries tries, so dpkg installs the ${#newest[@]} files the cache holds"
+            sudo dpkg -i "${newest[@]}" || true
+          fi
+        fi
+        if [ -z "$(missing)" ]; then exit 0; fi
+        echo "::error::Could not install $(missing)after $tries tries and without a usable cache. The job stops here: its tests need them."
         exit 1
     # autoclean drops the files of versions the mirror no longer has, which a restore by prefix
     # brought in. apt leaves root's lock file and the _apt user's download folder in the

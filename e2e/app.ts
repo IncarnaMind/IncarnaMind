@@ -3999,13 +3999,25 @@ async function enterCommand(window: Page, row: Locator): Promise<void> {
  * offers to hide them instead, so it is left as it is.
  */
 export async function showEveryCheckResult(window: Page): Promise<void> {
-  const label = translate(await windowLanguage(window), "checks.everyResult.show.command");
-  const row = await commandRow(window, "mind.everyCheckResult", label);
-  if ((await row.textContent())?.includes(label)) await enterCommand(window, row);
-  else {
-    await window.keyboard.press("Escape");
-    await expect(window.getByTestId("palette")).toBeHidden();
+  const language = await windowLanguage(window);
+  const label = translate(language, "checks.everyResult.show.command");
+  await window.keyboard.press("ControlOrMeta+k");
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(`>${label}`);
+  const palette = window.getByTestId("palette");
+  const row = palette.locator('[data-key="command:mind.everyCheckResult"]');
+  await expect(row.or(palette.getByTestId("palette-empty"))).toBeVisible();
+  if ((await row.count()) > 0 && (await row.textContent())?.includes(label)) {
+    await enterCommand(window, row);
+    return;
   }
+  // Already on, as markShownFor finds it when a mark still reads quiet, which lags the setting by
+  // a render: the command reads "hide". English still lists it for the "show" label, since its
+  // words hold both; Chinese lists nothing (#1741).
+  await window.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+  const hide = translate(language, "checks.everyResult.hide.command");
+  expect(await paletteOffers(window, "mind.everyCheckResult", hide)).toBe(1);
 }
 
 /**
