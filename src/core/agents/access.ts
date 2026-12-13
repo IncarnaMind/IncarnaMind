@@ -106,7 +106,11 @@ import type {
 import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { MindCheckUsage, NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import * as narrowCheck from "../answers/checks/narrowCheck";
-import type { ReferenceAsked } from "../answers/checks/referenceEntries";
+import {
+  numberedAsks,
+  type OfferedEntry,
+  type ReferenceAsked,
+} from "../answers/checks/referenceEntries";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
 import { matchingTerms } from "../answers/citing";
@@ -1928,6 +1932,12 @@ export interface AgentAccessDeps {
   clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare, redoIds?: ReadonlySet<string>): void;
+  /** Asks a task's page, as it goes out, about the reference-list entries offered (#4244). */
+  claimReferences?(
+    share: CheckShare,
+    task: string,
+    offered: readonly OfferedEntry[],
+  ): ReferenceAsked[];
   /** Takes the model's answer on the reference-list Blocks a task's page asked about (#4244). */
   answerReferences?(mindId: string, share: CheckShare, task: string, answer: unknown): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
@@ -6913,6 +6923,28 @@ export function createAgentAccess(
     sheetFraming: readonly SheetFramingInput[] | undefined,
   ): boolean => (sheets?.length ?? 0) > 0 && rowsWithoutFiguresOf(sheetFraming).listed.length > 0;
   /**
+   * The reference-list entries a page that goes out asks about (#4244): whole entries, in order,
+   * in what its sentences leave of `within`, so the question never costs a sentence its page; the
+   * rest wait for a later page, and none is asked when none fits.
+   */
+  const referencesBeside = (
+    share: CheckShare,
+    task: string,
+    offered: readonly OfferedEntry[] | undefined,
+    pageWith: (references: ReferenceAsked[] | undefined) => object,
+    within: ResultBound,
+  ): ReferenceAsked[] | undefined => {
+    if (!offered || offered.length === 0 || !deps.claimReferences) return undefined;
+    const asking = (count: number) =>
+      count > 0
+        ? numberedAsks(offered.slice(0, count)).map(({ b, text }) => ({ b, text }))
+        : undefined;
+    const { count } = fitWhileBound(offered.length, (count) => pageWith(asking(count)), within);
+    if (count === 0) return undefined;
+    const asked = deps.claimReferences(share, task, offered.slice(0, count));
+    return asked.length > 0 ? asked : undefined;
+  };
+  /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
    * rest. Sentences too long on a `page` of their own without the rules are marked Not checked
@@ -7038,7 +7070,7 @@ export function createAgentAccess(
         }
         const allPending = peeked.value.sentences;
         const pageCap = Math.min(allPending.length, CONVERSATION_CHECK_PAGE_SENTENCES);
-        const { sheets, framingSheets, sheetFraming, frames, references } = peeked.value;
+        const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
         const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
           sheets,
@@ -7175,7 +7207,6 @@ export function createAgentAccess(
             task: provisionalTask,
             ...(sentFrames.length > 0 && { frames: sentFrames }),
             sentences,
-            ...(references && { references }),
             left: leftNow,
             how,
             ...(facts !== undefined && { facts }),
@@ -7249,15 +7280,35 @@ export function createAgentAccess(
           tasksGiven.push(claimedTask);
           onTask?.(claimedTask);
         }
-        const finalFacts = factsFor(
-          claimedTask,
-          finalSentences.map((each) => each.n),
-          share.left,
-        );
         const finalRedoLead = redoLeadOf(
           redo,
           finalSentences.map((each, index) => ({ n: each.n, id: finalIds[index] ?? "" })),
         );
+        const factsNow = () =>
+          factsFor(
+            claimedTask,
+            finalSentences.map((each) => each.n),
+            share.left,
+          );
+        const factsBefore = factsNow();
+        const references = referencesBeside(
+          share,
+          claimedTask,
+          claimed.value.referenceOffer,
+          (asked) =>
+            build({
+              task: claimedTask,
+              ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
+              sentences: finalSentences,
+              ...(asked && { references: asked }),
+              left: share.left,
+              how,
+              ...(factsBefore !== undefined && { facts: factsBefore }),
+              ...(finalRedoLead !== undefined && { redoLead: finalRedoLead }),
+            }),
+          drawBound,
+        );
+        const finalFacts = factsNow();
         const inherited =
           !sentSheets && sheetsKey !== null
             ? (() => {
@@ -7316,7 +7367,7 @@ export function createAgentAccess(
             task: claimedTask,
             ...(finalFrames && finalFrames.length > 0 && { frames: finalFrames }),
             sentences: offerWithPassages ? offerWithPassages.sentences : finalSentences,
-            ...(claimed.value.references && { references: claimed.value.references }),
+            ...(references && { references }),
             ...(offerWithPassages && { passages: offerWithPassages.passages }),
             how: offerWithPassages ? offerWithPassages.how : how,
             ...(finalFacts !== undefined && { facts: finalFacts }),
@@ -7359,7 +7410,7 @@ export function createAgentAccess(
           : drawn;
       }
       draws += 1;
-      const { task, sheets, framingSheets, sheetFraming, frames, references } = drawn.value;
+      const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
@@ -7406,7 +7457,6 @@ export function createAgentAccess(
               task,
               ...(sentFrames.length > 0 && { frames: sentFrames }),
               sentences,
-              ...(references && { references }),
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
               how,
@@ -7477,6 +7527,22 @@ export function createAgentAccess(
         }
       }
       if (fit.sentences.length > 0) {
+        const references = referencesBeside(
+          share,
+          task,
+          drawn.value.referenceOffer,
+          (asked) =>
+            build({
+              task,
+              ...(fit.frames && { frames: fit.frames }),
+              sentences: fit.sentences,
+              ...(asked && { references: asked }),
+              passages: fit.passages,
+              left: share.left,
+              how,
+            }),
+          bound,
+        );
         const inherited =
           !sentSheets && sheetsKey !== null
             ? (() => {
@@ -14275,10 +14341,12 @@ export function createAgentAccess(
         const agent = settled.pairing.name;
         const problem = settled.kind === "problem" ? settled.problem : settled.end.problem;
         const message = problem
-          ? t(`agents.ownCheck.problem.${problem}`, {
-              agent,
-              ...(settled.kind === "problem" && settled.versions),
-            })
+          ? t(
+              problem === "no-documents"
+                ? "checks.problem.no-documents.all"
+                : `agents.ownCheck.problem.${problem}`,
+              { agent, ...(settled.kind === "problem" && settled.versions) },
+            )
           : t("agents.check.stopped.user");
         if (settled.kind === "problem") return done({ status: "failed", message });
         const { record, chosenCovered } = await reachedRecord(mind.id);

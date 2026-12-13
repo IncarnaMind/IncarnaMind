@@ -12,6 +12,7 @@ import * as Y from "yjs";
 import { type AgentClientId, MIND_CONTENT_FIELD, type OwnAiCheckEnd } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import {
   delay,
@@ -214,7 +215,7 @@ function readCheck(state: Uint8Array, entries: readonly string[]) {
     return {
       sentencesMarked: marked.length,
       entriesJudged: judged.length,
-      entriesLeftOut: mindCheckOf(doc)?.referenceEntries ?? 0,
+      entriesLeftOut: referencesLeftOutOf(root, mindCheckOf(doc)?.skipped ?? []),
     };
   } finally {
     doc.destroy();

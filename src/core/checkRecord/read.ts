@@ -43,7 +43,7 @@ import type { MessageKey } from "../../shared/i18n";
 import { withoutInertBrackets } from "../../shared/inertBrackets";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
-import { isSkippedLine, mindCheckOf, sentenceKey } from "../../shared/mindCheck";
+import { isSkippedLine, sentenceKey } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import {
   type CheckRow,
@@ -104,6 +104,7 @@ import { noteFooting } from "../figureSchedule";
 import type { Language } from "../language";
 import { type Footnote, type Inline, readBlock, reviewReading } from "../mindText";
 import { layout } from "../proposals/write";
+import { skippedIn } from "../referenceChecks/list";
 import {
   candidatesOfPart,
   canShowPassage,
@@ -972,7 +973,7 @@ export function readRecord(sources: RecordSources): {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const tableCache = createTableCache();
   const workbookCells = workbookCellsOf(verification);
-  const skipped = new Set((doc ? mindCheckOf(doc)?.skipped : undefined) ?? []);
+  const skipped = skippedIn(fragment);
   const resolvedBasis =
     verification && perCellWorkbook
       ? resolveWorkbookBasisFromBlocks(fragment, verification, skipped)

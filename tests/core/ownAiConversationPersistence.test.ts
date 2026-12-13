@@ -9,6 +9,7 @@ import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
 import { translate } from "../../src/shared/i18n";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -60,6 +61,11 @@ async function setup(ownAi: OwnAiRunner) {
   cleanups.push(async () => close());
   await core.setAgentsEnabled(true);
   const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+  // A Check with no Document to check against starts nothing (#4244).
+  const [log] = await addAndProcess(core, [
+    await writeSourceFile(await createSourceFolder(), "Harbour log.md", "Berth 2 reopened.\n"),
+  ]);
+  if (log) await core.assignDocumentGroup(log.id, folder.id);
   const claude = await core.connectAgent({
     name: "Claude Code",
     client: "claude-code",

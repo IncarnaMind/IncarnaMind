@@ -16,14 +16,10 @@ import {
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
 import { perNote } from "../../../shared/memo";
-import {
-  blockLineKey,
-  readMindCheck,
-  sentenceKey,
-  writeMindCheck,
-} from "../../../shared/mindCheck";
+import { blockLineKey, sentenceKey } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
+import type { ReferenceProposal } from "../../../shared/referenceEntries";
 import { isClaim } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import {
@@ -68,7 +64,7 @@ import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { type CheckVerdictEntry, verdictKindOf } from "../../ownAiUsage";
-import { listBlocksOf } from "../../referenceChecks/list";
+import { proposalIn, skippedIn } from "../../referenceChecks/list";
 import { admitReachDocuments } from "./chosenScopeReach";
 import { explanationLanguage } from "./explanations";
 import {
@@ -102,15 +98,13 @@ import {
   workedResult,
 } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
+import type { OfferedEntry, ReferenceQuestions } from "./referenceEntries";
 import {
-  entriesOut,
-  namedOf,
-  type ReferenceAsked,
-  type ReferenceProposal,
-  type ReferenceQuestions,
-  referenceAskIn,
-  referenceProposalOf,
-} from "./referenceEntries";
+  besideReferences,
+  countedLines,
+  forgetAsked,
+  referenceQuestionsOf,
+} from "./referenceQuestions";
 import {
   claimTextOf,
   everySentence,
@@ -217,8 +211,8 @@ export interface CheckTask {
   skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
-  /** Blocks of a file's reference list the page asks the model about, by number (#4244). */
-  references?: ReferenceAsked[];
+  /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
+  referenceOffer?: OfferedEntry[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
@@ -348,6 +342,7 @@ export function releaseUnlanded(share: CheckShare, onlyTasks?: ReadonlySet<strin
     if (share.landed.has(line) || share.refused.has(line)) continue;
     share.held.delete(line);
     share.left += 1;
+    forgetAsked(share, task);
     const entry = share.tasks.get(task);
     if (entry) entry.givenBack = true;
   }
@@ -988,7 +983,7 @@ interface NoteRead extends ReturnType<typeof linesOf> {
   lineIds(): ReadonlySet<string>;
   staticKeys(): ReadonlySet<string>;
   sheets(): ReturnType<typeof workbookSheetsOf>;
-  /** A file's reference-list Blocks a check may ask its model about (#4244). */
+  /** A file's reference-list Blocks a check may ask its model about. */
   references(): ReferenceProposal | null;
 }
 
@@ -1001,7 +996,6 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
   let tables: readonly WorkbookTableInput[] | undefined;
   let bases: WorkbookBases | undefined;
   let sheets: ReturnType<typeof workbookSheetsOf> | undefined;
-  let references: ReferenceProposal | null | undefined;
   let byId: Map<string, Line> | undefined;
   let lineIds: Set<string> | undefined;
   let staticKeys: Set<string> | undefined;
@@ -1050,13 +1044,8 @@ function readNote(blocks: Y.XmlFragment): NoteRead {
       sheets ??= workbookSheetsOf(blocks, verification, tablesOf());
       return sheets;
     },
-    references: () => {
-      if (references === undefined) {
-        const file = verification && !verification.workbook && !verification.canvas;
-        references = file ? referenceProposalOf(listBlocksOf(blocks)) : null;
-      }
-      return references;
-    },
+    references: () =>
+      verification && !verification.workbook && !verification.canvas ? proposalIn(blocks) : null,
   };
 }
 
@@ -1454,8 +1443,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     return { ...admitted, reader };
   };
 
-  const skippedOf = (mindId: string) =>
-    new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
+  const skippedOf = (mindId: string) => content.read(mindId, skippedIn);
 
   return {
     sheetDelivery,
@@ -1516,17 +1504,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const notHeld = draw?.onlyIds
           ? ordered.filter((each) => draw.onlyIds?.has(lineId(each)))
           : ordered;
-        // A file's reference list waits for a page that asks the model about it, so long as
-        // other sentences are left to go with the question (#4244).
-        const asking =
+        const beside =
           draw && !narrow && draw.taskSuffix === undefined
-            ? referenceAskIn(note.references(), draw.share.references, open, new Set(unheld))
-            : null;
-        const besideAsk = asking ? notHeld.filter((each) => !asking.waiting.has(each)) : notHeld;
-        const sentences = draw
-          ? (besideAsk.length > 0 ? besideAsk : notHeld).slice(0, draw.most)
-          : open;
-        const ask = asking && besideAsk.length > 0 && sentences.length > 0 ? asking.ask : null;
+            ? besideReferences(note.references(), draw.share, open, unheld, notHeld, lineId)
+            : { lines: notHeld, offer: null };
+        const sentences = draw ? beside.lines.slice(0, draw.most) : open;
+        const offer = sentences.length > 0 ? beside.offer : null;
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
         const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
@@ -1580,20 +1563,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               share.tasks.set(task, { numbers, lines: sentences.map(lineId), givenBack: false });
               for (const each of sentences) share.held.set(lineId(each), task);
             }
-            let askedLines = 0;
-            if (ask) {
-              share.references ??= { asked: new Set(), byTask: new Map() };
-              const questions = share.references;
-              questions.byTask.set(task, ask);
-              const askedBlocks = new Set(ask.map((each) => each.blockId));
-              for (const id of askedBlocks) questions.asked.add(id);
-              for (const line of unheld) {
-                if (!askedBlocks.has(line.blockId)) continue;
-                share.held.set(lineId(line), task);
-                askedLines += 1;
-              }
-            }
-            share.left = unheld.length - sentences.length - askedLines;
+            share.left = unheld.length - sentences.length;
           }
         }
         if (!peek) {
@@ -1679,7 +1649,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 .map(lineId),
             }),
             ...(framed && { framed: true }),
-            ...(ask && { references: ask.map(({ b, text }) => ({ b, text })) }),
+            ...(offer && !peek && { referenceOffer: offer }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
             ...(sheetFraming.length > 0 && { sheetFraming }),
@@ -1744,11 +1714,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const entry = share.tasks.get(task);
       if (!entry || entry.givenBack) return;
       entry.givenBack = true;
-      const asked = share.references?.byTask.get(task);
-      if (asked) {
-        share.references?.byTask.delete(task);
-        for (const each of asked) share.references?.asked.delete(each.blockId);
-      }
+      forgetAsked(share, task);
       if (redoIds && redoIds.size > 0) {
         for (const id of redoIds) {
           if (share.refused.has(id)) continue;
@@ -1768,57 +1734,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }
     },
 
-    /**
-     * Takes the model's answer to the reference-list Blocks `task`'s page asked about (#4244): the
-     * sentences of the Blocks code confirms make no claim, and the check counts their entries;
-     * the rest are given back, to be checked as sentences.
-     */
-    answerReferences(mindId: string, share: CheckShare, task: string, answer: unknown): void {
-      const ask = share.references?.byTask.get(task);
-      if (!ask) return;
-      share.references?.byTask.delete(task);
-      const asked = new Set(ask.map((each) => each.blockId));
-      const named = namedOf(ask, answer);
-      const { lines, proposal } = content.read(mindId, (blocks) => {
-        const note = noteReadOf(blocks);
-        return { lines: note.lines, proposal: note.references() };
-      });
-      const leaves = (line: Line) =>
-        named.has(line.blockId) && proposal?.proposed.has(line.blockId) === true;
-      let recorded = false;
-      if (proposal && lines.some(leaves)) {
-        content.editSettings(mindId, (settings) => {
-          const run = readMindCheck(settings);
-          if (!run) return;
-          // Each line by its Block, never by its words alone: the same words elsewhere in the
-          // file, in the body or in another entry, stay to check.
-          const skipped = new Set([
-            ...run.skipped,
-            ...lines.filter(leaves).map((line) => blockLineKey(line.blockId, line.key)),
-          ]);
-          const out = (blockId: string) => {
-            const ofBlock = lines.filter((line) => line.blockId === blockId);
-            return (
-              ofBlock.length > 0 &&
-              ofBlock.every((line) => skipped.has(blockLineKey(blockId, line.key)))
-            );
-          };
-          writeMindCheck(settings, {
-            ...run,
-            skipped: [...skipped],
-            referenceEntries: entriesOut(proposal, out),
-          });
-          recorded = true;
-        });
-      }
-      for (const line of lines) {
-        const id = lineId(line);
-        if (!asked.has(line.blockId) || share.held.get(id) !== task) continue;
-        share.held.delete(id);
-        if (recorded && leaves(line)) share.all.delete(id);
-        else share.left += 1;
-      }
-    },
+    /** How a page asks about a file's reference list and takes its answer (#4244). */
+    referenceQuestions: referenceQuestionsOf<Line>(
+      content,
+      (mindId) =>
+        content.read(mindId, (blocks) => {
+          const note = noteReadOf(blocks);
+          return { lines: note.lines, proposal: note.references() };
+        }),
+      lineId,
+    ),
 
     /** Keeps a drawn task's first `kept` sentences and gives the rest back, unseen (#3946). */
     trim(task: string, share: CheckShare, mindId: string, kept: number): void {
@@ -1973,18 +1898,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { lines } = note;
         const resolvedBasis = resolvedIn(note, skipped);
         unlandMoved(share, blocks, note, skipped, null, resolvedBasis);
-        // A reference-list Block a page asked about counts once the model says what it is (#4244).
-        const asking = new Map(
-          [...(share.references?.byTask ?? [])].map(([task, ask]) => [
-            task,
-            new Set(ask.map((each) => each.blockId)),
-          ]),
-        );
-        for (const line of lines) {
+        for (const line of countedLines(note.references(), share, lines, lineId)) {
           const id = lineId(line);
-          if (!share.all.has(id)) continue;
-          const holder = share.held.get(id);
-          if (holder !== undefined && asking.get(holder)?.has(line.blockId)) continue;
           total += 1;
           if (share.landed.has(id)) done += 1;
           else if (!share.refused.has(id) && !share.held.has(id)) pending += 1;
@@ -2677,6 +2592,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             if (item.workbookItem)
               deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
+            // A line judged as a sentence is no longer left out with its Block (#4244).
+            else skipped.delete(blockLineKey(item.sentence.blockId, item.sentence.key));
             markSentence(
               item.sentence.element,
               item.sentence.from,
@@ -2867,7 +2784,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         content.editSettings(mindId, (settings) =>
           updateOutsideMindCheck(settings, {
             narrow,
-            ...(narrow && { taskKeys: new Set(drawn.map((each) => each.key)) }),
+            ...(narrow && {
+              taskKeys: new Set(
+                drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
+              ),
+            }),
             fileCheck,
             at,
             sentences,

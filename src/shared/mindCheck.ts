@@ -35,11 +35,40 @@ export function sentenceKey(text: string): string {
  */
 export const blockLineKey = (blockId: string, key: string): string => `${blockId}:${key}`;
 
-/** The keys a line of a Block can be left out by: its words', and its Block's with its words. */
-export const lineKeys = (blockId: string, text: string): [string, string] => {
+/**
+ * The keys a line of a Block can be left out by: its words', and its Block's with its words; with
+ * `byWords` false, its Block's alone.
+ */
+export const lineKeys = (blockId: string, text: string, byWords = true): string[] => {
   const key = sentenceKey(text);
-  return [key, blockLineKey(blockId, key)];
+  return byWords ? [key, blockLineKey(blockId, key)] : [blockLineKey(blockId, key)];
 };
+
+/** A `blockLineKey`'s Block; a key by words alone, or a workbook cell's, has none. */
+const BLOCK_LINE_KEY = /^([^:\s]+):[0-9a-z]+$/;
+
+/**
+ * The keys a check left lines out by, as the Note stands now (#4244): a line left out with its
+ * Block only while `proposed`, read when a key needs it, still holds that Block, so a Block edited
+ * or moved out of its reference list is checked again.
+ */
+export function skippedNow(
+  skipped: Iterable<string>,
+  proposed: () => ReadonlySet<string> | undefined,
+): Set<string> {
+  let blocks: ReadonlySet<string> | undefined;
+  const proposedNow = () => {
+    blocks ??= proposed() ?? new Set();
+    return blocks;
+  };
+  const now = new Set<string>();
+  for (const key of skipped) {
+    const block = BLOCK_LINE_KEY.exec(key)?.[1];
+    if (block !== undefined && !proposedNow().has(block)) continue;
+    now.add(key);
+  }
+  return now;
+}
 
 /** Whether a check left this line out: by its words, which make no claim, or with its Block. */
 export const isSkippedLine = (
@@ -68,8 +97,6 @@ export function readMindCheck(settings: Y.Map<unknown>): MindCheckRun | null {
       : { skipped: [], unexamined: keysOf(value.skipped) }),
     ...(unchecked.length > 0 && { unchecked }),
     ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
-    ...(Number.isInteger(value.referenceEntries) &&
-      Number(value.referenceEntries) > 0 && { referenceEntries: Number(value.referenceEntries) }),
   };
 }
 

@@ -67,6 +67,7 @@ import { parseMindId } from "../../minds";
 import { type CheckVerdictSummary, verdictSummaryOfMarks } from "../../ownAiUsage";
 import type { PreparedChatModel } from "../../providers/chat";
 import { recordCiteSpans } from "../../recordCites/parser";
+import { skippedIn } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
 import {
@@ -276,7 +277,10 @@ function parseMode(mode: unknown): CheckMindMode {
 interface Sending {
   fresh: SelectedSentence[];
   again: SelectedSentence[];
-  /** Every sentence that could make a claim now, by key: what the run's skipped list keeps to. */
+  /**
+   * The keys the run's skipped list keeps to: a sentence that could make a claim now, by its words
+   * or with its Block, and any line with its Block.
+   */
   keys: Set<string>;
   skipped: Set<string>;
   /** In "added" mode, the checks to make again in every Document, as they were made. */
@@ -555,7 +559,7 @@ export function createMindCheck(options: MindCheckOptions) {
     reach: ReadonlySet<string> | null = null,
     outsideLists: LibraryLists | null = null,
   ): Sending {
-    const skipped = new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
+    const skipped = content.read(mindId, skippedIn);
     const versions = options.documentVersions();
     const userVersions = versionsWithLibrary(
       versions,
@@ -604,10 +608,11 @@ export function createMindCheck(options: MindCheckOptions) {
             each.text === sentence.text &&
             each.occurrence === sentence.occurrence,
         );
+      // Any line left out with its Block stays so, a claim or not, for its entry's count (#4244).
       const keys = new Set(
-        every
-          .filter((sentence) => sentence.figures?.length || isClaim(sentence.text))
-          .flatMap((sentence) => lineKeys(sentence.blockId, sentence.text)),
+        every.flatMap(({ blockId, text, figures }) =>
+          lineKeys(blockId, text, Boolean(figures?.length) || isClaim(text)),
+        ),
       );
       const widened = new Set<SelectedSentence>();
       const userOwned = new Set<SelectedSentence>();

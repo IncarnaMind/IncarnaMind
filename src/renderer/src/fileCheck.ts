@@ -11,14 +11,12 @@ import {
   MIND_SETTINGS_FIELD,
 } from "../../core/api";
 import { mindCheckOf } from "../../shared/mindCheck";
-import {
-  checkableReferences,
-  type ListBlock,
-  type ListedReference,
-} from "../../shared/referenceList";
+import { checkableReferences, type ListedReference } from "../../shared/referenceList";
 import { readVerification, type Verification } from "../../shared/verification";
 import { core } from "./core";
 import type { ShownClaim } from "./editor/claimChecks";
+import { listBlocksOf } from "./editor/referenceBlocks";
+import { referencesLeftOutOf } from "./editor/referencesLeftOut";
 import {
   type CheckContext,
   evaluateCheck,
@@ -84,20 +82,6 @@ export function fileCheckMarks(
       const state = markStateOf(claim);
       return { checkId: claim.check.id, blockId, text: claim.sentence.text, state, page };
     });
-}
-
-/** The check document's text lines, as a reference list is read from them. */
-function listBlocksOf(root: ReturnType<typeof parseCheckRoot>["root"]): ListBlock[] {
-  const blocks: ListBlock[] = [];
-  root.descendants((node) => {
-    if (!node.isTextblock) return true;
-    const id: unknown = node.attrs.id;
-    if (typeof id === "string") {
-      blocks.push({ id, heading: node.type.name === "heading", text: node.textContent });
-    }
-    return false;
-  });
-  return blocks;
 }
 
 /**
@@ -187,7 +171,8 @@ export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): Fi
       verification,
       marks: fileCheckMarks(evaluation.claims, verification),
       references,
-      referencesLeftOut: mindCheckOf(parsed.doc)?.referenceEntries ?? 0,
+      // Not cached with the structure: what is left out changes with the marks (#4244).
+      referencesLeftOut: referencesLeftOutOf(parsed.root, mindCheckOf(parsed.doc)?.skipped ?? []),
       cellNames,
     };
   } finally {

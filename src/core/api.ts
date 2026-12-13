@@ -10,7 +10,7 @@ import type {
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
-import type { OwnAiEnvProblem } from "./agents/ownAiProblems";
+import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type {
   ClaimPartJudgmentKey,
   FigureScheduleModel,
@@ -9194,8 +9194,6 @@ export interface MindCheckRun {
    * removed, while User edits in other Blocks stay under `#3840`.
    */
   uncheckedBlocks?: string[];
-  /** How many entries of a file's reference list its model and code agreed on, left out whole (#4244). */
-  referenceEntries?: number;
 }
 
 /** What a workbook's sheet holds, for choosing what to check (#3278). */
@@ -13693,8 +13691,7 @@ export type OwnAiCheckProblem =
   | "access"
   /** The Note is checked against Documents outside the Folders shared with this agent (#3819). */
   | "beyond-reach"
-  /** None of the Documents it is checked against is read yet: some are still being read (#3906). */
-  | "reading"
+  | OwnAiScopeProblem
   | "local-mode"
   | "taken-back"
   /** It showed something other than its words, its reasoning and the check's Tools, and was stopped. */
@@ -13896,7 +13893,7 @@ export interface NoteRequestInput {
 export type NoteTurnProblem =
   | Exclude<
       OwnAiCheckProblem,
-      | "reading"
+      | OwnAiScopeProblem
       | "partly-checked"
       | "changed"
       | "evidence-unkept"
