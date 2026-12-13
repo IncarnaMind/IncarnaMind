@@ -203,6 +203,8 @@ export const messages = {
     "{count} of {total} sentences remain: report these with report_check, whose result gives the next. Call check_mind_yourself in this check only with again: true.",
   "agents.check.sheetsDone":
     "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.sheetsHeld":
+    "Use the workbook sheet parts already given in this check. If a row appears again below, use the newer version.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
   "agents.check.sheetsFromNoTask":
     "You don’t hold an active workbook check task for this note: call check_mind_yourself without sheetsFrom first.",

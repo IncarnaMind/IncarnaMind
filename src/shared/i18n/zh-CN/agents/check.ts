@@ -188,6 +188,8 @@ export const messages = {
   "agents.check.sentencesLeftAgain.other":
     "共 {total} 句，还剩 {count} 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。这次核对中调用 check_mind_yourself 时，须把 again 设为 true。",
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
+  "agents.check.sheetsHeld":
+    "请使用这次核对中已给出的工作簿内容。如果下方再次出现同一行，请以新内容为准。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
   "agents.check.sheetsFromNoTask":
     "你目前没有这篇笔记进行中的工作簿核对任务：请先不带 sheetsFrom 调用 check_mind_yourself。",

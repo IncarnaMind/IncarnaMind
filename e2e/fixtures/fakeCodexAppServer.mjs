@@ -219,6 +219,19 @@ async function act(mode, prompt) {
     }
     item(false, { ...change, status: allowed ? "completed" : "declined" });
     reply(allowed ? "Wrote the skill." : "Didn't write it.");
+  } else if (mode === "conv-workbook") {
+    const check = {
+      type: "mcpToolCall",
+      id: "check",
+      tool: "check_mind_yourself",
+      status: "completed",
+      result: { structuredContent: { sheets: ["North sales"] } },
+    };
+    item(false, { ...check, server: "incarnamind_note" });
+    item(false, { ...check, server: "incarnamind_note_check" });
+    notify("thread/compacted", { threadId: thread, turnId: turn });
+    reply("Checked.");
+    ended();
   } else if (mode === "request-trace") {
     const [{ Client }, { StdioClientTransport }] = await Promise.all([
       import("@modelcontextprotocol/sdk/client/index.js"),
@@ -707,7 +720,7 @@ lines.on("line", async (line) => {
   const { params = {} } = message;
   const mode = modeNow();
   if (message.method === "initialize")
-    answer({ userAgent: "fake/0.170.0", codexHome: process.env.CODEX_HOME ?? "" });
+    answer({ userAgent: "incarnamind/0.170.0 (test)", codexHome: process.env.CODEX_HOME ?? "" });
   else if (message.method === "initialized") return;
   else if (message.method === "config/read") {
     let config = { model: null, model_provider: null, model_providers: {} };

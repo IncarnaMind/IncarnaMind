@@ -104,6 +104,7 @@ import type {
   SelectedInBlock,
   SingleSentenceCheckScope,
 } from "./askedChecks";
+import { createCheckSheetContext, sheetContextCallbacks } from "./checkSheetContext";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import {
   clearLeaseTimer,
@@ -3734,6 +3735,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       for (const each of going ? next : rest) carrying.live.send(each.turnId, each.words, each);
     };
+    const sheetContext = client === "codex" ? createCheckSheetContext() : undefined;
     let activeGrant: ConversationTurnGrant | null = null;
     const progress = (step: OwnAiProgress) => {
       if (step.kind === "said" && step.text.trim()) trace?.current()?.firstText();
@@ -3760,6 +3762,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       heard();
       if (step.kind === "heard" || step.kind === "outside") return;
       if (step.kind === "taken") {
+        sheetContext?.clear();
         take(step.id);
         return;
       }
@@ -3780,6 +3783,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "compacting" || step.kind === "compacted") {
+        sheetContext?.clear();
         compacting = step.kind === "compacting";
         if (current) {
           if (step.kind === "compacted") {
@@ -4641,6 +4645,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const hears: ConversationHears = {
       ...(trace && { requestTrace: trace.current }),
       checkRunPrefix,
+      ...(sheetContext && { sheetContext }),
       calling: (tool, starting) => {
         const taken = current;
         const of = taken ?? latest;
@@ -4841,6 +4846,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
     };
     const runOnce = async (resume: boolean, sid: string) => {
+      sheetContext?.clear();
       if (signal.aborted) {
         return { kind: "failed" as const, reason: "other" as const };
       }
@@ -4909,6 +4915,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 (current ?? latest)?.unconfirmedReads.splice(0);
               },
               onOutputTruncated: (keptFraction) => {
+                sheetContext?.clear();
                 fallbackPartBound.add(conversation.id);
                 grant.setProgramVersion?.(null);
                 grant.setPartDelivery?.(false);
@@ -4960,6 +4967,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                   tell(event(of, { state: "working" }));
                 }
               },
+              ...sheetContextCallbacks(sheetContext),
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),
               ...(options.runner?.choosesModes(client) && {

@@ -800,6 +800,8 @@ export function createOwnAi({
         ...(request.onPartDelivery && { onPartDelivery: request.onPartDelivery }),
         ...(request.onDeliverySettled && { onDeliverySettled: request.onDeliverySettled }),
         ...(request.onOutputTruncated && { onOutputTruncated: request.onOutputTruncated }),
+        ...(request.onCheckToolOutput && { onCheckToolOutput: request.onCheckToolOutput }),
+        ...(request.onCheckContextLost && { onCheckContextLost: request.onCheckContextLost }),
         resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
         signal,

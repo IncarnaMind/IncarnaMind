@@ -22,6 +22,7 @@ import {
   type NoteSelectionBlock,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import type { CheckSheetContext } from "./checkSheetContext";
 import { isSealedCheckClient } from "./clients";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
@@ -188,6 +189,7 @@ export interface CallStarting {
 
 /** What a conversation's run hears of its own calls, and only its own (#3627). */
 export interface ConversationHears {
+  sheetContext?: CheckSheetContext;
   requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /**
    * Each call of the run as IncarnaMind starts it, once it is let in. What it returns hears the
